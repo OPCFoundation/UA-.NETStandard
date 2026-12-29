@@ -1754,7 +1754,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(subscriptionManager.TryGetSubscription(id, out ISubscription? subscription), Is.True);
                 Assert.That(subscription!.Session, Is.Null);
             }
-            Assert.That(subscriptionManager.CaptureAbandonedPublishTimerSnapshot()
+            Assert.That(subscriptionManager.Expiry.CaptureAbandonedPublishTimerSnapshot()
                 .Select(subscription => subscription.Id), Is.SupersetOf(subscriptionIds));
 
             // A session cannot delete another session's abandoned subscription.
@@ -1781,7 +1781,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(subscriptionManager.TryGetSubscription(id, out _), Is.False);
             }
             Assert.That(subscriptionManager.GetSubscriptions(), Has.Count.EqualTo(originalSubscriptionCount));
-            Assert.That(subscriptionManager.CaptureAbandonedPublishTimerSnapshot()
+            Assert.That(subscriptionManager.Expiry.CaptureAbandonedPublishTimerSnapshot()
                 .Select(subscription => subscription.Id).Intersect(subscriptionIds), Is.Empty);
         }
 

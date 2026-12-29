@@ -145,6 +145,91 @@ namespace Opc.Ua.Server.Tests.NodeManager
             });
         }
 
+        /// <summary>
+        /// A Server shall ignore the data encoding (Part 4 5.11.3.2 and 7.28), so no node manager
+        /// receives one, and the caller's array of the Read keeps its own.
+        /// </summary>
+        [Test]
+        public async Task OwnersNeverReceiveADataEncodingAsync()
+        {
+            using var harness = new Harness();
+            var encoding = new QualifiedName("Modbus", 250);
+            ReadValueId encoded = harness.Read(harness.A, "a1");
+            encoded.DataEncoding = encoding;
+            ReadValueId[] nodesToRead = [harness.Read(harness.A, "a2"), encoded];
+            HistoryReadValueId historyRead = harness.HistoryRead(harness.A, "a1");
+            historyRead.DataEncoding = encoding;
+            MonitoredItemCreateRequest create = harness.Create(harness.A, "a1");
+            create.ItemToMonitor = encoded;
+
+            (ArrayOf<DataValue> values, _) = await harness.Master.ReadAsync(
+                harness.Internal(RequestType.Read),
+                0,
+                TimestampsToReturn.Neither,
+                nodesToRead.ToArrayOf()).ConfigureAwait(false);
+            (ArrayOf<HistoryReadResult> history, _) = await harness.Master.HistoryReadAsync(
+                harness.Client(RequestType.HistoryRead),
+                new ExtensionObject(new ReadRawModifiedDetails { NumValuesPerNode = 1 }),
+                TimestampsToReturn.Source,
+                false,
+                new[] { historyRead }.ToArrayOf()).ConfigureAwait(false);
+            var errors = new ServiceResult[1];
+            await harness.Master.CreateMonitoredItemsAsync(
+                harness.Internal(RequestType.CreateMonitoredItems),
+                1,
+                1000,
+                TimestampsToReturn.Both,
+                new[] { create }.ToArrayOf(),
+                errors,
+                new MonitoringFilterResult[1],
+                new IMonitoredItem[1],
+                false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Values(values), Is.EqualTo(new[] { "A/a2", "A/a1" }));
+                Assert.That(history[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+                Assert.That(harness.A.DataEncodings, Has.Count.EqualTo(4));
+                Assert.That(harness.A.DataEncodings.All(received => received.IsNull), Is.True);
+                Assert.That(nodesToRead[1].DataEncoding, Is.EqualTo(encoding));
+            });
+        }
+
+        /// <summary>
+        /// The data encoding of a monitored item that an older version stored is dropped.
+        /// </summary>
+        [Test]
+        public async Task RestoredMonitoredItemLosesItsDataEncodingAsync()
+        {
+            using var harness = new Harness();
+            var stored = new StoredMonitoredItem
+            {
+                SubscriptionId = 1,
+                Id = 41,
+                TypeMask = MonitoredItemTypeMask.DataChange,
+                NodeId = harness.A.Node("a1"),
+                AttributeId = Attributes.Value,
+                TimestampsToReturn = TimestampsToReturn.Both,
+                MonitoringMode = MonitoringMode.Disabled,
+                SamplingInterval = 1000,
+                SourceSamplingInterval = 1000,
+                QueueSize = 1,
+                DiscardOldest = true,
+                Encoding = new QualifiedName("Default XML"),
+                LastValue = new DataValue(new Variant(1), StatusCodes.Good),
+                LastError = ServiceResult.Good
+            };
+            var restored = new IMonitoredItem[1];
+            harness.SetStarting();
+
+            await harness.Master.RestoreMonitoredItemsAsync(
+                new IStoredMonitoredItem[] { stored }, restored, new UserIdentity()).ConfigureAwait(false);
+
+            using IMonitoredItem item = restored[0];
+            Assert.That(item.DataChangeItem!.DataEncoding.IsNull, Is.True);
+        }
+
         [Test]
         public async Task HistoryReadProcessedWithAnAggregateListMismatchCallsNoOwnerAsync()
         {
@@ -409,6 +494,116 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task GoodAndBadCallsOfOneRequestKeepTheirResultsAsync()
+        {
+            using var harness = new Harness();
+            CallMethodRequest noMethod = harness.Call(harness.A, "a2");
+            noMethod.MethodId = NodeId.Null;
+            CallMethodRequest[] methodsToCall =
+            [
+                harness.Call(harness.A, "a1"),
+                harness.Call(harness.A, Harness.Denied),
+                harness.Call(harness.B, Harness.LeftAlone),
+                harness.Call(harness.B, Harness.Unknown),
+                noMethod,
+                harness.Call(harness.B, "b1")
+            ];
+            StatusCode[] expected =
+            [
+                StatusCodes.Good,
+                StatusCodes.BadUserAccessDenied,
+                StatusCodes.BadNodeIdUnknown,
+                StatusCodes.BadNodeIdUnknown,
+                StatusCodes.BadMethodInvalid,
+                StatusCodes.Good
+            ];
+
+            (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnostics) =
+                await harness.Master.CallAsync(
+                    harness.Client(RequestType.Call, DiagnosticsMasks.OperationSymbolicId),
+                    methodsToCall.ToArrayOf()).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results).Select(r => r.StatusCode), Is.EqualTo(expected));
+                Assert.That(Text(results[0].OutputArguments[0]), Is.EqualTo("A/a1"));
+                Assert.That(Text(results[5].OutputArguments[0]), Is.EqualTo("B/b1"));
+                Assert.That(
+                    Items(diagnostics).Select(d => d == null),
+                    Is.EqualTo(expected.Select(e => e == StatusCodes.Good)));
+                Assert.That(harness.A.Calls("Call"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls("Call"), Is.EqualTo(new[] { new[] { 2, 5 } }));
+            });
+
+            // each call alone, without the permission cache of the request, has the same result.
+            for (int ii = 0; ii < methodsToCall.Length; ii++)
+            {
+                (results, diagnostics) = await harness.Master.CallAsync(
+                    harness.Client(RequestType.Call),
+                    new[] { methodsToCall[ii] }.ToArrayOf()).ConfigureAwait(false);
+
+                Assert.That(results.Count, Is.EqualTo(1));
+                Assert.That(results[0].StatusCode, Is.EqualTo(expected[ii]), "call " + ii);
+                Assert.That(diagnostics.Count, Is.Zero, "no diagnostics were requested");
+            }
+        }
+
+        [Test]
+        public async Task SingleOperationPassesAPermissionCacheToTheOwnerAsync()
+        {
+            using var harness = new Harness();
+
+            (ArrayOf<CallMethodResult> results, _) = await harness.Master.CallAsync(
+                harness.Client(RequestType.Call),
+                new[] { harness.Call(harness.A, "a1") }.ToArrayOf()).ConfigureAwait(false);
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.A.PermissionCaches, Is.Not.Empty.And.All.Not.Null, "Call");
+
+            harness.A.PermissionCaches.Clear();
+            (ArrayOf<DataValue> values, _) = await harness.Master.ReadAsync(
+                harness.Client(RequestType.Read),
+                0,
+                TimestampsToReturn.Both,
+                new[] { harness.Read(harness.A, "a1") }.ToArrayOf()).ConfigureAwait(false);
+            Assert.That(values[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(harness.A.PermissionCaches, Is.Not.Empty.And.All.Not.Null, "Read");
+        }
+
+        [Test]
+        public async Task ThrowingOwnerFaultsTheCallAndLeavesNothingToTheNextOneAsync()
+        {
+            using var harness = new Harness();
+            harness.B.Failure = new InvalidOperationException("owner failure");
+            harness.A.BeforeService = () => Task.Delay(50);
+
+            Exception? thrown = null;
+            try
+            {
+                await harness.Master.CallAsync(
+                    harness.Internal(RequestType.Call),
+                    new[] { harness.Call(harness.A, "a1"), harness.Call(harness.B, "b1") }.ToArrayOf())
+                    .ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                thrown = e;
+            }
+
+            Assert.That(thrown, Is.Not.Null);
+            Assert.That(harness.A.Completed("Call"), Is.EqualTo(1), "the other owner finished");
+
+            harness.B.Failure = null;
+            (ArrayOf<CallMethodResult> results, _) = await harness.Master.CallAsync(
+                harness.Internal(RequestType.Call),
+                new[] { harness.Call(harness.B, Harness.LeftAlone), harness.Call(harness.B, "b2") }.ToArrayOf())
+                .ConfigureAwait(false);
+
+            Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(results[0].OutputArguments.Count, Is.Zero);
+            Assert.That(Text(results[1].OutputArguments[0]), Is.EqualTo("B/b2"));
+        }
+
+        [Test]
         public async Task ThrowingOwnerFailsOnlyItsOwnMonitoredItemsAsync()
         {
             using var harness = new Harness();
@@ -517,12 +712,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public MasterNodeManager Master { get; }
 
+            /// <summary>
+            /// Reports the server as not running yet, as it is while subscriptions are restored.
+            /// </summary>
+            public void SetStarting()
+            {
+                m_server.SetupGet(s => s.IsRunning).Returns(false);
+            }
+
             public OperationContext Internal(RequestType requestType)
             {
                 return Track(new OperationContext(new RequestHeader(), null, requestType, RequestLifetime.None));
             }
 
-            public OperationContext Client(RequestType requestType)
+            public OperationContext Client(
+                RequestType requestType,
+                DiagnosticsMasks diagnostics = DiagnosticsMasks.None)
             {
                 var endpoint = new EndpointDescription
                 {
@@ -531,7 +736,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     TransportProfileUri = Profiles.UaTcpTransport
                 };
                 return Track(new OperationContext(
-                    new RequestHeader(),
+                    new RequestHeader { ReturnDiagnostics = (uint)diagnostics },
                     new SecureChannelContext("RouteOnceChannel", endpoint, RequestEncoding.Binary),
                     requestType,
                     RequestLifetime.None,
@@ -623,6 +828,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public static readonly NodeId Role = ObjectIds.WellKnownRole_Operator;
 
+            public List<Dictionary<NodeId, Variant[]>?> PermissionCaches { get; } = [];
+
             public FakeOwner(string tag, string namespaceUri, StatusCode writeResult)
             {
                 Tag = tag;
@@ -641,8 +848,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<Dictionary<NodeId, Variant[]>>(),
                         It.IsAny<bool>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> _,
-                        bool _, CancellationToken _) => new ValueTask<NodeMetadata?>(Metadata(handle.NodeId)));
+                    .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, Dictionary<NodeId, Variant[]> cache,
+                        bool _, CancellationToken _) =>
+                    {
+                        PermissionCaches.Add(cache);
+                        return new ValueTask<NodeMetadata?>(Metadata(handle.NodeId));
+                    });
                 m_mock.Setup(m => m.GetNodeMetadataAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeHandle>(),
@@ -663,6 +874,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<CancellationToken>()))
                     .Returns((OperationContext _, ReadOnlyMemory<WriteOperation> operations, CancellationToken _) =>
                         new ValueTask(WriteAsync(operations)));
+                m_mock.Setup(m => m.FindMethodStateAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<CallMethodRequest>(),
+                        It.IsAny<NodeHandle?>(),
+                        It.IsAny<NodeState?>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, CallMethodRequest request, NodeHandle? _, NodeState? _,
+                        CancellationToken _) => new ValueTask<MethodState?>(
+                            new MethodState(null) { NodeId = request.MethodId }));
                 m_mock.Setup(m => m.CallAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<ReadOnlyMemory<CallOperation>>(),
@@ -708,6 +928,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public Exception? Failure { get; set; }
 
             public int ForeignOperations => Volatile.Read(ref m_foreignOperations);
+
+            /// <summary>
+            /// The data encodings of the received Read, HistoryRead and CreateMonitoredItems operations.
+            /// </summary>
+            public ConcurrentQueue<QualifiedName> DataEncodings { get; } = new();
 
             public NodeId Node(string name)
             {
@@ -773,6 +998,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (ReadOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.DataEncoding);
                     if (!IsLeftAlone(operation.Request.NodeId))
                     {
                         operation.SetResult(new DataValue(new Variant(Tag + "/" + Name(operation.Request.NodeId))));
@@ -803,6 +1029,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (CallOperation operation in items)
                 {
+                    if (IsLeftAlone(operation.Request.ObjectId))
+                    {
+                        continue;
+                    }
                     operation.SetResult(new CallMethodResult
                     {
                         StatusCode = StatusCodes.Good,
@@ -819,6 +1049,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (HistoryReadOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.DataEncoding);
                     var data = new HistoryData
                     {
                         DataValues = [new DataValue(new Variant(Tag + "/" + Name(operation.Request.NodeId)))]
@@ -842,6 +1073,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .ConfigureAwait(false);
                 foreach (MonitoredItemCreateOperation operation in items)
                 {
+                    DataEncodings.Enqueue(operation.Request.ItemToMonitor.DataEncoding);
                     var item = new Mock<IMonitoredItem>();
                     item.SetupGet(i => i.NodeManager).Returns(m_mock.Object);
                     item.SetupGet(i => i.Id).Returns((uint)(operation.Index + 1));

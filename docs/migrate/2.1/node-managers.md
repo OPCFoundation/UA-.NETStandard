@@ -727,12 +727,36 @@ The Quickstarts alarm sample no longer overrides `CallAsync` and
   with `Bad_MethodInvalid` (Table 59) instead of running the declaration's
   handler.
 - Managers that own operations of the same request run concurrently.
+- AddNodes nests nodes at most 256 levels deep within a node manager and answers
+  deeper ones with `Bad_ReferenceNotAllowed`. Set `MaxAddNodesDepth` to change
+  the limit, or to 0 to remove it (see
+  [NodeManagement](../../NodeManagement.md#nesting-depth-of-added-nodes)).
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
 - A variable with a fluent `OnRead` handler that returns a plain value reads as
   `Good`. It used to report `Bad_WaitingForInitialData` without a value until
   something was stored in the variable. A handler that has no data yet returns a
   bad `ServiceResult` or a status of its own.
+- `Historize()` and `HistorizeEventsAsync()` register a node and its capabilities with an
+  `InMemoryHistorianProvider` when the manager becomes part of the address space, not while
+  it is configured. A reload that fails no longer changes the historian. Read the
+  capabilities of a node from the historian in `OnServerReadyAsync` or later.
+  Capabilities the application sets with `SetCapabilities` before that stay, and
+  the history configuration and the `EventNotifier` of the node then show those.
+- The capabilities of the historians are added to the values a server sets on
+  `HistoryServerCapabilities` itself, and only their part goes when a historian is
+  removed. They used to replace the values of the server.
+- In a manager that overrides `GetHistorianProvider`, `Historize()` registers and
+  captures a variable with the provider the override returns. It used to capture into
+  the provider of the server's historian registry, or into a new in-memory one, while
+  HistoryRead asked the override, so the captured values were never read. A provider
+  that already records the values itself gets them twice; pass `autoCapture: false`
+  in that case.
+- In such a manager, `Historize(provider: ...)` and `WithHistorian(...)` throw an
+  `InvalidOperationException` for another provider than the one the override returns,
+  because the history would never be read from it. To use one provider per variable,
+  return it from the override, or return `null` there to leave the variable to the
+  registry.
 - The InstrumentRange check also applies to writes of nodes that a manager
   resolves through `ValidateNodeAsync` (it used to apply to in-memory nodes
   only).

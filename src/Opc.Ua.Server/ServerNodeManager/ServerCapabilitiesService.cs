@@ -86,40 +86,14 @@ namespace Opc.Ua.Server
                     await m_host.AddPredefinedNodeAsync(historyServerCapabilitiesNode, cancellationToken).ConfigureAwait(false);
                 }
 
-                // Overlay the registered-historian rollup onto the
-                // capabilities node so the values reflect what the
-                // installed providers actually advertise. Runs whether
-                // the node was found in the predefined nodeset or
-                // freshly created above.
+                // Add the rollup of the historians to the values the server
+                // configured itself. Runs whether the node was found in the
+                // predefined nodeset or freshly created above.
                 Historian.HistorianNodeCapabilities? rolled = await RollUpHistorianCapabilitiesAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (rolled != null)
                 {
-                    historyServerCapabilitiesNode.AccessHistoryDataCapability!.Value =
-                        rolled.ReadRawData ||
-                        rolled.ReadModifiedData ||
-                        rolled.ReadAtTime ||
-                        rolled.ReadProcessedData ||
-                        rolled.ReadStructuredData ||
-                        rolled.ReadModifiedStructuredData ||
-                        rolled.ReadAtTimeStructuredData;
-                    historyServerCapabilitiesNode.AccessHistoryEventsCapability!.Value =
-                        rolled.ReadEventHistory;
-                    historyServerCapabilitiesNode.MaxReturnDataValues!.Value =
-                        rolled.MaxReturnDataValues;
-                    historyServerCapabilitiesNode.MaxReturnEventValues!.Value =
-                        rolled.MaxReturnEventValues;
-                    historyServerCapabilitiesNode.ReplaceDataCapability!.Value = rolled.ReplaceData;
-                    historyServerCapabilitiesNode.UpdateDataCapability!.Value = rolled.UpdateData;
-                    historyServerCapabilitiesNode.InsertAnnotationCapability!.Value = rolled.InsertAnnotation;
-                    historyServerCapabilitiesNode.InsertDataCapability!.Value = rolled.InsertData;
-                    historyServerCapabilitiesNode.DeleteRawCapability!.Value = rolled.DeleteRaw;
-                    historyServerCapabilitiesNode.DeleteAtTimeCapability!.Value = rolled.DeleteAtTime;
-                    historyServerCapabilitiesNode.InsertEventCapability!.Value = rolled.InsertEvent;
-                    historyServerCapabilitiesNode.ReplaceEventCapability!.Value = rolled.ReplaceEvent;
-                    historyServerCapabilitiesNode.UpdateEventCapability!.Value = rolled.UpdateEvent;
-                    historyServerCapabilitiesNode.DeleteEventCapability!.Value = rolled.DeleteEvent;
-                    historyServerCapabilitiesNode.ServerTimestampSupported!.Value = rolled.ServerTimestampSupported;
+                    PublishHistoryCapabilities(historyServerCapabilitiesNode, rolled);
                 }
 
                 m_historyCapabilities = historyServerCapabilitiesNode;
@@ -426,6 +400,74 @@ namespace Opc.Ua.Server
         private ConformanceUnitsManager.ConformanceReadImage? m_initialConformanceRefresh;
 
         /// <summary>
+        /// Adds the capabilities of the historians to those the server configures itself, for
+        /// example for a node manager whose historian the server does not know.
+        /// </summary>
+        private void PublishHistoryCapabilities(
+            HistoryServerCapabilitiesState node,
+            Historian.HistorianNodeCapabilities historians)
+        {
+            Publish(
+                node.AccessHistoryDataCapability!,
+                historians.ReadRawData ||
+                historians.ReadModifiedData ||
+                historians.ReadAtTime ||
+                historians.ReadProcessedData ||
+                historians.ReadStructuredData ||
+                historians.ReadModifiedStructuredData ||
+                historians.ReadAtTimeStructuredData);
+            Publish(node.AccessHistoryEventsCapability!, historians.ReadEventHistory);
+            PublishLimit(node.MaxReturnDataValues!, historians.MaxReturnDataValues);
+            PublishLimit(node.MaxReturnEventValues!, historians.MaxReturnEventValues);
+            Publish(node.ReplaceDataCapability!, historians.ReplaceData);
+            Publish(node.UpdateDataCapability!, historians.UpdateData);
+            Publish(node.InsertAnnotationCapability!, historians.InsertAnnotation);
+            Publish(node.InsertDataCapability!, historians.InsertData);
+            Publish(node.DeleteRawCapability!, historians.DeleteRaw);
+            Publish(node.DeleteAtTimeCapability!, historians.DeleteAtTime);
+            Publish(node.InsertEventCapability!, historians.InsertEvent);
+            Publish(node.ReplaceEventCapability!, historians.ReplaceEvent);
+            Publish(node.UpdateEventCapability!, historians.UpdateEvent);
+            Publish(node.DeleteEventCapability!, historians.DeleteEvent);
+            Publish(node.ServerTimestampSupported!, historians.ServerTimestampSupported);
+
+            void Publish(PropertyState<bool> property, bool contribution)
+            {
+                m_historyFlags.Publish(property, configured => configured || contribution);
+            }
+
+            void PublishLimit(PropertyState<uint> property, uint contribution)
+            {
+                m_historyLimits.Publish(property, configured => MergeHistorianLimit(configured, contribution));
+            }
+        }
+
+        /// <summary>
+        /// Tells the values the server configures itself from those the historians add to them.
+        /// Both are set on the node, so every assignment since the last publication is one of the
+        /// server, also one of the value that is published already.
+        /// </summary>
+        /// <typeparam name="T">The type of the values.</typeparam>
+        private sealed class ConfiguredValues<T>
+            where T : struct
+        {
+            /// <summary>
+            /// Publishes the configured value together with what the historians add.
+            /// </summary>
+            public void Publish(PropertyState<T> property, Func<T, T> addHistorians)
+            {
+                T configured = m_values.TryGetValue(property.BrowseName, out (T Configured, long Version) last) &&
+                    last.Version == property.ValueVersion
+                        ? last.Configured
+                        : property.Value;
+                property.Value = addHistorians(configured);
+                m_values[property.BrowseName] = (configured, property.ValueVersion);
+            }
+
+            private readonly Dictionary<QualifiedName, (T Configured, long Version)> m_values = [];
+        }
+
+        /// <summary>
         /// Aggregates the per-node capabilities advertised by every
         /// historian provider of the server, those of the node managers
         /// included, into a single union view used to populate the
@@ -440,7 +482,7 @@ namespace Opc.Ua.Server
             {
                 return null;
             }
-            // from now on the values follow the historians, also when the last one is removed.
+            // from now on what the historians add is withdrawn with them, also with the last one.
             m_historiansRolledUp = true;
 
             var rolled = new Historian.HistorianNodeCapabilities
@@ -621,6 +663,8 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private HistoryServerCapabilitiesState? m_historyCapabilities;
         private bool m_historiansRolledUp;
+        private readonly ConfiguredValues<bool> m_historyFlags = new();
+        private readonly ConfiguredValues<uint> m_historyLimits = new();
         private List<string>? m_declaredServerProfiles;
     }
 }

@@ -4,10 +4,12 @@
 #pragma warning disable CA2000
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.Historian.InMemory;
 
 namespace Opc.Ua.Server.Tests.Historian
 {
@@ -412,6 +414,121 @@ namespace Opc.Ua.Server.Tests.Historian
             candidate.Dispose();
             Assert.That(provider.DisposeCount, Is.Zero);
         }
+
+        /// <summary>
+        /// A candidate that uses a historian which is serving registers its nodes when it is published,
+        /// and never when it fails. What the application sets meanwhile is newer.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task NodesOfTheHistorianAreRegisteredWhenTheCandidateIsPublishedAsync(bool publish)
+        {
+            var known = new NodeId("known", 1);
+            var added = new NodeId("added", 1);
+            var changed = new NodeId("changed", 1);
+            var before = new HistorianNodeCapabilities { Definition = "before" };
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            historian.Register(known, before);
+
+            candidate.RegisterWhenPublished(historian, known, newest);
+            candidate.RegisterWhenPublished(historian, known, staged);
+            candidate.RegisterWhenPublished(historian, added, null);
+            candidate.RegisterWhenPublished(historian, changed, staged);
+            historian.SetCapabilities(changed, newest);
+
+            Assert.That(
+                () => candidate.RegisterWhenPublished(historian, NodeId.Null, staged), Throws.ArgumentException);
+            await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
+            if (publish)
+            {
+                candidate.PublishNodes();
+                await AssertStateAsync(staged, isAdded: true).ConfigureAwait(false);
+
+                // a node that is historized later is registered at once.
+                candidate.RegisterWhenPublished(historian, known, newest);
+                await AssertStateAsync(newest, isAdded: true).ConfigureAwait(false);
+            }
+            else
+            {
+                candidate.Retire();
+                candidate.Dispose();
+                await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
+            }
+
+            async Task AssertStateAsync(HistorianNodeCapabilities expected, bool isAdded)
+            {
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(known, default).ConfigureAwait(false), Is.SameAs(expected));
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(changed, default).ConfigureAwait(false), Is.SameAs(newest));
+                Assert.That(
+                    await historian.IsHistorizingAsync(added, default).ConfigureAwait(false), Is.EqualTo(isAdded));
+            }
+        }
+
+        /// <summary>
+        /// What a candidate derived from its capabilities follows the ones the application set until the
+        /// publication. A node that fails does not keep the others from it.
+        /// </summary>
+        [Test]
+        public async Task NodesFollowTheCapabilitiesTheyArePublishedWithAsync()
+        {
+            var kept = new NodeId("kept", 1);
+            var failing = new NodeId("failing", 1);
+            var changed = new NodeId("changed", 1);
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            var adjusted = new List<string>();
+            var added = new List<NodeState>();
+            var failed = new List<NodeId>();
+            foreach (NodeId nodeId in new[] { kept, failing, changed })
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, staged);
+                candidate.AdjustWhenPublished(historian, nodeId, staged, async (current, addNode) =>
+                {
+                    adjusted.Add(nodeId.IdentifierAsString + " " + current.Definition);
+                    if (nodeId == failing)
+                    {
+                        throw new InvalidOperationException("The node cannot change.");
+                    }
+                    await addNode(new BaseObjectState(null) { NodeId = nodeId }).ConfigureAwait(false);
+                });
+            }
+            historian.SetCapabilities(failing, newest);
+            historian.SetCapabilities(changed, newest);
+
+            await AdjustAsync().ConfigureAwait(false);
+            Assert.That(adjusted, Is.Empty);
+            candidate.PublishNodes();
+            await AdjustAsync().ConfigureAwait(false);
+            await AdjustAsync().ConfigureAwait(false);
+
+            Assert.That(adjusted, Is.EqualTo(s_adjusted));
+            Assert.That(failed, Is.EqualTo(new[] { failing }));
+            Assert.That(added.ConvertAll(node => node.NodeId), Is.EqualTo(new[] { changed }));
+
+            ValueTask AdjustAsync()
+            {
+                return candidate.AdjustNodesAsync(
+                    node =>
+                    {
+                        added.Add(node);
+                        return default;
+                    },
+                    (nodeId, _) => failed.Add(nodeId));
+            }
+        }
+
+        private static readonly string[] s_adjusted = ["failing newest", "changed newest"];
 
         [Test]
         public void CandidateRegistrationsRemainPrivateUntilPublishAndPreserveScopePrecedence()

@@ -390,14 +390,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The capabilities a historian brought are withdrawn with it, also when it was the last.
+        /// The capabilities a historian adds are withdrawn with it, also when it was the last. Those
+        /// the server configured itself stay.
         /// </summary>
         [Test]
         public async Task HistoryCapabilitiesFollowTheLastHistorianAsync()
         {
             NodeId nodeId = new("History", 2);
-            using var historian = new InMemoryHistorianProvider();
-            historian.TryRegister(nodeId);
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianDataProvider>();
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadRawData = true, MaxReturnDataValues = 50 }));
             using var registry = new HistorianProviderRegistry(new NamespaceTable());
             SetupServerMock(registry);
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
@@ -406,18 +410,53 @@ namespace Opc.Ua.Server.Tests
             HistoryServerCapabilitiesState capabilities = await manager.Capabilities
                 .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
 
-            // a value the server configures itself stays while there never was a historian.
-            capabilities.AccessHistoryDataCapability!.Value = true;
-            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
-            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.True);
+            capabilities.AccessHistoryDataCapability!.Value = false;
+            capabilities.ReplaceDataCapability!.Value = true;
+            capabilities.MaxReturnDataValues!.Value = 73;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 73);
 
-            registry.RegisterForNode(nodeId, historian);
-            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
-            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.True);
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
+            // the server changes its own values while the historian adds to them.
+            capabilities.ReplaceDataCapability.Value = false;
+            capabilities.MaxReturnDataValues.Value = 40;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: false, limit: 40);
+
+            capabilities.ReplaceDataCapability.Value = true;
+            capabilities.MaxReturnDataValues.Value = 60;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
 
             Assert.That(registry.UnregisterForNode(nodeId), Is.True);
-            await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
-            Assert.That(capabilities.AccessHistoryDataCapability.Value, Is.False);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 60);
+
+            // the server decides for what the historian adds already.
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+            capabilities.AccessHistoryDataCapability.Value = true;
+            capabilities.MaxReturnDataValues.Value = 50;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
+            async Task PublishAsync()
+            {
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            }
+
+            void AssertPublished(bool data, bool replace, uint limit)
+            {
+                Assert.That(capabilities.AccessHistoryDataCapability!.Value, Is.EqualTo(data));
+                Assert.That(capabilities.ReplaceDataCapability!.Value, Is.EqualTo(replace));
+                Assert.That(capabilities.MaxReturnDataValues!.Value, Is.EqualTo(limit));
+            }
         }
 
         [Test]

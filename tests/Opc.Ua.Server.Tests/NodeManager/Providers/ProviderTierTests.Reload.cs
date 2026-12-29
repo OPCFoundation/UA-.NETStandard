@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -99,6 +100,204 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The provider does not stop while a request reads from it to create or to restore an item.
+        /// The request then has no item, and nothing samples the stopped provider.
+        /// </summary>
+        [Test]
+        public async Task RequestsDuringTheStopStartNoSamplingAsync([Values] bool restores)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ReloadNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.BeforeRead = async () =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+
+            StoredMonitoredItem stored = StoreItem(provider.Id(SpeedPath), 1);
+            var items = new IMonitoredItem[1];
+            Task request = restores ? RestoreAsync() : CreateAsync();
+            Task deletion;
+            try
+            {
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                deletion = host.DeleteAddressSpaceAsync(timeout.Token).AsTask();
+                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+                Assert.That(provider.Stopped, Is.False);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await deletion.ConfigureAwait(false);
+
+            Assert.That(provider.ReadsAtStop, Is.Zero);
+            await request.ConfigureAwait(false);
+            Assert.That(stored.IsRestored, Is.False);
+            Assert.That(items[0], Is.Null);
+            // the same for the requests that come later.
+            await RestoreAsync().ConfigureAwait(false);
+            Assert.That(stored.IsRestored, Is.False);
+            await CreateAsync().ConfigureAwait(false);
+            await SamplingStoppedAsync(provider).ConfigureAwait(false);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            async Task RestoreAsync()
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity(), timeout.Token)
+                    .ConfigureAwait(false);
+            }
+
+            async Task CreateAsync()
+            {
+                MonitoredItemCreateResult created = await client.MonitorAsync(provider.Id(SpeedPath))
+                    .ConfigureAwait(false);
+                Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            }
+        }
+
+        /// <summary>
+        /// The provider can revoke the access while it reads the first value of an item. The item
+        /// then starts with the denial.
+        /// </summary>
+        [Test]
+        public async Task AccessRevokedDuringTheFirstReadHidesTheValueAsync([Values] bool unreadable)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.BeforeRead = () =>
+            {
+                raw.Overlays[SpeedPath] = Revoke(unreadable);
+                return default;
+            };
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.Overlays.Clear();
+            }
+            // a read that was still running can have revoked the access once more.
+            await SampledAsync(raw).ConfigureAwait(false);
+            raw.Overlays.Clear();
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+        }
+
+        /// <summary>
+        /// The same for the first value of a replacement, which it reads before it is published and
+        /// again when it takes the item over.
+        /// </summary>
+        [Test]
+        public async Task AccessRevokedDuringTheTakeoverHidesTheValueAsync([Values] bool unreadable)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            int reads = 0;
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    var next = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
+                    next.BeforeRead = () =>
+                    {
+                        // each time the interval and the value: the fourth read is the last one.
+                        if (Interlocked.Increment(ref reads) == 4)
+                        {
+                            next.Overlays[SpeedPath] = Revoke(unreadable);
+                        }
+                        return default;
+                    };
+                    return provider = next;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            DataValue denied = await client.NextAsync().ConfigureAwait(false);
+            Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
+            Assert.That(denied.WrappedValue.IsNull, Is.True);
+            provider.Overlays.Clear();
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The first UserWriteMask of an item is restricted to the permissions of the subscriber like
+        /// every sample, when the item is created and when a replacement takes it over.
+        /// </summary>
+        [Test]
+        public async Task FirstUserWriteMaskIsRestrictedToThePermissionsOfTheSubscriberAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = Create(AttributeWriteMask.DisplayName), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath), attributeId: Attributes.UserWriteMask)
+                .ConfigureAwait(false);
+            Assert.That(
+                await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.DisplayName));
+
+            // the replacement reads the value twice for the takeover. The samples after that wait, so
+            // that they do not replace the value the item continues with.
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            try
+            {
+                await ReplaceProviderAsync(
+                    slot,
+                    () =>
+                    {
+                        provider = Create(AttributeWriteMask.Description);
+                        provider.BeforeRead = () => Interlocked.Increment(ref reads) <= 2
+                            ? default
+                            : new ValueTask(release.Task.WaitAsync(timeout.Token));
+                        return provider;
+                    },
+                    timeout.Token).ConfigureAwait(false);
+
+                Assert.That(
+                    await client.NextAsync<uint>().ConfigureAwait(false),
+                    Is.EqualTo((uint)AttributeWriteMask.Description));
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            static DictionaryNodeProvider Create(AttributeWriteMask visible)
+            {
+                AttributeWriteMask mask = visible | AttributeWriteMask.RolePermissions;
+                var created = new DictionaryNodeProvider(ReloadNamespaceUri);
+                created.OwnAttributes[Attributes.UserWriteMask] = Variant.From((uint)mask);
+                created.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.WriteMask = mask;
+                    AllowWriteAttribute(metadata);
+                };
+                return created;
+            }
+        }
+
+        /// <summary>
         /// The subscriber gets the first value of a replacement only with access to its node.
         /// </summary>
         [Test]
@@ -160,7 +359,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             // the item moves in both cases: without access it reports the denial.
             Assert.That(ServiceResult.IsGood(result), Is.True);
-            Assert.That(provider.Received, Has.Count.EqualTo(denied ? 0 : 1));
+            Assert.That(
+                provider.Received.Count(operation => operation == "Read " + SpeedPath),
+                Is.EqualTo(denied ? 0 : 1));
             await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
             using var context = new OperationContext(items[0]);
             await current.DeleteMonitoredItemsAsync(
@@ -198,11 +399,74 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// When the EURange cannot be read, the filter is refused for the item that needs it; the
-        /// other items continue with the replacement.
+        /// The EURange can belong to another node manager, which the reload does not touch. A property
+        /// of the provider that cannot be read does not hide it.
         /// </summary>
         [Test]
-        public async Task UnreadableEuRangeAffectsItsItemOnlyAsync()
+        public async Task PercentDeadbandUsesTheEuRangeOfAnotherNodeManagerAsync([Values] bool ownFails)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            // 10 % of the foreign range are 20, and of the own one 200.
+            DictionaryNodeProvider Create()
+            {
+                provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                {
+                    LevelHigh = 2000,
+                    ForeignRange = m_server.RawProvider.Id(LevelRangePath),
+                    HasBothRanges = ownFails
+                };
+                if (ownFails)
+                {
+                    provider.Overlays[LevelRangePath] =
+                        _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+                }
+                return provider;
+            }
+            NodeManagerSlot slot = await AddProviderAsync(Create, timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult created = await client
+                .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
+            await ReportsAboveTheDeadbandAsync().ConfigureAwait(false);
+
+            await ReplaceProviderAsync(slot, Create, timeout.Token).ConfigureAwait(false);
+
+            await ReportsAboveTheDeadbandAsync().ConfigureAwait(false);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            async Task ReportsAboveTheDeadbandAsync()
+            {
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+                provider.SetValue(LevelPath, Variant.From(115.0));
+                await SampledAsync(provider).ConfigureAwait(false);
+                provider.SetValue(LevelPath, Variant.From(125.0));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(125.0));
+            }
+        }
+
+        /// <summary>
+        /// Why the EURange of a node is not available.
+        /// </summary>
+        public enum RangeFailure
+        {
+            /// <summary>The references of the node cannot be read.</summary>
+            References,
+
+            /// <summary>The metadata of the property cannot be read.</summary>
+            Property,
+
+            /// <summary>The subscriber may not read the property.</summary>
+            Denied
+        }
+
+        /// <summary>
+        /// When the EURange cannot be read, or not by the subscriber, the filter is refused for the
+        /// item that needs it, although the replaced provider still has the range; the other items
+        /// continue with the replacement.
+        /// </summary>
+        [Test]
+        public async Task UnreadableEuRangeAffectsItsItemOnlyAsync([Values] RangeFailure failure)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -217,10 +481,20 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             await ReplaceProviderAsync(
                 slot,
-                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                () =>
                 {
-                    InitialSpeed = 7.0,
-                    Unreachable = LevelPath
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri)
+                    {
+                        InitialSpeed = 7.0,
+                        Unreachable = failure == RangeFailure.References ? LevelPath : null
+                    };
+                    if (failure != RangeFailure.References)
+                    {
+                        provider.Overlays[LevelRangePath] = failure == RangeFailure.Denied
+                            ? DenyAccess
+                            : _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+                    }
+                    return provider;
                 },
                 timeout.Token).ConfigureAwait(false);
 
@@ -229,11 +503,195 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 StatusCode.IsBad((await level.NextAsync().ConfigureAwait(false)).StatusCode), Is.True);
             MonitoredItemCreateResult refused = await level
                 .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
-            Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadDeviceFailure));
+            Assert.That(
+                refused.StatusCode,
+                Is.EqualTo(failure == RangeFailure.Denied
+                    ? StatusCodes.BadDeadbandFilterInvalid
+                    : StatusCodes.BadDeviceFailure));
             MonitoredItemCreateResult accepted = await level
                 .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 10)).ConfigureAwait(false);
             Assert.That(accepted.StatusCode, Is.EqualTo(StatusCodes.Good));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The provider and the record the host keeps for a reload change together: a deletion waits
+        /// for the addition of the same reference.
+        /// </summary>
+        [Test]
+        public async Task ReferencesChangeOneAtATimeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            int changes = 0;
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.BeforeReferenceChange = async () =>
+            {
+                Interlocked.Increment(ref changes);
+                await release.Task.ConfigureAwait(false);
+            };
+
+            Task addition = AddEventSourceAsync(host, provider, InMemoryId("Plant.Line"));
+            Task deletion = DeleteEventSourceAsync(host, provider, InMemoryId("Plant.Line"));
+            await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+            Assert.That(Volatile.Read(ref changes), Is.EqualTo(1));
+            release.SetResult(true);
+            await Task.WhenAll(addition, deletion).WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next, timeout.Token).ConfigureAwait(false);
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.Empty);
+        }
+
+        /// <summary>
+        /// The provider serves until its replacement is published, so both get the references that
+        /// change in between.
+        /// </summary>
+        [Test]
+        public async Task ReferencesThatChangeDuringTheReloadReachTheReplacementAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant")).ConfigureAwait(false);
+            await DeleteEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+
+            ExpandedNodeId[] expected = [InMemoryId("Plant")];
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.EqualTo(expected));
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.EqualTo(expected));
+
+            // a replacement that was given up gets nothing, and does not disturb the provider.
+            await next.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await ((IAsyncDisposable)next).DisposeAsync().ConfigureAwait(false);
+            await DeleteEventSourceAsync(host, provider, InMemoryId("Plant")).ConfigureAwait(false);
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A provider does not get a reference on a node it does not have. The host remembers it, so a
+        /// replacement that has the node gets it.
+        /// </summary>
+        [Test]
+        public async Task ReferenceOnAMissingNodeReachesAReplacementThatHasItAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync("Tools").ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync().ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+            Assert.That(provider.ReferenceSources, Is.Empty);
+
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+
+            ExpandedNodeId[] expected = [InMemoryId("Plant.Line")];
+            Assert.That(await EventSourcesAsync(replacement).ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A target can name a node of this server with the URI of its namespace. It is the same
+        /// reference as the one with the namespace index.
+        /// </summary>
+        [Test]
+        public async Task TargetWithANamespaceUriIsALocalNodeAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            (IAsyncNodeManager next, _) = await HostAsync("Tools").ConfigureAwait(false);
+            var line = new ExpandedNodeId("Plant.Line", 0, ProviderTierTestServer.InMemoryNamespaceUri, 0);
+            var plant = new ExpandedNodeId("Plant", 0, ProviderTierTestServer.InMemoryNamespaceUri, 0);
+            await AddEventSourceAsync(host, provider, line).ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, plant).ConfigureAwait(false);
+            await DeleteEventSourceAsync(host, provider, InMemoryId("Plant")).ConfigureAwait(false);
+            ExpandedNodeId[] expected = [InMemoryId("Plant.Line")];
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.EqualTo(expected));
+
+            // the replacement does not have the source, so the other half has to go.
+            ArrayOf<LocalReference> dropped = await ((INodeManagerReloadParticipant)host)
+                .PrepareReloadAsync(next).ConfigureAwait(false);
+
+            Assert.That(dropped.Count, Is.EqualTo(1));
+            Assert.That(dropped[0].SourceId, Is.EqualTo(InMemoryId("Plant.Line")));
+            Assert.That(dropped[0].TargetId, Is.EqualTo(provider.Id("Tools")));
+            Assert.That(dropped[0].IsInverse, Is.True);
+        }
+
+        /// <summary>
+        /// A started host of the raw provider that the server does not know.
+        /// </summary>
+        private async Task<(IAsyncNodeManager Host, DictionaryNodeProvider Provider)> HostAsync(
+            string? omitted = null,
+            string? extra = null)
+        {
+            var provider = new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri)
+            {
+                Omitted = omitted,
+                Extra = extra
+            };
+            IAsyncNodeManager host = NodeProviders.Host(m_server.CurrentInstance.AsNodeProviderContext(), provider);
+            await host.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            return (host, provider);
+        }
+
+        private static async Task AddEventSourceAsync(
+            IAsyncNodeManager host,
+            DictionaryNodeProvider provider,
+            ExpandedNodeId targetId,
+            string source = "Tools")
+        {
+            var references = new ExternalReferences();
+            references.Add(provider.Id(source), ReferenceTypeIds.HasEventSource, false, targetId);
+            await host.AddReferencesAsync(references).ConfigureAwait(false);
+        }
+
+        private static async Task DeleteEventSourceAsync(
+            IAsyncNodeManager host,
+            DictionaryNodeProvider provider,
+            ExpandedNodeId targetId)
+        {
+            ServiceResult deleted = await host.DeleteReferenceAsync(
+                new NodeHandle { NodeId = provider.Id("Tools") },
+                ReferenceTypeIds.HasEventSource,
+                false,
+                targetId,
+                false).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(deleted), Is.True);
+        }
+
+        private static async Task<List<ExpandedNodeId>> EventSourcesAsync(
+            DictionaryNodeProvider provider,
+            string source = "Tools")
+        {
+            ArrayOf<ProviderReference> references = await provider.GetReferencesAsync(
+                null, new NodeHandle { NodeId = provider.Id(source) }, CancellationToken.None).ConfigureAwait(false);
+            return references.ToList()
+                .FindAll(reference => reference.ReferenceTypeId == ReferenceTypeIds.HasEventSource)
+                .ConvertAll(reference => reference.TargetId);
+        }
+
+        private static Action<NodeMetadata> Revoke(bool unreadable)
+        {
+            return unreadable ? metadata => metadata.AccessLevel = AccessLevels.CurrentWrite : DenyAccess;
+        }
+
+        private static StatusCode RevokedStatus(bool unreadable)
+        {
+            return unreadable ? StatusCodes.BadNotReadable : StatusCodes.BadUserAccessDenied;
+        }
+
+        /// <summary>
+        /// Everybody may write the attributes of the node, but not its permissions.
+        /// </summary>
+        private static void AllowWriteAttribute(NodeMetadata metadata)
+        {
+            metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.WriteAttribute)
+                }
+            ];
         }
 
         private static void DenyAccess(NodeMetadata metadata)

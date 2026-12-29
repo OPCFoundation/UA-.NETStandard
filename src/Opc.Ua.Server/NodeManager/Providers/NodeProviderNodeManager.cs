@@ -35,6 +35,7 @@ namespace Opc.Ua.Server
             m_provider = provider;
             m_maxQueueSize = (uint)Math.Max(
                 configuration?.ServerConfiguration?.MaxNotificationQueueSize ?? kDefaultMaxQueueSize, 1);
+            m_minSamplingInterval = configuration?.ServerConfiguration?.MinSupportedSamplingInterval ?? 0;
             m_logger = context.Telemetry.CreateLogger<NodeProviderNodeManager>();
         }
 
@@ -49,7 +50,7 @@ namespace Opc.Ua.Server
         protected IServerInternal Server => m_context.GetServer();
 
         /// <inheritdoc/>
-        public IEnumerable<string> NamespaceUris => m_provider.NamespaceUris;
+        public IEnumerable<string> NamespaceUris => m_provider.NamespaceUris.ToArray() ?? [];
 
         /// <inheritdoc/>
         public bool AllowNodeManagement => false;
@@ -74,14 +75,97 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public virtual ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
+        public virtual async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
-            return m_provider.StopAsync(cancellationToken);
+            // a change of a reference that has begun ends first; a later one finds the host stopped.
+            // A request that is cancelled already stops the provider when there is nothing to wait for.
+            if (!await m_referenceGate.WaitAsync(0, CancellationToken.None).ConfigureAwait(false))
+            {
+                await m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            try
+            {
+                if (!m_isStopped)
+                {
+                    await FindSourceOwnersAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                // before the host shows that it is stopped, so a disposal finds the stop it waits for.
+                bool isOwnStop = TryBeginStop(out TaskCompletionSource<bool> stop);
+                EndService();
+                m_referenceGate.Release();
+                await StopProviderAsync(stop, isOwnStop, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Begins the stop of the provider, unless another call runs it or has completed it.
+        /// </summary>
+        /// <param name="stop">
+        /// The stop of this call, which has to complete it, or that of the other one. The result tells
+        /// whether the provider has stopped.
+        /// </param>
+        private bool TryBeginStop(out TaskCompletionSource<bool> stop)
+        {
+            lock (m_stopLock)
+            {
+                bool isOwn = m_stop == null;
+                stop = m_stop ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return isOwn;
+            }
+        }
+
+        /// <summary>
+        /// Stops the provider once: a call that finds it stopping waits for that stop. A stop that
+        /// failed is repeated by the next call.
+        /// </summary>
+        private async ValueTask StopProviderAsync(
+            TaskCompletionSource<bool> stop,
+            bool isOwn,
+            CancellationToken cancellationToken)
+        {
+            while (!isOwn)
+            {
+                if (await stop.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
+                isOwn = TryBeginStop(out stop);
+            }
+            try
+            {
+                await m_provider.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (m_stopLock)
+                {
+                    m_stop = null;
+                }
+                stop.SetResult(false);
+                throw;
+            }
+            stop.SetResult(true);
         }
 
         /// <inheritdoc/>
         public virtual async ValueTask DisposeAsync()
         {
+            if (!m_isStopped)
+            {
+                await m_referenceGate.WaitAsync().ConfigureAwait(false);
+                EndService();
+                m_referenceGate.Release();
+            }
+            // the provider keeps what it needs until a stop that runs has ended. No later call stops a
+            // provider that is disposed.
+            TaskCompletionSource<bool> stop;
+            while (!TryBeginStop(out stop) && !await stop.Task.ConfigureAwait(false))
+            {
+            }
+            stop.TrySetResult(true);
             switch (m_provider)
             {
                 case IAsyncDisposable asyncDisposable:
@@ -204,11 +288,21 @@ namespace Opc.Ua.Server
             for (int ii = 0; readsMetadata && ii < operations.Length; ii++)
             {
                 ReadOperation operation = operations.Span[ii];
+                uint attributeId = operation.Request.AttributeId;
+                bool ofUser = attributeId is
+                    Attributes.UserAccessLevel or
+                    Attributes.UserWriteMask or
+                    Attributes.UserExecutable;
                 if (!ReferenceEquals(operation.Error, s_unanswered))
                 {
+                    if (ofUser &&
+                        !ServiceResult.IsBad(operation.Error) &&
+                        !StatusCode.IsBad(operation.Result.StatusCode))
+                    {
+                        await LimitToNodeAsync(context, operation, cancellationToken).ConfigureAwait(false);
+                    }
                     continue;
                 }
-                uint attributeId = operation.Request.AttributeId;
                 // these tell what the node allows; the user has attributes of its own.
                 bool ofNode = attributeId is
                     Attributes.AccessLevel or
@@ -218,8 +312,7 @@ namespace Opc.Ua.Server
                 (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
                     ofNode ? null : context, operation.Handle, cancellationToken).ConfigureAwait(false);
                 NodeMetadata? node = metadata;
-                if (metadata != null &&
-                    attributeId is Attributes.UserAccessLevel or Attributes.UserWriteMask or Attributes.UserExecutable)
+                if (metadata != null && ofUser)
                 {
                     // the user never gets more than the node allows.
                     (error, node) = await GetProviderMetadataAsync(
@@ -240,6 +333,46 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false));
                 }
             }
+        }
+
+        /// <summary>
+        /// Limits what the provider says the user may do to what the metadata of the node allows, so
+        /// a client is not told about an access the host refuses.
+        /// </summary>
+        private async ValueTask LimitToNodeAsync(
+            OperationContext context,
+            ReadOperation operation,
+            CancellationToken cancellationToken)
+        {
+            (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
+                null, operation.Handle, cancellationToken).ConfigureAwait(false);
+            if (node == null)
+            {
+                operation.SetError(error);
+                return;
+            }
+            uint attributeId = operation.Request.AttributeId;
+            DataValue result = operation.Result;
+            Variant value = result.WrappedValue;
+            Variant limited = attributeId switch
+            {
+                Attributes.UserAccessLevel when value.TryGetValue(out byte access) =>
+                    Variant.From((byte)(access & node.AccessLevel)),
+                Attributes.UserWriteMask when value.TryGetValue(out uint mask) =>
+                    Variant.From(mask & (uint)node.WriteMask),
+                Attributes.UserExecutable when value.TryGetValue(out bool executable) =>
+                    Variant.From(executable && node.Executable),
+                _ => value
+            };
+            operation.SetResult(
+                await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    this,
+                    context,
+                    node.NodeId,
+                    attributeId,
+                    result.WithWrappedValue(limited),
+                    cancellationToken).ConfigureAwait(false),
+                operation.Error);
         }
 
         /// <inheritdoc/>
@@ -330,11 +463,10 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The provider describes the object. The method can be a declaration on the type of the
-        /// object that another node manager owns, so it is resolved with the routes of the
-        /// operation. A declaration stands for the method of the object with the same name, whose
-        /// permissions the dispatcher then checks. The provider validates that the method belongs
-        /// to the object.
+        /// OPC 10000-4 5.12.2.2: the method is a component of the object, or of its type or a
+        /// supertype. Such a declaration stands for the component of the object with the same name,
+        /// whose permissions the dispatcher then checks. The type, the declaration and the component
+        /// can be nodes of other node managers, so they are resolved with the routes of the operation.
         /// </remarks>
         /// <exception cref="ServiceResultException">The object or the method cannot be called.</exception>
         public async ValueTask<MethodState?> FindMethodStateAsync(
@@ -363,18 +495,58 @@ namespace Opc.Ua.Server
                 return null;
             }
 
-            (MethodState? method, NodeId modellingRule, IAsyncNodeManager? owner) = await ResolveMethodAsync(
-                context, methodToCall.MethodId, cancellationToken).ConfigureAwait(false);
-            // OPC 10000-4 Table 59: an instance declaration cannot be called on its ObjectType.
+            bool isType = target.NodeClass == NodeClass.ObjectType;
+            ArrayOf<ProviderReference> references = await m_provider
+                .GetReferencesAsync(context, objectHandle!, cancellationToken)
+                .ConfigureAwait(false);
+            var components = new List<NodeId>();
+            var isComponent = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true);
+            ExpandedNodeId typeDefinition = target.TypeDefinition;
+            for (int ii = 0; ii < references.Count; ii++)
+            {
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.TargetId.IsAbsolute || reference.IsInverse)
+                {
+                    continue;
+                }
+                if (await isComponent.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
+                {
+                    components.Add((NodeId)reference.TargetId);
+                }
+                else if (typeDefinition.IsNull && reference.ReferenceTypeId == ReferenceTypeIds.HasTypeDefinition)
+                {
+                    typeDefinition = reference.TargetId;
+                }
+            }
+
             // The dispatcher checks no permissions for a method it does not know, so this throws.
-            if (method == null || (target.NodeClass == NodeClass.ObjectType && !modellingRule.IsNull))
+            (MethodState? method, NodeId modellingRule) = await ResolveMethodAsync(
+                context, methodToCall.MethodId, cancellationToken).ConfigureAwait(false);
+            if (method == null)
             {
                 throw new ServiceResultException(StatusCodes.BadMethodInvalid);
             }
-            if (target.NodeClass == NodeClass.Object && (!ReferenceEquals(owner, this) || !modellingRule.IsNull))
+            if (components.Contains(methodToCall.MethodId))
             {
-                method = await FindInstanceMethodAsync(context, objectHandle!, method, cancellationToken)
-                    .ConfigureAwait(false) ?? method;
+                // OPC 10000-4 Table 59: an instance declaration cannot be called on its ObjectType.
+                return isType && !modellingRule.IsNull
+                    ? throw new ServiceResultException(StatusCodes.BadMethodInvalid)
+                    : method;
+            }
+            if (isType ||
+                !await IsDeclaredAsync(context, typeDefinition, method, cancellationToken).ConfigureAwait(false))
+            {
+                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
+            }
+            foreach (NodeId componentId in components)
+            {
+                (MethodState? component, _) = await ResolveMethodAsync(context, componentId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (component != null && component.BrowseName == method.BrowseName)
+                {
+                    return component;
+                }
             }
             return method;
         }
@@ -498,16 +670,18 @@ namespace Opc.Ua.Server
                 continuationPoint.Index = 0;
             }
 
+            var filter = new ReferenceFilter(
+                this,
+                context,
+                continuationPoint.BrowseDirection,
+                continuationPoint.ReferenceTypeId,
+                continuationPoint.IncludeSubtypes);
             for (int index = continuationPoint.Index; index < browsed.References.Count; index++)
             {
                 ProviderReference reference = ToLocal(browsed.References[index]);
                 // remote targets are only returned when no node class filter applies.
                 if ((reference.TargetId.IsAbsolute && continuationPoint.NodeClassMask != 0) ||
-                    !Matches(
-                        reference,
-                        continuationPoint.BrowseDirection,
-                        continuationPoint.ReferenceTypeId,
-                        continuationPoint.IncludeSubtypes))
+                    !await filter.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -570,16 +744,21 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(targetIds));
             }
 
-            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
+            ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, sourceHandle, cancellationToken).ConfigureAwait(false);
-            BrowseDirection direction = relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward;
+            var filter = new ReferenceFilter(
+                this,
+                context,
+                relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward,
+                relativePath.ReferenceTypeId,
+                relativePath.IncludeSubtypes);
             TranslateBrowsePathBudget? budget = context?.Execution.TranslateBudget;
             var found = new HashSet<ExpandedNodeId>(targetIds);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, direction, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes))
+                    !await filter.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -630,7 +809,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The provider reports the values of its items at any time, so it creates them with a
         /// factory of the host, which binds a check of the subscriber's current access to each. An
-        /// item whose filter is not valid for the node does not reach the provider.
+        /// item whose attribute or filter is not valid for the node does not reach the provider.
         /// </remarks>
         public virtual async ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
@@ -653,35 +832,53 @@ namespace Opc.Ua.Server
             }
             var items = new MonitoredItemFactory(
                 this, context, subscriptionId, publishingInterval, timestampsToReturn, monitoredItemIdFactory);
-            List<MonitoredItemCreateOperation>? allowed = null;
+            var allowed = new List<(
+                MonitoredItemCreateOperation Operation,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemCreateOperation operation = operations.Span[ii];
-                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = await ValidateFilterAsync(
-                    context,
-                    operation.Handle,
-                    operation.Request.ItemToMonitor.AttributeId,
-                    operation.Request.RequestedParameters.Filter,
-                    cancellationToken).ConfigureAwait(false);
-                if (filter != null)
+                MonitoredItemCreateRequest request = operation.Request;
+                (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
+                    context, operation.Handle, request.ItemToMonitor.AttributeId, cancellationToken)
+                    .ConfigureAwait(false);
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = null;
+                if (metadata != null && !request.RequestedParameters.Filter.IsNull)
                 {
-                    if (StatusCode.IsBad(filter.StatusCode))
-                    {
-                        operation.SetError(filter.StatusCode);
-                        allowed ??= Take(operations, ii);
-                        continue;
-                    }
-                    items.Filters[operation.Index] = filter;
+                    filter = await ValidateFilterAsync(
+                        context,
+                        operation.Handle!,
+                        metadata,
+                        request.ItemToMonitor.AttributeId,
+                        request.RequestedParameters.Filter,
+                        isRouted: true,
+                        cancellationToken).ConfigureAwait(false);
+                    error = filter.StatusCode;
                 }
-                allowed?.Add(operation);
+                if (ServiceResult.IsBad(error))
+                {
+                    operation.SetError(error);
+                    continue;
+                }
+                allowed.Add((operation, filter));
             }
-            if (allowed != null)
-            {
-                operations = allowed.ToArray();
-            }
-            if (operations.IsEmpty)
+            if (allowed.Count == 0)
             {
                 return;
+            }
+            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
+                allowed.ConvertAll(entry =>
+                    (entry.Operation.Handle!, entry.Operation.Request.ItemToMonitor.AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < allowed.Count; ii++)
+            {
+                (MonitoredItemCreateOperation operation,
+                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
+                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
+            }
+            if (allowed.Count < operations.Length)
+            {
+                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
             }
             try
             {
@@ -692,20 +889,23 @@ namespace Opc.Ua.Server
             finally
             {
                 // also when the provider failed: the items it created before stay valid.
-                await CompleteCreationAsync(context, monitoring, operations).ConfigureAwait(false);
+                await CompleteCreationAsync(context, monitoring, items, operations).ConfigureAwait(false);
             }
         }
 
         /// <summary>
-        /// Reports the status of the items the subscriber has no access to. An item that was not
-        /// created with the factory could deliver values without the check, so it is refused.
+        /// Reports the status of the items the subscriber has no access to. Only the item the factory
+        /// created for an operation is bound to its node, filter and subscription, so any other one is
+        /// refused. The items of the request that are no result are deleted.
         /// </summary>
-        private static async ValueTask CompleteCreationAsync(
+        private async ValueTask CompleteCreationAsync(
             OperationContext context,
             IMonitoringNodeProvider monitoring,
+            MonitoredItemFactory factory,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations)
         {
-            List<IMonitoredItem>? refused = null;
+            Dictionary<DataChangeMonitoredItem, int> created = factory.Complete();
+            var refused = new List<IMonitoredItem>();
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemCreateOperation operation = operations.Span[ii];
@@ -713,18 +913,33 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (MonitoredItemFastPath.TryGetNative(item.DataChangeItem, out DataChangeMonitoredItem? native) &&
-                    native.ChecksDeliveries)
+                var native = item as DataChangeMonitoredItem;
+                if (native != null && created.TryGetValue(native, out int index) && index == operation.Index)
                 {
+                    if (ServiceResult.IsBad(operation.Error))
+                    {
+                        // the subscription does not take the item over.
+                        operation.SetResult(null!, operation.Error);
+                        continue;
+                    }
+                    created.Remove(native);
                     native.ReportDeniedAccess();
                     continue;
                 }
-                (refused ??= []).Add(item);
                 operation.SetResult(null!, ServiceResult.Create(
                     StatusCodes.BadNotSupported,
                     "A provider has to create its monitored items with the factory of the request."));
+
+                // an item of another request or subscription stays as it is.
+                if (native is not { ChecksDeliveries: true } &&
+                    item.SubscriptionCallback == null &&
+                    !refused.Contains(item))
+                {
+                    refused.Add(item);
+                }
             }
-            if (refused == null)
+            refused.AddRange(created.Keys);
+            if (refused.Count == 0)
             {
                 return;
             }
@@ -736,43 +951,152 @@ namespace Opc.Ua.Server
             {
                 deletes[ii] = new MonitoredItemOperation(batch, ii);
             }
-            await monitoring.DeleteMonitoredItemsAsync(context, deletes, CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await monitoring
+                    .DeleteMonitoredItemsAsync(context, deletes, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                m_logger.RefusedMonitoredItemCleanupFailed(exception);
+            }
+            // no subscription owns these items, so nobody else disposes them.
+            foreach (IMonitoredItem item in items)
+            {
+                try
+                {
+                    item.Dispose();
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    m_logger.RefusedMonitoredItemCleanupFailed(exception);
+                }
+            }
         }
 
         /// <summary>
-        /// Validates the filter a client requests for a monitored item and determines the one the
-        /// item applies. A deadband in percent refers to the EURange property of the node. An
-        /// aggregate is refused: nothing calculates it from the values a provider reports.
+        /// The metadata of a node to monitor, or the error that refuses the item.
         /// </summary>
-        /// <returns>The result, or null when the client requests no filter.</returns>
-        private async ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult?> ValidateFilterAsync(
-            OperationContext context,
+        protected async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> GetMonitoredNodeAsync(
+            OperationContext? context,
             NodeHandle? handle,
             uint attributeId,
-            ExtensionObject filter,
             CancellationToken cancellationToken)
         {
-            if (filter.IsNull)
-            {
-                return null;
-            }
             (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
                 context, handle, cancellationToken).ConfigureAwait(false);
-            return handle == null || metadata == null
-                ? new AsyncCustomNodeManager.ValidateMonitoringFilterResult { StatusCode = error.StatusCode }
-                : await ValidateFilterAsync(context, handle, metadata, attributeId, filter, cancellationToken)
-                    .ConfigureAwait(false);
+            return metadata == null ||
+                metadata.NodeClass == NodeClass.Unspecified ||
+                Attributes.IsValid(metadata.NodeClass, attributeId)
+                ? (error, metadata)
+                : (StatusCodes.BadAttributeIdInvalid, null);
         }
 
         /// <summary>
-        /// Validates the filter of a monitored item of a node with the given metadata.
+        /// The MinimumSamplingInterval of the nodes whose Value is monitored, or
+        /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
+        /// provider does not tell it.
         /// </summary>
+        /// <remarks>
+        /// The server reads it for itself and not for the subscriber: the interval says what the node
+        /// supports, so it applies to a subscriber that may not see the attribute too.
+        /// </remarks>
+        protected async ValueTask<double[]> GetMinimumSamplingIntervalsAsync(
+            List<(NodeHandle Handle, uint AttributeId)> nodes,
+            CancellationToken cancellationToken)
+        {
+            var intervals = new double[nodes.Count];
+            var indexes = new List<int>(nodes.Count);
+            for (int ii = 0; ii < intervals.Length; ii++)
+            {
+                intervals[ii] = MinimumSamplingIntervals.Indeterminate;
+                if (nodes[ii].AttributeId == Attributes.Value)
+                {
+                    indexes.Add(ii);
+                }
+            }
+            if (indexes.Count == 0)
+            {
+                return intervals;
+            }
+            var values = new DataValue[indexes.Count];
+            var errors = new ServiceResult[indexes.Count];
+            errors.AsSpan().Fill(new ServiceResult(StatusCodes.BadAttributeIdInvalid));
+            var batch = new OperationBatch<ReadValueId, DataValue>(
+                indexes
+                    .ConvertAll(index => new ReadValueId
+                    {
+                        NodeId = nodes[index].Handle.NodeId,
+                        AttributeId = Attributes.MinimumSamplingInterval
+                    })
+                    .ToArrayOf(),
+                indexes.ConvertAll<NodeHandle?>(index => nodes[index].Handle).ToArray(),
+                null,
+                values,
+                errors);
+            var operations = new ReadOperation[indexes.Count];
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                operations[ii] = new ReadOperation(batch, ii);
+            }
+            try
+            {
+                using var context = OperationContext.CreateServerInitiated();
+                await ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // the minimum of the server applies, as for a node without the attribute.
+                m_logger.MinimumSamplingIntervalNotRead(exception);
+                return intervals;
+            }
+            for (int ii = 0; ii < values.Length; ii++)
+            {
+                if (!ServiceResult.IsBad(errors[ii]) &&
+                    !StatusCode.IsBad(values[ii].StatusCode) &&
+                    values[ii].WrappedValue.TryGetValue(out double interval))
+                {
+                    intervals[indexes[ii]] = interval;
+                }
+            }
+            return intervals;
+        }
+
+        /// <summary>
+        /// The sampling interval of an item: what the provider chose, but no less than the server and
+        /// the node support, as for the items of every other node manager.
+        /// </summary>
+        protected double ReviseSamplingInterval(double samplingInterval, double publishingInterval, double minimumInterval)
+        {
+            return SubscriptionManager.CalculateRevisedSamplingInterval(
+                samplingInterval, publishingInterval, minimumInterval, m_minSamplingInterval);
+        }
+
+        /// <summary>
+        /// Validates the filter of a monitored item and determines the one the item applies. A
+        /// deadband in percent refers to the EURange property of the node. An aggregate is refused:
+        /// nothing calculates it from the values of a provider.
+        /// </summary>
+        /// <param name="context">The context of the subscriber.</param>
+        /// <param name="handle">The handle of the node.</param>
+        /// <param name="metadata">The metadata of the node.</param>
+        /// <param name="attributeId">The monitored attribute.</param>
+        /// <param name="filter">The filter the client requested.</param>
+        /// <param name="isRouted">
+        /// Whether a Read of the user finds the EURange. The server does not route requests to this
+        /// node manager while it takes items over from the one it replaces, and a restored item has
+        /// no session yet that could read; the EURange of the provider itself is used then.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the request.</param>
         protected async ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateFilterAsync(
             OperationContext context,
             NodeHandle handle,
             NodeMetadata metadata,
             uint attributeId,
             ExtensionObject filter,
+            bool isRouted,
             CancellationToken cancellationToken)
         {
             IEncodeable? requested = ExtensionObject.ToEncodeable(filter);
@@ -787,31 +1111,36 @@ namespace Opc.Ua.Server
             BaseDataVariableState? variable = null;
             if (requested is DataChangeFilter deadband && attributeId == Attributes.Value)
             {
-                try
+                variable = new BaseDataVariableState(null)
                 {
-                    variable = new BaseDataVariableState(null)
+                    DataType = metadata.DataType,
+                    ValueRank = metadata.ValueRank
+                };
+                if (deadband.DeadbandType == (uint)DeadbandType.Percent)
+                {
+                    try
                     {
-                        DataType = metadata.DataType,
-                        ValueRank = metadata.ValueRank
-                    };
-                    if (deadband.DeadbandType == (uint)DeadbandType.Percent)
-                    {
+                        var range = QualifiedName.From(BrowseNames.EURange);
+                        Variant? own = isRouted
+                            ? null
+                            : await ReadOwnPropertyAsync(context, handle, range, cancellationToken)
+                                .ConfigureAwait(false);
                         variable.AddChild(new PropertyState(variable)
                         {
-                            BrowseName = QualifiedName.From(BrowseNames.EURange),
-                            Value = await ReadPropertyAsync(
-                                context, handle, QualifiedName.From(BrowseNames.EURange), cancellationToken)
-                                .ConfigureAwait(false)
+                            BrowseName = range,
+                            Value = own ??
+                                await ReadPropertyAsync(context, handle, range, cancellationToken)
+                                    .ConfigureAwait(false)
                         });
                     }
-                }
-                catch (ServiceResultException exception)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
+                    catch (ServiceResultException exception)
                     {
-                        StatusCode = exception.StatusCode
-                    };
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return new AsyncCustomNodeManager.ValidateMonitoringFilterResult
+                        {
+                            StatusCode = exception.StatusCode
+                        };
+                    }
                 }
             }
             return MonitoredItemFilterValidation.Validate(
@@ -819,77 +1148,207 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The value of a property of a node, or null when the provider has no such property or the
-        /// user may not read it.
+        /// The value of a property of a node as a Read of the user returns it, or null when the node
+        /// has no such property or the user may not read it. Another node manager can own or replace
+        /// the property, so it is read with the routes of the operation.
         /// </summary>
+        /// <exception cref="ServiceResultException">The property cannot be looked up or read.</exception>
         private async ValueTask<Variant> ReadPropertyAsync(
             OperationContext context,
             NodeHandle parent,
             QualifiedName browseName,
             CancellationToken cancellationToken)
         {
-            (NodeHandle? handle, _) = await FindChildAsync(
-                context, parent, ReferenceTypeIds.HasProperty, browseName, NodeClass.Variable, cancellationToken)
+            NodeId propertyId = await FindPropertyAsync(context, parent, browseName, cancellationToken)
                 .ConfigureAwait(false);
-            if (handle == null)
+            if (propertyId.IsNull)
             {
                 return Variant.Null;
             }
-            var values = new DataValue[1];
-            var errors = new ServiceResult[1];
-            var batch = new OperationBatch<ReadValueId, DataValue>(
-                new[] { new ReadValueId { NodeId = handle.NodeId, AttributeId = Attributes.Value } },
-                [handle],
-                null,
-                values,
-                errors);
-            await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken)
+            (ArrayOf<DataValue> values, _) = await Server.NodeManager
+                .ReadAsync(
+                    context,
+                    0,
+                    TimestampsToReturn.Neither,
+                    [new ReadValueId { NodeId = propertyId, AttributeId = Attributes.Value }],
+                    cancellationToken)
                 .ConfigureAwait(false);
-            return ServiceResult.IsBad(errors[0]) ? Variant.Null : values[0].WrappedValue;
+            return StatusCode.IsBad(values[0].StatusCode) ? Variant.Null : values[0].WrappedValue;
+        }
+
+        /// <summary>
+        /// The value of a property the provider has itself, as the subscriber may read it, or null
+        /// when it has none. The value is empty when the subscriber may not read it. A subscriber
+        /// without a session has no channel the access restrictions could be checked for, so only
+        /// the roles count until a session takes the subscription over.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The references cannot be read.</exception>
+        private async ValueTask<Variant?> ReadOwnPropertyAsync(
+            OperationContext context,
+            NodeHandle parent,
+            QualifiedName browseName,
+            CancellationToken cancellationToken)
+        {
+            ArrayOf<ProviderReference> references = await GetReferencesAsync(
+                context, parent, cancellationToken).ConfigureAwait(false);
+            var isProperty = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
+            for (int ii = 0; ii < references.Count; ii++)
+            {
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.TargetId.IsAbsolute ||
+                    !await isProperty.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
+                {
+                    continue;
+                }
+                var targetId = (NodeId)reference.TargetId;
+                NodeHandle? handle;
+                NodeMetadata? metadata = null;
+                try
+                {
+                    handle = await m_provider.ResolveAsync(targetId, cancellationToken).ConfigureAwait(false);
+                    if (handle != null)
+                    {
+                        metadata = await m_provider
+                            .GetMetadataAsync(context, handle, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                }
+                catch (ServiceResultException exception)
+                {
+                    // one property that fails does not hide the others, nor one of another node manager.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    m_logger.ReferenceTargetResolutionFailed(exception, targetId);
+                    continue;
+                }
+                if (handle == null || metadata?.NodeClass != NodeClass.Variable || metadata.BrowseName != browseName)
+                {
+                    continue;
+                }
+                if (ServiceResult.IsBad(await ValidatePermissionsAsync(
+                    context,
+                    metadata,
+                    PermissionType.Read,
+                    checksRestrictions: context.Session != null,
+                    cancellationToken).ConfigureAwait(false)))
+                {
+                    return Variant.Null;
+                }
+                var values = new DataValue[1];
+                var errors = new ServiceResult[1];
+                var batch = new OperationBatch<ReadValueId, DataValue>(
+                    new[] { new ReadValueId { NodeId = handle.NodeId, AttributeId = Attributes.Value } },
+                    [handle],
+                    null,
+                    values,
+                    errors);
+                await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken)
+                    .ConfigureAwait(false);
+                // a provider can return the last value it had together with a bad status.
+                return ServiceResult.IsBad(errors[0]) || StatusCode.IsBad(values[0].StatusCode)
+                    ? Variant.Null
+                    : values[0].WrappedValue;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Checks the role permissions and the access restrictions in the metadata of a node, and in
+        /// the defaults of its namespace. The node may not be published yet, so the server cannot
+        /// look them up.
+        /// </summary>
+        /// <param name="context">The context of the user.</param>
+        /// <param name="metadata">The metadata of the node.</param>
+        /// <param name="permission">The permission the access needs.</param>
+        /// <param name="checksRestrictions">Whether the access restrictions count too.</param>
+        /// <param name="cancellationToken">Cancels the check.</param>
+        protected async ValueTask<ServiceResult> ValidatePermissionsAsync(
+            OperationContext context,
+            NodeMetadata metadata,
+            PermissionType permission,
+            bool checksRestrictions,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                metadata = await AddNamespaceDefaultsAsync(context, metadata, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ServiceResultException exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ServiceResult(exception);
+            }
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
+                Server, context, metadata, permission);
+            return ServiceResult.IsBad(result) || !checksRestrictions
+                ? result
+                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
         }
 
         /// <summary>
         /// What the subscriber may currently see of the attribute a monitored item reports, as a
-        /// Read of the subscriber would.
+        /// Read of the subscriber would. An attribute whose value depends on the user is read: the
+        /// provider reports it without knowing who the subscriber is by now.
         /// </summary>
-        private async ValueTask<DeliveryAccess> CheckDeliveryAsync(
+        protected async ValueTask<DeliveryAccess> CheckDeliveryAsync(
             OperationContext context,
             NodeHandle handle,
-            uint attributeId)
+            ReadValueId itemToMonitor,
+            CancellationToken cancellationToken)
         {
-            ServiceResult result = await ValidateRolePermissionsAsync(
-                context, handle.NodeId, MonitoredReadAuthorization.PermissionFor(attributeId)).ConfigureAwait(false);
+            uint attributeId = itemToMonitor.AttributeId;
+            ServiceResult result = await ValidatePermissionAsync().ConfigureAwait(false);
             if (ServiceResult.IsBad(result))
             {
                 return new DeliveryAccess(result);
             }
-            switch (attributeId)
+            if (!MonitoredReadAuthorization.DependsOnUser(attributeId))
             {
-                case Attributes.Value:
-                    return new DeliveryAccess(await ValidateAccessAsync(
-                        context,
-                        handle,
-                        attributeId,
-                        AccessLevels.CurrentRead,
-                        writeDetails: 0,
-                        CancellationToken.None).ConfigureAwait(false));
-                case Attributes.UserWriteMask:
-                    DataValue mask = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                        this,
-                        context,
-                        handle.NodeId,
-                        attributeId,
-                        new DataValue(Variant.From(uint.MaxValue)),
-                        CancellationToken.None).ConfigureAwait(false);
-                    return new DeliveryAccess(result, mask.WrappedValue.TryGetValue(out uint bits) ? bits : 0);
-                default:
-                    return new DeliveryAccess(result);
+                return new DeliveryAccess(await ValidateReadAccessAsync(
+                    context, handle, attributeId, cancellationToken).ConfigureAwait(false));
+            }
+
+            var values = new DataValue[1];
+            // the result of an operation the provider leaves alone, as for a Read of a client.
+            ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
+            var batch = new OperationBatch<ReadValueId, DataValue>([itemToMonitor], [handle], null, values, errors);
+            await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken).ConfigureAwait(false);
+            DataValue value = values[0];
+            if (!ServiceResult.IsBad(errors[0]))
+            {
+                value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    this, context, handle.NodeId, attributeId, value, cancellationToken).ConfigureAwait(false);
+            }
+
+            // the provider can change the access to the node while it reads the attribute.
+            result = await ValidatePermissionAsync().ConfigureAwait(false);
+            if (ServiceResult.IsBad(result))
+            {
+                return new DeliveryAccess(result);
+            }
+            if (ServiceResult.IsBad(errors[0]))
+            {
+                return new DeliveryAccess(errors[0]);
+            }
+            return StatusCode.IsBad(value.StatusCode)
+                ? new DeliveryAccess(value.StatusCode)
+                : new DeliveryAccess(result, value);
+
+            ValueTask<ServiceResult> ValidatePermissionAsync()
+            {
+                return ValidateRolePermissionsAsync(
+                    context,
+                    handle.NodeId,
+                    MonitoredReadAuthorization.PermissionFor(attributeId),
+                    cancellationToken);
             }
         }
 
         /// <inheritdoc/>
         /// <remarks>
-        /// A modification whose filter is not valid for the node does not reach the provider.
+        /// A modification whose filter is not valid for the node does not reach the provider. The
+        /// provider applies the others with a modifier of the host, which keeps the validated filter
+        /// and its EURange with their operation.
         /// </remarks>
         public virtual async ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
@@ -901,39 +1360,92 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            List<MonitoredItemModifyOperation>? allowed = null;
+            var items = new MonitoredItemModifier(this, context, timestampsToReturn);
+            var allowed = new List<(
+                MonitoredItemModifyOperation Operation,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemModifyOperation operation = operations.Span[ii];
-                if (MonitoredItemFastPath.TryGetNative(
-                    operation.MonitoredItem?.DataChangeItem, out DataChangeMonitoredItem? item))
+                (ServiceResult error, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) =
+                    operation.MonitoredItem is DataChangeMonitoredItem { ChecksDeliveries: true } item
+                        ? await ValidateModificationAsync(
+                            context, item, operation.Request.RequestedParameters.Filter, cancellationToken)
+                            .ConfigureAwait(false)
+                        : (new ServiceResult(StatusCodes.BadMonitoredItemIdInvalid), null);
+                if (ServiceResult.IsBad(error))
                 {
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = await ValidateFilterAsync(
-                        context,
-                        item.ManagerHandle,
-                        item.AttributeId,
-                        operation.Request.RequestedParameters.Filter,
-                        cancellationToken).ConfigureAwait(false);
-                    if (filter != null && StatusCode.IsBad(filter.StatusCode))
-                    {
-                        operation.SetError(filter.StatusCode);
-                        allowed ??= Take(operations, ii);
-                        continue;
-                    }
-                    if (filter?.Range is { } range)
-                    {
-                        item.SetRange(range);
-                    }
+                    operation.SetError(error);
+                    continue;
                 }
-                allowed?.Add(operation);
+                allowed.Add((operation, filter));
             }
-            if (allowed is not { Count: 0 })
+            if (allowed.Count == 0)
+            {
+                return;
+            }
+            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
+                allowed.ConvertAll(entry => (
+                    entry.Operation.MonitoredItem.ManagerHandle!,
+                    ((DataChangeMonitoredItem)entry.Operation.MonitoredItem).AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < allowed.Count; ii++)
+            {
+                (MonitoredItemModifyOperation operation,
+                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
+                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
+            }
+            if (allowed.Count < operations.Length)
+            {
+                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
+            }
+            try
             {
                 await monitoring
-                    .ModifyMonitoredItemsAsync(
-                        context, timestampsToReturn, allowed?.ToArray() ?? operations, cancellationToken)
+                    .ModifyMonitoredItemsAsync(context, items, operations, cancellationToken)
                     .ConfigureAwait(false);
             }
+            finally
+            {
+                HashSet<int> modified = items.Complete();
+                foreach (MonitoredItemModifyOperation operation in operations.Span)
+                {
+                    // the client would take the parameters it requested for applied.
+                    if (!ServiceResult.IsBad(operation.Error) && !modified.Contains(operation.Index))
+                    {
+                        operation.SetError(ServiceResult.Create(
+                            StatusCodes.BadNotSupported,
+                            "A provider has to modify its monitored items with the modifier of the request."));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Validates the filter of a modification.
+        /// </summary>
+        /// <returns>The error, and the filter, which is null when the client requests none.</returns>
+        private async ValueTask<(ServiceResult Error, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>
+            ValidateModificationAsync(
+                OperationContext context,
+                DataChangeMonitoredItem item,
+                ExtensionObject filter,
+                CancellationToken cancellationToken)
+        {
+            if (filter.IsNull)
+            {
+                return (ServiceResult.Good, null);
+            }
+            (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
+                context, item.ManagerHandle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return (error, null);
+            }
+            AsyncCustomNodeManager.ValidateMonitoringFilterResult result = await ValidateFilterAsync(
+                context, item.ManagerHandle!, metadata, item.AttributeId, filter, isRouted: true, cancellationToken)
+                .ConfigureAwait(false);
+            return (result.StatusCode, result);
         }
 
         /// <inheritdoc/>
@@ -1032,6 +1544,7 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return new ServiceResult(exception);
             }
         }
@@ -1057,33 +1570,341 @@ namespace Opc.Ua.Server
             return new ValueTask<bool>(viewId.IsNull);
         }
 
+        /// <summary>
+        /// Refuses a reference on a node of a raw provider that does not keep the references other
+        /// providers add, also when that is the provider that is about to replace it.
+        /// </summary>
+        /// <param name="owner">The node manager of the node.</param>
+        /// <param name="nodeId">The node that would get the reference.</param>
+        /// <exception cref="ServiceResultException">The provider does not keep it.</exception>
+        internal static void EnsureKeepsExternalReferences(IAsyncNodeManager? owner, NodeId nodeId)
+        {
+            if (owner is NodeProviderNodeManager host &&
+                (host.m_provider is not IExternalReferenceTarget ||
+                    host.GetReplacements().Any(
+                        replacement => replacement.m_provider is not IExternalReferenceTarget)))
+            {
+                throw CreateNotKept(nodeId);
+            }
+        }
+
+        private static ServiceResultException CreateNotKept(NodeId nodeId)
+        {
+            return ServiceResultException.Create(
+                StatusCodes.BadNotSupported,
+                "The provider of node {0} does not keep references other node managers add.",
+                nodeId);
+        }
+
         /// <inheritdoc/>
-        public async ValueTask AddReferencesAsync(
+        /// <remarks>
+        /// The server passes the references of all node managers at startup and after a reload, so
+        /// the provider gets only those on its own nodes. One that the provider cannot keep must not
+        /// fail those, so it is logged only. The dispatcher refuses a reference that is added to a
+        /// single node. A reference that the provider keeps and its replacement would lose is refused
+        /// here: the replacement can have been prepared after the dispatcher checked.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">The replacement does not keep a reference.</exception>
+        public ValueTask AddReferencesAsync(
             ExternalReferences references,
             CancellationToken cancellationToken = default)
         {
-            if (m_provider is not IExternalReferenceTarget target)
+            references = NameTargetsLocally(references);
+            return ChangeReferencesAsync(isAddition: true, AddAsync, cancellationToken);
+
+            async ValueTask AddAsync(NodeProviderNodeManager host, List<ReferenceChange>? changes)
+            {
+                ExternalReferences added = references;
+                if (ReferenceEquals(host, this))
+                {
+                    if (m_isStopped)
+                    {
+                        // the cleanup after the stop removes the other half, unless a replacement keeps it.
+                        m_addedReferences.UnionWith(GetOwnReferences(references));
+                        return;
+                    }
+                }
+                else
+                {
+                    (added, _) = await SplitAsync(host, GetOwnReferences(references), cancellationToken)
+                        .ConfigureAwait(false);
+                    if (m_provider is IExternalReferenceTarget &&
+                        host.m_provider is not IExternalReferenceTarget &&
+                        added.Declared.Any())
+                    {
+                        throw CreateNotKept(added.Sources.First());
+                    }
+                }
+                await host.AddOwnReferencesAsync(added, changes, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Changes references at this provider, which serves, and then at its replacements. When one
+        /// of them fails, the change is taken back at all of them: a request that failed must not take
+        /// effect with the replacement either. A replacement that is stopped is left out: a host stops
+        /// with its gate held.
+        /// </summary>
+        /// <param name="isAddition">Whether the references are added.</param>
+        /// <param name="change">
+        /// Changes the references of one host, and records in the list what would have to be taken back.
+        /// This host can be stopped; its provider must not be called then.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the change.</param>
+        private async ValueTask ChangeReferencesAsync(
+            bool isAddition,
+            Func<NodeProviderNodeManager, List<ReferenceChange>?, ValueTask> change,
+            CancellationToken cancellationToken)
+        {
+            // every host follows the one it replaces, so two changes take the gates in the same order.
+            var hosts = new List<NodeProviderNodeManager> { this };
+            int entered = 0;
+            List<ReferenceChange>? changes = null;
+            try
+            {
+                for (int ii = 0; ii < hosts.Count; ii++)
+                {
+                    NodeProviderNodeManager host = hosts[ii];
+                    await host.m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    entered++;
+                    if (ii == 0 && (!isAddition || GetReplacements().Count > 0))
+                    {
+                        changes = [];
+                    }
+                    if (ii == 0 || !host.m_isStopped)
+                    {
+                        await change(host, changes).ConfigureAwait(false);
+                    }
+                    foreach (NodeProviderNodeManager replacement in host.GetReplacements())
+                    {
+                        if (!hosts.Contains(replacement))
+                        {
+                            hosts.Add(replacement);
+                        }
+                    }
+                }
+            }
+            catch (Exception) when (changes is { Count: > 0 })
+            {
+                await UndoAsync(isAddition, changes).ConfigureAwait(false);
+                throw;
+            }
+            finally
+            {
+                while (entered > 0)
+                {
+                    hosts[--entered].m_referenceGate.Release();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes back the changes of a request that failed. The caller holds the gates of the hosts.
+        /// </summary>
+        private async ValueTask UndoAsync(bool isAddition, List<ReferenceChange> changes)
+        {
+            for (int ii = changes.Count - 1; ii >= 0; ii--)
+            {
+                (NodeProviderNodeManager host, ExternalReference reference, bool existed, bool isRecorded) =
+                    changes[ii];
+                var target = (IExternalReferenceTarget)host.m_provider;
+                try
+                {
+                    if (isAddition && !existed)
+                    {
+                        await target.RemoveReferenceAsync(
+                            reference.SourceId,
+                            reference.ReferenceTypeId,
+                            reference.IsInverse,
+                            reference.TargetId,
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (!isAddition && existed)
+                    {
+                        var removed = new ExternalReferences();
+                        removed.Add(
+                            reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+                        await target.AddReferencesAsync(removed, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    if (isRecorded)
+                    {
+                        host.m_addedReferences.Add(reference);
+                    }
+                    else
+                    {
+                        host.m_addedReferences.Remove(reference);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    // the others are taken back nevertheless; the caller gets the failure of the request.
+                    m_logger.ReferenceChangeNotTakenBack(exception, reference.SourceId);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds references to the nodes of this provider only.
+        /// </summary>
+        private async ValueTask AddOwnReferencesAsync(
+            ExternalReferences references,
+            List<ReferenceChange>? changes,
+            CancellationToken cancellationToken)
+        {
+            var target = m_provider as IExternalReferenceTarget;
+            var kept = new ExternalReferences(references.Publisher);
+            var keptSources = new HashSet<NodeId>();
+            foreach (NodeId sourceId in references.Sources)
+            {
+                if (await m_provider.ResolveAsync(sourceId, cancellationToken).ConfigureAwait(false) == null)
+                {
+                    continue;
+                }
+                if (target == null)
+                {
+                    m_logger.ExternalReferencesNotKept(sourceId);
+                    continue;
+                }
+                keptSources.Add(sourceId);
+                foreach (IReference reference in references.GetReferences(sourceId))
+                {
+                    kept.Add(sourceId, reference);
+                }
+            }
+            if (target == null)
             {
                 return;
             }
-            await target.AddReferencesAsync(references, cancellationToken).ConfigureAwait(false);
+            // those on nodes the provider does not have are remembered: a replacement can have the node.
+            List<ExternalReference> own = GetOwnReferences(references);
+            if (changes != null)
+            {
+                // recorded first: a provider can fail after it has added some of them.
+                var additions = new List<ReferenceChange>(own.Count);
+                foreach (IGrouping<NodeId, ExternalReference> source in own.GroupBy(
+                    reference => reference.SourceId))
+                {
+                    // nothing is taken back at the provider for a node it does not have.
+                    HashSet<ExternalReference>? existing = keptSources.Contains(source.Key)
+                        ? await FindReferencesAsync(source.Key, cancellationToken).ConfigureAwait(false)
+                        : null;
+                    foreach (ExternalReference reference in source)
+                    {
+                        additions.Add(new ReferenceChange(
+                            this,
+                            reference,
+                            existing == null || existing.Contains(reference),
+                            m_addedReferences.Contains(reference)));
+                    }
+                }
+                changes.AddRange(additions);
+            }
+            if (keptSources.Count > 0)
+            {
+                await target.AddReferencesAsync(kept, cancellationToken).ConfigureAwait(false);
+            }
+            m_addedReferences.UnionWith(own);
+        }
 
-            // at startup every node manager receives the references of all of them.
+        /// <summary>
+        /// Removes a reference from a node of this provider only. One that is already gone is no
+        /// error: a cleanup may run twice.
+        /// </summary>
+        private async ValueTask RemoveOwnReferenceAsync(
+            ExternalReference reference,
+            List<ReferenceChange> changes,
+            CancellationToken cancellationToken)
+        {
+            bool isRecorded = m_addedReferences.Contains(reference);
+            // the provider can have dropped a recorded one since then, so it has to tell.
+            HashSet<ExternalReference> references = await FindReferencesAsync(
+                reference.SourceId, cancellationToken).ConfigureAwait(false);
+            bool existed = references.Contains(reference);
+            // recorded first: a provider can fail after it has removed the reference.
+            int index = changes.Count;
+            changes.Add(new ReferenceChange(this, reference, existed, isRecorded));
+            existed = await ((IExternalReferenceTarget)m_provider)
+                .RemoveReferenceAsync(
+                    reference.SourceId,
+                    reference.ReferenceTypeId,
+                    reference.IsInverse,
+                    reference.TargetId,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            changes[index] = changes[index] with { Existed = existed };
+            m_addedReferences.Remove(reference);
+        }
+
+        /// <summary>
+        /// The references the provider has on a node, or none when it does not have the node.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The provider cannot tell.</exception>
+        private async ValueTask<HashSet<ExternalReference>> FindReferencesAsync(
+            NodeId sourceId,
+            CancellationToken cancellationToken)
+        {
+            var found = new HashSet<ExternalReference>();
+            NodeHandle? handle = await GetManagerHandleAsync(sourceId, cancellationToken).ConfigureAwait(false);
+            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                null, handle, cancellationToken).ConfigureAwait(false);
+            if (metadata == null && error.StatusCode != StatusCodes.BadNodeIdUnknown)
+            {
+                throw new ServiceResultException(error);
+            }
+            if (metadata != null)
+            {
+                ArrayOf<ProviderReference> references = await m_provider
+                    .GetReferencesAsync(null, handle!, cancellationToken)
+                    .ConfigureAwait(false);
+                for (int ii = 0; ii < references.Count; ii++)
+                {
+                    ProviderReference reference = ToLocal(references[ii]);
+                    found.Add(new ExternalReference(
+                        sourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId));
+                }
+            }
+            return found;
+        }
+
+        /// <summary>
+        /// Names the targets on this server with their namespace index, so the removal finds a
+        /// reference no matter how the request that added it named the target.
+        /// </summary>
+        private ExternalReferences NameTargetsLocally(ExternalReferences references)
+        {
+            if (!references.Declared.Any(reference => ToLocal(reference.TargetId) != reference.TargetId))
+            {
+                return references;
+            }
+            var local = new ExternalReferences(references.Publisher);
+            foreach (ExternalReference reference in references.Declared)
+            {
+                local.Add(
+                    reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, ToLocal(reference.TargetId));
+            }
+            return local;
+        }
+
+        /// <summary>
+        /// The references on nodes in the namespaces of the provider: at startup every node manager
+        /// receives the references of all of them.
+        /// </summary>
+        private List<ExternalReference> GetOwnReferences(ExternalReferences references)
+        {
             var namespaceIndexes = new HashSet<int>();
             foreach (string namespaceUri in m_provider.NamespaceUris)
             {
                 namespaceIndexes.Add(Server.NamespaceUris.GetIndex(namespaceUri));
             }
-            lock (m_addedReferencesLock)
+            var own = new List<ExternalReference>();
+            foreach (ExternalReference reference in references.Declared)
             {
-                foreach (ExternalReference reference in references.Declared)
+                if (namespaceIndexes.Contains(reference.SourceId.NamespaceIndex))
                 {
-                    if (namespaceIndexes.Contains(reference.SourceId.NamespaceIndex))
-                    {
-                        m_addedReferences.Add(reference);
-                    }
+                    own.Add(reference);
                 }
             }
+            return own;
         }
 
         /// <inheritdoc/>
@@ -1095,45 +1916,45 @@ namespace Opc.Ua.Server
             bool deleteBidirectional,
             CancellationToken cancellationToken = default)
         {
-            if (sourceHandle == null || m_provider is not IExternalReferenceTarget target)
+            if (sourceHandle == null || m_provider is not IExternalReferenceTarget)
             {
                 return StatusCodes.BadNotSupported;
             }
-            // a reference that is already gone is no error: a cleanup may run twice.
-            await target
-                .RemoveReferenceAsync(sourceHandle.NodeId, referenceTypeId, isInverse, targetId, cancellationToken)
-                .ConfigureAwait(false);
-            lock (m_addedReferencesLock)
+            targetId = ToLocal(targetId);
+            await ChangeReferencesAsync(isAddition: false, RemoveAsync, cancellationToken).ConfigureAwait(false);
+            return ServiceResult.Good;
+
+            async ValueTask RemoveAsync(NodeProviderNodeManager host, List<ReferenceChange>? changes)
             {
-                m_addedReferences.Remove(
-                    new ExternalReference(sourceHandle.NodeId, referenceTypeId, isInverse, targetId));
-            }
-            if (deleteBidirectional && targetId.ServerIndex == 0)
-            {
-                // the other direction, when the target is a node of this provider too.
-                var localId = ExpandedNodeId.ToNodeId(targetId, m_context.NamespaceUris);
-                if (!localId.IsNull &&
-                    await m_provider.ResolveAsync(localId, cancellationToken).ConfigureAwait(false) != null)
+                if (host.m_isStopped || host.m_provider is not IExternalReferenceTarget)
                 {
-                    await target
-                        .RemoveReferenceAsync(
-                            localId, referenceTypeId, !isInverse, sourceHandle.NodeId, cancellationToken)
-                        .ConfigureAwait(false);
-                    lock (m_addedReferencesLock)
-                    {
-                        m_addedReferences.Remove(
-                            new ExternalReference(localId, referenceTypeId, !isInverse, sourceHandle.NodeId));
-                    }
+                    return;
+                }
+                await host.RemoveOwnReferenceAsync(
+                    new ExternalReference(sourceHandle.NodeId, referenceTypeId, isInverse, targetId),
+                    changes!,
+                    cancellationToken).ConfigureAwait(false);
+                if (deleteBidirectional &&
+                    !targetId.IsAbsolute &&
+                    await host.m_provider.ResolveAsync((NodeId)targetId, cancellationToken)
+                        .ConfigureAwait(false) != null)
+                {
+                    // the other direction, when the target is a node of the same provider too.
+                    await host.RemoveOwnReferenceAsync(
+                        new ExternalReference((NodeId)targetId, referenceTypeId, !isInverse, sourceHandle.NodeId),
+                        changes!,
+                        cancellationToken).ConfigureAwait(false);
                 }
             }
-            return ServiceResult.Good;
         }
 
         /// <inheritdoc/>
         /// <remarks>
         /// The replacement declares its own references when it starts. The references other node
         /// managers added to the nodes of the provider are handed over here; those on nodes the
-        /// replacement does not have are reported, so the other side is removed too.
+        /// replacement does not have are reported, so the other side is removed too. The provider
+        /// serves until the replacement is published, and requests that started before finish with
+        /// it, so from here on every change of a reference reaches both.
         /// </remarks>
         /// <exception cref="NotSupportedException">
         /// The replacement is no raw provider, or cannot take over the references.
@@ -1146,54 +1967,229 @@ namespace Opc.Ua.Server
             {
                 throw new NotSupportedException("A raw provider can only be reloaded with another raw provider.");
             }
-            ExternalReference[] added;
-            lock (m_addedReferencesLock)
+            await m_referenceGate.WaitAsync(ct).ConfigureAwait(false);
+            try
             {
-                added = [.. m_addedReferences];
-            }
-
-            var kept = new ExternalReferences();
-            var dropped = new List<LocalReference>();
-            foreach (IGrouping<NodeId, ExternalReference> source in added.GroupBy(reference => reference.SourceId))
-            {
-                (ServiceResult error, NodeMetadata? metadata) = await next
-                    .FindNodeAsync(source.Key, ct).ConfigureAwait(false);
-                bool exists = metadata != null;
-                if (!exists && error.StatusCode != StatusCodes.BadNodeIdUnknown)
+                (ExternalReferences kept, List<ExternalReference> missing) = await SplitAsync(
+                    next, m_addedReferences, ct).ConfigureAwait(false);
+                var dropped = new List<LocalReference>();
+                foreach (IGrouping<NodeId, ExternalReference> source in missing.GroupBy(
+                    reference => reference.SourceId))
                 {
-                    // the replacement cannot tell which references it takes over.
-                    throw new ServiceResultException(error);
-                }
-                if (!exists)
-                {
-                    (error, metadata) = await FindNodeAsync(source.Key, ct).ConfigureAwait(false);
-                    if (metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown)
+                    (ServiceResult error, NodeMetadata? metadata) = await FindNodeAsync(source.Key, ct)
+                        .ConfigureAwait(false);
+                    if (metadata != null || error.StatusCode != StatusCodes.BadNodeIdUnknown)
                     {
-                        // another node manager with the same namespace owns the node.
-                        continue;
+                        // otherwise another node manager with the same namespace owns the node.
+                        dropped.AddRange(GetCounterparts(source));
                     }
+                }
+                if (next.m_provider is not IExternalReferenceTarget && kept.Declared.Any())
+                {
+                    throw new NotSupportedException(
+                        "The raw provider has references of other node managers, so its replacement has to implement " +
+                        "IExternalReferenceTarget.");
+                }
+                await next.AddReferencesAsync(kept, ct).ConfigureAwait(false);
+                lock (m_replacementsLock)
+                {
+                    next.m_replaced = new WeakReference<NodeProviderNodeManager>(this);
+                    m_replacements.Add(next);
+                }
+                return dropped.ToArrayOf();
+            }
+            finally
+            {
+                m_referenceGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Finds out which of the nodes other node managers declared references on belong to yet
+        /// another node manager with the same namespace. Those references stay when this provider goes.
+        /// The provider can only tell before it stops. The nodes that a cancellation leaves out stay
+        /// unknown, and <see cref="GetRemovedExternalReferencesAsync"/> looks for their owner. The caller
+        /// holds the gate.
+        /// </summary>
+        private async ValueTask FindSourceOwnersAsync(CancellationToken cancellationToken)
+        {
+            foreach (IGrouping<NodeId, ExternalReference> source in m_addedReferences.GroupBy(
+                reference => reference.SourceId))
+            {
+                bool isForeign = false;
+                try
+                {
+                    (ServiceResult error, NodeMetadata? metadata) = await FindNodeAsync(
+                        source.Key, cancellationToken).ConfigureAwait(false);
+                    isForeign = metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown;
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // a provider that cannot tell must be stopped nevertheless.
+                    m_logger.ReferenceTargetResolutionFailed(exception, source.Key);
+                }
+                m_foreignSources[source.Key] = isForeign;
+            }
+        }
+
+        /// <summary>
+        /// Whether another node manager serves a node, for one this provider was not asked about before
+        /// it stopped.
+        /// </summary>
+        private async ValueTask<bool> IsServedByAnotherAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            (NodeHandle? handle, IAsyncNodeManager? owner) = await Server.NodeManager
+                .GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            if (handle == null || owner == null || ReferenceEquals(owner, this))
+            {
+                return false;
+            }
+            using var context = OperationContext.CreateServerInitiated();
+            return await owner
+                .GetNodeMetadataAsync(context, handle, BrowseResultMask.None, cancellationToken)
+                .ConfigureAwait(false) != null;
+        }
+
+        /// <summary>
+        /// The references other node managers still hold to nodes that are gone with the provider,
+        /// for the cleanup after it stopped. A replacement has taken over the others.
+        /// </summary>
+        internal async ValueTask<List<LocalReference>> GetRemovedExternalReferencesAsync(
+            CancellationToken cancellationToken)
+        {
+            await m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (!m_isStopped)
+                {
+                    // the provider can still tell.
+                    await FindSourceOwnersAsync(cancellationToken).ConfigureAwait(false);
+                }
+                foreach (NodeId sourceId in m_addedReferences.Select(reference => reference.SourceId).Distinct())
+                {
+                    if (!m_foreignSources.ContainsKey(sourceId))
+                    {
+                        m_foreignSources.Add(
+                            sourceId,
+                            await IsServedByAnotherAsync(sourceId, cancellationToken).ConfigureAwait(false));
+                    }
+                }
+                var removed = new HashSet<ExternalReference>(m_addedReferences);
+                removed.RemoveWhere(reference => m_foreignSources[reference.SourceId]);
+                foreach (NodeProviderNodeManager replacement in GetReplacements())
+                {
+                    await replacement.m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        removed.ExceptWith(replacement.m_addedReferences);
+                    }
+                    finally
+                    {
+                        replacement.m_referenceGate.Release();
+                    }
+                }
+                return GetCounterparts(removed);
+            }
+            finally
+            {
+                m_referenceGate.Release();
+            }
+        }
+
+        /// <summary>
+        /// The other halves of references, as the node managers of the targets hold them. A node of
+        /// another server has none here.
+        /// </summary>
+        private static List<LocalReference> GetCounterparts(IEnumerable<ExternalReference> references)
+        {
+            var counterparts = new List<LocalReference>();
+            foreach (ExternalReference reference in references)
+            {
+                if (!reference.TargetId.IsAbsolute)
+                {
+                    counterparts.Add(new LocalReference(
+                        (NodeId)reference.TargetId,
+                        reference.ReferenceTypeId,
+                        !reference.IsInverse,
+                        reference.SourceId));
+                }
+            }
+            return counterparts;
+        }
+
+        /// <summary>
+        /// Splits references into those on nodes a replacement has and those on nodes it does not have.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The replacement cannot tell whether it has a node.</exception>
+        private static async ValueTask<(ExternalReferences Kept, List<ExternalReference> Missing)> SplitAsync(
+            NodeProviderNodeManager replacement,
+            IEnumerable<ExternalReference> references,
+            CancellationToken cancellationToken)
+        {
+            var kept = new ExternalReferences();
+            var missing = new List<ExternalReference>();
+            foreach (IGrouping<NodeId, ExternalReference> source in references.GroupBy(
+                reference => reference.SourceId))
+            {
+                (ServiceResult error, NodeMetadata? metadata) = await replacement
+                    .FindNodeAsync(source.Key, cancellationToken).ConfigureAwait(false);
+                if (metadata == null && error.StatusCode != StatusCodes.BadNodeIdUnknown)
+                {
+                    throw new ServiceResultException(error);
                 }
                 foreach (ExternalReference reference in source)
                 {
-                    if (exists)
+                    if (metadata == null)
+                    {
+                        missing.Add(reference);
+                    }
+                    else
                     {
                         kept.Add(source.Key, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
                     }
-                    else if (!reference.TargetId.IsAbsolute)
-                    {
-                        dropped.Add(new LocalReference(
-                            (NodeId)reference.TargetId, reference.ReferenceTypeId, !reference.IsInverse, source.Key));
-                    }
                 }
             }
-            if (next.m_provider is not IExternalReferenceTarget && kept.Declared.Any())
+            return (kept, missing);
+        }
+
+        /// <summary>
+        /// The node managers a reload prepared to replace this one. Those it gave up are forgotten,
+        /// and one that was itself replaced since then stands for its own replacements.
+        /// </summary>
+        private List<NodeProviderNodeManager> GetReplacements()
+        {
+            lock (m_replacementsLock)
             {
-                throw new NotSupportedException(
-                    "The raw provider has references of other node managers, so its replacement has to implement " +
-                    "IExternalReferenceTarget.");
+                for (int ii = m_replacements.Count - 1; ii >= 0; ii--)
+                {
+                    NodeProviderNodeManager replacement = m_replacements[ii];
+                    if (!replacement.m_isStopped)
+                    {
+                        continue;
+                    }
+                    m_replacements.RemoveAt(ii);
+                    foreach (NodeProviderNodeManager next in replacement.GetReplacements())
+                    {
+                        next.m_replaced = new WeakReference<NodeProviderNodeManager>(this);
+                        m_replacements.Add(next);
+                    }
+                }
+                return [.. m_replacements];
             }
-            await next.AddReferencesAsync(kept, ct).ConfigureAwait(false);
-            return dropped.ToArrayOf();
+        }
+
+        /// <summary>
+        /// Ends the service of this node manager. The one it was prepared to replace, which goes on
+        /// serving when the reload was given up, does not keep it and its provider. The caller holds
+        /// the gate of the references, so no change reaches a provider that stops.
+        /// </summary>
+        private void EndService()
+        {
+            m_isStopped = true;
+            if (m_replaced is { } link && link.TryGetTarget(out NodeProviderNodeManager? replaced))
+            {
+                _ = replaced.GetReplacements();
+            }
         }
 
         /// <summary>
@@ -1317,7 +2313,7 @@ namespace Opc.Ua.Server
         /// a write of a Value also sets the StatusCode or the SourceTimestamp.
         /// </param>
         /// <param name="cancellationToken">Cancels the check.</param>
-        private async ValueTask<ServiceResult> ValidateAccessAsync(
+        protected async ValueTask<ServiceResult> ValidateAccessAsync(
             OperationContext context,
             NodeHandle? handle,
             uint attributeId,
@@ -1359,6 +2355,22 @@ namespace Opc.Ua.Server
                     _ => StatusCodes.BadWriteNotSupported
                 };
             }
+        }
+
+        /// <summary>
+        /// Whether the user may still read an attribute the provider has just read. The permissions
+        /// of the user are checked on their own; for the Value the AccessLevel counts too.
+        /// </summary>
+        internal ValueTask<ServiceResult> ValidateReadAccessAsync(
+            OperationContext context,
+            NodeHandle? handle,
+            uint attributeId,
+            CancellationToken cancellationToken)
+        {
+            return attributeId == Attributes.Value
+                ? ValidateAccessAsync(
+                    context, handle, attributeId, AccessLevels.CurrentRead, writeDetails: 0, cancellationToken)
+                : new ValueTask<ServiceResult>(ServiceResult.Good);
         }
 
         private static bool Allows(NodeMetadata metadata, uint attributeId, byte access)
@@ -1430,6 +2442,8 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException exception)
             {
+                // the error of a request that was given up says nothing about the node.
+                cancellationToken.ThrowIfCancellationRequested();
                 return (new ServiceResult(exception), null);
             }
         }
@@ -1513,89 +2527,116 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The child of a node with a BrowseName, or nothing when the provider has no such child.
+        /// Finds a property of a node with the routes of the operation: another node manager can own
+        /// or replace it.
         /// </summary>
-        protected async ValueTask<(NodeHandle? Handle, NodeMetadata? Metadata)> FindChildAsync(
-            OperationContext? context,
+        /// <returns>The NodeId, or a null NodeId when the node has no such property.</returns>
+        /// <exception cref="ServiceResultException">
+        /// The property was not found, but the lookup of at least one of them failed.
+        /// </exception>
+        private async ValueTask<NodeId> FindPropertyAsync(
+            OperationContext context,
             NodeHandle parent,
-            NodeId referenceTypeId,
             QualifiedName browseName,
-            NodeClass nodeClass,
             CancellationToken cancellationToken)
         {
-            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
+            ServiceResultException? failure = null;
+            var isProperty = new ReferenceFilter(
+                this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
+            ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, parent, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
                 if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, referenceTypeId, includeSubtypes: true))
-                {
-                    continue;
-                }
-                NodeHandle? handle = await m_provider
-                    .ResolveAsync((NodeId)reference.TargetId, cancellationToken)
-                    .ConfigureAwait(false);
-                NodeMetadata? metadata = handle == null
-                    ? null
-                    : await m_provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
-                if (metadata?.NodeClass == nodeClass && metadata.BrowseName == browseName)
-                {
-                    return (handle, metadata);
-                }
-            }
-            return default;
-        }
-
-        /// <summary>
-        /// The method of an object that a method declaration of its type stands for, or null when
-        /// the object has none or refers to the declaration itself. Another node manager can own
-        /// or replace the method, so it is resolved with the routes of the operation.
-        /// </summary>
-        private async ValueTask<MethodState?> FindInstanceMethodAsync(
-            OperationContext context,
-            NodeHandle objectHandle,
-            MethodState declaration,
-            CancellationToken cancellationToken)
-        {
-            IReadOnlyList<ProviderReference> references = await GetReferencesAsync(
-                context, objectHandle, cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < references.Count; ii++)
-            {
-                ProviderReference reference = ToLocal(references[ii]);
-                if (reference.TargetId.IsAbsolute ||
-                    !Matches(reference, BrowseDirection.Forward, ReferenceTypeIds.HasComponent, includeSubtypes: true))
+                    !await isProperty.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
                 }
                 var targetId = (NodeId)reference.TargetId;
-                if (targetId == declaration.NodeId)
+                try
                 {
-                    return null;
+                    (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await Server.NodeManager
+                        .ResolveNodeAsync(context, targetId, cancellationToken)
+                        .ConfigureAwait(false);
+                    node ??= handle?.Node;
+                    NodeMetadata? metadata = node != null || handle == null || owner == null
+                        ? null
+                        : await owner
+                            .GetNodeMetadataAsync(context, handle, BrowseResultMask.All, cancellationToken)
+                            .ConfigureAwait(false);
+                    if ((node?.NodeClass ?? metadata?.NodeClass) == NodeClass.Variable &&
+                        (node?.BrowseName ?? metadata!.BrowseName) == browseName)
+                    {
+                        return targetId;
+                    }
                 }
-                (MethodState? method, _, _) = await ResolveMethodAsync(context, targetId, cancellationToken)
-                    .ConfigureAwait(false);
-                if (method != null && method.BrowseName == declaration.BrowseName)
+                catch (ServiceResultException exception)
                 {
-                    return method;
+                    // one property that fails does not hide the others.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    m_logger.ReferenceTargetResolutionFailed(exception, targetId);
+                    failure = exception;
                 }
             }
-            return default;
+            return failure == null ? NodeId.Null : throw failure;
+        }
+
+        /// <summary>
+        /// Whether a type or one of its supertypes has the method as a component. Other node managers
+        /// can own the types, so they are resolved with the routes of the operation.
+        /// </summary>
+        private async ValueTask<bool> IsDeclaredAsync(
+            OperationContext context,
+            ExpandedNodeId typeDefinition,
+            MethodState method,
+            CancellationToken cancellationToken)
+        {
+            var element = new RelativePathElement
+            {
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                IncludeSubtypes = true,
+                TargetName = method.BrowseName
+            };
+            var typeId = ExpandedNodeId.ToNodeId(typeDefinition, m_context.NamespaceUris);
+            for (int depth = 0; depth < ProviderTypeHierarchy.MaxDepth && !typeId.IsNull; depth++)
+            {
+                (NodeHandle? handle, IAsyncNodeManager? owner) = await m_context.GetServer().NodeManager
+                    .ResolveManagerHandleAsync(context, typeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (handle != null && owner != null)
+                {
+                    var targetIds = new List<ExpandedNodeId>();
+                    var foreignIds = new List<NodeId>();
+                    await owner
+                        .TranslateBrowsePathAsync(
+                            context, handle, element, targetIds, foreignIds, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (foreignIds.Contains(method.NodeId) || targetIds.Contains(method.NodeId))
+                    {
+                        return true;
+                    }
+                }
+                typeId = await ProviderTypeHierarchy
+                    .FindSuperTypeAsync(m_context.GetServer(), context, typeId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return false;
         }
 
         /// <summary>
         /// Finds a method with the routes of the operation: the <see cref="MethodState"/> of its
         /// owner, or a proxy made of the metadata when the owner has none.
         /// </summary>
-        private async ValueTask<(MethodState? Method, NodeId ModellingRule, IAsyncNodeManager? Owner)>
-            ResolveMethodAsync(OperationContext context, NodeId methodId, CancellationToken cancellationToken)
+        private async ValueTask<(MethodState? Method, NodeId ModellingRule)> ResolveMethodAsync(
+            OperationContext context, NodeId methodId, CancellationToken cancellationToken)
         {
             (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await m_context.GetServer().NodeManager
                 .ResolveNodeAsync(context, methodId, cancellationToken)
                 .ConfigureAwait(false);
             if ((node ?? handle?.Node) is MethodState method)
             {
-                return (method, method.ModellingRuleId, owner);
+                return (method, method.ModellingRuleId);
             }
             NodeMetadata? metadata = handle == null || owner == null
                 ? null
@@ -1604,7 +2645,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (metadata?.NodeClass != NodeClass.Method)
             {
-                return (null, default, owner);
+                return (null, default);
             }
             bool executable = metadata.Executable;
             if (owner is NodeProviderNodeManager host)
@@ -1623,7 +2664,7 @@ namespace Opc.Ua.Server
                 Executable = executable,
                 UserExecutable = metadata.Executable
             };
-            return (proxy, metadata.ModellingRule, owner);
+            return (proxy, metadata.ModellingRule);
         }
 
         /// <summary>
@@ -1641,10 +2682,31 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The references of a node as the provider returns them; read each with
-        /// <see cref="ToLocal"/>.
+        /// The supertype of a type of the provider, or a null NodeId when it has none. It is the same
+        /// for every user.
         /// </summary>
-        private async ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        internal async ValueTask<NodeId> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
+        {
+            ArrayOf<ProviderReference> references = await GetReferencesAsync(null, handle, cancellationToken)
+                .ConfigureAwait(false);
+            for (int ii = 0; ii < references.Count; ii++)
+            {
+                ProviderReference reference = ToLocal(references[ii]);
+                if (reference.IsInverse &&
+                    reference.ReferenceTypeId == ReferenceTypeIds.HasSubtype &&
+                    !reference.TargetId.IsAbsolute)
+                {
+                    return (NodeId)reference.TargetId;
+                }
+            }
+            return NodeId.Null;
+        }
+
+        /// <summary>
+        /// The references of a node as the provider returns them; read each with
+        /// <see cref="ToLocal(ProviderReference)"/>.
+        /// </summary>
+        private async ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
@@ -1658,7 +2720,7 @@ namespace Opc.Ua.Server
             }
             return await m_provider
                 .GetReferencesAsync(context, handle, cancellationToken)
-                .ConfigureAwait(false) ?? [];
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1667,12 +2729,23 @@ namespace Opc.Ua.Server
         /// </summary>
         private ProviderReference ToLocal(ProviderReference reference)
         {
-            if (!reference.TargetId.IsAbsolute || reference.TargetId.ServerIndex != 0)
+            return reference.TargetId.IsAbsolute
+                ? reference with { TargetId = ToLocal(reference.TargetId) }
+                : reference;
+        }
+
+        /// <summary>
+        /// Names a node of this server with its namespace index. An id of another server, or with a
+        /// namespace this server does not know, stays as it is.
+        /// </summary>
+        private ExpandedNodeId ToLocal(ExpandedNodeId nodeId)
+        {
+            if (!nodeId.IsAbsolute || nodeId.ServerIndex != 0)
             {
-                return reference;
+                return nodeId;
             }
-            var localId = ExpandedNodeId.ToNodeId(reference.TargetId, m_context.NamespaceUris);
-            return localId.IsNull ? reference : reference with { TargetId = localId };
+            var localId = ExpandedNodeId.ToNodeId(nodeId, m_context.NamespaceUris);
+            return localId.IsNull ? nodeId : localId;
         }
 
         /// <summary>
@@ -1708,29 +2781,187 @@ namespace Opc.Ua.Server
             }
         }
 
-        private bool Matches(
-            ProviderReference reference,
+        /// <summary>
+        /// The references of a node an operation asks for. A reference type that only its provider
+        /// knows is looked up once per operation.
+        /// </summary>
+        private sealed class ReferenceFilter(
+            NodeProviderNodeManager host,
+            OperationContext? context,
             BrowseDirection direction,
             NodeId referenceTypeId,
             bool includeSubtypes)
         {
-            if ((direction == BrowseDirection.Forward && reference.IsInverse) ||
-                (direction == BrowseDirection.Inverse && !reference.IsInverse))
+            public ValueTask<bool> MatchesAsync(ProviderReference reference, CancellationToken cancellationToken)
             {
-                return false;
+                if ((direction == BrowseDirection.Forward && reference.IsInverse) ||
+                    (direction == BrowseDirection.Inverse && !reference.IsInverse))
+                {
+                    return new ValueTask<bool>(false);
+                }
+                if (referenceTypeId.IsNull || referenceTypeId == reference.ReferenceTypeId)
+                {
+                    return new ValueTask<bool>(true);
+                }
+                if (!includeSubtypes)
+                {
+                    return new ValueTask<bool>(false);
+                }
+                TypeTable typeTree = host.m_context.TypeTree;
+                if (typeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId))
+                {
+                    return new ValueTask<bool>(true);
+                }
+                return typeTree.IsKnown(reference.ReferenceTypeId)
+                    ? new ValueTask<bool>(false)
+                    : IsSubtypeAsync(reference.ReferenceTypeId, cancellationToken);
             }
-            if (referenceTypeId.IsNull || referenceTypeId == reference.ReferenceTypeId)
+
+            private async ValueTask<bool> IsSubtypeAsync(NodeId typeId, CancellationToken cancellationToken)
             {
-                return true;
+                if (m_subtypes.TryGetValue(typeId, out bool isSubtype))
+                {
+                    return isSubtype;
+                }
+                try
+                {
+                    isSubtype = await ProviderTypeHierarchy
+                        .IsTypeOfAsync(host.m_context.GetServer(), context, typeId, referenceTypeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    // one type that fails does not hide the references of the others.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    host.m_logger.ReferenceTargetResolutionFailed(exception, typeId);
+                }
+                m_subtypes[typeId] = isSubtype;
+                return isSubtype;
             }
-            return includeSubtypes && m_context.TypeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId);
+
+            private readonly Dictionary<NodeId, bool> m_subtypes = [];
         }
 
         /// <summary>
-        /// The references a continuation point goes through. The list belongs to the provider, so
-        /// the continuation point does not dispose it.
+        /// The references a continuation point goes through. The array belongs to the provider.
         /// </summary>
-        private sealed record BrowsedReferences(IReadOnlyList<ProviderReference> References);
+        private sealed record BrowsedReferences(ArrayOf<ProviderReference> References);
+
+        /// <summary>
+        /// What the host validated for an operation.
+        /// </summary>
+        /// <param name="Filter">The validated filter, or null when the client requests none.</param>
+        /// <param name="MinimumSamplingInterval">The MinimumSamplingInterval of the node.</param>
+        private readonly record struct ValidatedParameters(
+            AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter,
+            double MinimumSamplingInterval);
+
+        /// <summary>
+        /// The operations of a request that passed the validation, with the parameters of each. Until
+        /// the request completes, the provider can apply them from any thread.
+        /// </summary>
+        private sealed class ValidatedOperations
+        {
+            /// <summary>
+            /// Adds an operation.
+            /// </summary>
+            /// <param name="batch">
+            /// The batch of the operation. The parameters the client requests do not identify the
+            /// request: a client in the process can use the same object for two requests.
+            /// </param>
+            /// <param name="index">The index of the operation.</param>
+            /// <param name="parameters">What the host validated for the operation.</param>
+            public void Add(object batch, int index, ValidatedParameters parameters)
+            {
+                m_operations[(batch, index)] = parameters;
+            }
+
+            /// <summary>
+            /// Runs an action with the validated parameters of an operation.
+            /// </summary>
+            /// <typeparam name="T">The result of the action.</typeparam>
+            /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+            /// <exception cref="InvalidOperationException">The request has completed.</exception>
+            public T Apply<T>(object batch, int index, Func<ValidatedParameters, T> action)
+            {
+                lock (m_lock)
+                {
+                    if (m_isComplete)
+                    {
+                        throw new InvalidOperationException("The request has completed.");
+                    }
+                    if (!m_operations.TryGetValue((batch, index), out ValidatedParameters parameters))
+                    {
+                        throw new ArgumentException("The operation is not part of the request.");
+                    }
+                    return action(parameters);
+                }
+            }
+
+            /// <summary>
+            /// Accepts no more operations.
+            /// </summary>
+            public void Complete()
+            {
+                lock (m_lock)
+                {
+                    m_isComplete = true;
+                }
+            }
+
+            private readonly Lock m_lock = new();
+            private readonly Dictionary<(object Batch, int Index), ValidatedParameters> m_operations = [];
+            private bool m_isComplete;
+        }
+
+        /// <summary>
+        /// Modifies the monitored items of one request.
+        /// </summary>
+        private sealed class MonitoredItemModifier(
+            NodeProviderNodeManager host,
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn) : IProviderMonitoredItemModifier
+        {
+            public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
+
+            public ValidatedOperations Validated { get; } = new();
+
+            public void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize)
+            {
+                _ = Validated.Apply(operation.Batch, operation.Index, validated =>
+                {
+                    var item = (DataChangeMonitoredItem)operation.MonitoredItem;
+                    MonitoringParameters parameters = operation.Request.RequestedParameters;
+                    _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
+                    double publishingInterval = item.SubscriptionCallback is ISubscription subscription
+                        ? subscription.PublishingInterval
+                        : item.SamplingInterval;
+                    operation.SetError(item.ModifyValidatedAttributes(
+                        context.DiagnosticsMask,
+                        timestampsToReturn,
+                        parameters.ClientHandle,
+                        originalFilter,
+                        validated.Filter?.FilterToUse,
+                        validated.Filter?.Range,
+                        host.ReviseSamplingInterval(
+                            samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
+                        queueSize,
+                        parameters.DiscardOldest));
+                    return m_modified.Add(operation.Index);
+                });
+            }
+
+            /// <summary>
+            /// Ends the request and returns the indexes of the operations it applied.
+            /// </summary>
+            public HashSet<int> Complete()
+            {
+                Validated.Complete();
+                return m_modified;
+            }
+
+            private readonly HashSet<int> m_modified = [];
+        }
 
         /// <summary>
         /// Creates the monitored items of one request.
@@ -1749,26 +2980,47 @@ namespace Opc.Ua.Server
 
             public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
 
+            public ValidatedOperations Validated { get; } = new();
+
             /// <summary>
-            /// The validated filters of the request, by the index of their operation.
+            /// Ends the request and returns the items it created with the index of their operation.
             /// </summary>
-            public Dictionary<int, AsyncCustomNodeManager.ValidateMonitoringFilterResult> Filters { get; } = [];
+            public Dictionary<DataChangeMonitoredItem, int> Complete()
+            {
+                Validated.Complete();
+                return m_created;
+            }
 
             public ISampledDataChangeMonitoredItem Create(
                 MonitoredItemCreateOperation operation,
                 double samplingInterval,
                 uint queueSize)
             {
-                NodeHandle handle = operation.Handle ??
-                    throw new ArgumentException("The operation has no node of the provider.", nameof(operation));
+                return Validated.Apply(operation.Batch, operation.Index, validated =>
+                {
+                    DataChangeMonitoredItem item = Create(operation, validated, samplingInterval, queueSize);
+                    m_created.Add(item, operation.Index);
+                    operation.SetResult(item);
+                    return item;
+                });
+            }
+
+            private DataChangeMonitoredItem Create(
+                MonitoredItemCreateOperation operation,
+                ValidatedParameters validated,
+                double samplingInterval,
+                uint queueSize)
+            {
+                // the item keeps the check of its deliveries, which must not keep the request.
+                NodeProviderNodeManager owner = host;
+                // the validation resolved the node with the handle.
+                NodeHandle handle = operation.Handle!;
                 ReadValueId itemToMonitor = operation.Request.ItemToMonitor;
                 MonitoringParameters parameters = operation.Request.RequestedParameters;
                 _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
-                _ = Filters.TryGetValue(
-                    operation.Index, out AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter);
                 var item = new DataChangeMonitoredItem(
-                    host.m_context.GetServer(),
-                    host,
+                    owner.m_context.GetServer(),
+                    owner,
                     handle,
                     subscriptionId,
                     ids.GetNextId(),
@@ -1778,19 +3030,21 @@ namespace Opc.Ua.Server
                     operation.Request.MonitoringMode,
                     parameters.ClientHandle,
                     originalFilter,
-                    filter?.FilterToUse,
-                    filter?.Range,
-                    samplingInterval,
-                    Math.Min(queueSize, host.m_maxQueueSize),
+                    validated.Filter?.FilterToUse,
+                    validated.Filter?.Range,
+                    owner.ReviseSamplingInterval(
+                        samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
+                    Math.Min(queueSize, owner.m_maxQueueSize),
                     parameters.DiscardOldest,
                     sourceSamplingInterval: 0);
                 item.CheckDeliveries(
                     context.Session,
-                    host.m_maxQueueSize,
-                    subscriber => host.CheckDeliveryAsync(subscriber, handle, itemToMonitor.AttributeId));
-                operation.SetResult(item);
+                    owner.m_maxQueueSize,
+                    (subscriber, ct) => owner.CheckDeliveryAsync(subscriber, handle, itemToMonitor, ct));
                 return item;
             }
+
+            private readonly Dictionary<DataChangeMonitoredItem, int> m_created = [];
         }
 
         /// <summary>
@@ -1804,11 +3058,64 @@ namespace Opc.Ua.Server
         // marks the operations the provider left unanswered.
         private static readonly ServiceResult s_unanswered = new(StatusCodes.BadAttributeIdInvalid);
 
-        private readonly Lock m_addedReferencesLock = new();
+        /// <summary>
+        /// A reference that a request changed at one host.
+        /// </summary>
+        /// <param name="Host">The host whose provider changed the reference.</param>
+        /// <param name="Reference">The reference.</param>
+        /// <param name="Existed">Whether the provider had the reference before.</param>
+        /// <param name="IsRecorded">Whether the host knew before that another node manager declared it.</param>
+        private readonly record struct ReferenceChange(
+            NodeProviderNodeManager Host,
+            ExternalReference Reference,
+            bool Existed,
+            bool IsRecorded);
+
+        // held while the provider changes a reference and the change is recorded and passed on, and
+        // while the host stops. A change that reaches this host from the one it replaces can still
+        // enter it when the host is disposed, and it has no wait handle to free.
+#pragma warning disable CA2213
+        private readonly SemaphoreSlim m_referenceGate = new(1, 1);
+#pragma warning restore CA2213
         private readonly HashSet<ExternalReference> m_addedReferences = [];
+
+        /// <summary>
+        /// Whether the nodes of <see cref="m_addedReferences"/> belong to another node manager, as far
+        /// as that is known.
+        /// </summary>
+        private readonly Dictionary<NodeId, bool> m_foreignSources = [];
+        private readonly Lock m_stopLock = new();
+        private TaskCompletionSource<bool>? m_stop;
+        private readonly Lock m_replacementsLock = new();
+        private readonly List<NodeProviderNodeManager> m_replacements = [];
+        private volatile WeakReference<NodeProviderNodeManager>? m_replaced;
+        private volatile bool m_isStopped;
         private readonly INodeProviderContext m_context;
         private readonly INodeProvider m_provider;
         private readonly uint m_maxQueueSize;
+        private readonly double m_minSamplingInterval;
         private readonly ILogger m_logger;
+    }
+
+    /// <summary>
+    /// Source-generated log messages of the host of a raw provider.
+    /// </summary>
+    internal static partial class NodeProviderNodeManagerLog
+    {
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 5, Level = LogLevel.Warning,
+            Message = "A monitored item that a provider created, but that is not the result of the request, was not cleaned up.")]
+        public static partial void RefusedMonitoredItemCleanupFailed(this ILogger logger, Exception exception);
+
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 6, Level = LogLevel.Warning,
+            Message = "The provider of node {NodeId} does not keep the references other node managers declare on it.")]
+        public static partial void ExternalReferencesNotKept(this ILogger logger, NodeId nodeId);
+
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 8, Level = LogLevel.Error,
+            Message = "The change of a reference of node {NodeId} failed at one provider and was not taken back at another.")]
+        public static partial void ReferenceChangeNotTakenBack(this ILogger logger, Exception exception, NodeId nodeId);
+
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 9, Level = LogLevel.Warning,
+            Message = "A provider cannot tell the MinimumSamplingInterval of its nodes; the minimum of the server applies.")]
+        public static partial void MinimumSamplingIntervalNotRead(this ILogger logger, Exception exception);
     }
 }

@@ -34,6 +34,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
+            NodeProviderNodeManager.EnsureKeepsExternalReferences(nodeManager, sourceId);
 
             var map = new Dictionary<NodeId, IList<IReference>> { { sourceId, references } };
             await nodeManager!.AddReferencesAsync(map, cancellationToken)

@@ -254,6 +254,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Registers the nodes a candidate historized with their historians once it is routed.
+        /// </summary>
+        /// <param name="manager">The published NodeManager.</param>
+        internal static void PublishHistorianNodes(IAsyncNodeManager manager)
+        {
+            GetServer(manager)?.PublishHistorianNodes();
+        }
+
+        /// <summary>
+        /// Adjusts the nodes a candidate historized to the capabilities its historians have since the
+        /// publication, before the candidate is ready.
+        /// </summary>
+        /// <param name="manager">The published NodeManager.</param>
+        internal static ValueTask AdjustHistorianNodesAsync(IAsyncNodeManager manager)
+        {
+            return GetServer(manager)?.AdjustHistorianNodesAsync(
+                NodeManagerGenerationRegistry.GetGenerationIdentity(manager) as AsyncCustomNodeManager) ?? default;
+        }
+
+        /// <summary>
         /// Publishes candidate historian registrations after its readiness callback succeeds.
         /// </summary>
         /// <param name="manager">The ready NodeManager.</param>
@@ -629,6 +649,35 @@ namespace Opc.Ua.Server
             /// </summary>
             internal bool CanPublishHistorianRegistrations =>
                 m_historianRegistry?.SupportsOwnedRegistrations == true;
+
+            /// <summary>
+            /// Registers the historized nodes of this candidate with their historians.
+            /// </summary>
+            internal void PublishHistorianNodes()
+            {
+                m_historianRegistry?.PublishNodes();
+            }
+
+            /// <summary>
+            /// Adjusts the historized nodes of this candidate to the capabilities of their historians.
+            /// </summary>
+            /// <param name="nodeManager">The candidate, or null when it holds no nodes in memory.</param>
+            internal ValueTask AdjustHistorianNodesAsync(AsyncCustomNodeManager? nodeManager)
+            {
+                return m_historianRegistry?.AdjustNodesAsync(
+                    async node =>
+                    {
+                        if (nodeManager != null)
+                        {
+                            _ = await nodeManager.AddressSpace
+                                .AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false })
+                                .ConfigureAwait(false);
+                        }
+                    },
+                    (nodeId, exception) => Telemetry
+                        .CreateLogger<StagedHistorianProviderRegistry>()
+                        .StagedHistorianNodeNotAdjusted(exception, nodeId)) ?? default;
+            }
 
             /// <summary>
             /// Publishes candidate historian bindings and transfers builder tracking to the server.

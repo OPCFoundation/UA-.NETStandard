@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -416,6 +417,116 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The EURange can have changed since the item was stored, or its owner may not read it any
+        /// more. An item whose filter does not fit stays unresolved.
+        /// </summary>
+        [Test]
+        public async Task HostRestoresAPercentDeadbandWithTheCurrentEuRangeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            StoredMonitoredItem level = StoreFiltered(LevelPath, 1);
+            StoredMonitoredItem speed = StoreFiltered(SpeedPath, 2);
+            IMonitoredItem[] items = new IMonitoredItem[2];
+
+            await host.RestoreMonitoredItemsAsync([level, speed], items, new UserIdentity()).ConfigureAwait(false);
+
+            Assert.That(level.IsRestored, Is.True);
+            Assert.That(items[0].DataChangeItem!.ToStorableMonitoredItem().Range, Is.EqualTo(200));
+            Assert.That(speed.IsRestored, Is.False);
+            Assert.That(items[1], Is.Null);
+            using var context = new OperationContext(items[0]);
+            await host.DeleteMonitoredItemsAsync(
+                context, NodeManagerOperations.CreateMonitoredItem([items[0]], out _)).ConfigureAwait(false);
+            items[0].Dispose();
+
+            raw.Overlays["Tools.Level.EURange"] = DenyAccess;
+            try
+            {
+                StoredMonitoredItem denied = StoreFiltered(LevelPath, 3);
+                await host.RestoreMonitoredItemsAsync([denied], items, new UserIdentity()).ConfigureAwait(false);
+                Assert.That(denied.IsRestored, Is.False);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+
+            StoredMonitoredItem StoreFiltered(string path, uint id)
+            {
+                StoredMonitoredItem stored = StoreItem(raw.Id(path), id);
+                stored.OriginalFilter = Deadband(DeadbandType.Percent, 10);
+                stored.FilterToUse = Deadband(DeadbandType.Percent, 10);
+                stored.Range = 5;
+                return stored;
+            }
+        }
+
+        /// <summary>
+        /// The host samples the Value of a variable no faster than the variable supports, when the
+        /// provider tells it.
+        /// </summary>
+        [Test]
+        public async Task HostSamplesNoFasterThanTheVariableSupportsAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId speed = raw.Id(SpeedPath);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(speed).ConfigureAwait(false);
+                Assert.That(item.RevisedSamplingInterval, Is.LessThan(5000));
+
+                raw.MinimumSamplingIntervals[SpeedPath] = 5000;
+                MonitoredItemModifyResult modified = await client.ModifyItemAsync(item.MonitoredItemId, null)
+                    .ConfigureAwait(false);
+                Assert.That(modified.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(modified.RevisedSamplingInterval, Is.GreaterThanOrEqualTo(5000));
+                MonitoredItemCreateResult slow = await client.MonitorAsync(speed).ConfigureAwait(false);
+                Assert.That(slow.RevisedSamplingInterval, Is.GreaterThanOrEqualTo(5000));
+
+                // the interval is that of the Value.
+                MonitoredItemCreateResult name = await client.MonitorAsync(speed, null, Attributes.DisplayName)
+                    .ConfigureAwait(false);
+                Assert.That(name.RevisedSamplingInterval, Is.LessThan(5000));
+
+                // neither tells how fast the host may sample.
+                foreach (double interval in new[] { MinimumSamplingIntervals.Continuous, double.NaN })
+                {
+                    raw.MinimumSamplingIntervals[SpeedPath] = interval;
+                    MonitoredItemCreateResult fast = await client.MonitorAsync(speed).ConfigureAwait(false);
+                    Assert.That(fast.RevisedSamplingInterval, Is.EqualTo(item.RevisedSamplingInterval));
+                }
+            }
+            finally
+            {
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A provider does not have to tell the class of a node; its Value can be monitored too.
+        /// </summary>
+        [Test]
+        public async Task HostSamplesANodeOfAnUnknownClassAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.Overlays[SpeedPath] = metadata => metadata.NodeClass = NodeClass.Unspecified;
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        /// <summary>
         /// The items belong to the host, so they continue with the provider that replaces theirs.
         /// </summary>
         [Test]
@@ -535,8 +646,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(failed!.StatusCode, Is.EqualTo(StatusCodes.BadDeviceFailure));
             Assert.That(await RefersToAsync(first.Id("Plant.Line.Station"), other).ConfigureAwait(false), Is.True);
             Assert.That(HasSource("Plant.Line.Station"), Is.True);
-            await m_server.NodeManagerLifecycle
+
+            // without a replacement the other side goes with the provider.
+            LifecycleResult removed = await m_server.NodeManagerLifecycle
                 .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+            await removed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(HasSource("Plant.Line.Station"), Is.False);
 
             async Task ReplaceAsync(IAsyncNodeManagerFactory factory)
             {
@@ -618,6 +733,138 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The observers are told once the items belong to the new session.
+        /// </summary>
+        [Test]
+        public async Task ObserverSeesTheNewSessionOfTransferredItemsAsync()
+        {
+            const string applicationUri = "urn:localhost:opcfoundation.org:ProviderTierTests";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var observer = new SessionObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(CreateObservedFactory([observer]))], timeout.Token)
+                .ConfigureAwait(false);
+            NodeId variable = NodeId.Create("Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, applicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, applicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(variable).ConfigureAwait(false);
+            NodeId before = SessionOf(source);
+
+            await destination.TransferAsync(source).ConfigureAwait(false);
+
+            NodeId after = SessionOf(source);
+            Assert.That(after, Is.Not.EqualTo(before));
+            Assert.That(observer.Sessions, Is.EqualTo(new[] { after }));
+            await RemoveStepsAsync(added.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
+
+            NodeId SessionOf(Subscriber subscriber)
+            {
+                return m_server.CurrentInstance.SubscriptionManager.GetSubscriptions()
+                    .Single(subscription => subscription.Id == subscriber.SubscriptionId).Session.Id;
+            }
+        }
+
+        private sealed class SessionObserver : NodeManagerObserver
+        {
+            public ConcurrentQueue<NodeId> Sessions { get; } = new();
+
+            public override ValueTask OnMonitoredItemsTransferredAsync(
+                ServerSystemContext context,
+                ArrayOf<IMonitoredItem> monitoredItems,
+                CancellationToken cancellationToken)
+            {
+                foreach (IMonitoredItem item in monitoredItems)
+                {
+                    Sessions.Enqueue(item.Session.Id);
+                }
+                return default;
+            }
+        }
+
+        /// <summary>
+        /// An item has left the old manager when its observers are told, so one that fails changes
+        /// nothing. The observers of the new manager can refuse the item, which then ends.
+        /// </summary>
+        [Test]
+        public async Task ObserversThatFailWhileAnItemMovesAsync([Values] bool refused)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var first = new CountingObserver();
+            var second = new CountingObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync(
+                    [LifecycleChange.Add(CreateObservedFactory([new RefusingObserver(false, true), first]))],
+                    timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeId variable = NodeId.Create(
+                "Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(variable).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(1.0));
+
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync(
+                        [
+                            LifecycleChange.Replace(
+                                slot, CreateObservedFactory([second, new RefusingObserver(refused, false)]))
+                        ],
+                        timeout.Token)
+                    .ConfigureAwait(false);
+
+                Assert.That(first.Detached, Is.EqualTo(1));
+                // the server can offer an item that was refused once more.
+                Assert.That(second.Attached, refused ? Is.Positive : Is.EqualTo(1));
+                Assert.That(second.Detached, Is.EqualTo(refused ? second.Attached : 0));
+                if (refused)
+                {
+                    // the first value of the replacement is queued before its observers are asked.
+                    DataValue last;
+                    do
+                    {
+                        last = await client.NextAsync().ConfigureAwait(false);
+                    }
+                    while (!StatusCode.IsBad(last.StatusCode));
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Fails when an item arrives or leaves.
+        /// </summary>
+        private sealed class RefusingObserver(bool refusesItems, bool failsForDetachedItems) : NodeManagerObserver
+        {
+            public override ValueTask OnMonitoredItemAttachedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                return refusesItems ? throw new InvalidOperationException("The observer refuses the item.") : default;
+            }
+
+            public override ValueTask OnMonitoredItemDetachedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                IMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                return failsForDetachedItems
+                    ? throw new InvalidOperationException("The observer cannot release the item.")
+                    : default;
+            }
+        }
+
+        /// <summary>
         /// The validator of the in-memory manager refuses the trigger on the timestamp.
         /// </summary>
         [Test]
@@ -641,9 +888,51 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Is.EqualTo(StatusCodes.Good));
         }
 
-        private static ReloadableManagerFactory CreateObservedFactory(CountingObserver observer)
+        /// <summary>
+        /// The validator of the replacement decides about the filter of an item it takes over. Its
+        /// refusal ends that item, whatever the status, and neither the others nor the replacement.
+        /// </summary>
+        [Test]
+        public async Task FilterTheReplacementRefusesEndsItsItemOnlyAsync()
         {
-            return new ReloadableManagerFactory(observer);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var second = new CountingObserver();
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [LifecycleChange.Add(CreateObservedFactory(new CountingObserver()))], timeout.Token)
+                .ConfigureAwait(false);
+            NodeManagerSlot slot = added.Registrations[0].Slot;
+            NodeId variable = NodeId.Create(
+                "Variable", ReloadNamespaceUri, m_server.CurrentInstance.NamespaceUris);
+            await using Subscriber filtered = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await using Subscriber plain = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await filtered.MonitorAsync(variable, Deadband(DeadbandType.Absolute, 1)).ConfigureAwait(false);
+            await plain.MonitorAsync(variable).ConfigureAwait(false);
+            Assert.That(await filtered.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(1.0));
+
+            await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Replace(
+                        slot, CreateObservedFactory(second, StatusCodes.BadMonitoredItemFilterUnsupported))
+                ],
+                timeout.Token).ConfigureAwait(false);
+
+            Assert.That(second.Attached, Is.EqualTo(1));
+            DataValue ended = await filtered.NextAsync().ConfigureAwait(false);
+            Assert.That(StatusCode.IsBad(ended.StatusCode), Is.True);
+            await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Remove(slot)], timeout.Token).ConfigureAwait(false);
+        }
+
+        private static ReloadableManagerFactory CreateObservedFactory(
+            CountingObserver observer,
+            StatusCode filterStatus = default)
+        {
+            return new ReloadableManagerFactory([observer], filterStatus);
+        }
+
+        private static ReloadableManagerFactory CreateObservedFactory(NodeManagerObserver[] observers)
+        {
+            return new ReloadableManagerFactory(observers, StatusCodes.Good);
         }
 
         private static StoredMonitoredItem StoreItem(NodeId nodeId, uint id)
@@ -739,10 +1028,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 m_subscriptionId = subscriptionId;
             }
 
-            public static async Task<Subscriber> CreateAsync(ProviderTierTestServer server)
+            public uint SubscriptionId => m_subscriptionId;
+
+            /// <summary>
+            /// Creates the session, on a secure channel when the application is named: only then can it
+            /// take over the subscription of another anonymous session.
+            /// </summary>
+            public static async Task<Subscriber> CreateAsync(
+                ProviderTierTestServer server,
+                string? applicationUri = null)
             {
                 (RequestHeader header, SecureChannelContext channel) = await server
-                    .CreateAndActivateSessionAsync(nameof(Subscriber)).ConfigureAwait(false);
+                    .CreateAndActivateSessionAsync(
+                        nameof(Subscriber),
+                        useSecurity: applicationUri != null,
+                        clientApplicationUri: applicationUri).ConfigureAwait(false);
                 header.Timestamp = DateTimeUtc.Now;
                 CreateSubscriptionResponse response = await server.CreateSubscriptionAsync(
                     channel, header, 50, 600, 10, 0, true, 0, RequestLifetime.None).ConfigureAwait(false);
@@ -754,24 +1054,69 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 MonitoringFilter? filter = null,
                 uint attributeId = Attributes.Value)
             {
+                return (await MonitorAsync(nodeId, [attributeId], filter).ConfigureAwait(false))[0];
+            }
+
+            /// <summary>
+            /// Monitors several attributes of a node with one request.
+            /// </summary>
+            public async Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
+                NodeId nodeId,
+                uint[] attributeIds,
+                MonitoringFilter? filter = null)
+            {
                 CreateMonitoredItemsResponse response = await m_server.CreateMonitoredItemsAsync(
                     m_channel,
                     Header(),
                     m_subscriptionId,
                     TimestampsToReturn.Both,
-                    [
-                        new MonitoredItemCreateRequest
-                        {
-                            ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
-                            MonitoringMode = MonitoringMode.Reporting,
-                            RequestedParameters = Parameters(filter)
-                        }
-                    ],
+                    Array.ConvertAll(attributeIds, attributeId => new MonitoredItemCreateRequest
+                    {
+                        ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
+                        MonitoringMode = MonitoringMode.Reporting,
+                        RequestedParameters = Parameters(filter)
+                    }).ToArrayOf(),
                     RequestLifetime.None).ConfigureAwait(false);
-                return response.Results[0];
+                return response.Results;
+            }
+
+            /// <summary>
+            /// The next status that the server reports for a subscription of the session.
+            /// </summary>
+            public async Task<StatusCode> NextStatusAsync()
+            {
+                while (true)
+                {
+                    PublishResponse response = await m_server
+                        .PublishAsync(m_channel, Header(), [], RequestLifetime.None).AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
+                    {
+                        if (data.TryGetValue(out StatusChangeNotification? change))
+                        {
+                            return change!.Status;
+                        }
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Takes over the subscription of another session.
+            /// </summary>
+            public async Task TransferAsync(Subscriber source)
+            {
+                TransferSubscriptionsResponse response = await m_server.TransferSubscriptionsAsync(
+                    m_channel, Header(), [source.m_subscriptionId], false, RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
             }
 
             public async Task<StatusCode> ModifyAsync(uint itemId, MonitoringFilter? filter)
+            {
+                return (await ModifyItemAsync(itemId, filter).ConfigureAwait(false)).StatusCode;
+            }
+
+            public async Task<MonitoredItemModifyResult> ModifyItemAsync(uint itemId, MonitoringFilter? filter)
             {
                 ModifyMonitoredItemsResponse response = await m_server.ModifyMonitoredItemsAsync(
                     m_channel,
@@ -780,7 +1125,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     TimestampsToReturn.Both,
                     [new MonitoredItemModifyRequest { MonitoredItemId = itemId, RequestedParameters = Parameters(filter) }],
                     RequestLifetime.None).ConfigureAwait(false);
-                return response.Results[0].StatusCode;
+                return response.Results[0];
             }
 
             public async Task SetModeAsync(uint itemId, MonitoringMode mode)
@@ -871,7 +1216,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             private readonly Queue<DataValue> m_values = new();
             private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements = [];
         }
-        private sealed class ReloadableManagerFactory(CountingObserver observer) : IAsyncNodeManagerFactory
+
+        private sealed class ReloadableManagerFactory(NodeManagerObserver[] observers, StatusCode filterStatus)
+            : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [ReloadNamespaceUri];
 
@@ -880,7 +1227,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new ReloadableManager(context, configuration, observer));
+                return new ValueTask<IAsyncNodeManager>(
+                    new ReloadableManager(context, configuration, observers, filterStatus));
             }
         }
 
@@ -892,10 +1240,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             public ReloadableManager(
                 INodeProviderContext context,
                 ApplicationConfiguration configuration,
-                CountingObserver observer)
+                NodeManagerObserver[] observers,
+                StatusCode filterStatus)
                 : base(context, configuration, ReloadNamespaceUri)
             {
-                m_observer = observer;
+                m_observers = observers;
+                m_filterStatus = filterStatus;
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
@@ -924,10 +1274,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                             Value = Variant.From(1.0)
                         }
                     ])
-                    .Observe(m_observer);
+                    .ValidateMonitoringFilter((_, _, _, filter, _) => new ValueTask<StatusCode>(
+                        filter.IsNull ? StatusCodes.Good : m_filterStatus));
+                foreach (NodeManagerObserver observer in m_observers)
+                {
+                    definition.Observe(observer);
+                }
             }
 
-            private readonly CountingObserver m_observer;
+            private readonly NodeManagerObserver[] m_observers;
+            private readonly StatusCode m_filterStatus;
         }
     }
 }

@@ -374,66 +374,12 @@ namespace Opc.Ua
         /// </summary>
         private XElement? AsComparableXElement()
         {
-            // An element at depth d is preceded by the start tags of its d
-            // ancestors, so a text with at most kMaxComparisonDepth '<'
-            // characters cannot nest too deep (entities are never expanded,
-            // see ToXElement). Most values are that small: load them directly.
-            // Not when the text has an XML declaration: the reader decodes the
-            // rest in the declared encoding, where (UTF-7 on .NET Framework)
-            // '<' need not appear as that character.
-            string? text = OuterXml;
-            if (text != null &&
-                text.IndexOf("<?", StringComparison.Ordinal) < 0 &&
-                !HasMoreThan(text, '<', kMaxComparisonDepth))
-            {
-                return AsXElement();
-            }
-
-            // measure the depth with a streaming pass first: loading a deep
-            // tree into LINQ to XML is itself slow (the base URI of every
-            // element is resolved through its ancestors).
-            try
-            {
-                using var stream = new MemoryStream(
-                    Encoding.UTF8.GetBytes(OuterXml ?? string.Empty));
-                XmlReaderSettings settings = CoreUtils.DefaultXmlReaderSettings();
-                settings.DtdProcessing = DtdProcessing.Ignore;
-                using var reader = XmlReader.Create(stream, settings);
-                while (reader.Read())
-                {
-                    if (reader.NodeType == XmlNodeType.Element &&
-                        reader.Depth > kMaxComparisonDepth)
-                    {
-                        return null;
-                    }
-                }
-            }
-            catch (XmlException)
-            {
-                return null;
-            }
-
-            return AsXElement();
-        }
-
-        /// <summary>
-        /// Returns true when <paramref name="text"/> contains
-        /// <paramref name="value"/> more than <paramref name="limit"/> times.
-        /// </summary>
-        private static bool HasMoreThan(string? text, char value, int limit)
-        {
-            ReadOnlySpan<char> remaining = text.AsSpan();
-            int count = 0;
-            int index;
-            while ((index = remaining.IndexOf(value)) >= 0)
-            {
-                if (++count > limit)
-                {
-                    return true;
-                }
-                remaining = remaining.Slice(index + 1);
-            }
-            return false;
+            // measure the depth first: loading a deep tree into LINQ to XML is
+            // itself slow (the base URI of every element is resolved through
+            // its ancestors).
+            return EncodingLimits.XmlElementDepthExceeds(OuterXml, kMaxComparisonDepth)
+                ? null
+                : AsXElement();
         }
 
         /// <summary>

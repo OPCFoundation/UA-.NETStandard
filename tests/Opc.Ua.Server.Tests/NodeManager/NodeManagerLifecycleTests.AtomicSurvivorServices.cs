@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ], timeout.Token).ConfigureAwait(false);
                 Assert.That(mixed.Results.Count, Is.EqualTo(3));
                 Assert.That(mixed.Results[0].StatusCode,
-                    Is.EqualTo(events ? StatusCodes.BadEventFilterInvalid : StatusCodes.BadFilterNotAllowed));
+                    Is.EqualTo(events ? StatusCodes.BadMonitoredItemFilterInvalid : StatusCodes.BadFilterNotAllowed));
                 Assert.That(mixed.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemIdInvalid));
                 Assert.That(mixed.Results[2].StatusCode, Is.EqualTo(StatusCodes.Good));
 

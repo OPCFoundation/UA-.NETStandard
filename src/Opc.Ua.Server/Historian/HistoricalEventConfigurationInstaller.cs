@@ -42,6 +42,18 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities = await provider
                 .GetCapabilitiesAsync(notifier.NodeId, cancellationToken)
                 .ConfigureAwait(false);
+            return EnsureInstalled(context, notifier, capabilities);
+        }
+
+        /// <summary>
+        /// Ensures that <paramref name="notifier"/> has a configuration populated from the
+        /// capabilities.
+        /// </summary>
+        internal static HistoricalEventConfigurationState EnsureInstalled(
+            ISystemContext context,
+            BaseObjectState notifier,
+            HistorianNodeCapabilities capabilities)
+        {
             HistoricalEventConfigurationState? configuration =
                 FindExistingConfiguration(context, notifier);
             if (configuration == null)
@@ -82,23 +94,37 @@ namespace Opc.Ua.Server.Historian
             return configuration;
         }
 
+        /// <summary>
+        /// Replaces the capabilities a configuration was populated from. A property that only the
+        /// replaced ones set gets its default value.
+        /// </summary>
+        internal static void Replace(
+            ISystemContext context,
+            HistoricalEventConfigurationState configuration,
+            HistorianNodeCapabilities replaced,
+            HistorianNodeCapabilities capabilities)
+        {
+            PopulateProperties(context, configuration, capabilities, replaced);
+        }
+
         private static void PopulateProperties(
             ISystemContext context,
             HistoricalEventConfigurationState configuration,
-            HistorianNodeCapabilities capabilities)
+            HistorianNodeCapabilities capabilities,
+            HistorianNodeCapabilities? replaced = null)
         {
             configuration
                 .AddStartOfArchive(
                     context,
-                    capabilities.StartOfArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfArchive != DateTimeUtc.MinValue),
                     property => property.Value = capabilities.StartOfArchive)
                 .AddStartOfOnlineArchive(
                     context,
-                    capabilities.StartOfOnlineArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfOnlineArchive != DateTimeUtc.MinValue),
                     property => property.Value = capabilities.StartOfOnlineArchive)
                 .AddSortByEventFields(
                     context,
-                    !capabilities.SortByEventFields.IsEmpty,
+                    IsSet(values => !values.SortByEventFields.IsEmpty),
                     property => property.Value = capabilities.SortByEventFields);
 
             FolderState? eventTypes = configuration.EventTypes ??
@@ -148,6 +174,11 @@ namespace Opc.Ua.Server.Historian
                         false,
                         eventType);
                 }
+            }
+
+            bool IsSet(Predicate<HistorianNodeCapabilities> isSet)
+            {
+                return isSet(capabilities) || (replaced != null && isSet(replaced));
             }
         }
 

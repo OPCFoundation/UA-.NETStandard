@@ -83,6 +83,63 @@ namespace Opc.Ua.InformationModel.Tests
             return RequestStateAsync(ServerState.Test);
         }
 
+        /// <summary>
+        /// An administrator requests every state of the case in turn. The server accepts at
+        /// least one of them, refuses the others with Bad_InvalidState (OPC 10000-5 §9.4),
+        /// shows an accepted state in the ServerStatus and works normally in Running and Test
+        /// and after a refused request.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Base Info RequestServerStateChange Method | 002")]
+        public async Task RequestEveryStateAsync()
+        {
+            ISession admin = await ConnectAdminAsync().ConfigureAwait(false);
+            try
+            {
+                int accepted = 0;
+                foreach (ServerState state in new[]
+                {
+                    ServerState.Running,
+                    ServerState.NoConfiguration,
+                    ServerState.Suspended,
+                    ServerState.Test
+                })
+                {
+                    StatusCode result = await CallRequestServerStateChangeAsync(admin, state).ConfigureAwait(false);
+                    if (StatusCode.IsGood(result))
+                    {
+                        accepted++;
+                        Assert.That(await ReadStateAsync(admin).ConfigureAwait(false), Is.EqualTo(state));
+                    }
+                    else
+                    {
+                        Assert.That(result, Is.EqualTo(StatusCodes.BadInvalidState), state.ToString());
+                        Assert.That(
+                            await ReadStateAsync(admin).ConfigureAwait(false),
+                            Is.EqualTo(ServerState.Running),
+                            $"{state} was refused, but the state changed.");
+                    }
+
+                    if (StatusCode.IsBad(result) || state is ServerState.Running or ServerState.Test)
+                    {
+                        await AssertNormalOperationAsync().ConfigureAwait(false);
+                    }
+                    if (state != ServerState.Running && StatusCode.IsGood(result))
+                    {
+                        StatusCode restored = await CallRequestServerStateChangeAsync(admin, ServerState.Running)
+                            .ConfigureAwait(false);
+                        Assert.That(StatusCode.IsGood(restored), Is.True, $"{state} to Running: {restored}");
+                    }
+                }
+                Assert.That(accepted, Is.Not.Zero, "The server accepts none of the states.");
+            }
+            finally
+            {
+                await CallRequestServerStateChangeAsync(admin, ServerState.Running).ConfigureAwait(false);
+                await CloseAsync(admin).ConfigureAwait(false);
+            }
+        }
+
         [Test]
         [Property("Compliance", "Base Info RequestServerStateChange Method | 005")]
         public async Task ToggleTestStateRaisesSystemStatusChangeEventAsync()
@@ -125,6 +182,7 @@ namespace Opc.Ua.InformationModel.Tests
         }
 
         [Test]
+        [Property("Compliance", "Base Info RequestServerStateChange Method | 001")]
         [Property("Compliance", "Base Info RequestServerStateChange Method | Err-001")]
         public async Task RequestServerStateChangeWithoutPrivilegesIsDeniedAsync()
         {
@@ -166,6 +224,56 @@ namespace Opc.Ua.InformationModel.Tests
                     await CallRequestServerStateChangeAsync(admin, ServerState.Running).ConfigureAwait(false);
                 }
                 await CloseAsync(admin).ConfigureAwait(false);
+            }
+        }
+
+        private static async Task<ServerState> ReadStateAsync(ISession session)
+        {
+            DataValue state = await ReadAttributeAsync(
+                session, VariableIds.Server_ServerStatus_State, Attributes.Value).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(state.StatusCode), Is.True, $"ServerStatus.State: {state.StatusCode}");
+            Assert.That(state.WrappedValue.TryGetValue(out int value), Is.True);
+            return (ServerState)value;
+        }
+
+        /// <summary>
+        /// Creates a session and browses, reads, writes and subscribes with it.
+        /// </summary>
+        private async Task AssertNormalOperationAsync()
+        {
+            ISession session = await ConnectAdminAsync().ConfigureAwait(false);
+            uint subscriptionId = 0;
+            try
+            {
+                Assert.That(
+                    await BrowseAsync(session, ObjectIds.Server, ReferenceTypeIds.HierarchicalReferences)
+                        .ConfigureAwait(false),
+                    Is.Not.Empty);
+
+                NodeId nodeId = ToNodeId(Constants.ScalarStaticInt32);
+                DataValue before = await ReadAttributeAsync(session, nodeId, Attributes.Value).ConfigureAwait(false);
+                Assert.That(before.WrappedValue.TryGetValue(out int value), Is.True);
+                int written = unchecked(value + 1);
+                StatusCode write = await WriteAttributeAsync(
+                    session, nodeId, Attributes.Value, Variant.From(written)).ConfigureAwait(false);
+                Assert.That(StatusCode.IsGood(write), Is.True, $"Write: {write}");
+
+                subscriptionId = await CreateSubscriptionAsync(session).ConfigureAwait(false);
+                await CreateGoodItemsAsync(session, subscriptionId, ValueItem(nodeId, 1)).ConfigureAwait(false);
+                var acks = new List<SubscriptionAcknowledgement>();
+                var changes = new List<(uint Handle, DataValue Value)>();
+                for (int publish = 0; publish < 5 && changes.Count == 0; publish++)
+                {
+                    await PublishOnceAsync(session, acks, null, changes).ConfigureAwait(false);
+                }
+                Assert.That(changes, Is.Not.Empty, "No data change.");
+                Assert.That(changes[0].Value.WrappedValue.TryGetValue(out int reported), Is.True);
+                Assert.That(reported, Is.EqualTo(written));
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(session, subscriptionId).ConfigureAwait(false);
+                await CloseAsync(session).ConfigureAwait(false);
             }
         }
 

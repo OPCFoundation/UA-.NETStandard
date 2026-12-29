@@ -150,7 +150,8 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         /// <param name="provider">The provider to use for capture and configuration.</param>
         /// <param name="provisionNodes">
-        /// Whether historization registers in-memory nodes and applies the supplied capabilities.
+        /// Whether historization registers in-memory nodes and applies the supplied capabilities. The
+        /// nodes of a node manager that is being activated are registered when it is published.
         /// When false, the caller must provision nodes beforehand; capture setup leaves their
         /// provider capabilities unchanged.
         /// </param>
@@ -173,7 +174,8 @@ namespace Opc.Ua.Server.Historian
 
         /// <summary>
         /// Marks <paramref name="variable"/> as historizing and registers
-        /// it with the in-memory provider when one is bound. Optionally
+        /// it with the in-memory provider when one is bound; while the
+        /// node manager is being activated, once it is published. Optionally
         /// sets the <c>HistoryRead</c> / <c>HistoryWrite</c> access level
         /// bits and the <see cref="BaseVariableState.Historizing"/> flag.
         /// <paramref name="historyAccessLevel"/> defaults to
@@ -239,12 +241,17 @@ namespace Opc.Ua.Server.Historian
 
             if (m_provisionNodes && Provider is InMemoryHistorianProvider inMemory)
             {
-                inMemory.Register(variable.NodeId, capabilities);
+                Provision(inMemory, variable.NodeId, capabilities);
             }
 
             if (systemContext != null)
             {
                 EnsureAnnotationsProperty(systemContext, variable, capabilities, historyAccessLevel);
+                if (capabilities != null)
+                {
+                    AdjustWhenPublished(systemContext, variable, variable.NodeId, capabilities, current =>
+                        EnsureAnnotationsProperty(systemContext, variable, current, historyAccessLevel));
+                }
             }
 
             if (autoCapture)
@@ -282,11 +289,16 @@ namespace Opc.Ua.Server.Historian
                 autoCapture: autoCapture,
                 captureOptions: captureOptions);
             EnsureProvider();
-            await HistoricalDataConfigurationInstaller.EnsureInstalledAsync(
+            HistorianNodeCapabilities configured = await GetProvisionedCapabilitiesAsync(
+                variable.NodeId,
+                capabilities,
+                cancellationToken).ConfigureAwait(false);
+            HistoricalDataConfigurationState configuration = HistoricalDataConfigurationInstaller.EnsureInstalled(
                 systemContext,
                 variable,
-                Provider!,
-                cancellationToken).ConfigureAwait(false);
+                configured);
+            AdjustWhenPublished(systemContext, configuration, variable.NodeId, configured, current =>
+                HistoricalDataConfigurationInstaller.Replace(systemContext, configuration, configured, current));
             return this;
         }
 
@@ -323,51 +335,144 @@ namespace Opc.Ua.Server.Historian
             }
             if (m_provisionNodes && Provider is InMemoryHistorianProvider inMemory)
             {
-                inMemory.Register(
-                    notifier.NodeId,
-                    capabilities ??
-                    HistorianNodeCapabilities.EventReadWrite);
+                capabilities ??= HistorianNodeCapabilities.EventReadWrite;
+                Provision(inMemory, notifier.NodeId, capabilities);
             }
             HistorianNodeCapabilities effectiveCapabilities = capabilities ??
                 await Provider!.GetCapabilitiesAsync(
                     notifier.NodeId,
                     cancellationToken).ConfigureAwait(false);
-            byte historyBits = eventNotifier ??
-                (byte)(
-                    (effectiveCapabilities.ReadEventHistory
-                        ? EventNotifiers.HistoryRead
-                        : 0) |
-                    (effectiveCapabilities.SupportsAnyEventUpdate
-                        ? EventNotifiers.HistoryWrite
-                        : 0));
+            byte historyBits = eventNotifier ?? GetHistoryBits(effectiveCapabilities);
+            HistorianEventCapture? capture = null;
             lock (m_captureSinkLock)
             {
                 ThrowIfDisposing();
                 if (autoCapture)
                 {
-                    AttachEventCapture(
+                    capture = AttachEventCapture(
                         notifier,
                         effectiveCapabilities,
                         captureOptions);
                 }
+                historyBits = (byte)(historyBits & ~notifier.EventNotifier);
                 notifier.EventNotifier = (byte)(
                     notifier.EventNotifier |
                     historyBits);
             }
+            AdjustWhenPublished(systemContext, notifier, notifier.NodeId, effectiveCapabilities, current =>
+            {
+                capture?.ReplaceCapabilities(current);
+                if (!eventNotifier.HasValue)
+                {
+                    notifier.EventNotifier = (byte)(
+                        (notifier.EventNotifier & ~historyBits) | GetHistoryBits(current));
+                }
+            });
             if (!installConfiguration)
             {
                 return null;
             }
-            return await HistoricalEventConfigurationInstaller
-                .EnsureInstalledAsync(
-                    systemContext,
-                    notifier,
-                    Provider!,
-                    cancellationToken)
-                .ConfigureAwait(false);
+            HistorianNodeCapabilities configured = await GetProvisionedCapabilitiesAsync(
+                notifier.NodeId,
+                capabilities,
+                cancellationToken).ConfigureAwait(false);
+            HistoricalEventConfigurationState configuration = HistoricalEventConfigurationInstaller.EnsureInstalled(
+                systemContext,
+                notifier,
+                configured);
+            AdjustWhenPublished(systemContext, configuration, notifier.NodeId, configured, current =>
+                HistoricalEventConfigurationInstaller.Replace(systemContext, configuration, configured, current));
+            return configuration;
         }
 
-        private void AttachEventCapture(
+        /// <summary>
+        /// The event notifier bits that announce what a historian supports for a node.
+        /// </summary>
+        private static byte GetHistoryBits(HistorianNodeCapabilities capabilities)
+        {
+            return (byte)(
+                (capabilities.ReadEventHistory
+                    ? EventNotifiers.HistoryRead
+                    : 0) |
+                (capabilities.SupportsAnyEventUpdate
+                    ? EventNotifiers.HistoryWrite
+                    : 0));
+        }
+
+        /// <summary>
+        /// Registers a node with the in-memory historian. The nodes of a node manager that is not
+        /// published yet are registered when it is, so a manager that fails to activate does not
+        /// change a historian that is in use.
+        /// </summary>
+        private void Provision(
+            InMemoryHistorianProvider historian,
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities)
+        {
+            if (Registry is StagedHistorianProviderRegistry candidate)
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, capabilities);
+            }
+            else
+            {
+                historian.Register(nodeId, capabilities);
+            }
+        }
+
+        /// <summary>
+        /// Adjusts a node that shows the capabilities of <see cref="Provision"/> when its node manager
+        /// is published and the application set other ones until then.
+        /// </summary>
+        /// <param name="systemContext">The context of the node manager.</param>
+        /// <param name="node">The node to adjust; it can get new children.</param>
+        /// <param name="nodeId">The registered node.</param>
+        /// <param name="capabilities">The capabilities the node shows.</param>
+        /// <param name="adjust">Applies the current capabilities.</param>
+        private void AdjustWhenPublished(
+            ISystemContext systemContext,
+            NodeState node,
+            NodeId nodeId,
+            HistorianNodeCapabilities capabilities,
+            Action<HistorianNodeCapabilities> adjust)
+        {
+            if (!m_provisionNodes ||
+                Provider is not InMemoryHistorianProvider historian ||
+                Registry is not StagedHistorianProviderRegistry candidate)
+            {
+                return;
+            }
+            candidate.AdjustWhenPublished(historian, nodeId, capabilities, async (current, addNode) =>
+            {
+                var children = new List<BaseInstanceState>();
+                node.GetChildren(systemContext, children);
+                var existing = new HashSet<BaseInstanceState>(children);
+                adjust(current);
+                children.Clear();
+                node.GetChildren(systemContext, children);
+                foreach (BaseInstanceState child in children)
+                {
+                    if (!existing.Contains(child))
+                    {
+                        await addNode(child).ConfigureAwait(false);
+                    }
+                }
+            });
+        }
+
+        /// <summary>
+        /// The capabilities the provider reports for a node once its registration has taken effect.
+        /// </summary>
+        private async ValueTask<HistorianNodeCapabilities> GetProvisionedCapabilitiesAsync(
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities,
+            CancellationToken cancellationToken)
+        {
+            return m_provisionNodes && Provider is InMemoryHistorianProvider inMemory
+                ? capabilities ?? inMemory.DefaultCapabilities
+                : await Provider!.GetCapabilitiesAsync(nodeId, cancellationToken).ConfigureAwait(false);
+        }
+
+        private HistorianEventCapture AttachEventCapture(
             BaseObjectState notifier,
             HistorianNodeCapabilities capabilities,
             HistorianCaptureOptions? captureOptions)
@@ -382,7 +487,7 @@ namespace Opc.Ua.Server.Historian
                         m_eventCaptureHandlers[i].Notifier,
                         notifier))
                     {
-                        return;
+                        return m_eventCaptureHandlers[i].Capture;
                     }
                 }
                 EnsureRegisteredWithLifecycle();
@@ -418,6 +523,7 @@ namespace Opc.Ua.Server.Historian
                             capture));
                     ThrowIfDisposing();
                     notifier.EventReported += handler;
+                    return capture;
                 }
                 finally
                 {

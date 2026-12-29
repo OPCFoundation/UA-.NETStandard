@@ -55,7 +55,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The namespaces the provider owns; the first is its default namespace.
         /// </summary>
-        IReadOnlyList<string> NamespaceUris { get; }
+        ArrayOf<string> NamespaceUris { get; }
 
         /// <summary>
         /// Starts the provider: connect to the backend, and declare the references the
@@ -133,10 +133,10 @@ namespace Opc.Ua.Server
         /// attributes.
         /// </summary>
         /// <remarks>
-        /// The host does not copy the list. It keeps the list and a position in it while a client
-        /// pages through the references, so the list must not change after it was returned.
+        /// The host does not copy the array. It keeps the array and a position in it while a client
+        /// pages through the references, so the array must not change after it was returned.
         /// </remarks>
-        ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken);
@@ -154,7 +154,9 @@ namespace Opc.Ua.Server
         /// </para>
         /// <para>
         /// The host also reads the values of monitored items here, unless the provider monitors its
-        /// nodes itself (<see cref="IMonitoringNodeProvider"/>).
+        /// nodes itself (<see cref="IMonitoringNodeProvider"/>). It reads the MinimumSamplingInterval
+        /// for itself, with a context that has no Session and no user
+        /// (<see cref="OperationContext.IsServerInitiated"/>).
         /// </para>
         /// </remarks>
         ValueTask ReadAsync(
@@ -190,11 +192,12 @@ namespace Opc.Ua.Server
     /// The host checks that the object of each call is an Object or ObjectType and that the
     /// method is an executable Method, checks the Call permission on both, and passes the
     /// calls to <see cref="CallAsync"/>. A client can name the method of the object or its
-    /// declaration on the type, which can be a node of another provider;
+    /// declaration on the type or a supertype, which can be nodes of other providers;
     /// <see cref="CallOperation.Method"/> is the component of the object with the name of the
-    /// declaration, or the declaration when the object has no such component. The provider
-    /// validates that the method belongs to the object, answers <c>Bad_MethodInvalid</c>
-    /// when it does not, and sets a result or an error on every operation. The outputs count
+    /// declaration, or the declaration when the object has no such component. The host finds the
+    /// methods with <see cref="INodeProvider.GetReferencesAsync"/> and answers
+    /// <c>Bad_MethodInvalid</c> when neither the object nor its type has the method as a component.
+    /// The provider sets a result or an error on every operation. The outputs count
     /// towards the size limit of the response: <see cref="CallOperation.Error"/> is
     /// <c>Bad_ResponseTooLarge</c> after a result that exceeds it. The whole Call then fails, so
     /// the provider should not run the remaining methods. The host reports the audit event of a
@@ -229,16 +232,33 @@ namespace Opc.Ua.Server
     /// moment an item exists. The host checks the permissions and the AccessLevel for the current
     /// user of the subscription before it queues a value. A denied item reports the status only:
     /// an item on a Variable that is not readable is created and reports <c>Bad_NotReadable</c>
-    /// (OPC 10000-4 5.13.2.1). The host cannot check an item that was created in another way, so
-    /// it refuses it with <c>Bad_NotSupported</c> and has the provider delete it.
+    /// (OPC 10000-4 5.13.2.1). The result of an operation has to be the item the factory created
+    /// for it. The host refuses any other one with <c>Bad_NotSupported</c> and has the provider
+    /// delete the items of the request that are not a result, except items that belong to another
+    /// request.
     /// </para>
     /// <para>
-    /// The host validates the filters of the requests, so the provider only gets valid ones. A new
-    /// item applies its filter; to modify an item, pass the requested filter to
-    /// <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> and set the result as the
-    /// error of the operation. The host answers an aggregate with
-    /// <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it from the values a
-    /// provider reports.
+    /// The values reach the client as the provider reports them, except those of the
+    /// UserRolePermissions, UserAccessLevel, UserExecutable and UserWriteMask. These depend on the
+    /// user, whom the provider does not know when it reports a value, so for them a report only tells
+    /// that the attribute changed: the host then reads it with
+    /// <see cref="INodeProvider.ReadAsync"/> for the current user of the subscription. The provider
+    /// has to return the new value from there before it reports it. The provider applies the
+    /// <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and the
+    /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> of each item to its own copy of the
+    /// value before it reports it, for example with
+    /// <see cref="BaseVariableState.ApplyIndexRangeAndDataEncoding"/>, and reports the error of a
+    /// value it cannot transform, such as <c>Bad_IndexRangeNoData</c>, instead of the value.
+    /// </para>
+    /// <para>
+    /// The host checks that the node has the monitored attribute and validates the filters of the
+    /// requests, so the provider only gets valid ones. The user must be allowed to read the EURange
+    /// property for a deadband in percent. A new item applies its filter; the
+    /// <see cref="IProviderMonitoredItemModifier"/> of a request applies a changed one. The items
+    /// refuse <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> with
+    /// <c>Bad_NotSupported</c>, because the host did not validate its parameters. The host answers
+    /// an aggregate with <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it
+    /// from the values a provider reports.
     /// </para>
     /// <para>
     /// The items cannot leave the provider that created them. The host refuses items of a
@@ -249,7 +269,6 @@ namespace Opc.Ua.Server
     /// </remarks>
     public interface IMonitoringNodeProvider :
         INodeProvider,
-        IModifyMonitoredItemsAsyncNodeManager,
         IDeleteMonitoredItemsAsyncNodeManager,
         ISetMonitoringModeAsyncNodeManager,
         ITransferMonitoredItemsAsyncNodeManager
@@ -267,6 +286,21 @@ namespace Opc.Ua.Server
             OperationContext context,
             IProviderMonitoredItemFactory items,
             ReadOnlyMemory<MonitoredItemCreateOperation> operations,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Modifies monitored items of the provider.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="items">Modifies the items of the request.</param>
+        /// <param name="operations">
+        /// The items to modify; set an error on those the provider does not modify.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the request.</param>
+        ValueTask ModifyMonitoredItemsAsync(
+            OperationContext context,
+            IProviderMonitoredItemModifier items,
+            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken);
     }
 
@@ -301,11 +335,17 @@ namespace Opc.Ua.Server
         /// The item applies the filter the client requests, which the host validated before.
         /// </remarks>
         /// <param name="operation">The operation, which holds the parameters the client requests.</param>
-        /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
+        /// <param name="samplingInterval">
+        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
+        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
+        /// the node. Sample the source with the SamplingInterval of the returned item.
+        /// </param>
         /// <param name="queueSize">
         /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
         /// </param>
         /// <returns>The item the provider reports its values to.</returns>
+        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+        /// <exception cref="InvalidOperationException">The request has completed.</exception>
         ISampledDataChangeMonitoredItem Create(
             MonitoredItemCreateOperation operation,
             double samplingInterval,
@@ -313,17 +353,63 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
+    /// Modifies the monitored items of one request for an <see cref="IMonitoringNodeProvider"/>.
+    /// </summary>
+    public interface IProviderMonitoredItemModifier
+    {
+        /// <summary>
+        /// The timestamps the client wants; the items apply it.
+        /// </summary>
+        TimestampsToReturn TimestampsToReturn { get; }
+
+        /// <summary>
+        /// Modifies the monitored item of an operation and sets the result of the operation.
+        /// </summary>
+        /// <remarks>
+        /// The item applies the parameters the client requests, with the filter the host validated
+        /// for this operation, in one step. The host answers an operation the provider reports as
+        /// Good without this call with <c>Bad_NotSupported</c>.
+        /// </remarks>
+        /// <param name="operation">The operation, which holds the item and the requested parameters.</param>
+        /// <param name="samplingInterval">
+        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
+        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
+        /// the node. Sample the source with the SamplingInterval the item has afterwards.
+        /// </param>
+        /// <param name="queueSize">
+        /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
+        /// </param>
+        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
+        /// <exception cref="InvalidOperationException">The request has completed.</exception>
+        void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize);
+    }
+
+    /// <summary>
     /// A raw provider that keeps references other providers declare on its nodes.
     /// </summary>
     /// <remarks>
     /// When the provider is reloaded at runtime, the host adds the references that are still
-    /// declared to the replacement.
+    /// declared to the replacement. Without this capability the host logs a warning for the
+    /// references other providers declare on the provider's nodes at startup, and refuses those
+    /// added later with <c>Bad_NotSupported</c>.
+    /// <para>
+    /// The host names a target on this server with its namespace index. It makes one call at a time,
+    /// so a call must not wait for another change of a reference on a node of the provider. From the
+    /// preparation of a reload until the last request of the replaced provider has completed, both
+    /// providers get every change: first the one that is replaced, then the replacement. When one of
+    /// them throws, the host takes the change back at the others with the opposite call.
+    /// </para>
     /// </remarks>
     public interface IExternalReferenceTarget
     {
         /// <summary>
-        /// Adds the declared references whose source the provider owns.
+        /// Adds references other providers declare on nodes of this provider. The host leaves out
+        /// every source for which <see cref="INodeProvider.ResolveAsync"/> returns no handle.
         /// </summary>
+        /// <remarks>
+        /// A node can have one of the references already, and must not get it twice: the host also
+        /// adds a reference again when its removal failed.
+        /// </remarks>
         ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken);
 
         /// <summary>
@@ -351,14 +437,32 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="create">Creates the provider for a host context.</param>
         /// <param name="namespaceUris">
-        /// The namespaces of the provider, known before it is created (routing needs them).
+        /// The namespaces of the provider, known before it is created (routing needs them). None when
+        /// only the provider knows them.
         /// </param>
-        /// <exception cref="ArgumentNullException"><paramref name="create"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">A namespace URI is <c>null</c> or empty.</exception>
         public static IAsyncNodeManagerFactory CreateFactory(
             Func<INodeProviderContext, ApplicationConfiguration, INodeProvider> create,
             params string[] namespaceUris)
         {
-            return new NodeProviderFactory(create ?? throw new ArgumentNullException(nameof(create)), namespaceUris);
+            if (create == null)
+            {
+                throw new ArgumentNullException(nameof(create));
+            }
+            if (namespaceUris == null)
+            {
+                throw new ArgumentNullException(nameof(namespaceUris));
+            }
+            foreach (string namespaceUri in namespaceUris)
+            {
+                if (string.IsNullOrWhiteSpace(namespaceUri))
+                {
+                    throw new ArgumentException("A namespace URI must not be empty.", nameof(namespaceUris));
+                }
+            }
+            // the caller can change its array later.
+            return new NodeProviderFactory(create, [.. namespaceUris]);
         }
 
         /// <summary>

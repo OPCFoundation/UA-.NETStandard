@@ -39,8 +39,8 @@ namespace Opc.Ua.Server.Historian
                 throw new ArgumentException(
                     "The historian provider does not support event history.",
                     nameof(provider));
-            m_capabilities = capabilities ??
-                throw new ArgumentNullException(nameof(capabilities));
+            m_captured = new CapturedEvents(capabilities ??
+                throw new ArgumentNullException(nameof(capabilities)));
             m_options = options ?? new HistorianCaptureOptions();
             BoundedChannelOptions channelOptions = HistorianCaptureSink.CreateChannelOptions(m_options);
             m_timeProvider = timeProvider ??
@@ -48,9 +48,6 @@ namespace Opc.Ua.Server.Historian
                 TimeProvider.System;
             m_cleanupStarted = cleanupStarted;
             m_logger = server.Telemetry.CreateLogger<HistorianEventCapture>();
-            m_fields = BuildCaptureFields(
-                capabilities.EventFields,
-                capabilities.MandatoryEventFields);
             m_channel = Channel.CreateBounded<CaptureEvent>(
                 channelOptions,
                 OnEventDropped);
@@ -66,6 +63,15 @@ namespace Opc.Ua.Server.Historian
                 m_shutdownCts.Dispose();
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Replaces the capabilities that select the captured events and their fields.
+        /// </summary>
+        /// <param name="capabilities">The capabilities of the notifier.</param>
+        internal void ReplaceCapabilities(HistorianNodeCapabilities capabilities)
+        {
+            m_captured = new CapturedEvents(capabilities);
         }
 
         /// <summary>
@@ -198,9 +204,10 @@ namespace Opc.Ua.Server.Historian
                 StringComparer.Ordinal);
             var qualifiedFields =
                 new Dictionary<HistorianEventFieldKey, Variant>();
-            for (int i = 0; i < m_fields.Count; i++)
+            CapturedEvents captured = m_captured;
+            for (int i = 0; i < captured.Fields.Count; i++)
             {
-                SimpleAttributeOperand operand = m_fields[i];
+                SimpleAttributeOperand operand = captured.Fields[i];
                 ServiceResult validation = NumericRange.Validate(
                     operand.IndexRange ?? string.Empty,
                     out NumericRange indexRange);
@@ -229,6 +236,7 @@ namespace Opc.Ua.Server.Historian
                 ? id
                 : ByteString.From(Guid.NewGuid().ToByteArray());
             NodeId eventType = ResolveEventType(
+                captured.EventTypes,
                 filterContext,
                 eventInstance,
                 qualifiedFields);
@@ -424,6 +432,7 @@ namespace Opc.Ua.Server.Historian
         }
 
         private NodeId ResolveEventType(
+            ArrayOf<NodeId> eventTypes,
             IFilterContext context,
             IFilterTarget eventInstance,
             IReadOnlyDictionary<HistorianEventFieldKey, Variant> fields)
@@ -438,9 +447,9 @@ namespace Opc.Ua.Server.Historian
             }
             if (eventType.IsNull)
             {
-                for (int i = 0; i < m_capabilities.EventTypes.Count; i++)
+                for (int i = 0; i < eventTypes.Count; i++)
                 {
-                    NodeId candidate = m_capabilities.EventTypes[i];
+                    NodeId candidate = eventTypes[i];
                     if (!candidate.IsNull &&
                         eventInstance.IsTypeOf(context, candidate))
                     {
@@ -457,7 +466,7 @@ namespace Opc.Ua.Server.Historian
                 eventType = ObjectTypeIds.BaseEventType;
             }
             if (eventType.IsNull ||
-                !IsSupportedEventType(eventType))
+                !IsSupportedEventType(eventTypes, eventType))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadTypeDefinitionInvalid,
@@ -466,15 +475,15 @@ namespace Opc.Ua.Server.Historian
             return eventType;
         }
 
-        private bool IsSupportedEventType(NodeId eventType)
+        private bool IsSupportedEventType(ArrayOf<NodeId> eventTypes, NodeId eventType)
         {
-            if (m_capabilities.EventTypes.IsEmpty)
+            if (eventTypes.IsEmpty)
             {
                 return true;
             }
-            for (int i = 0; i < m_capabilities.EventTypes.Count; i++)
+            for (int i = 0; i < eventTypes.Count; i++)
             {
-                NodeId supported = m_capabilities.EventTypes[i];
+                NodeId supported = eventTypes[i];
                 if (eventType == supported ||
                     m_server.TypeTree.IsTypeOf(eventType, supported))
                 {
@@ -640,11 +649,10 @@ namespace Opc.Ua.Server.Historian
 
         private readonly IServerInternal m_server;
         private readonly IHistorianEventProvider m_provider;
-        private readonly HistorianNodeCapabilities m_capabilities;
         private readonly HistorianCaptureOptions m_options;
         private readonly TimeProvider m_timeProvider;
         private readonly ILogger m_logger;
-        private readonly ArrayOf<SimpleAttributeOperand> m_fields;
+        private volatile CapturedEvents m_captured;
         private readonly Channel<CaptureEvent> m_channel;
         private readonly CancellationTokenSource m_shutdownCts;
         private readonly Task m_consumer;
@@ -654,6 +662,18 @@ namespace Opc.Ua.Server.Historian
         private long m_droppedEvents;
         private long m_rejectedEvents;
         private int m_disposed;
+
+        /// <summary>
+        /// The types and the fields of the events to capture.
+        /// </summary>
+        private sealed class CapturedEvents(HistorianNodeCapabilities capabilities)
+        {
+            public ArrayOf<NodeId> EventTypes { get; } = capabilities.EventTypes;
+
+            public ArrayOf<SimpleAttributeOperand> Fields { get; } = BuildCaptureFields(
+                capabilities.EventFields,
+                capabilities.MandatoryEventFields);
+        }
 
         private readonly record struct CaptureEvent(
             NodeState Notifier,

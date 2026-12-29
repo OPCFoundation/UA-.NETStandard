@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,9 +30,14 @@ namespace Opc.Ua.Server
             if (configuration?.ServerConfiguration is { } limits)
             {
                 m_maxDurableQueueSize = (uint)limits.MaxDurableNotificationQueueSize;
-                m_minSamplingInterval = limits.MinSupportedSamplingInterval;
                 m_samplingRates = limits.AvailableSamplingRates.ToArray() ?? [];
             }
+            m_requestWork = new BackgroundTaskScope(nameof(SampledNodeProviderNodeManager), context.Telemetry);
+            m_stopping = m_requestWork.ShutdownToken;
+            m_items = new SamplingGroupMonitoredItemManager(
+                this,
+                Server,
+                new SamplingGroupManager(Server, this, MaxQueueSize, m_maxDurableQueueSize, m_samplingRates));
         }
 
         /// <inheritdoc/>
@@ -47,6 +53,8 @@ namespace Opc.Ua.Server
         {
             await StopSamplingAsync().ConfigureAwait(false);
             await base.DisposeAsync().ConfigureAwait(false);
+            m_requestWork.Dispose();
+            m_items.Dispose();
             m_registrationLock.Dispose();
         }
 
@@ -61,88 +69,197 @@ namespace Opc.Ua.Server
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
         {
-            SamplingGroupMonitoredItemManager items = GetItems();
+            bool isServed = await TryRunAsync(
+                ct => CreateItemsAsync(
+                    context,
+                    subscriptionId,
+                    publishingInterval,
+                    timestampsToReturn,
+                    operations,
+                    createDurable,
+                    monitoredItemIdFactory,
+                    ct),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; !isServed && ii < operations.Length; ii++)
+            {
+                MonitoredItemCreateOperation operation = operations.Span[ii];
+                if (operation.Handle != null && operation.MonitoredItem == null)
+                {
+                    // the nodes go with their provider.
+                    operation.SetError(StatusCodes.BadNodeIdUnknown);
+                }
+            }
+        }
+
+        private async ValueTask CreateItemsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            ReadOnlyMemory<MonitoredItemCreateOperation> operations,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemIdFactory,
+            CancellationToken cancellationToken)
+        {
             ServerSystemContext systemContext = GetSystemContext(context);
+            var accepted = new List<(
+                MonitoredItemCreateOperation Operation,
+                NodeHandle Handle,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult Filter)>(operations.Length);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                MonitoredItemCreateOperation operation = operations.Span[ii];
+                if (operation.Handle is not { } handle)
+                {
+                    continue;
+                }
+                MonitoredItemCreateRequest request = operation.Request;
+                uint attributeId = request.ItemToMonitor.AttributeId;
+                (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
+                    context, handle, attributeId, cancellationToken).ConfigureAwait(false);
+                if (metadata != null)
+                {
+                    error = await ValidateRolePermissionsAsync(
+                        context,
+                        handle.NodeId,
+                        MonitoredReadAuthorization.PermissionFor(attributeId),
+                        cancellationToken).ConfigureAwait(false);
+                }
+                if (metadata == null || ServiceResult.IsBad(error))
+                {
+                    operation.SetError(error);
+                    continue;
+                }
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
+                    context,
+                    handle,
+                    metadata,
+                    attributeId,
+                    request.RequestedParameters.Filter,
+                    isRouted: true,
+                    cancellationToken).ConfigureAwait(false);
+                if (StatusCode.IsBad(filter.StatusCode))
+                {
+                    operation.SetError(filter.StatusCode);
+                    continue;
+                }
+                accepted.Add((operation, handle, filter));
+            }
+            double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
+                accepted.ConvertAll(entry => (entry.Handle, entry.Operation.Request.ItemToMonitor.AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+
             var created = new List<(MonitoredItemCreateOperation Operation, ISampledDataChangeMonitoredItem Item)>(
-                operations.Length);
+                accepted.Count);
             int completed = 0;
             try
             {
-                for (int ii = 0; ii < operations.Length; ii++)
+                for (int ii = 0; ii < accepted.Count; ii++)
                 {
-                    MonitoredItemCreateOperation operation = operations.Span[ii];
-                    if (operation.Handle is not { } handle)
-                    {
-                        continue;
-                    }
-                    MonitoredItemCreateRequest request = operation.Request;
-                    uint attributeId = request.ItemToMonitor.AttributeId;
-                    (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
-                        context, handle, attributeId, cancellationToken).ConfigureAwait(false);
-                    if (metadata != null)
-                    {
-                        error = await ValidateRolePermissionsAsync(
-                            context,
-                            handle.NodeId,
-                            MonitoredReadAuthorization.PermissionFor(attributeId),
-                            cancellationToken).ConfigureAwait(false);
-                    }
-                    if (metadata == null || ServiceResult.IsBad(error))
-                    {
-                        operation.SetError(error);
-                        continue;
-                    }
-                    MonitoringParameters parameters = request.RequestedParameters;
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
-                        context, handle, metadata, attributeId, parameters.Filter, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (StatusCode.IsBad(filter.StatusCode))
-                    {
-                        operation.SetError(filter.StatusCode);
-                        continue;
-                    }
-                    created.Add((operation, items.CreateMonitoredItem(
-                        Server,
-                        this,
-                        systemContext,
+                    (MonitoredItemCreateOperation operation, NodeHandle handle,
+                        AsyncCustomNodeManager.ValidateMonitoringFilterResult filter) = accepted[ii];
+                    MonitoringParameters parameters = operation.Request.RequestedParameters;
+                    created.Add((operation, m_items.CreateUnsampledItem(
+                        context,
                         handle,
                         subscriptionId,
                         publishingInterval,
-                        context.DiagnosticsMask,
                         timestampsToReturn,
-                        request,
+                        operation.Request,
                         filter.Range,
                         filter.FilterToUse,
-                        ReviseSamplingInterval(parameters.SamplingInterval, publishingInterval),
-                        ReviseQueueSize(createDurable, parameters.QueueSize),
+                        ReviseSamplingInterval(
+                            parameters.SamplingInterval, publishingInterval, minimumIntervals[ii]),
                         createDurable,
-                        monitoredItemIdFactory,
-                        s_addNoNode)));
+                        monitoredItemIdFactory)));
                 }
-
+                // the provider can have changed the access since the check above. It does not read a
+                // value the subscriber may not see: the item reports the denial.
+                var denials = new ServiceResult?[created.Count];
+                var readable = new List<ISampledDataChangeMonitoredItem>(created.Count);
+                for (int ii = 0; ii < denials.Length; ii++)
+                {
+                    ISampledDataChangeMonitoredItem item = created[ii].Item;
+                    ServiceResult permission = await ValidateRolePermissionsAsync(
+                        context,
+                        item.ManagerHandle!.NodeId,
+                        MonitoredReadAuthorization.PermissionFor(item.AttributeId),
+                        cancellationToken).ConfigureAwait(false);
+                    if (ServiceResult.IsBad(permission))
+                    {
+                        denials[ii] = permission;
+                    }
+                    else
+                    {
+                        readable.Add(item);
+                    }
+                }
                 (DataValue[] values, ServiceResult[] errors) = await ReadItemsAsync(
-                    context, created.ConvertAll(entry => entry.Item), cancellationToken).ConfigureAwait(false);
+                    context, readable, cancellationToken).ConfigureAwait(false);
+                int read = 0;
                 for (; completed < created.Count; completed++)
                 {
                     (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[completed];
-                    if (IsFatal(errors[completed]))
+                    DataValue value = default;
+                    ServiceResult error = ServiceResult.Good;
+                    ServiceResult? denial = denials[completed];
+                    if (denial == null)
                     {
-                        Discard(items, systemContext, item);
-                        operation.SetError(errors[completed]);
-                        continue;
+                        value = values[read];
+                        error = errors[read++];
+                        if (IsRefused(error, value, out ServiceResult? refusal))
+                        {
+                            Discard(systemContext, item);
+                            operation.SetError(refusal);
+                            continue;
+                        }
+                        // the provider can change the access to a node while it reads the value. The check
+                        // reads a value that depends on the user again.
+                        DeliveryAccess access = await CheckDeliveryAsync(
+                            context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken)
+                            .ConfigureAwait(false);
+                        if (ServiceResult.IsBad(access.Status))
+                        {
+                            denial = access.Status;
+                        }
+                        else if (MonitoredReadAuthorization.DependsOnUser(item.AttributeId))
+                        {
+                            value = access.Value;
+                            error = access.Status;
+                        }
                     }
-                    Queue(context, item, values[completed], errors[completed], ignoreFilters: false, initialValue: true);
+                    // a provider can ignore the cancellation, and an item that nothing samples is no result.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    Queue(
+                        context,
+                        item,
+                        denial == null ? value : CreateDenial(denial),
+                        denial ?? error,
+                        ignoreFilters: false,
+                        initialValue: true);
+                    m_items.StartSampling(context, item);
                     operation.SetResult(item);
                 }
             }
             finally
             {
+                // a provider that stops samples none of the items, so those before the cut are no
+                // result either.
+                for (int ii = 0; completed < created.Count && m_stopping.IsCancellationRequested && ii < completed; ii++)
+                {
+                    (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[ii];
+                    if (ReferenceEquals(operation.MonitoredItem, item))
+                    {
+                        Discard(systemContext, item);
+                        operation.SetResult(null!, StatusCodes.BadNodeIdUnknown);
+                    }
+                }
                 // items without a result after a failure or a cancellation.
                 for (; completed < created.Count; completed++)
                 {
-                    Discard(items, systemContext, created[completed].Item);
+                    Discard(systemContext, created[completed].Item);
                 }
-                items.ApplyChanges();
+                m_items.ApplyChanges();
             }
         }
 
@@ -153,45 +270,85 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<MonitoredItemModifyOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            SamplingGroupMonitoredItemManager items = GetItems();
+            bool isServed = await TryRunAsync(
+                ct => ModifyItemsAsync(context, timestampsToReturn, operations, ct),
+                cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; !isServed && ii < operations.Length; ii++)
+            {
+                MonitoredItemModifyOperation operation = operations.Span[ii];
+                if (operation.MonitoredItem is { DataChangeItem: not null, ManagerHandle: not null })
+                {
+                    // the nodes go with their provider.
+                    operation.SetError(StatusCodes.BadNodeIdUnknown);
+                }
+            }
+        }
+
+        private async ValueTask ModifyItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
+            CancellationToken cancellationToken)
+        {
             ServerSystemContext systemContext = GetSystemContext(context);
+            var accepted = new List<(
+                MonitoredItemModifyOperation Operation,
+                ISampledDataChangeMonitoredItem Item,
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult Filter)>(operations.Length);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                MonitoredItemModifyOperation operation = operations.Span[ii];
+                if (operation.MonitoredItem is not { DataChangeItem: { } item, ManagerHandle: { } handle })
+                {
+                    continue;
+                }
+                (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
+                    context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+                if (metadata == null)
+                {
+                    operation.SetError(error);
+                    continue;
+                }
+                AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
+                    context,
+                    handle,
+                    metadata,
+                    item.AttributeId,
+                    operation.Request.RequestedParameters.Filter,
+                    isRouted: true,
+                    cancellationToken).ConfigureAwait(false);
+                if (StatusCode.IsBad(filter.StatusCode))
+                {
+                    operation.SetError(filter.StatusCode);
+                    continue;
+                }
+                accepted.Add((operation, item, filter));
+            }
+            double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
+                accepted.ConvertAll(entry => (entry.Operation.MonitoredItem.ManagerHandle!, entry.Item.AttributeId)),
+                cancellationToken).ConfigureAwait(false);
+            // from here on all of the items are modified, or none.
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                for (int ii = 0; ii < operations.Length; ii++)
+                for (int ii = 0; ii < accepted.Count; ii++)
                 {
-                    MonitoredItemModifyOperation operation = operations.Span[ii];
-                    if (operation.MonitoredItem is not
-                        { DataChangeItem: { } item, ManagerHandle: { } handle } monitoredItem)
-                    {
-                        continue;
-                    }
-                    (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
-                        context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
-                    if (metadata == null)
-                    {
-                        operation.SetError(error);
-                        continue;
-                    }
+                    (MonitoredItemModifyOperation operation, ISampledDataChangeMonitoredItem item,
+                        AsyncCustomNodeManager.ValidateMonitoringFilterResult filter) = accepted[ii];
+                    IMonitoredItem monitoredItem = operation.MonitoredItem;
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
-                        context, handle, metadata, item.AttributeId, parameters.Filter, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (StatusCode.IsBad(filter.StatusCode))
-                    {
-                        operation.SetError(filter.StatusCode);
-                        continue;
-                    }
                     // a negative sampling interval selects the publishing interval (OPC 10000-4 7.21).
                     double publishingInterval = monitoredItem.SubscriptionCallback is ISubscription subscription
                         ? subscription.PublishingInterval
                         : item.SamplingInterval;
-                    operation.SetError(items.ModifyMonitoredItem(
+                    operation.SetError(m_items.ModifyMonitoredItem(
                         systemContext,
                         context.DiagnosticsMask,
                         timestampsToReturn,
                         filter.FilterToUse,
                         filter.Range,
-                        ReviseSamplingInterval(parameters.SamplingInterval, publishingInterval),
+                        ReviseSamplingInterval(
+                            parameters.SamplingInterval, publishingInterval, minimumIntervals[ii]),
                         ReviseQueueSize(monitoredItem.IsDurable, parameters.QueueSize),
                         item,
                         operation.Request));
@@ -199,7 +356,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                items.ApplyChanges();
+                m_items.ApplyChanges();
             }
         }
 
@@ -209,7 +366,6 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            SamplingGroupMonitoredItemManager items = GetItems();
             ServerSystemContext systemContext = GetSystemContext(context);
             await m_registrationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -218,10 +374,10 @@ namespace Opc.Ua.Server
                 {
                     if (operation.MonitoredItem is { DataChangeItem: { } item, ManagerHandle: { } handle })
                     {
-                        operation.SetError(items.DeleteMonitoredItem(systemContext, item, handle));
+                        operation.SetError(m_items.DeleteMonitoredItem(systemContext, item, handle));
                     }
                 }
-                items.ApplyChanges();
+                m_items.ApplyChanges();
             }
             finally
             {
@@ -236,20 +392,19 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<MonitoredItemOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            SamplingGroupMonitoredItemManager items = GetItems();
             ServerSystemContext systemContext = GetSystemContext(context);
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 MonitoredItemOperation operation = operations.Span[ii];
                 if (operation.MonitoredItem is { DataChangeItem: { } item, ManagerHandle: { } handle })
                 {
-                    (ServiceResult error, _) = await items
+                    (ServiceResult error, _) = await m_items
                         .SetMonitoringModeAsync(systemContext, item, monitoringMode, handle, cancellationToken)
                         .ConfigureAwait(false);
                     operation.SetError(error);
                 }
             }
-            items.ApplyChanges();
+            m_items.ApplyChanges();
         }
 
         /// <inheritdoc/>
@@ -278,8 +433,21 @@ namespace Opc.Ua.Server
             IUserIdentity savedOwnerIdentity,
             CancellationToken cancellationToken = default)
         {
-            SamplingGroupMonitoredItemManager items = GetItems();
+            // the items a provider that stops leaves alone stay unresolved.
+            _ = await TryRunAsync(
+                ct => RestoreItemsAsync(itemsToRestore, monitoredItems, savedOwnerIdentity, ct),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask RestoreItemsAsync(
+            IList<IStoredMonitoredItem> itemsToRestore,
+            IList<IMonitoredItem> monitoredItems,
+            IUserIdentity savedOwnerIdentity,
+            CancellationToken cancellationToken)
+        {
             ServerSystemContext systemContext = Server.DefaultSystemContext.Copy();
+            using var owner = new OperationContext(
+                new RequestHeader(), null, RequestType.CreateMonitoredItems, RequestLifetime.None, savedOwnerIdentity);
             try
             {
                 for (int ii = 0; ii < itemsToRestore.Count; ii++)
@@ -291,16 +459,37 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    // an item whose node is missing stays unresolved: the server adopts it once the
-                    // node is back.
-                    (_, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+                    // an item whose node is missing, or has changed so that the filter does not fit
+                    // any more, stays unresolved: the server adopts it once a provider can.
+                    (_, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                         null, handle, stored.AttributeId, cancellationToken).ConfigureAwait(false);
                     if (metadata == null)
                     {
                         continue;
                     }
+                    AsyncCustomNodeManager.ValidateMonitoringFilterResult filter = await ValidateFilterAsync(
+                        owner,
+                        handle,
+                        metadata,
+                        stored.AttributeId,
+                        stored.OriginalFilter is { } original ? new ExtensionObject(original) : default,
+                        isRouted: false,
+                        cancellationToken).ConfigureAwait(false);
+                    if (StatusCode.IsBad(filter.StatusCode))
+                    {
+                        continue;
+                    }
+                    double samplingInterval = await ReviseSamplingIntervalAsync(
+                        handle, stored.AttributeId, stored.SamplingInterval, cancellationToken)
+                        .ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    stored.SamplingInterval = samplingInterval;
+                    // the item can come from a source that reported its changes without sampling.
+                    stored.SourceSamplingInterval = DataChangeMonitoredItem.PolledSourceInterval;
+                    stored.FilterToUse = filter.FilterToUse;
+                    stored.Range = filter.Range is { } range ? range.High - range.Low : 0;
                     stored.QueueSize = ReviseQueueSize(stored.IsDurable, stored.QueueSize);
-                    if (items.RestoreMonitoredItem(
+                    if (m_items.RestoreMonitoredItem(
                         Server,
                         this,
                         systemContext,
@@ -317,7 +506,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                items.ApplyChanges();
+                m_items.ApplyChanges();
             }
         }
 
@@ -333,9 +522,11 @@ namespace Opc.Ua.Server
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
-            (ServiceResult error, _) = await PrepareAdoptionAsync(monitoredItem, cancellationToken)
-                .ConfigureAwait(false);
-            return error;
+            ServiceResult result = StatusCodes.BadNodeIdUnknown;
+            bool isServed = await TryRunAsync(
+                async ct => (result, _) = await PrepareAdoptionAsync(monitoredItem, ct).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+            return isServed ? result : StatusCodes.BadNodeIdUnknown;
         }
 
         /// <inheritdoc/>
@@ -360,7 +551,7 @@ namespace Opc.Ua.Server
                 {
                     return ServiceResult.Good;
                 }
-                (ServiceResult result, _) = ((IMonitoredItemSourceManager)GetItems()).ReleaseSource(
+                (ServiceResult result, _) = ((IMonitoredItemSourceManager)m_items).ReleaseSource(
                     GetSystemContext(context), monitoredItem, sourceRevision, s_removeNoNode);
                 return result;
             }
@@ -382,6 +573,22 @@ namespace Opc.Ua.Server
             }
             await NodeManagerEventSources.GetItemSourceGeneration(Server, this, binding)
                 .CompleteSourceReleasesAsync(monitoredItem, cancellationToken).ConfigureAwait(false);
+            ServiceResult result = StatusCodes.BadNodeIdUnknown;
+            bool isServed = await TryRunAsync(
+                async ct => result = await AdoptItemAsync(monitoredItem, adoption, ct).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
+            return isServed ? result : StatusCodes.BadNodeIdUnknown;
+        }
+
+        /// <summary>
+        /// Takes over an item. The value it continues with is queued before the host samples the
+        /// item, so it never follows a newer sample.
+        /// </summary>
+        private async ValueTask<ServiceResult> AdoptItemAsync(
+            IMonitoredItem monitoredItem,
+            MonitoredItemAdoption adoption,
+            CancellationToken cancellationToken)
+        {
             (ServiceResult error, AdoptedSource? source) = await PrepareAdoptionAsync(
                 monitoredItem, cancellationToken).ConfigureAwait(false);
             if (source == null)
@@ -391,8 +598,9 @@ namespace Opc.Ua.Server
             await m_registrationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                adoption.Range = source.Range;
-                (ServiceResult result, bool changed) = ((IMonitoredItemSourceManager)GetItems()).AdoptSource(
+                cancellationToken.ThrowIfCancellationRequested();
+                adoption.Bound = () => Continue(monitoredItem.DataChangeItem!, source);
+                (ServiceResult result, _) = ((IMonitoredItemSourceManager)m_items).AdoptSource(
                     GetSystemContext(source.Context),
                     source.Handle,
                     monitoredItem,
@@ -401,21 +609,24 @@ namespace Opc.Ua.Server
                     adoption.SourceRevision,
                     adoption);
                 adoption.Generation = null;
-                if (changed && ServiceResult.IsGood(result))
-                {
-                    Queue(
-                        source.Context,
-                        monitoredItem.DataChangeItem!,
-                        source.Value,
-                        source.Error,
-                        ignoreFilters: true,
-                        initialValue: false);
-                }
                 return result;
             }
             finally
             {
                 m_registrationLock.Release();
+            }
+
+            static void Continue(ISampledDataChangeMonitoredItem item, AdoptedSource source)
+            {
+                if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                {
+                    if (source.Range is { } range)
+                    {
+                        native.SetRange(range);
+                    }
+                    native.SetPolling(source.SamplingInterval);
+                }
+                Queue(source.Context, item, source.Value, source.Error, ignoreFilters: true, initialValue: false);
             }
         }
 
@@ -446,7 +657,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
             OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(monitoredItem);
 #pragma warning restore CA2000
-            (ServiceResult error, NodeMetadata? metadata) = await ValidateSourceNodeAsync(
+            (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                 context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
             {
@@ -456,47 +667,71 @@ namespace Opc.Ua.Server
                 ? new ExtensionObject(original)
                 : default;
             AsyncCustomNodeManager.ValidateMonitoringFilterResult validation = await ValidateFilterAsync(
-                context, handle, metadata, item.AttributeId, filter, cancellationToken).ConfigureAwait(false);
+                context, handle, metadata, item.AttributeId, filter, isRouted: false, cancellationToken)
+                .ConfigureAwait(false);
             if (StatusCode.IsBad(validation.StatusCode))
             {
-                // ends this item only: another status would refuse the replacement for all items.
-                return (
-                    new ServiceResult(StatusCodes.BadFilterNotAllowed, new ServiceResult(validation.StatusCode)), null);
+                return (MonitoredItemFilterValidation.ToAttachResult(validation.StatusCode), null);
+            }
+            double samplingInterval = await ReviseSamplingIntervalAsync(
+                handle, item.AttributeId, item.SamplingInterval, cancellationToken).ConfigureAwait(false);
+            // the provider can have changed the access since it described the node.
+            (error, metadata) = await GetMonitoredNodeAsync(
+                context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return (error, null);
             }
             ServiceResult access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
                 .ConfigureAwait(false);
             if (ServiceResult.IsBad(access))
             {
-                return (
-                    ServiceResult.Good,
-                    new AdoptedSource(
-                        context,
-                        handle,
-                        DataValue.FromStatusCode(
-                            access.StatusCode,
-                            ((Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System)
-                                .GetUtcNow().UtcDateTime),
-                        access,
-                        validation.Range));
+                return Deny();
             }
             (DataValue[] values, ServiceResult[] errors) = await ReadAsync(
                 context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
                 .ConfigureAwait(false);
-            return IsFatal(errors[0])
-                ? (errors[0], null)
-                : (ServiceResult.Good, new AdoptedSource(
-                    context,
-                    handle,
-                    ServiceResult.IsBad(errors[0])
-                        ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
-                        : values[0],
+            if (IsRefused(errors[0], values[0], out ServiceResult? refusal))
+            {
+                return (refusal, null);
+            }
+
+            // the provider can change the access to a node while it reads the value.
+            (error, metadata) = await GetMonitoredNodeAsync(
+                context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return (error, null);
+            }
+            access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsBad(access))
+            {
+                access = await ValidateReadAccessAsync(context, handle, item.AttributeId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            if (ServiceResult.IsBad(access))
+            {
+                return Deny();
+            }
+            DataValue value = ServiceResult.IsBad(errors[0])
+                ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
+                : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
+            return (ServiceResult.Good, new AdoptedSource(
+                context, handle, value, ServiceResult.Good, validation.Range, samplingInterval));
+
+            (ServiceResult, AdoptedSource?) Deny()
+            {
+                return (
                     ServiceResult.Good,
-                    validation.Range));
+                    new AdoptedSource(
+                        context, handle, CreateDenial(access), access, validation.Range, samplingInterval));
+            }
         }
 
         /// <summary>
-        /// Whether the subscriber of an item may access the node with the given metadata. The
-        /// node may not be published yet, so the server cannot look up its permissions.
+        /// Whether the subscriber of an item may access the node with the given metadata.
         /// </summary>
         private async ValueTask<ServiceResult> ValidateAccessAsync(
             OperationContext context,
@@ -509,48 +744,60 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadUserAccessDenied;
             }
-            PermissionType permission = MonitoredReadAuthorization.PermissionFor(
-                monitoredItem.DataChangeItem!.AttributeId);
-            try
-            {
-                metadata = await AddNamespaceDefaultsAsync(context, metadata, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ServiceResultException exception)
-            {
-                return new ServiceResult(exception);
-            }
-            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
-                Server, context, metadata, permission);
-            return ServiceResult.IsBad(result)
-                ? result
-                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
+            return await ValidatePermissionsAsync(
+                context,
+                metadata,
+                MonitoredReadAuthorization.PermissionFor(monitoredItem.DataChangeItem!.AttributeId),
+                checksRestrictions: true,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// The metadata of the node of an item, or the error that refuses the item.
+        /// The value an item reports when the subscriber has no access.
         /// </summary>
-        private async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> ValidateSourceNodeAsync(
-            OperationContext? context,
-            NodeHandle handle,
-            uint attributeId,
+        private DataValue CreateDenial(ServiceResult access)
+        {
+            return DataValue.FromStatusCode(
+                access.StatusCode,
+                ((Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        }
+
+        /// <summary>
+        /// The shortest interval at which the Value of each node may be sampled, or
+        /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
+        /// provider does not tell it. The host samples a node that reports continuously too.
+        /// </summary>
+        private async ValueTask<double[]> ReadMinimumSamplingIntervalsAsync(
+            List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
         {
-            NodeMetadata? metadata;
-            try
+            double[] intervals = await GetMinimumSamplingIntervalsAsync(nodes, cancellationToken)
+                .ConfigureAwait(false);
+            for (int ii = 0; ii < intervals.Length; ii++)
             {
-                metadata = await Provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
+                if (intervals[ii] <= 0)
+                {
+                    intervals[ii] = MinimumSamplingIntervals.Indeterminate;
+                }
             }
-            catch (ServiceResultException exception)
-            {
-                return (new ServiceResult(exception), null);
-            }
-            if (metadata == null)
-            {
-                return (StatusCodes.BadNodeIdUnknown, null);
-            }
-            return Attributes.IsValid(metadata.NodeClass, attributeId)
-                ? (ServiceResult.Good, metadata)
-                : (StatusCodes.BadAttributeIdInvalid, null);
+            return intervals;
+        }
+
+        /// <summary>
+        /// The interval at which this provider is polled for an item that another source served
+        /// before: no faster than its variable supports.
+        /// </summary>
+        private async ValueTask<double> ReviseSamplingIntervalAsync(
+            NodeHandle handle,
+            uint attributeId,
+            double samplingInterval,
+            CancellationToken cancellationToken)
+        {
+            double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
+                [(handle, attributeId)], cancellationToken).ConfigureAwait(false);
+            double revised = ReviseSamplingInterval(samplingInterval, samplingInterval, minimumIntervals[0]);
+            // as for a new item: 0 asks for the fastest rate.
+            return revised > 0 ? revised : DataChangeMonitoredItem.PolledSourceInterval;
         }
 
         /// <summary>
@@ -625,31 +872,33 @@ namespace Opc.Ua.Server
             }
         }
 
-        private static void Discard(
-            SamplingGroupMonitoredItemManager items,
-            ServerSystemContext context,
-            ISampledDataChangeMonitoredItem item)
+        private void Discard(ServerSystemContext context, ISampledDataChangeMonitoredItem item)
         {
-            items.DeleteMonitoredItem(context, item, item.ManagerHandle!);
+            m_items.DeleteMonitoredItem(context, item, item.ManagerHandle!);
             item.Dispose();
         }
 
         /// <summary>
         /// Whether the first read shows that the item cannot be monitored at all. Any other error
-        /// is the first value of the item.
+        /// is the first value of the item. A provider can answer with an error or with the status of
+        /// the value.
         /// </summary>
-        private static bool IsFatal(ServiceResult error)
+        private static bool IsRefused(
+            ServiceResult error,
+            in DataValue value,
+            [NotNullWhen(true)] out ServiceResult? refusal)
         {
-            StatusCode code = error?.StatusCode ?? StatusCodes.Good;
-            return code == StatusCodes.BadAttributeIdInvalid ||
-                code == StatusCodes.BadDataEncodingInvalid ||
-                code == StatusCodes.BadDataEncodingUnsupported;
-        }
-
-        private double ReviseSamplingInterval(double requested, double publishingInterval)
-        {
-            return SubscriptionManager.CalculateRevisedSamplingInterval(
-                requested, publishingInterval, MinimumSamplingIntervals.Indeterminate, m_minSamplingInterval);
+            bool isError = ServiceResult.IsBad(error);
+            StatusCode code = isError ? error.StatusCode : value.StatusCode;
+            if (code != StatusCodes.BadAttributeIdInvalid &&
+                code != StatusCodes.BadDataEncodingInvalid &&
+                code != StatusCodes.BadDataEncodingUnsupported)
+            {
+                refusal = null;
+                return false;
+            }
+            refusal = isError ? error : new ServiceResult(code);
+            return true;
         }
 
         private uint ReviseQueueSize(bool isDurable, uint requested)
@@ -658,34 +907,60 @@ namespace Opc.Ua.Server
                 isDurable, requested, MaxQueueSize, m_maxDurableQueueSize);
         }
 
-        private SamplingGroupMonitoredItemManager GetItems()
+        /// <summary>
+        /// Runs a request that registers items for sampling, unless the provider is about to stop. The
+        /// stop cancels the request and waits for it, so no item is registered after the sampler ended.
+        /// </summary>
+        /// <returns><c>false</c> when the provider stops: the request was refused or cut off.</returns>
+        private async ValueTask<bool> TryRunAsync(
+            Func<CancellationToken, ValueTask> request,
+            CancellationToken cancellationToken)
         {
-            lock (m_itemsLock)
+            bool isEntered = m_requests.TryEnter(out GenerationGate.Lease? lease);
+            using (lease)
             {
-                return m_items ??= new SamplingGroupMonitoredItemManager(
-                    this,
-                    Server,
-                    new SamplingGroupManager(
-                        Server, this, MaxQueueSize, m_maxDurableQueueSize, m_samplingRates));
+                if (!isEntered)
+                {
+                    return false;
+                }
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, m_stopping);
+                try
+                {
+                    await request(linked.Token).ConfigureAwait(false);
+                    return true;
+                }
+                catch (OperationCanceledException) when (
+                    m_stopping.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    return false;
+                }
             }
         }
 
         /// <summary>
-        /// Stops the sampling and waits for the samples that still read from the provider. A call
-        /// after a cancelled one waits for the same samples.
+        /// Stops the sampling for good and waits for the requests and the samples that still read
+        /// from the provider. Another call waits for the same ones.
         /// </summary>
         private Task StopSamplingAsync()
         {
-            lock (m_itemsLock)
+            lock (m_stopLock)
             {
-                if (m_items is { } items)
+                if (m_samplingStopped == null)
                 {
-                    m_items = null;
+                    m_requests.Retire();
                     // not under the lock: the cancellation runs callbacks of the provider.
-                    m_samplingStopped = Task.WhenAll(
-                        m_samplingStopped, Task.Run(() => items.StopAsync().AsTask(), CancellationToken.None));
+                    m_samplingStopped = Task.Run(StopAsync, CancellationToken.None);
                 }
                 return m_samplingStopped;
+            }
+
+            async Task StopAsync()
+            {
+                // the scope cancels the requests, and waits for them no longer than the sampler waits
+                // for its samples.
+                m_requestWork.Run(nameof(StopSamplingAsync), _ => new ValueTask(m_requests.WaitForDrainAsync()));
+                await m_requestWork.DisposeAsync().ConfigureAwait(false);
+                await m_items.StopAsync().ConfigureAwait(false);
             }
         }
 
@@ -697,12 +972,14 @@ namespace Opc.Ua.Server
         /// <param name="Value">The first value, or the status the item reports instead.</param>
         /// <param name="Error">The error that goes with the value.</param>
         /// <param name="Range">The EURange a deadband in percent refers to.</param>
+        /// <param name="SamplingInterval">The interval at which the provider is polled.</param>
         private sealed record AdoptedSource(
             OperationContext Context,
             NodeHandle Handle,
             DataValue Value,
             ServiceResult Error,
-            Range? Range);
+            Range? Range,
+            double SamplingInterval);
 
         // the nodes are no NodeState objects, so there is nothing to keep in a component cache.
         private static readonly Func<ISystemContext, NodeHandle, NodeState, NodeState> s_addNoNode =
@@ -710,11 +987,13 @@ namespace Opc.Ua.Server
         private static readonly Action<ISystemContext, NodeHandle> s_removeNoNode = static (_, _) => { };
 
         private readonly SemaphoreSlim m_registrationLock = new(1, 1);
-        private readonly Lock m_itemsLock = new();
+        private readonly GenerationGate m_requests = new(NodeManagerGenerationState.Live);
+        private readonly BackgroundTaskScope m_requestWork;
+        private readonly CancellationToken m_stopping;
+        private readonly Lock m_stopLock = new();
         private readonly uint m_maxDurableQueueSize = 200000;
-        private readonly double m_minSamplingInterval;
         private readonly SamplingRateGroup[] m_samplingRates = [];
-        private SamplingGroupMonitoredItemManager? m_items;
-        private Task m_samplingStopped = Task.CompletedTask;
+        private readonly SamplingGroupMonitoredItemManager m_items;
+        private Task? m_samplingStopped;
     }
 }

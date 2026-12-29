@@ -528,7 +528,13 @@ The samples show each form:
 you need to follow the data change items of the manager and closing sessions.
 They run on the request path, so keep them short. A subclass that overrides one
 of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
-implementation, which calls the observers.
+implementation, which calls the observers. An observer that throws changes neither
+the result of the request nor what the other observers see: the manager logs the
+error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves to
+the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
+runs once the subscription belongs to its new session; a transfer that fails is not
+reported. It can delete that subscription or close a session and wait for it. Other
+requests for them wait until all observers have run.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -536,14 +542,16 @@ of the manager. It takes precedence over the historian registry of the server.
 historian that exists only once the server has started or that differs between
 nodes.
 
-The server includes the historian of `UseHistorian(historian)` in its
-`HistoryServerCapabilities` while the manager is part of the address space, and
-`new HistorianConformanceContributor(server)` claims its profiles. It is not added
-to the registry. A historian selected per node is used for the requests of its
-nodes only, so register it with the server as well when the capabilities have to
-include it. `Historize()` of the fluent builder captures values into the historian
-of the manager, which has to exist when `Historize()` runs; another provider for a
-variable of the manager throws an `InvalidOperationException`.
+The server adds the capabilities of the historian of `UseHistorian(historian)` to
+those it configures itself in `HistoryServerCapabilities` while the manager is part
+of the address space, and `new HistorianConformanceContributor(server)` claims its
+profiles. It is not added to the registry. A historian selected per node is used for
+the requests of its nodes only, so register it with the server as well when the
+capabilities have to include it. `Historize()` of the fluent builder captures values
+into the historian of the manager, which has to exist when `Historize()` runs; another
+provider for a variable of the manager throws an `InvalidOperationException`. An
+`InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
+manager is published, so a reload that fails leaves the historian unchanged.
 
 ### Which override becomes what
 
@@ -590,7 +598,8 @@ the methods of the condition find the branch by the EventId.
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
   both and requires both; it answers `Bad_UserAccessDenied` when only the user is
-  denied.
+  denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
+  answers itself is limited to what the node allows.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -598,8 +607,8 @@ the methods of the condition find the branch by the EventId.
 - `GetReferencesAsync` returns every reference of a node, forward and inverse
   (`HasTypeDefinition` included). The host filters by direction, reference type
   and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
-  from the same list, so Browse and path translation always agree. The host does
-  not copy the list. A continuation point keeps it, so do not change it after you
+  from the same array, so Browse and path translation always agree. The host does
+  not copy the array. A continuation point keeps it, so do not change it after you
   returned it. Browse leaves out targets the user may not browse, so set
   `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
   visible to everybody.
@@ -611,6 +620,8 @@ the methods of the condition find the branch by the EventId.
   metadata holds from the metadata when the provider leaves the operation alone,
   and answers `Bad_AttributeIdInvalid` for the rest. Set a result yourself for
   attributes the metadata has no member for, such as Description.
+- A `NodeState` in the handle of `ResolveAsync` is for the provider only. The host takes
+  the values from `ReadAsync` and the permissions from `GetMetadataAsync`.
 - `WriteAsync` and `CallAsync` of the capabilities receive the routed operation
   slices of the request; set a result or an error on every operation. Permissions
   are checked before the provider is called, and a call whose method is unknown or
@@ -624,24 +635,44 @@ the methods of the condition find the branch by the EventId.
 - The outputs of a call count towards the size limit of the response. When a
   result exceeds it, `CallOperation.Error` is `Bad_ResponseTooLarge` and the whole
   Call fails, so stop running the remaining methods.
-- A client may call the method of an object by the declaration on its type, also
-  when another node manager owns the type. `CallOperation.Method` is then the
-  component of the object with the name of the declaration, and its permissions
-  count. The provider validates that the method belongs to the object.
+- A method that can be called is a `HasComponent` target of the object in
+  `GetReferencesAsync`, or of its type or a supertype. The host answers
+  `Bad_MethodInvalid` for any other method. A client may call the method of an object
+  by the declaration on the type, also when another node manager owns the type.
+  `CallOperation.Method` is then the component of the object with the name of the
+  declaration, and its permissions count.
 - The host owns the data change monitored items. It samples the nodes with
   `ReadAsync` at the sampling rates and queue limits of the server configuration,
-  in one call for all items with the same rate, and applies deadbands (a deadband in
-  percent needs an `EURange` property that the provider returns with `HasProperty`). It restores the items of durable
-  subscriptions, and the items continue when the provider is reloaded at runtime.
-  Aggregate filters answer `Bad_MonitoredItemFilterUnsupported`.
+  in one call for all items with the same rate, and applies deadbands. It restores the
+  items of durable subscriptions, and samples them once the server runs. The items continue
+  when the provider is reloaded at runtime.
+- To limit how fast the host samples the Value of a variable, answer the
+  `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
+  created, modified or restored, and when a replacement of the provider takes it over.
+  Without an answer, or with one that is not positive, only the limits of the server apply.
+  The host reads it for itself, with a context that has no Session and no user
+  (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
+- An item on an attribute that the `NodeClass` of the metadata does not have answers
+  `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
+  `Bad_MonitoredItemFilterUnsupported`.
+- A deadband in percent needs an `EURange` property that the provider returns with
+  `HasProperty`. The host reads it like a Read of the user: another node manager can own
+  or replace the property, and a user who may not read it gets
+  `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
-  metadata of a sampled node and checks the permissions before it reports a sample.
+  metadata of a sampled node after every read, the first one included, and checks the
+  permissions and the `AccessLevel` before it reports a sample. It checks the permissions
+  before a sample too, and does not read a value its subscriber may not see.
+- A durable item is restored with the `EURange` the provider returns now. An item whose
+  filter does not fit any more is not restored.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
-- The host calls `StopAsync` and disposes the provider after the last sample returned. Observe the
-  cancellation in `ReadAsync`: the host stops waiting after 30 seconds.
+- The host calls `StopAsync` and disposes the provider after the last sample returned, after the
+  last request that creates, modifies, restores or takes over an item, and after the last change of
+  a reference of another node manager. Observe the cancellation in
+  `ReadAsync` and `GetMetadataAsync`: the host stops waiting after 30 seconds.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the
@@ -651,18 +682,47 @@ the methods of the condition find the branch by the EventId.
   access is denied. When the check takes long, the reported values wait for it in
   their order: the filter, the sampling interval and the discard policy of the item
   apply as if there were no wait, so no more values wait than its queue holds. The
-  host refuses an item that was created in another way with `Bad_NotSupported`,
-  because it cannot check its values.
-- The host validates the filter of a monitored item before an
-  `IMonitoringNodeProvider` gets the request, and the item applies it. To modify an
-  item, pass the requested filter to `ModifyAttributes` and set the result as the
-  error of the operation.
+  filter compares a value with the last one the subscriber was allowed to see. The
+  client gets the status of a denied access once, not for every value, and the
+  sampling starts anew after it, so the first value it may see again is not delayed: it
+  does not wait for the end of the sampling interval either. Pass the
+  cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
+  when the item is disabled or deleted. The result of an operation has to be the item
+  the factory created for it: the host refuses any other one with `Bad_NotSupported`
+  and has the provider delete the items of the request that are not a result.
+- `UserRolePermissions`, `UserAccessLevel`, `UserExecutable` and `UserWriteMask` depend
+  on the user, whom an `IMonitoringNodeProvider` does not know when it reports a
+  value. For an item on one of them, `QueueValue` only tells that the attribute
+  changed: the host then reads it with `ReadAsync` for the current user of the
+  subscription, and the client gets that value. Return the new value from `ReadAsync`
+  before you report it. Several reports that wait for one read are one change.
+- An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
+  the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
+  example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
+  `QueueValue`. Report the error, such as `Bad_IndexRangeNoData`, when a value cannot
+  be transformed.
+- The host validates the attribute and the filter of a monitored item before an
+  `IMonitoringNodeProvider` gets the request, and the item applies the filter. To modify
+  an item, call `Modify` of the `IProviderMonitoredItemModifier` of the request with the
+  revised sampling interval and queue size. It applies them with the validated filter of
+  the operation and sets the result. The items refuse a direct `ModifyAttributes`.
 - The queue of an item is never larger than `MaxNotificationQueueSize` of the server
   configuration, whatever size the provider passes on.
+- The sampling interval of an item is never shorter than `MinSupportedSamplingInterval`
+  of the server configuration and the `MinimumSamplingInterval` attribute of the node,
+  which the host reads for itself with `ReadAsync`, as for the items it samples. No limit
+  applies when that attribute is 0, for a node that reports continuously. Sample the
+  source with the `SamplingInterval` of the item after `Create` or `Modify`, not with
+  the value the provider passed on.
+- A provider can own types. Return their supertype as an inverse `HasSubtype`
+  reference: the type tree of the server does not have them, so the host asks the
+  provider when a Browse, a path translation or a call depends on a subtype.
 - The items of an `IMonitoringNodeProvider` cannot move to another provider: items
   of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
   removal of the provider fails with a `NotSupportedException` while clients
   monitor its nodes.
+- `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
+  which `ResolveAsync` returns a handle, and no others. Ignore one the node has already.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.
@@ -672,6 +732,19 @@ the methods of the condition find the branch by the EventId.
   a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
   be read. When there are such references, the replacement has to implement
   `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
+  The old provider serves until the replacement is published, so both get the references that
+  change in between: first the old one, then the replacement. When one of them fails, the host
+  takes the change back at both, and the caller gets the failure. For that it asks for the
+  references of the node first, and changes nothing when the provider cannot answer.
+- When a provider goes for good, the host removes the other side of the references on its nodes.
+  It asks for the metadata of these nodes before `StopAsync`, because another node manager with the
+  same namespace can own them.
+- The host changes the references of a provider one at a time, and names a target on
+  this server with its namespace index.
+- A provider that is no `IExternalReferenceTarget` cannot keep references other node
+  managers add to its nodes. The server logs a warning for those declared at startup.
+  Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
+  its half either.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
   `ICallableNodeProvider` calls fail before they reach the provider. Event
   monitored items answer `Bad_NotSupported`; history answers
@@ -1516,12 +1589,15 @@ its definition. The steps run in this order:
 5. **Node hooks and bindings**, in registration order (see below).
 6. **References to other managers**: the reverse-reference pass stages
    references to nodes of other managers. They reach the host's
-   `externalReferences` only once the activation is sealed; the host publishes
-   them once every manager is activated.
+   `externalReferences` only once the last activated step succeeded; the host
+   publishes them once every manager is activated.
 7. **Seal** (fluent): no more graph authoring, `NotifyNodeAdded` replay,
    staged root notifiers and simulations start.
 8. **Activated steps**, only when every earlier step succeeded. The editor is
-   in runtime mode from here: edits emit model change events.
+   in runtime mode from here: edits emit model change events. The references to
+   nodes of other managers are still staged: other managers do not see one that a
+   step adds before the last step succeeded, and removing a node or a reference
+   drops the staged entry.
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
@@ -1664,8 +1740,8 @@ The contract, for every operation:
 - **Consistency.** Added subtrees run the registration pipeline, instance hooks
   included. The parent's forward reference is added locally, or through the
   owning manager when the parent belongs to another manager (staged into
-  `externalReferences` during activation; removing the reference during
-  activation drops the staged entry again). Removal releases monitored items
+  `externalReferences` during activation and its activated steps; removing the
+  reference before they completed drops the staged entry again). Removal releases monitored items
   (final values first), root notifiers, NodeId reservations and the references
   other managers hold, exactly as the DeleteNodes service does, and raises
   `OnPredefinedNodeRemoved` for every removed node. Fluent managers see

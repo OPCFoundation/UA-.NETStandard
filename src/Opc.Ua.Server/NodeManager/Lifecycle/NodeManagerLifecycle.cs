@@ -671,6 +671,7 @@ namespace Opc.Ua.Server
 
             try
             {
+                await ChangePreparer.AdjustHistorianNodesAsync(state.Prepared.NodeManager).ConfigureAwait(false);
                 if (state.ReadinessPending)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -1159,7 +1160,11 @@ namespace Opc.Ua.Server
                 deletedItems);
         }
 
-        private static bool IsExpectedMonitoredItemIncompatibility(ServiceResult result)
+        /// <summary>
+        /// Whether a node manager cannot take over a monitored item for a reason that ends the item
+        /// only. Any other status refuses the node manager.
+        /// </summary>
+        internal static bool IsExpectedMonitoredItemIncompatibility(ServiceResult result)
         {
             StatusCode statusCode = result.StatusCode;
             return statusCode == StatusCodes.BadNodeIdUnknown ||

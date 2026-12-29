@@ -45,7 +45,7 @@ namespace NodeProviderServer
         }
 
         /// <inheritdoc/>
-        public IReadOnlyList<string> NamespaceUris => [NamespaceUri];
+        public ArrayOf<string> NamespaceUris => [NamespaceUri];
 
         /// <inheritdoc/>
         public ValueTask StartAsync(
@@ -94,14 +94,14 @@ namespace NodeProviderServer
         }
 
         /// <inheritdoc/>
-        public ValueTask<IReadOnlyList<ProviderReference>> GetReferencesAsync(
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             if (!TryFind(handle, out Node node, out _))
             {
-                return new ValueTask<IReadOnlyList<ProviderReference>>([]);
+                return new ValueTask<ArrayOf<ProviderReference>>([]);
             }
 
             var references = new List<ProviderReference>();
@@ -139,7 +139,7 @@ namespace NodeProviderServer
                     AddParent(ReferenceTypeIds.HasComponent, node with { Kind = NodeKind.Article });
                     break;
             }
-            return new ValueTask<IReadOnlyList<ProviderReference>>(references);
+            return new ValueTask<ArrayOf<ProviderReference>>(references.ToArrayOf());
 
             void AddChild(NodeId referenceTypeId, Node child)
             {
@@ -274,16 +274,11 @@ namespace NodeProviderServer
         private CallMethodResult Withdraw(CallOperation operation)
         {
             CallMethodRequest request = operation.Request;
-            if (!TryFind(operation.Handle, out Node target, out Article? article))
+            // the host checked that the method is a component of the object, and only an article
+            // has one. A provider with several methods per object looks at the MethodId here.
+            if (!TryFind(operation.Handle, out _, out Article? article))
             {
                 return new CallMethodResult { StatusCode = StatusCodes.BadNodeIdUnknown };
-            }
-            // the host only checked that the method is a method of this provider.
-            if (!TryParse(request.MethodId, out Node method) ||
-                method != target with { Kind = NodeKind.Withdraw } ||
-                target.Kind != NodeKind.Article)
-            {
-                return new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid };
             }
             if (request.InputArguments.Count != 1)
             {

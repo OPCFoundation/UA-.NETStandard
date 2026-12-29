@@ -2537,7 +2537,7 @@ namespace Opc.Ua.Server
                 }
 
                 binding.TryInvalidateSource(adoption.SourceRevision, terminal: false);
-                if (!IsExpectedRecoveryFailure(attachResult))
+                if (!NodeManagerLifecycle.IsExpectedMonitoredItemIncompatibility(attachResult))
                 {
                     failures.Add(new ServiceResultException(attachResult));
                 }
@@ -2549,22 +2549,6 @@ namespace Opc.Ua.Server
                     "One or more monitored items could not be recovered.",
                     failures);
             }
-        }
-
-        private static bool IsExpectedRecoveryFailure(ServiceResult result)
-        {
-            StatusCode statusCode = result.StatusCode;
-            return statusCode == StatusCodes.BadNodeIdUnknown ||
-                statusCode == StatusCodes.BadAttributeIdInvalid ||
-                statusCode == StatusCodes.BadDataEncodingInvalid ||
-                statusCode == StatusCodes.BadDataEncodingUnsupported ||
-                statusCode == StatusCodes.BadFilterNotAllowed ||
-                statusCode == StatusCodes.BadFilterOperandInvalid ||
-                statusCode == StatusCodes.BadFilterOperatorInvalid ||
-                statusCode == StatusCodes.BadFilterOperatorUnsupported ||
-                statusCode == StatusCodes.BadFilterOperandCountMismatch ||
-                statusCode == StatusCodes.BadFilterElementInvalid ||
-                statusCode == StatusCodes.BadFilterLiteralInvalid;
         }
 
         private NodeManagerGeneration? GetLiveGeneration(IAsyncNodeManager nodeManager)

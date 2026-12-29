@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.AliasNames;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.TestFramework;
 
@@ -29,8 +30,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
 
-        private static readonly string[] s_allowedReads = ["Read Plant.Line.Station", "Read Plant.Line.Station.Speed"];
+        private static readonly string[] s_allowedReads =
+            ["Read Plant.Line.Station", "Read the name of Plant.Line.Station.Speed"];
         private static readonly string[] s_allowedWrites = ["Write Plant.Line.Station.Speed"];
+        private static readonly string[] s_calledEcho = ["Call Tools.Echo"];
 
         private string m_pkiRoot = null!;
         private ServerFixture<ProviderTierTestServer> m_fixture = null!;
@@ -282,6 +285,58 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(removed.ToList().Any(r => r.NodeId == inMemorySpeed), Is.False);
         }
 
+        /// <summary>
+        /// A provider that is no <see cref="IExternalReferenceTarget"/> cannot keep a reference, so
+        /// adding one fails, and the other end does not keep its half. An alias goes without it.
+        /// </summary>
+        /// <summary>
+        /// The server passes the references of all node managers to every host, a provider gets
+        /// those on its own nodes only.
+        /// </summary>
+        [Test]
+        public void ProviderGetsTheReferencesOnItsOwnNodesOnly()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            Assert.That(raw.ReferenceSources.Any(id => id.NamespaceIndex != raw.NamespaceIndex), Is.False);
+        }
+
+        [Test]
+        public async Task ReferencesToAProviderThatKeepsNoneAreRefusedAsync()
+        {
+            NodeId sensor = m_server.PushingProvider.Sensor;
+            NodeId speed = InMemoryId("Plant.Line.Station.Speed");
+            NodeState node = (await m_server.InMemory.Context.AddressSpace.FindNodeAsync(speed).ConfigureAwait(false))!;
+            node.AddReference(ReferenceTypeIds.HasEffect, true, sensor);
+            try
+            {
+                foreach (bool isInverse in new[] { false, true })
+                {
+                    Assert.That(
+                        async () => await m_server.InMemory.AddressSpace.AddReferenceAsync(
+                            sensor, ReferenceTypeIds.HasEffect, isInverse, speed).ConfigureAwait(false),
+                        Throws.TypeOf<ServiceResultException>()
+                            .With.Property(nameof(ServiceResultException.StatusCode))
+                            .EqualTo((StatusCode)StatusCodes.BadNotSupported));
+                }
+                // only the reference that was there before remains.
+                Assert.That(node.ReferenceExists(ReferenceTypeIds.HasEffect, true, sensor), Is.True);
+                Assert.That(node.ReferenceExists(ReferenceTypeIds.HasEffect, false, sensor), Is.False);
+            }
+            finally
+            {
+                node.RemoveReference(ReferenceTypeIds.HasEffect, true, sensor);
+            }
+
+            await AliasNameNodeMaterializer.UpdateInverseAliasReferenceAsync(
+                m_server.CurrentInstance,
+                m_server.CurrentInstance.DefaultSystemContext,
+                target: null,
+                sensor,
+                speed,
+                remove: false,
+                CancellationToken.None).ConfigureAwait(false);
+        }
+
         [Test]
         public async Task ReferencesToAnUnownedSourceAreIgnoredAsync()
         {
@@ -307,11 +362,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task BrowseHidesTargetsTheUserMayNotBrowseAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            IReadOnlyList<ProviderReference> references = await raw
+            ArrayOf<ProviderReference> references = await raw
                 .GetReferencesAsync(null, new NodeHandle { NodeId = raw.Id("Plant.Line") }, default)
                 .ConfigureAwait(false);
             Assert.That(
-                references.Select(r => r.TargetId), Does.Contain((ExpandedNodeId)raw.Id("Plant.Line.Secret")));
+                references.ToList().Select(r => r.TargetId), Does.Contain((ExpandedNodeId)raw.Id("Plant.Line.Secret")));
 
             foreach (NodeId line in new[] { raw.Id("Plant.Line"), InMemoryId("Plant.Line") })
             {
@@ -447,9 +502,136 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        /// <summary>
+        /// The manager reports what has happened already, so an observer that fails neither stops the
+        /// request nor hides the item from the others. All items of a request are processed.
+        /// </summary>
+        [Test]
+        public async Task ObserverThatFailsDoesNotStopAMonitoringRequestAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var failing = new FailingObserver();
+            var observer = new CountingObserver();
+            NodeId level = default;
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new FluentNodeManagerFactory(
+                        definition => definition
+                            .ConfigureFluent(nodes => level = nodes.AddVariable<double>("Level").Node.NodeId)
+                            .Observe(failing)
+                            .Observe(observer),
+                        "urn:opcfoundation.org:tests:providers:observed"))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                (RequestHeader header, SecureChannelContext channel) = await m_server
+                    .CreateAndActivateSessionAsync(nameof(ObserverThatFailsDoesNotStopAMonitoringRequestAsync))
+                    .ConfigureAwait(false);
+                uint subscriptionId = await CreateSubscriptionAsync(channel, header).ConfigureAwait(false);
+
+                CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
+                    channel, header, subscriptionId, TimestampsToReturn.Both,
+                    [Monitor(level), Monitor(level)],
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(items.Results.ToList().ConvertAll(result => result.StatusCode), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Created, Is.EqualTo(2));
+                ArrayOf<uint> itemIds = items.Results.ToList().ConvertAll(result => result.MonitoredItemId);
+
+                ModifyMonitoredItemsResponse modified = await m_server.ModifyMonitoredItemsAsync(
+                    channel, header, subscriptionId, TimestampsToReturn.Both,
+                    itemIds.ToList().ConvertAll(id => new MonitoredItemModifyRequest
+                    {
+                        MonitoredItemId = id,
+                        RequestedParameters = new MonitoringParameters { SamplingInterval = 500, QueueSize = 2 }
+                    }),
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(modified.Results.ToList().ConvertAll(result => result.StatusCode), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Modified, Is.EqualTo(2));
+
+                SetMonitoringModeResponse disabled = await m_server.SetMonitoringModeAsync(
+                    channel, header, subscriptionId, MonitoringMode.Disabled, itemIds, RequestLifetime.None)
+                    .ConfigureAwait(false);
+                Assert.That(disabled.Results.ToList(), Is.EqualTo(s_twoGood));
+                Assert.That(observer.LastModeChange, Is.EqualTo((MonitoringMode.Reporting, MonitoringMode.Disabled)));
+
+                DeleteMonitoredItemsResponse deleted = await m_server.DeleteMonitoredItemsAsync(
+                    channel, header, subscriptionId, itemIds, RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(deleted.Results.ToList(), Is.EqualTo(s_twoGood));
+                Assert.That(observer.Deleted, Is.EqualTo(2));
+                Assert.That(failing.Failures, Is.EqualTo(8));
+
+                failing.Fails = false;
+                await m_server.CloseSessionAsync(channel, header, true, RequestLifetime.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                failing.Fails = false;
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static readonly StatusCode[] s_twoGood = [StatusCodes.Good, StatusCodes.Good];
+
         private sealed class FailingObserver : NodeManagerObserver
         {
             public bool Fails { get; set; } = true;
+
+            /// <summary>How often it failed for a monitored item.</summary>
+            public int Failures => Volatile.Read(ref m_failures);
+
+            public override void OnMonitoredItemCreated(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem)
+            {
+                Fail();
+            }
+
+            public override async ValueTask OnMonitoredItemModifiedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                await Task.Yield();
+                Fail();
+            }
+
+            public override ValueTask OnMonitoredItemDeletedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                CancellationToken cancellationToken)
+            {
+                Fail();
+                return default;
+            }
+
+            public override ValueTask OnMonitoringModeChangedAsync(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem,
+                MonitoringMode previousMode,
+                MonitoringMode monitoringMode,
+                CancellationToken cancellationToken)
+            {
+                Fail();
+                return default;
+            }
+
+            private void Fail()
+            {
+                if (Fails)
+                {
+                    Interlocked.Increment(ref m_failures);
+                    throw new InvalidOperationException("The observer cannot process the item.");
+                }
+            }
+
+            private int m_failures;
 
             public override ValueTask OnSessionClosingAsync(
                 OperationContext context,
@@ -580,25 +762,29 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A client may name the declaration of a method, which can be a node of another provider.
-        /// The access of the method of the object counts, not the one of the declaration.
+        /// A client may name the declaration of a method on the type or a supertype, which can be
+        /// nodes of another provider. The access of the method of the object counts, not the one of
+        /// the declaration.
         /// </summary>
-        [Test]
-        public async Task CallOfADeclarationOfAnotherProviderUsesTheMethodOfTheObjectAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CallOfADeclarationOfAnotherProviderUsesTheMethodOfTheObjectAsync(bool inherited)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId tools = raw.Id("Tools");
-            NodeId declaration = CallbackId("Add");
-            var name = new QualifiedName("Add", declaration.NamespaceIndex);
+            NodeId declaration = MethodIds.FileType_Open;
+            var name = new QualifiedName(BrowseNames.Open);
             raw.ForgetReceived();
             try
             {
-                // the object has no such method: the provider decides.
-                CallMethodResult unrelated = await CallAsync(tools, declaration).ConfigureAwait(false);
-                Assert.That(unrelated.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
-                Assert.That(raw.Received, Has.Count.EqualTo(1));
-
+                // the name alone does not make a method of another type one of the object.
                 raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = name;
+                CallMethodResult unrelated = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
+                Assert.That(unrelated.StatusCode, Is.EqualTo(StatusCodes.BadMethodInvalid));
+                Assert.That(raw.Received, Is.Empty);
+
+                raw.Overlays["Tools"] = metadata => metadata.TypeDefinition =
+                    inherited ? ObjectTypeIds.TrustListType : ObjectTypeIds.FileType;
                 CallMethodResult called = await CallAsync(tools, declaration, Variant.From(7)).ConfigureAwait(false);
                 Assert.That(called.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(raw.Received.Last(), Is.EqualTo("Call Tools.Echo"));
@@ -812,10 +998,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        private sealed class ReplacingFactory(NodeId replaced, Func<NodeId, NodeState>? replacement = null)
+        private sealed class ReplacingFactory(
+            NodeId replaced,
+            Func<NodeId, NodeState>? replacement = null,
+            string namespaceUri = ProviderTierTestServer.RawNamespaceUri)
             : IAsyncNodeManagerFactory
         {
-            public ArrayOf<string> NamespacesUris => [ProviderTierTestServer.RawNamespaceUri];
+            public ArrayOf<string> NamespacesUris => [namespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
                 INodeProviderContext server,
@@ -823,7 +1012,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReplacingNodeManager(server, configuration, replaced, replacement));
+                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri));
             }
         }
 

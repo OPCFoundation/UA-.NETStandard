@@ -96,6 +96,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The result for a monitored item a node manager cannot take over because it refuses the
+        /// filter. That ends this item only, whatever status a validator returns: a status the
+        /// lifecycle does not expect would refuse the node manager, and with it all other items.
+        /// </summary>
+        internal static ServiceResult ToAttachResult(StatusCode refused)
+        {
+            var result = new ServiceResult(refused);
+            return ServiceResult.IsBad(result) &&
+                !NodeManagerLifecycle.IsExpectedMonitoredItemIncompatibility(result)
+                    ? new ServiceResult(StatusCodes.BadFilterNotAllowed, result)
+                    : result;
+        }
+
+        /// <summary>
         /// Revises an aggregate without a source-specific historian provider.
         /// </summary>
         internal static void ReviseDefaultAggregate(

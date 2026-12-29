@@ -480,9 +480,17 @@ namespace Opc.Ua.Server.AliasNames
             }
             else
             {
-                await server.NodeManager.AddReferencesAsync(targetId,
-                    [new NodeStateReference(ReferenceTypeIds.AliasFor, true, aliasNodeId)], cancellationToken)
-                    .ConfigureAwait(false);
+                try
+                {
+                    await server.NodeManager.AddReferencesAsync(targetId,
+                        [new NodeStateReference(ReferenceTypeIds.AliasFor, true, aliasNodeId)], cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadNotSupported)
+                {
+                    // the alias is of use without the inverse reference, which a raw provider that
+                    // is no IExternalReferenceTarget cannot keep.
+                }
             }
         }
 

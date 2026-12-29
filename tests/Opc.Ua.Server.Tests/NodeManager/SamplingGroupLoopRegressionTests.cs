@@ -264,6 +264,50 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(await ImmediateSampleTakenAsync(created: false).ConfigureAwait(false), Is.True);
         }
 
+        /// <summary>
+        /// The items of a stored subscription are restored before the server runs. Their group reads
+        /// nothing until then, and ends once the server does not run any more.
+        /// </summary>
+        [Test]
+        public async Task ItemsRestoredBeforeTheServerRunsAreSampledOnceItRunsAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            {
+                int running = 0;
+                int reads = 0;
+                server.SetupGet(value => value.IsRunning).Returns(() => Volatile.Read(ref running) != 0);
+                var manager = new Mock<IAsyncNodeManager>();
+                manager.Setup(value => value.ReadAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ReadOnlyMemory<ReadOperation>>(),
+                    It.IsAny<CancellationToken>()))
+                    .Callback(() => Interlocked.Increment(ref reads))
+                    .Returns(default(ValueTask));
+                manager.Setup(value => value.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+                using OperationContext context = CreateContext();
+                using var group = new SamplingGroup(
+                    server.Object, manager.Object, [new SamplingRateGroup(20, 20, 4)], context, 20);
+                Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1, 20, manager.Object);
+                Assert.That(group.StartMonitoring(context, item.Object, null, initialValueQueued: true), Is.True);
+                Assert.That(group.ApplyChanges(), Is.False);
+
+                await Task.Delay(300).ConfigureAwait(false);
+                Assert.That(Volatile.Read(ref reads), Is.Zero);
+
+                Volatile.Write(ref running, 1);
+                Assert.That(() => Volatile.Read(ref reads), Is.Positive.After(10000, 10));
+
+                Volatile.Write(ref running, 0);
+                await Task.Delay(100).ConfigureAwait(false);
+                int last = Volatile.Read(ref reads);
+                await Task.Delay(300).ConfigureAwait(false);
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(last));
+            }
+        }
+
         private static async Task<bool> ImmediateSampleTakenAsync(bool created)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(

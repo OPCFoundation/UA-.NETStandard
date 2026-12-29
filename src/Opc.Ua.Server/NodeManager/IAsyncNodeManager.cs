@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -369,6 +370,23 @@ namespace Opc.Ua.Server
         /// the owning subscription commits the transfer.
         /// </summary>
         public bool DeferInitialValues { get; set; }
+
+        /// <summary>
+        /// What to run once the subscription belongs to its new session. Node managers add to it
+        /// concurrently. Without it, the caller does not tell when the transfer is committed.
+        /// </summary>
+        internal ConcurrentQueue<Func<CancellationToken, ValueTask>>? Committed { get; init; }
+
+        /// <summary>
+        /// Runs what the node managers deferred until the transfer is committed.
+        /// </summary>
+        internal async ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+        {
+            while (Committed != null && Committed.TryDequeue(out Func<CancellationToken, ValueTask>? notify))
+            {
+                await notify(cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>

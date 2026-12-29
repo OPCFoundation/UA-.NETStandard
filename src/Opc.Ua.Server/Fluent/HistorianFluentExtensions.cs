@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -332,10 +333,6 @@ namespace Opc.Ua.Server.Fluent
             IServerInternal server = GetServer(nodeManagerBuilder);
             IHistorianRegistryProvider registry = RequireRegistryHost(server);
             HistorianBuilder managerBuilder = GetOrCreateBuilder(nodeManagerBuilder);
-            if (managerHistorian != null && managerBuilder.Provider == null)
-            {
-                managerBuilder.UseProvider(managerHistorian);
-            }
             IHistorianProvider? resolved = managerHistorian ??
                 (registry.HistorianRegistry is StagedHistorianProviderRegistry candidateRegistry
                     ? candidateRegistry.ResolveForHistorization(variable.NodeId)
@@ -344,9 +341,9 @@ namespace Opc.Ua.Server.Fluent
                 !ReferenceEquals(resolved, managerBuilder.Provider))
             {
 #pragma warning disable CA2000
-                HistorianBuilder scope =
-                    new HistorianBuilder(server)
-                        .UseProvider(resolved);
+                HistorianBuilder scope = managerHistorian != null
+                    ? GetOrCreateBuilder(nodeManagerBuilder, managerHistorian)
+                    : new HistorianBuilder(server).UseProvider(resolved);
 #pragma warning restore CA2000
                 scope.Historize(
                     variable,
@@ -416,6 +413,19 @@ namespace Opc.Ua.Server.Fluent
                 });
         }
 
+        /// <summary>
+        /// The builder that captures variables into a historian the node manager selected for them. The
+        /// variables share it, so their samples are written together. It is not the builder of
+        /// <see cref="UseHistorian"/>, whose provider is the default for the variables the node manager
+        /// selects no historian for.
+        /// </summary>
+        private static HistorianBuilder GetOrCreateBuilder(INodeManagerBuilder builder, IHistorianProvider historian)
+        {
+            return s_managerHistorianBuilders
+                .GetValue(builder, static _ => new ConcurrentDictionary<IHistorianProvider, HistorianBuilder>())
+                .GetOrAdd(historian, selected => new HistorianBuilder(GetServer(builder)).UseProvider(selected));
+        }
+
         private static IServerInternal GetServer(INodeManagerBuilder builder)
         {
             if (builder.Context is ServerSystemContext serverContext && serverContext.Server != null)
@@ -472,6 +482,10 @@ namespace Opc.Ua.Server.Fluent
 #pragma warning disable IDE0028
         private static readonly ConditionalWeakTable<INodeManagerBuilder, HistorianBuilder> s_builders
             = new();
+
+        private static readonly ConditionalWeakTable<
+            INodeManagerBuilder,
+            ConcurrentDictionary<IHistorianProvider, HistorianBuilder>> s_managerHistorianBuilders = new();
 #pragma warning restore IDE0028
     }
 

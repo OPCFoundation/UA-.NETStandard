@@ -397,5 +397,12 @@ namespace Opc.Ua.Server
         /// Makes the prepared transfer visible to the destination session.
         /// </summary>
         void Commit();
+
+        /// <summary>
+        /// Tells the node managers that the subscription belongs to the destination session. Called
+        /// once nothing can undo the transfer any more.
+        /// </summary>
+        /// <param name="cancellationToken">The token of the request.</param>
+        ValueTask NotifyCommittedAsync(CancellationToken cancellationToken);
     }
 }

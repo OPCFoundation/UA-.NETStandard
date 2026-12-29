@@ -64,6 +64,12 @@ namespace Opc.Ua.Lds.Server
         public DateTime LastSeenUtc { get; set; }
 
         /// <summary>
+        /// The <see cref="LastSeenUtc"/> in the persistence file, which is not updated
+        /// with every register call.
+        /// </summary>
+        internal DateTime SavedLastSeenUtc { get; set; }
+
+        /// <summary>
         /// The capabilities advertised by the registered server, derived from the most
         /// recent <c>MdnsDiscoveryConfiguration</c> if any. Empty for plain
         /// <c>RegisterServer</c> calls.
