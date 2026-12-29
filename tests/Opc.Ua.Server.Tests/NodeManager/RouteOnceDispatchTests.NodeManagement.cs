@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 
@@ -167,6 +168,42 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(harness.B.Calls(service), Is.EqualTo(new[] { new[] { 0, 1, 2 } }));
                 Assert.That(harness.A.Calls(undo), Is.EqualTo(new[] { new[] { 1 } }));
                 Assert.That(harness.B.Calls(undo), Is.Empty);
+            });
+        }
+
+        [Test]
+        public async Task SlowRollbackOfAnOwnerDoesNotSkipTheNextOwnerAsync([Values] bool delete)
+        {
+            var clock = new FakeTimeProvider();
+            using var harness = new Harness(timeProvider: clock);
+            harness.AllowNodeManagement();
+            harness.C.FailAt = "object-bad";
+            string service = delete ? "DeleteReferences" : "AddReferences";
+            string undo = delete ? "AddReferences" : "DeleteReferences";
+            harness.A.AfterChange = () =>
+            {
+                if (harness.A.Calls(undo).Length != 0)
+                {
+                    // the first owner uses up its time for the rollback.
+                    clock.Advance(TimeSpan.FromMinutes(1));
+                    throw new OperationCanceledException();
+                }
+            };
+            NodeId[] sources = [harness.A.Node("object-1"), harness.B.Node("object-1")];
+            NodeId[] targets = [harness.C.Node("object-bad"), harness.C.Node("object-bad")];
+
+            ArrayOf<StatusCode> results = delete
+                ? await harness.DeleteReferencesAsync(
+                    sources.Zip(targets, Harness.DeleteReference).ToArray()).ConfigureAwait(false)
+                : await harness.AddReferencesAsync(
+                    sources.Zip(targets, Harness.AddReference).ToArray()).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.All.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(harness.C.Calls(service), Is.EqualTo(new[] { new[] { 0, 1 } }));
+                Assert.That(harness.A.Calls(undo), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls(undo), Is.EqualTo(new[] { new[] { 1 } }));
             });
         }
 

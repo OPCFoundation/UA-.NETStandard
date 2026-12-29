@@ -408,7 +408,6 @@ namespace Opc.Ua.Server
                     change.Source.Handle,
                     StatusCodes.BadSourceNodeIdInvalid));
 
-            using var cleanupCts = new CancellationTokenSource(s_nodeManagementCompensationTimeout);
             await InvokeOwnersAsync(
                 context,
                 rollbacks,
@@ -416,7 +415,8 @@ namespace Opc.Ua.Server
                 static (owner, callContext, operations, ct) =>
                     owner.DeleteReferencesAsync(callContext, operations, ct),
                 admission: null,
-                cleanupCts.Token).ConfigureAwait(false);
+                CancellationToken.None,
+                s_nodeManagementCompensationTimeout).ConfigureAwait(false);
 
             foreach (NodeManagementChange<DeleteReferencesItem> rollback in rollbacks)
             {
@@ -454,7 +454,6 @@ namespace Opc.Ua.Server
                     change.Source.Handle,
                     StatusCodes.BadSourceNodeIdInvalid));
 
-            using var cleanupCts = new CancellationTokenSource(s_nodeManagementCompensationTimeout);
             await InvokeOwnersAsync(
                 context,
                 rollbacks,
@@ -462,7 +461,8 @@ namespace Opc.Ua.Server
                 static (owner, callContext, operations, ct) =>
                     owner.AddReferencesAsync(callContext, operations, ct),
                 admission: null,
-                cleanupCts.Token).ConfigureAwait(false);
+                CancellationToken.None,
+                s_nodeManagementCompensationTimeout).ConfigureAwait(false);
 
             foreach (NodeManagementChange<AddReferencesItem> rollback in rollbacks)
             {
@@ -496,6 +496,11 @@ namespace Opc.Ua.Server
         /// <c>null</c> when the service has none.
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="ownerTimeout">
+        /// The time each owner has for its changes instead of <paramref name="cancellationToken"/>,
+        /// or <c>null</c> for no limit. An owner that exceeds it fails its own changes only; the
+        /// remaining owners are still called.
+        /// </param>
         /// <returns>
         /// The cancellation of the request, or <c>null</c>. An owner can report the result of every
         /// change before it is cancelled, so the changes do not always show it: the caller throws it
@@ -507,7 +512,8 @@ namespace Opc.Ua.Server
             Func<NodeManagementChange<TItem>, TOperation> create,
             Func<IAsyncNodeManager, OperationContext, ReadOnlyMemory<TOperation>, CancellationToken, ValueTask> invoke,
             INodeManagerBatchAdmission? admission,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            TimeSpan? ownerTimeout = null)
         {
             if (changes.Count == 0)
             {
@@ -578,9 +584,26 @@ namespace Opc.Ua.Server
 
             async ValueTask InvokeOwnerAsync(IAsyncNodeManager owner, ReadOnlyMemory<TOperation> slice)
             {
+                if (ownerTimeout is not { } limit)
+                {
+                    await InvokeSliceAsync(owner, slice, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                TimeProvider clock = (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+                using CancellationTokenSource timeout = clock.CreateCancellationTokenSource(limit);
+                await InvokeSliceAsync(owner, slice, timeout.Token).ConfigureAwait(false);
+                timeout.Token.ThrowIfCancellationRequested();
+            }
+
+            async ValueTask InvokeSliceAsync(
+                IAsyncNodeManager owner,
+                ReadOnlyMemory<TOperation> slice,
+                CancellationToken ct)
+            {
                 if (admission == null)
                 {
-                    await invoke(owner, context, slice, cancellationToken).ConfigureAwait(false);
+                    await invoke(owner, context, slice, ct).ConfigureAwait(false);
                     return;
                 }
 
@@ -591,7 +614,7 @@ namespace Opc.Ua.Server
                 using var callbackContext = new OperationContext(context, permit);
                 try
                 {
-                    await invoke(owner, callbackContext, slice, cancellationToken).ConfigureAwait(false);
+                    await invoke(owner, callbackContext, slice, ct).ConfigureAwait(false);
                 }
                 finally
                 {

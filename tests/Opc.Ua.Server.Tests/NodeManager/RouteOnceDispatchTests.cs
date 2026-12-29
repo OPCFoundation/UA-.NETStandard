@@ -491,9 +491,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <param name="routing">
             /// When given, the routing table of the server, which the third owner is not part of yet.
             /// </param>
-            public Harness(NodeManagerRoutingTable? routing = null)
+            /// <param name="timeProvider">The clock of the server, or <c>null</c> for the system clock.</param>
+            public Harness(NodeManagerRoutingTable? routing = null, TimeProvider? timeProvider = null)
             {
-                m_server = DeterministicServerMock.Create(out m_queues);
+                m_server = DeterministicServerMock.Create(out m_queues, timeProvider);
                 A = new FakeOwner("A", "urn:route-once:a", StatusCodes.Good);
                 B = new FakeOwner("B", "urn:route-once:b", StatusCodes.GoodClamped);
                 C = new FakeOwner("C", "urn:route-once:c", StatusCodes.GoodLocalOverride);
