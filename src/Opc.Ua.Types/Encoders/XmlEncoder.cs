@@ -985,9 +985,9 @@ namespace Opc.Ua
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
             value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
-            if (value.HasOtherIndexesThan(Context))
+            if (value.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
             {
-                // the indexes in the encoded body are not those of the context.
+                // the indexes in the encoded body are not those to write.
                 value = value.WithDecodedBody(Context);
             }
 
@@ -2227,9 +2227,9 @@ namespace Opc.Ua
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
         {
             extensionObject.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
-            if (extensionObject.HasOtherIndexesThan(Context))
+            if (extensionObject.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
             {
-                // the indexes in the encoded body are not those of the context.
+                // the indexes in the encoded body are not those to write.
                 extensionObject = extensionObject.WithDecodedBody(Context);
             }
             WriteExtensionObjectBodyCore(extensionObject);

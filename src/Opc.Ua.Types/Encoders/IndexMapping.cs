@@ -129,6 +129,43 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether an index in a body means something else in a message, whose indexes can be those
+        /// of other tables than the ones of the context.
+        /// </summary>
+        /// <param name="mapping">The index in the table of the context for each index in the body,
+        /// or <c>null</c> to keep them.</param>
+        /// <param name="count">The number of entries in the table of the context.</param>
+        /// <param name="written">The index in the message for each index in the table of the
+        /// context, or <c>null</c> to keep them.</param>
+        public static bool ChangesIndexes(ushort[]? mapping, int count, ushort[]? written)
+        {
+            if (written == null)
+            {
+                return ChangesIndexes(mapping, count);
+            }
+            if (mapping == null)
+            {
+                return ChangesIndexes(written, written.Length);
+            }
+            for (int ii = 0; ii < mapping.Length; ii++)
+            {
+                if (Map(written, mapping[ii], undefinedIsUnknown: false) != ii)
+                {
+                    return true;
+                }
+            }
+            foreach (ushort index in written)
+            {
+                if (index != Unknown && index >= mapping.Length)
+                {
+                    // an index that the body cannot use has an entry in the message
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Whether a JSON text can have namespace or server indexes. That is so for a string that
         /// looks like a NodeId, an ExpandedNodeId or a QualifiedName with an index and not with a
         /// URI (OPC 10000-6 §5.4.2.10, §5.4.2.11, §5.4.2.14), and for an ExtensionObject with a

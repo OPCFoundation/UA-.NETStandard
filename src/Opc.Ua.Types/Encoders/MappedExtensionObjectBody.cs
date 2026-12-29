@@ -63,15 +63,24 @@ namespace Opc.Ua
         public bool AppendUris { get; }
 
         /// <summary>
-        /// Whether every index means the same in the body and in a context, so that the body can
-        /// be used in the context as it is.
+        /// Whether every index means the same in the body and in a message, so that the body can
+        /// be written as it is.
         /// </summary>
-        /// <param name="context">The context. It need not be the one the body was received with,
-        /// whose tables can have changed since then as well.</param>
-        public bool HasIndexesOf(IServiceMessageContext context)
+        /// <param name="context">The context of the encoder. It need not be the one the body was
+        /// received with, whose tables can have changed since then as well.</param>
+        /// <param name="writtenNamespaces">The index in the message for each namespace index in
+        /// the context, or <c>null</c> to keep them.</param>
+        /// <param name="writtenServers">The index in the message for each server index in the
+        /// context, or <c>null</c> to keep them.</param>
+        public bool HasIndexesOf(
+            IServiceMessageContext context,
+            ushort[]? writtenNamespaces,
+            ushort[]? writtenServers)
         {
-            return !IndexMapping.ChangesIndexes(context, NamespaceMappings, ServerMappings) &&
-                ReferenceEquals(MapTo(context), this);
+            return TryMapTo(context, out ushort[]? namespaceMappings, out ushort[]? serverMappings) &&
+                !IndexMapping.ChangesIndexes(
+                    namespaceMappings, context.NamespaceUris.Count, writtenNamespaces) &&
+                !IndexMapping.ChangesIndexes(serverMappings, context.ServerUris.Count, writtenServers);
         }
 
         /// <summary>
@@ -81,10 +90,7 @@ namespace Opc.Ua
         /// <param name="context">The context, like that of <see cref="HasIndexesOf"/>.</param>
         public MappedExtensionObjectBody? MapTo(IServiceMessageContext context)
         {
-            ushort[]? namespaceMappings = NamespaceMappings;
-            ushort[]? serverMappings = ServerMappings;
-            if (!TryMapTo(context.NamespaceUris, m_namespaceUris, ref namespaceMappings) ||
-                !TryMapTo(context.ServerUris, m_serverUris, ref serverMappings))
+            if (!TryMapTo(context, out ushort[]? namespaceMappings, out ushort[]? serverMappings))
             {
                 return null;
             }
@@ -150,6 +156,22 @@ namespace Opc.Ua
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Gets the mappings to the indexes of a context. They are those of the body if they are
+        /// the same.
+        /// </summary>
+        /// <returns><c>false</c> if the context does not have a URI that the body can refer to.</returns>
+        private bool TryMapTo(
+            IServiceMessageContext context,
+            out ushort[]? namespaceMappings,
+            out ushort[]? serverMappings)
+        {
+            namespaceMappings = NamespaceMappings;
+            serverMappings = ServerMappings;
+            return TryMapTo(context.NamespaceUris, m_namespaceUris, ref namespaceMappings) &&
+                TryMapTo(context.ServerUris, m_serverUris, ref serverMappings);
         }
 
         /// <summary>

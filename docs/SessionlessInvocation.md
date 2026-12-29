@@ -425,8 +425,10 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
   with `Bad_SecureChannelClosed`.
 
 **Closing.** `Dispose` releases the channel and does not wait for the server. A channel
-of the factory is closed in the background then, if no other client uses it. Call
-`await client.CloseAsync()` first to wait until it is closed.
+of the factory is closed in the background then, if no other client uses it. A channel
+that you gave to the client and that connects again meanwhile stops that first, and the
+reconnect fails with `Bad_SecureChannelClosed`. Call `await client.CloseAsync()` first to
+wait until the channel is closed.
 
 **Lost connections.** A client of the factory gets a new connection when the next
 request needs one. As in a Session, a Read, a Browse or a TranslateBrowsePathsToNodeIds

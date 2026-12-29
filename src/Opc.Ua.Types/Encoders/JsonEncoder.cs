@@ -2789,7 +2789,8 @@ namespace Opc.Ua
                 m_writer.WriteNullValue();
                 return;
             }
-            if (!m_translatesBodies && !value.HasOtherIndexesThan(Context))
+            if (!m_translatesBodies &&
+                !value.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
             {
                 WriteExtensionObjectFields(value);
                 return;

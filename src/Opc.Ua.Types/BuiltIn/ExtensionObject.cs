@@ -526,12 +526,20 @@ namespace Opc.Ua
 
         /// <summary>
         /// Whether the body is not decoded and an index in it can mean something else than in the
-        /// context the extension object was received with.
+        /// message it is written to.
         /// </summary>
-        /// <param name="messageContext">The context the extension object belongs to.</param>
-        internal bool HasOtherIndexesThan(IServiceMessageContext messageContext)
+        /// <param name="messageContext">The context of the encoder.</param>
+        /// <param name="writtenNamespaces">The index in the message for each namespace index in
+        /// the context, or <c>null</c> to keep them.</param>
+        /// <param name="writtenServers">The index in the message for each server index in the
+        /// context, or <c>null</c> to keep them.</param>
+        internal bool HasOtherIndexesThan(
+            IServiceMessageContext messageContext,
+            ushort[]? writtenNamespaces = null,
+            ushort[]? writtenServers = null)
         {
-            return m_rawBody is MappedExtensionObjectBody mapped && !mapped.HasIndexesOf(messageContext);
+            return m_rawBody is MappedExtensionObjectBody mapped &&
+                !mapped.HasIndexesOf(messageContext, writtenNamespaces, writtenServers);
         }
 
         /// <summary>

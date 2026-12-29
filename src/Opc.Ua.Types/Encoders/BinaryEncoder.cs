@@ -1275,7 +1275,7 @@ namespace Opc.Ua
             // A JSON body is only decoded to find the indexes in it: this encoder cannot write it.
             if ((m_translatesBodies &&
                     (m_usedNamespaces != null || value.Encoding != ExtensionObjectEncoding.Json)) ||
-                value.HasOtherIndexesThan(Context))
+                value.HasOtherIndexesThan(Context, m_namespaceMappings, m_serverMappings))
             {
                 // the indexes in an encoded body are not those to write.
                 bool isEncoded = value.Encoding != ExtensionObjectEncoding.EncodeableObject;

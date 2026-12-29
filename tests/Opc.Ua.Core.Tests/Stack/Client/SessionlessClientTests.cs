@@ -945,6 +945,69 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A channel that is no lease of a channel manager can hold its lock while it connects or
+        /// closes. Dispose ends a reconnect, and the channel is released when it does not wait for
+        /// the server any more.
+        /// </summary>
+        [Test]
+        public async Task DisposeDoesNotWaitForAChannelInUseAsync([Values] bool isClosing, [Values] bool isCancelable)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            var answered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task inUse = Task.CompletedTask;
+            async Task UseAsync(CancellationToken ct)
+            {
+                Task canceled = Task.Delay(Timeout.Infinite, isCancelable ? ct : CancellationToken.None);
+                await (await Task.WhenAny(answered.Task, canceled).ConfigureAwait(false)).ConfigureAwait(false);
+            }
+            var channel = new Mock<ITransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
+            channel.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
+            channel
+                .Setup(c => c.ReconnectAsync(It.IsAny<ITransportWaitingConnection?>(), It.IsAny<CancellationToken>()))
+                .Returns((ITransportWaitingConnection? _, CancellationToken ct) => new ValueTask(inUse = UseAsync(ct)));
+            channel
+                .Setup(c => c.CloseAsync(It.IsAny<CancellationToken>()))
+                .Returns((CancellationToken ct) => new ValueTask(inUse = UseAsync(ct)));
+            channel.Setup(c => c.Dispose()).Callback(() => ((IAsyncResult)inUse).AsyncWaitHandle.WaitOne());
+            using var client = new SessionlessClient(channel.Object, m_telemetry);
+            ITransportChannel used = client.TransportChannel;
+            Task use = isClosing ? used.CloseAsync().AsTask() : used.ReconnectAsync().AsTask();
+            try
+            {
+                Assert.That(use.IsCompleted, Is.False);
+
+                Task dispose = Task.Run(client.Dispose);
+                Task first = await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+
+                Assert.That(first, Is.SameAs(dispose), "Dispose waits for the server");
+                await dispose.ConfigureAwait(false);
+                if (isClosing || !isCancelable)
+                {
+                    Assert.That(use.IsCompleted, Is.False);
+                    channel.Verify(c => c.Dispose(), Times.Never);
+                }
+                else
+                {
+                    ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                        () => use).ConfigureAwait(false))!;
+                    Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelClosed));
+                }
+            }
+            finally
+            {
+                answered.TrySetResult(true);
+            }
+            await Task.WhenAny(use).ConfigureAwait(false);
+
+            channel.Verify(c => c.Dispose(), Times.Once);
+            await Assert.ThatAsync(
+                () => used.ReconnectAsync().AsTask(),
+                Throws.InstanceOf<ObjectDisposedException>()).ConfigureAwait(false);
+            channel.Verify(c => c.Dispose(), Times.Once);
+        }
+
+        /// <summary>
         /// Disposing the client ends the read of the tables and the calls that wait for it, also
         /// if the channel does not.
         /// </summary>

@@ -105,7 +105,29 @@ namespace Opc.Ua
             OnConnectionLost();
             try
             {
-                await m_channel.ReconnectAsync(connection, ct).ConfigureAwait(false);
+                if (m_channel is IManagedTransportChannel)
+                {
+                    await m_channel.ReconnectAsync(connection, ct).ConfigureAwait(false);
+                    return;
+                }
+                Hold();
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, m_disposedToken);
+                    await m_channel.ReconnectAsync(connection, cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException e)
+                    when (m_disposedToken.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadSecureChannelClosed,
+                        e,
+                        "The client was disposed while its channel was connected again.");
+                }
+                finally
+                {
+                    Release();
+                }
             }
             finally
             {
@@ -149,9 +171,22 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
-        public ValueTask CloseAsync(CancellationToken ct = default)
+        public async ValueTask CloseAsync(CancellationToken ct = default)
         {
-            return m_channel.CloseAsync(ct);
+            if (m_channel is IManagedTransportChannel)
+            {
+                await m_channel.CloseAsync(ct).ConfigureAwait(false);
+                return;
+            }
+            Hold();
+            try
+            {
+                await m_channel.CloseAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Release();
+            }
         }
 
         /// <inheritdoc/>
@@ -165,11 +200,43 @@ namespace Opc.Ua
             {
                 managed.StateChanged -= OnStateChanged;
             }
-            // Ends the read of the tables and the calls that wait for it. The inner channel does
-            // not do that if others use its connection as well.
+            // Ends a reconnect, the read of the tables and the calls that wait for it. The inner
+            // channel does not end a read if others use its connection as well.
             m_disposed.Cancel();
-            m_channel.Dispose();
+            Release();
             m_disposed.Dispose();
+        }
+
+        /// <summary>
+        /// Keeps the inner channel until <see cref="Release"/> is called. A channel that is no lease
+        /// of a channel manager can hold its lock while it waits for the Server, and its Dispose
+        /// waits for the lock.
+        /// </summary>
+        /// <exception cref="ObjectDisposedException">The channel is disposed.</exception>
+        private void Hold()
+        {
+            int holds = Volatile.Read(ref m_holds);
+            while (holds > 0)
+            {
+                int seen = Interlocked.CompareExchange(ref m_holds, holds + 1, holds);
+                if (seen == holds)
+                {
+                    return;
+                }
+                holds = seen;
+            }
+            throw new ObjectDisposedException(nameof(SessionlessInvokeChannel));
+        }
+
+        /// <summary>
+        /// Disposes the inner channel if this channel is disposed and nothing else holds it.
+        /// </summary>
+        private void Release()
+        {
+            if (Interlocked.Decrement(ref m_holds) == 0)
+            {
+                m_channel.Dispose();
+            }
         }
 
         /// <summary>
@@ -805,6 +872,9 @@ namespace Opc.Ua
         private readonly CancellationTokenSource m_disposed = new();
         private readonly CancellationToken m_disposedToken;
         private int m_isDisposed;
+        // one for this channel until it is disposed, and one for every operation that uses the
+        // inner channel's lock
+        private int m_holds = 1;
         private volatile ServerTables? m_serverTables;
         private volatile SessionlessInvokeConnection m_connection = new();
         private int m_reconnects;

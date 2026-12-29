@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.Tests.Sessionless
@@ -53,6 +54,64 @@ namespace Opc.Ua.Client.Tests.Sessionless
             channel.Verify(value => value.Dispose(), Times.Once);
         }
 
+        /// <summary>
+        /// The certificate must have the host name of the endpoint, or an access token could go
+        /// to another Server. That is checked before the client gets a channel.
+        /// </summary>
+        [TestCase("server.test", true, false)]
+        [TestCase("other.test", true, true)]
+        [TestCase("other.test", false, false)]
+        public async Task TheCertificateMustHaveTheHostNameAsync(string domain, bool checkDomain, bool isRefused)
+        {
+            using Certificate certificate = CertificateBuilder.Create("CN=Session-less Server")
+                .AddExtension(new X509SubjectAltNameExtension("urn:sessionless:server", [domain]))
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            ConfiguredEndpoint endpoint = CreateEndpoint(Profiles.UaTcpTransport, "server.test");
+            endpoint.Description.ServerCertificate = certificate.RawData.ToByteString();
+            var channel = new Mock<IManagedTransportChannel>();
+            channel.SetupGet(value => value.EndpointDescription).Returns(endpoint.Description);
+            channel.SetupGet(value => value.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            var channelManager = new Mock<IClientChannelManager>();
+            channelManager
+                .Setup(manager => manager.GetAsync(
+                    endpoint,
+                    It.IsAny<Func<IManagedTransportChannel, IReconnectParticipant>>(),
+                    null,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(channel.Object);
+            var configuration = new ApplicationConfiguration(m_telemetry)
+            {
+                CertificateManager = Mock.Of<ICertificateManager>()
+            };
+            var factory = new SessionlessClientFactory(configuration, channelManager.Object, m_telemetry);
+            // true is the default
+            Task<SessionlessClient> CreateAsync()
+            {
+                return checkDomain ? factory.CreateAsync(endpoint) : factory.CreateAsync(endpoint, checkDomain: false);
+            }
+
+            if (isRefused)
+            {
+                ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(CreateAsync)
+                    .ConfigureAwait(false))!;
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadCertificateHostNameInvalid));
+            }
+            else
+            {
+                using SessionlessClient client = await CreateAsync().ConfigureAwait(false);
+                Assert.That(client.Endpoint, Is.SameAs(endpoint.Description));
+            }
+
+            channelManager.Verify(
+                manager => manager.GetAsync(
+                    It.IsAny<ConfiguredEndpoint>(),
+                    It.IsAny<Func<IManagedTransportChannel, IReconnectParticipant>>(),
+                    It.IsAny<ITransportWaitingConnection?>(),
+                    It.IsAny<CancellationToken>()),
+                isRefused ? Times.Never() : Times.Once());
+        }
+
         [Test]
         public async Task TheConfigurationAndTheEndpointAreRequiredAsync()
         {
@@ -85,11 +144,11 @@ namespace Opc.Ua.Client.Tests.Sessionless
             Assert.That(failure.Message, Does.Contain("OpcUaClientOptions.Configuration"));
         }
 
-        private static ConfiguredEndpoint CreateEndpoint(string profile)
+        private static ConfiguredEndpoint CreateEndpoint(string profile, string host = "localhost")
         {
             return new ConfiguredEndpoint(null, new EndpointDescription
             {
-                EndpointUrl = "opc.tcp://localhost:4840",
+                EndpointUrl = "opc.tcp://" + host + ":4840",
                 TransportProfileUri = profile,
                 SecurityMode = MessageSecurityMode.None,
                 SecurityPolicyUri = SecurityPolicies.None
