@@ -76,6 +76,12 @@ namespace Opc.Ua.Server
         public bool HasOutcome => Exception != null || m_result != null;
 
         /// <summary>
+        /// Whether the call to the owner ended without an outcome of this change. The exception
+        /// is then the failure of the call and says nothing about the change itself.
+        /// </summary>
+        public bool IsUnfinished { get; private set; }
+
+        /// <summary>
         /// Whether the node manager made the change.
         /// </summary>
         public bool Succeeded => Exception == null && !ServiceResult.IsBad(Result);
@@ -97,6 +103,16 @@ namespace Opc.Ua.Server
         public void SetException(Exception exception)
         {
             Exception = exception;
+        }
+
+        /// <summary>
+        /// Records that the call to the owner failed before it reported an outcome of this change.
+        /// </summary>
+        /// <param name="exception">The failure of the call.</param>
+        public void SetUnfinished(Exception exception)
+        {
+            SetException(exception);
+            IsUnfinished = true;
         }
 
         /// <summary>

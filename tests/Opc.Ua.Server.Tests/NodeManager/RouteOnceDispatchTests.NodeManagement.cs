@@ -172,6 +172,36 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         [Test]
+        public async Task AbortedInverseCallRollsBackTheUnfinishedReferencesAsync([Values] bool delete)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+
+            // for a single inverse this status means that there is nothing to change.
+            harness.B.AbortAt = "object-2";
+            harness.B.AbortStatus = delete ? StatusCodes.BadNoMatch : StatusCodes.BadDuplicateReferenceNotAllowed;
+            NodeId[] sources = [harness.A.Node("object-1"), harness.A.Node("object-2"), harness.A.Node("object-3")];
+            NodeId[] targets = [harness.B.Node("object-1"), harness.B.Node("object-2"), harness.B.Node("object-3")];
+
+            ArrayOf<StatusCode> results = delete
+                ? await harness.DeleteReferencesAsync(
+                    sources.Zip(targets, Harness.DeleteReference).ToArray()).ConfigureAwait(false)
+                : await harness.AddReferencesAsync(
+                    sources.Zip(targets, Harness.AddReference).ToArray()).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Items(results), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadUnexpectedError, StatusCodes.BadUnexpectedError
+                }));
+                Assert.That(
+                    harness.A.Calls(delete ? "AddReferences" : "DeleteReferences"),
+                    Is.EqualTo(new[] { new[] { 1, 2 } }));
+            });
+        }
+
+        [Test]
         public async Task SlowRollbackOfAnOwnerDoesNotSkipTheNextOwnerAsync([Values] bool delete)
         {
             var clock = new FakeTimeProvider();
@@ -210,7 +240,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         [CancelAfter(60000)]
         public async Task RollbackThatIgnoresItsCancellationDoesNotBlockTheNextOwnerAsync(
-            [Values] bool delete, [Values] bool fails, CancellationToken ct)
+            [Values] bool delete, [Values] bool fails, [Values] bool blocks, CancellationToken ct)
         {
             var clock = new FakeTimeProvider();
             using var harness = new Harness(timeProvider: clock);
@@ -218,13 +248,26 @@ namespace Opc.Ua.Server.Tests.NodeManager
             harness.C.FailAt = "object-bad";
             string undo = delete ? "AddReferences" : "DeleteReferences";
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            harness.A.BeforeService = () => harness.A.Calls(undo).Length == 0 ? Task.CompletedTask : release.Task;
+            harness.A.BeforeService = () =>
+            {
+                if (harness.A.Calls(undo).Length == 0)
+                {
+                    return Task.CompletedTask;
+                }
+                if (blocks)
+                {
+                    release.Task.GetAwaiter().GetResult();
+                }
+                return release.Task;
+            };
             NodeId[] sources = [harness.A.Node("object-1"), harness.B.Node("object-1")];
             NodeId[] targets = [harness.C.Node("object-bad"), harness.C.Node("object-bad")];
 
-            Task<ArrayOf<StatusCode>> request = delete
-                ? harness.DeleteReferencesAsync(sources.Zip(targets, Harness.DeleteReference).ToArray())
-                : harness.AddReferencesAsync(sources.Zip(targets, Harness.AddReference).ToArray());
+            Task<ArrayOf<StatusCode>> request = Task.Run(
+                () => delete
+                    ? harness.DeleteReferencesAsync(sources.Zip(targets, Harness.DeleteReference).ToArray())
+                    : harness.AddReferencesAsync(sources.Zip(targets, Harness.AddReference).ToArray()),
+                CancellationToken.None);
             try
             {
                 while (harness.B.Calls(undo).Length == 0)
@@ -969,6 +1012,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public Action? AfterChange { get; set; }
 
             /// <summary>
+            /// The name of the source node at which a reference call throws.
+            /// </summary>
+            public string? AbortAt { get; set; }
+
+            /// <summary>
+            /// The status a call aborts with.
+            /// </summary>
+            public StatusCode AbortStatus { get; set; }
+
+            /// <summary>
             /// The names of the nodes that lost every permission except Browse.
             /// </summary>
             public ConcurrentDictionary<string, bool> Revoked { get; } = new();
@@ -1073,6 +1126,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private ServiceResult GetReferenceResult(NodeId sourceId)
             {
+                if (Name(sourceId).Equals(AbortAt, StringComparison.Ordinal))
+                {
+                    throw new ServiceResultException(AbortStatus);
+                }
                 return Name(sourceId).Equals(FailAt, StringComparison.Ordinal)
                     ? StatusCodes.BadUnexpectedError
                     : ServiceResult.Good;

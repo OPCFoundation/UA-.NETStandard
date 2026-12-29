@@ -368,7 +368,8 @@ namespace Opc.Ua.Server
                 StatusCode status = inverse.Exception is ServiceResultException serviceFailure
                     ? serviceFailure.StatusCode
                     : inverse.Exception != null ? StatusCodes.BadUnexpectedError : inverse.Result.StatusCode;
-                if (inverse.Succeeded || status == unchanged)
+                // an owner that aborts its call with this status says nothing about the other inverses.
+                if (inverse.Succeeded || (status == unchanged && !inverse.IsUnfinished))
                 {
                     continue;
                 }
@@ -380,7 +381,9 @@ namespace Opc.Ua.Server
                     cancelled ??= (OperationCanceledException)inverse.Exception!;
                     continue;
                 }
-                results[inverse.Index] = GetNodeManagementResult(inverse, CancellationToken.None);
+                results[inverse.Index] = status == unchanged
+                    ? new ServiceResult(StatusCodes.BadUnexpectedError)
+                    : GetNodeManagementResult(inverse, CancellationToken.None);
             }
             if (failed != null)
             {
@@ -547,11 +550,13 @@ namespace Opc.Ua.Server
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            ValueTask call = InvokeOwnerAsync(owner, new ReadOnlyMemory<TOperation>(
-                                operations, owners.GetStart(group), owners.GetLength(group)));
-                            if (ownerTimeout is { } limit && !call.IsCompleted)
+                            var slice = new ReadOnlyMemory<TOperation>(
+                                operations, owners.GetStart(group), owners.GetLength(group));
+                            if (ownerTimeout is { } limit)
                             {
-                                Task running = call.AsTask();
+                                // on a thread of its own, because the owner can block before it returns.
+                                Task running = Task.Run(
+                                    () => InvokeOwnerAsync(owner, slice).AsTask(), CancellationToken.None);
                                 try
                                 {
                                     await running.WaitAsync(limit, GetClock()).ConfigureAwait(false);
@@ -565,7 +570,7 @@ namespace Opc.Ua.Server
                             }
                             else
                             {
-                                await call.ConfigureAwait(false);
+                                await InvokeOwnerAsync(owner, slice).ConfigureAwait(false);
                             }
 
                             // the owner can return normally although the request was cancelled meanwhile.
@@ -603,11 +608,13 @@ namespace Opc.Ua.Server
                             Fail(owner, exception);
                         }
                     }
+                    late = null;
                 }
                 return cancelled;
             }
             finally
             {
+                // a call that did not end can still use the operations.
                 if (late == null)
                 {
                     OwnerPartition.ReturnOperations(operations);
@@ -626,7 +633,7 @@ namespace Opc.Ua.Server
                 {
                     if (ReferenceEquals(change.Owner, owner) && !change.HasOutcome)
                     {
-                        change.SetException(failure);
+                        change.SetUnfinished(failure);
                     }
                 }
             }
