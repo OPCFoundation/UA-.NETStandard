@@ -369,7 +369,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public void ForgetReferences(string source, Predicate<NodeId> referenceTypes)
         {
             List<ProviderReference> references = m_nodes[source].References;
-            lock (references)
+            lock (m_referencesLock)
             {
                 references.RemoveAll(reference => referenceTypes(reference.ReferenceTypeId));
             }
@@ -460,7 +460,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public void Refer(string source, NodeId referenceTypeId, ExpandedNodeId targetId)
         {
             List<ProviderReference> references = m_nodes[source].References;
-            lock (references)
+            lock (m_referencesLock)
             {
                 references.Add(new ProviderReference(referenceTypeId, false, targetId));
             }
@@ -519,7 +519,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 return new ValueTask<ArrayOf<ProviderReference>>([]);
             }
-            lock (node.References)
+            lock (m_referencesLock)
             {
                 var references = new List<ProviderReference>(node.References.Count + 1)
                 {
@@ -623,7 +623,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     reference.SourceId.TryGetValue(out string path) &&
                     m_nodes.TryGetValue(path, out Node? node))
                 {
-                    lock (node.References)
+                    lock (m_referencesLock)
                     {
                         var added = new ProviderReference(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
                         if (!node.References.Contains(added))
@@ -647,7 +647,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 return new ValueTask<bool>(false);
             }
-            lock (node.References)
+            lock (m_referencesLock)
             {
                 return new ValueTask<bool>(
                     node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId)));
@@ -694,6 +694,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private readonly string m_namespaceUri;
         private readonly ConcurrentDictionary<string, Node> m_nodes = new();
+        private readonly Lock m_referencesLock = new();
         private int m_metadataReads;
     }
 

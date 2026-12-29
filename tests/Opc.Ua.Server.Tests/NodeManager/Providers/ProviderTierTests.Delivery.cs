@@ -293,6 +293,55 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider that reports the next change while the last one is read does not keep the values
+        /// from the client: every value the host read is delivered, in order.
+        /// </summary>
+        [Test]
+        public async Task UserValuesThatChangeDuringTheirReadAreDeliveredAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            provider.Overlay = metadata => metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.WriteAttribute)
+                }
+            ];
+            uint mask = 0;
+            provider.UserValue = _ => Variant.From(mask);
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserWriteMask).ConfigureAwait(false);
+                await client.PublishAsync(1).ConfigureAwait(false);
+
+                provider.UserValue = _ =>
+                {
+                    uint read = mask;
+                    if (mask < 3)
+                    {
+                        mask++;
+                        provider.Push(Variant.From(mask));
+                    }
+                    return Variant.From(read);
+                };
+                mask = 1;
+                provider.Push(Variant.From(mask));
+
+                List<DataValue> values = await client.PublishAsync(3).ConfigureAwait(false);
+                Assert.That(values.Select(value => (uint)value.WrappedValue), Is.EqualTo(s_changingMasks));
+            }
+            finally
+            {
+                provider.Overlay = null;
+                provider.UserValue = null;
+            }
+        }
+
+        private static readonly uint[] s_changingMasks = [1, 2, 3];
+
+        /// <summary>
         /// A provider that cannot read an attribute it reports for the user causes a Bad status, not
         /// the value it reported.
         /// </summary>

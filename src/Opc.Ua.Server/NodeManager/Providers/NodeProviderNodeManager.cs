@@ -60,26 +60,102 @@ namespace Opc.Ua.Server
             ExternalReferences externalReferences,
             CancellationToken cancellationToken = default)
         {
+            // also a start that fails can leave something to stop.
+            m_isStarted = true;
             return m_provider.StartAsync(m_context, externalReferences, cancellationToken);
         }
 
         /// <inheritdoc/>
         public ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
-            return m_provider.StopAsync(cancellationToken);
+            bool isOwnStop = TryBeginStop(out TaskCompletionSource<bool> stop);
+            return StopProviderAsync(stop, isOwnStop, cancellationToken);
+        }
+
+        /// <summary>
+        /// Begins the stop of the provider, unless another call runs it or has completed it.
+        /// </summary>
+        /// <param name="stop">
+        /// The stop of this call, which has to complete it, or that of the other one. The result tells
+        /// whether the provider has stopped.
+        /// </param>
+        private bool TryBeginStop(out TaskCompletionSource<bool> stop)
+        {
+            lock (m_stopLock)
+            {
+                bool isOwn = m_stop == null;
+                stop = m_stop ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return isOwn;
+            }
+        }
+
+        /// <summary>
+        /// Stops the provider once: a call that finds it stopping waits for that stop. A stop that
+        /// failed is repeated by the next call.
+        /// </summary>
+        private async ValueTask StopProviderAsync(
+            TaskCompletionSource<bool> stop,
+            bool isOwn,
+            CancellationToken cancellationToken)
+        {
+            while (!isOwn)
+            {
+                if (await stop.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
+                isOwn = TryBeginStop(out stop);
+            }
+            try
+            {
+                await m_provider.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (m_stopLock)
+                {
+                    m_stop = null;
+                }
+                stop.SetResult(false);
+                throw;
+            }
+            stop.SetResult(true);
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// Stops the provider first when no deletion did. The provider is disposed also when that fails.
+        /// </remarks>
         public async ValueTask DisposeAsync()
         {
-            switch (m_provider)
+            // the provider keeps what it needs until a stop that runs has ended. No later call stops a
+            // provider that is disposed.
+            bool isOwnStop;
+            TaskCompletionSource<bool> stop;
+            do
             {
-                case IAsyncDisposable asyncDisposable:
-                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
-                    break;
-                case IDisposable disposable:
-                    disposable.Dispose();
-                    break;
+                isOwnStop = TryBeginStop(out stop);
+            }
+            while (!isOwnStop && !await stop.Task.ConfigureAwait(false));
+            try
+            {
+                if (isOwnStop && m_isStarted)
+                {
+                    await m_provider.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                stop.TrySetResult(true);
+                switch (m_provider)
+                {
+                    case IAsyncDisposable asyncDisposable:
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        break;
+                    case IDisposable disposable:
+                        disposable.Dispose();
+                        break;
+                }
             }
         }
 
@@ -865,7 +941,8 @@ namespace Opc.Ua.Server
             {
                 if (!ServiceResult.IsBad(errors[ii]) &&
                     !StatusCode.IsBad(values[ii].StatusCode) &&
-                    values[ii].WrappedValue.TryGetValue(out double interval))
+                    values[ii].WrappedValue.TryGetValue(out double interval) &&
+                    !double.IsNaN(interval))
                 {
                     intervals[indexes[ii]] = interval;
                 }
@@ -2052,6 +2129,9 @@ namespace Opc.Ua.Server
         private readonly uint m_maxQueueSize;
         private readonly double m_minSamplingInterval;
         private readonly ILogger m_logger;
+        private readonly Lock m_stopLock = new();
+        private TaskCompletionSource<bool>? m_stop;
+        private volatile bool m_isStarted;
     }
 
     /// <summary>

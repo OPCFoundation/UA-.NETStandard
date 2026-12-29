@@ -24,6 +24,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     [Parallelizable]
     public sealed class NodeProviderHostTests
     {
+        private static readonly string[] s_stopAndDispose = ["stop", "dispose"];
         private static readonly NodeId s_nodeId = new("Speed", 2);
         private static readonly NodeId s_foreignId = new("Foreign", 3);
 
@@ -52,6 +53,120 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private IAsyncNodeManager Host(INodeProvider provider)
         {
             return NodeProviders.Host(m_context.Object, provider, new ApplicationConfiguration());
+        }
+
+        /// <summary>
+        /// Every call that ends the host waits for the one stop of the provider, which keeps what it
+        /// needs until then.
+        /// </summary>
+        [Test]
+        public async Task ProviderIsDisposedAfterItsOnlyStopAsync([Values] bool isMonitoring)
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            Mock<IAsyncDisposable> disposable = provider.As<IAsyncDisposable>();
+            disposable.Setup(d => d.DisposeAsync()).Returns(default(ValueTask));
+            if (isMonitoring)
+            {
+                provider.As<IMonitoringNodeProvider>();
+            }
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.Setup(p => p.StopAsync(It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                stopping.TrySetResult(true);
+                return new ValueTask(release.Task);
+            });
+            IAsyncNodeManager host = Host(provider.Object);
+            Task[] calls;
+            try
+            {
+                Task deletion = host.DeleteAddressSpaceAsync().AsTask();
+                await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                calls =
+                [
+                    deletion,
+                    host.DeleteAddressSpaceAsync().AsTask(),
+                    ((IAsyncDisposable)host).DisposeAsync().AsTask()
+                ];
+                await Task.Delay(200).ConfigureAwait(false);
+
+                Assert.That(Array.Exists(calls, call => call.IsCompleted), Is.False);
+                disposable.Verify(d => d.DisposeAsync(), Times.Never);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Once);
+            disposable.Verify(d => d.DisposeAsync(), Times.Once);
+        }
+
+        /// <summary>
+        /// The disposal stops a provider that was started when nothing deleted the address space before,
+        /// and disposes it also when it fails to stop.
+        /// </summary>
+        [Test]
+        public async Task DisposalStopsAStartedProviderAsync([Values] bool isMonitoring, [Values] bool fails)
+        {
+            var calls = new List<string>();
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.As<IAsyncDisposable>().Setup(d => d.DisposeAsync()).Returns(() =>
+            {
+                calls.Add("dispose");
+                return default;
+            });
+            if (isMonitoring)
+            {
+                provider.As<IMonitoringNodeProvider>();
+            }
+            provider.Setup(p => p.StopAsync(It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                calls.Add("stop");
+                return fails ? throw new InvalidOperationException("The device is busy.") : default;
+            });
+            IAsyncNodeManager host = Host(provider.Object);
+            await host.CreateAddressSpaceAsync(new ExternalReferences()).ConfigureAwait(false);
+
+            if (fails)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(DisposeAsync).ConfigureAwait(false);
+            }
+            else
+            {
+                await DisposeAsync().ConfigureAwait(false);
+            }
+            // nothing stops a provider that is disposed.
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+
+            Assert.That(calls, Is.EqualTo(s_stopAndDispose));
+
+            Task DisposeAsync()
+            {
+                return ((IAsyncDisposable)host).DisposeAsync().AsTask();
+            }
+        }
+
+        /// <summary>
+        /// A provider that could not stop is asked again, but not after it has stopped.
+        /// </summary>
+        [Test]
+        public async Task FailedStopOfTheProviderIsRepeatedAsync()
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.SetupSequence(p => p.StopAsync(It.IsAny<CancellationToken>()))
+                .Throws(new InvalidOperationException("The device is busy."))
+                .Returns(default(ValueTask));
+            IAsyncNodeManager host = Host(provider.Object);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await host.DeleteAddressSpaceAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
+
+            provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
         /// <summary>
@@ -179,7 +294,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The items of a provider have the sampling interval the server revises for those of every
-        /// other node manager, also after a modification. A node that reports continuously has none.
+        /// other node manager, also after a modification. A node that reports continuously has none, and
+        /// NaN tells nothing about the node.
         /// </summary>
         [TestCase(10.0, 100.0, null, Attributes.Value, 100.0)]
         [TestCase(150.0, 100.0, null, Attributes.Value, 150.0)]
@@ -189,6 +305,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [TestCase(10.0, 100.0, -1.0, Attributes.Value, 100.0)]
         [TestCase(10.0, 100.0, 0.0, Attributes.Value, 10.0)]
         [TestCase(10.0, 100.0, 0.0, Attributes.DisplayName, 100.0)]
+        [TestCase(10.0, 100.0, double.NaN, Attributes.Value, 100.0)]
         public async Task ItemsHaveTheSamplingIntervalTheServerSupportsAsync(
             double chosen, double supported, double? minimum, uint attributeId, double expected)
         {

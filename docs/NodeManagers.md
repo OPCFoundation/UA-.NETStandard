@@ -610,7 +610,9 @@ time.
   value. For an item on one of them, `QueueValue` only tells that the attribute
   changed: the host then reads it with `ReadAsync` for the current user of the
   subscription, and the client gets that value. Return the new value from `ReadAsync`
-  before you report it. Several reports that wait for one read are one change.
+  before you report it. Several reports that wait for one read are one change. A report
+  that arrives during a read causes another one, and the client gets both values, so a
+  provider that reports faster than it is read does not hold them back.
 - An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
   the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
   example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
