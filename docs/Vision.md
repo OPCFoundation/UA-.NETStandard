@@ -1050,12 +1050,17 @@ response must fit both the negotiated message size and the payload capacity of t
 In a batch of `GetClip` calls, the server can omit bytes from an earlier result with a usable
 reference to make room for a later result that needs its bytes. It does not repeat the acquisition.
 If the batch still cannot fit, the server returns `Bad_ResponseTooLarge`.
-For Read and the first delivery of a Publish message, the server reserves space for required
-data, including any separately requested metadata. If the response is too large, the server
+For Read and Publish, the server reserves space for required data, including any separately
+requested metadata. If the response is too large, the server
 omits the inline values that save the most bytes first, keeping earlier values on ties.
 Each omitted value reports `Bad_EncodingLimitsExceeded`. This does not change the stored clip.
-Republish returns the original delivery, and an envelope is never returned with bytes that
-do not match its digest.
+
+The server fits each notification message once, when it creates it, using the current
+Publish request's budget. Queued messages and Republish keep that representation. A later
+request with more room does not restore omitted bytes. A smaller channel limit or more
+acknowledgements can leave too little room for an already queued message.
+
+An envelope is never returned with bytes that do not match its digest.
 Fetching only the reference for an already published acquisition does not
 clear the image bytes or envelope for other subscribers.
 Disabling inline publication does not prevent an otherwise eligible method response from
