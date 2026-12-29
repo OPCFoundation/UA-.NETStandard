@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 namespace Opc.Ua.Server
@@ -212,6 +213,7 @@ namespace Opc.Ua.Server
                 if (!LocalesEqual(PreferredLocales, other.PreferredLocales) ||
                     !Filter.IsEqual(other.Filter))
                 {
+                    other.Mismatches++;
                     return false;
                 }
 
@@ -227,6 +229,13 @@ namespace Opc.Ua.Server
             /// The key this key compares by reference with, after it was found equal to it.
             /// </summary>
             internal SharedEventFilterKey Representative => Volatile.Read(ref m_equivalent) ?? this;
+
+            /// <summary>
+            /// How often a held key with the same hash code was found different from this
+            /// key. A lookup reads the difference to bound the filters it compares; a count
+            /// lost to a lookup of another event at the same time only shifts that bound.
+            /// </summary>
+            internal int Mismatches { get; private set; }
 
             /// <inheritdoc/>
             public override bool Equals(object? obj)
@@ -264,6 +273,66 @@ namespace Opc.Ua.Server
 
             private readonly int m_hashCode;
             private SharedEventFilterKey? m_equivalent;
+        }
+
+        /// <summary>
+        /// The evaluations of one event, one per group of items with an equal filter.
+        /// </summary>
+        /// <remarks>
+        /// Different filters can have the same hash code, because the hash code of a value
+        /// of a filter is not unique. At most <see cref="MaxGroupsPerHashCode"/> groups are
+        /// kept per hash code, so a lookup compares a bounded number of filters. An item
+        /// whose filter finds no group within that bound gets an evaluation of its own,
+        /// which gives the same result as a shared one.
+        /// The dictionary is only created for an event with a second group. A mutable value
+        /// used by the one thread that looks up the groups of an event: pass it by reference.
+        /// </remarks>
+        internal struct SharedEventEvaluations
+        {
+            /// <summary>
+            /// The most groups with the same hash code, and with it the most filters
+            /// compared by value per lookup.
+            /// </summary>
+            internal const int MaxGroupsPerHashCode = 4;
+
+            /// <summary>
+            /// Returns the evaluation of the group with the filter and locales of
+            /// <paramref name="key"/>.
+            /// </summary>
+            public SharedEventEvaluation GetOrAdd(SharedEventFilterKey key)
+            {
+                if (m_groups == null)
+                {
+                    if (m_firstKey == null)
+                    {
+                        m_firstKey = key;
+                        return m_firstEvaluation = new SharedEventEvaluation();
+                    }
+                    if (m_firstKey.Equals(key))
+                    {
+                        return m_firstEvaluation!;
+                    }
+                    m_groups = new Dictionary<SharedEventFilterKey, SharedEventEvaluation>
+                    {
+                        [m_firstKey] = m_firstEvaluation!
+                    };
+                }
+
+                int mismatches = key.Mismatches;
+                if (!m_groups.TryGetValue(key, out SharedEventEvaluation? evaluation))
+                {
+                    evaluation = new SharedEventEvaluation();
+                    if (key.Mismatches - mismatches < MaxGroupsPerHashCode)
+                    {
+                        m_groups.Add(key, evaluation);
+                    }
+                }
+                return evaluation;
+            }
+
+            private SharedEventFilterKey? m_firstKey;
+            private SharedEventEvaluation? m_firstEvaluation;
+            private Dictionary<SharedEventFilterKey, SharedEventEvaluation>? m_groups;
         }
 
         /// <summary>
