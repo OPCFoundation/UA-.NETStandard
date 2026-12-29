@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
 
@@ -286,6 +287,58 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(
                 items.ToList().ConvertAll(item => item.StatusCode),
                 Is.EqualTo(new StatusCode[] { StatusCodes.BadNodeIdUnknown, StatusCodes.BadNodeIdUnknown }));
+            Assert.That(SubscriptionOf(client)!.MonitoredItemCount, Is.Zero);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The stop of the provider can come when a request has just completed its last item. Nothing
+        /// samples that item, so the request does not answer that it was created.
+        /// </summary>
+        [Test]
+        public async Task RequestThatEndsDuringTheStopCreatesNoItemAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ReloadNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await using Subscriber other = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var goesOn = new ManualResetEventSlim();
+            CancellationTokenRegistration registration = default;
+            Task stop;
+            MonitoredItemCreateResult item;
+            using (var otherRead = new HeldRead(provider, LevelPath))
+            {
+                Task otherRequest;
+                using (var read = new HeldRead(provider, SpeedPath))
+                {
+                    Task<MonitoredItemCreateResult> request = client.MonitorAsync(provider.Id(SpeedPath));
+                    await read.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    // the request that came last is cancelled first. It holds up the stop, which has not
+                    // reached the other request yet.
+                    otherRequest = other.MonitorAsync(provider.Id(LevelPath));
+                    await otherRead.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    registration = provider.LastReadToken.Register(() =>
+                    {
+                        stopping.SetResult(true);
+                        goesOn.Wait(TimeSpan.FromSeconds(30));
+                    });
+                    stop = host.DeleteAddressSpaceAsync(timeout.Token).AsTask();
+                    await stopping.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    read.Dispose();
+                    item = await request.WaitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                goesOn.Set();
+                otherRead.Dispose();
+                await otherRequest.WaitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            await stop.ConfigureAwait(false);
+            registration.Dispose();
+
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             Assert.That(SubscriptionOf(client)!.MonitoredItemCount, Is.Zero);
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
@@ -753,8 +806,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 long[] reads = [.. times];
                 double interval = (reads[2] - reads[1]) * 1000.0 / Stopwatch.Frequency;
-                // less what a timer and the clock can be early.
-                Assert.That(interval, Is.GreaterThan(900));
+                Assert.That(interval, Is.GreaterThanOrEqualTo(1000));
             }
             finally
             {
@@ -763,6 +815,209 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.MinimumSamplingIntervals.Clear();
             }
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The group an item joins samples its other items soon after the first value of the new one, which
+        /// it leaves out then: the variable is read no faster than it supports.
+        /// </summary>
+        [Test]
+        public async Task ItemThatJoinsAGroupKeepsItsIntervalAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            var sampled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var times = new ConcurrentQueue<long>();
+            int reads = 0;
+            raw.MinimumSamplingIntervals[SpeedPath] = 1000;
+            raw.MinimumSamplingIntervals[LevelPath] = 1000;
+            raw.BeforeReadOf[LevelPath] = () =>
+            {
+                // after the interval and the first value: a cycle of the group.
+                if (Interlocked.Increment(ref reads) == 3)
+                {
+                    sampled.SetResult(true);
+                }
+                return default;
+            };
+            raw.BeforeReadOf[SpeedPath] = () =>
+            {
+                times.Enqueue(Stopwatch.GetTimestamp());
+                return default;
+            };
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false);
+                await sampled.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                var elapsed = Stopwatch.StartNew();
+                // the interval, and two samples.
+                while (times.Count < 3)
+                {
+                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+
+                long[] samples = [.. times];
+                double interval = (samples[2] - samples[1]) * 1000.0 / Stopwatch.Frequency;
+                Assert.That(interval, Is.GreaterThanOrEqualTo(1000));
+            }
+            finally
+            {
+                raw.BeforeReadOf.Clear();
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A restored item can belong to a session by the time its first value was read. That session has
+        /// no use for the value that was read before, so the item is sampled at once.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsSampledAtOnceForItsNewSessionAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var subscription = new Mock<ISubscription>();
+            subscription.SetupGet(value => value.Session).Returns(SubscriptionOf(client)!.Session);
+            var items = new IMonitoredItem[1];
+            var restored = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            raw.MinimumSamplingIntervals[SpeedPath] = 60000;
+            raw.BeforeRead = async () =>
+            {
+                // the first read is the one of the interval.
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    await restored.Task.ConfigureAwait(false);
+                    items[0].SubscriptionCallback = subscription.Object;
+                }
+            };
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                restored.SetResult(true);
+                var elapsed = Stopwatch.StartNew();
+                while (Volatile.Read(ref reads) < 3)
+                {
+                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The item is not sampled.");
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+                await Task.Delay(300).ConfigureAwait(false);
+
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(3));
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.MinimumSamplingIntervals.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The first value of a new item does not count when the grants of the session change while it is
+        /// read. The item is sampled at once then, and not an interval later.
+        /// </summary>
+        [Test]
+        public async Task FirstValueReadForOutdatedGrantsIsReadAgainAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            int reads = 0;
+            raw.MinimumSamplingIntervals[SpeedPath] = 60000;
+            raw.BeforeReadOf[SpeedPath] = () =>
+            {
+                // the first read is the one of the interval.
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    ChangeRoles();
+                }
+                return default;
+            };
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(3));
+            }
+            finally
+            {
+                raw.BeforeReadOf.Clear();
+                raw.MinimumSamplingIntervals.Clear();
+            }
+        }
+
+        /// <summary>
+        /// The same for an item that a replacement takes over: another session can take over the subscription
+        /// while the replacement is read, or the grants of the session change.
+        /// </summary>
+        [Test]
+        public async Task ItemThatMovesDuringTheTakeoverIsSampledAtOnceAsync([Values] bool isTransferred)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await source.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            int reads = 0;
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    var next = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
+                    next.MinimumSamplingIntervals[SpeedPath] = 60000;
+                    next.BeforeRead = async () =>
+                    {
+                        // each time the interval and the value: the fourth read is the one of the takeover.
+                        if (Interlocked.Increment(ref reads) != 4)
+                        {
+                            return;
+                        }
+                        if (isTransferred)
+                        {
+                            await destination.TransferAsync(source).WaitAsync(timeout.Token).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            ChangeRoles();
+                        }
+                    };
+                    return next;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            Subscriber owner = isTransferred ? destination : source;
+            Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(5));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Changes the roles of the server for a moment, so that the grants of every session are outdated.
+        /// </summary>
+        private void ChangeRoles()
+        {
+            IRoleManager roles = m_server.CurrentInstance.RoleManager;
+            var rule = new IdentityMappingRuleType
+            {
+                CriteriaType = IdentityCriteriaType.UserName,
+                Criteria = nameof(ChangeRoles)
+            };
+            Assert.That(ServiceResult.IsGood(roles.AddIdentity(ObjectIds.WellKnownRole_Observer, rule)), Is.True);
+            Assert.That(ServiceResult.IsGood(roles.RemoveIdentity(ObjectIds.WellKnownRole_Observer, rule)), Is.True);
         }
 
         /// <summary>

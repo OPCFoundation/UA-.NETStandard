@@ -211,7 +211,6 @@ namespace Opc.Ua.Server
                 // Operations enter without the lock: publish the flag before counting them, so
                 // an operation entering now either is counted here or reads the flag and backs out.
                 Interlocked.MemoryBarrier();
-                CompleteOperationsDrainLocked();
             }
             RevokeSecurityAdminCallPermissions();
             m_valuePublicationShutdown.Cancel();
@@ -289,8 +288,7 @@ namespace Opc.Ua.Server
                 ExitNodeManagerOperation(slot);
                 lock (m_operationLifetimeLock)
                 {
-                    if (previous?.Active != true &&
-                        (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
+                    if (previous?.Active != true && !IsInTeardownCallbackLocked())
                     {
                         throw new ObjectDisposedException(GetType().Name);
                     }
@@ -351,8 +349,7 @@ namespace Opc.Ua.Server
         {
             lock (m_operationLifetimeLock)
             {
-                if (m_disposed && m_operationContext.Value?.Active != true &&
-                    (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
+                if (m_disposed && m_operationContext.Value?.Active != true && !IsInTeardownCallbackLocked())
                 {
                     throw new ObjectDisposedException(GetType().Name);
                 }
@@ -446,12 +443,27 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Signals the disposal drain once no operation is admitted. No slot admission can stick
-        /// after the disposal flag is published, so a zero sum read under the lock is final.
+        /// Waits until no operation is admitted. The disposal calls it after the deactivating steps:
+        /// what they start can outlive them and still use the resources.
+        /// </summary>
+        private Task<bool> DrainOperationsAsync()
+        {
+            lock (m_operationLifetimeLock)
+            {
+                m_operationsDrained ??= new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                CompleteOperationsDrainLocked();
+                return m_operationsDrained.Task;
+            }
+        }
+
+        /// <summary>
+        /// Signals the disposal drain, once it waits, when no operation is admitted. No slot admission
+        /// can stick after the disposal flag is published, so a zero sum read under the lock is final.
         /// </summary>
         private void CompleteOperationsDrainLocked()
         {
-            if (m_disposed && m_lockedOperationCount == 0 && m_operationCount.Count == 0)
+            if (m_operationsDrained != null && m_lockedOperationCount == 0 && m_operationCount.Count == 0)
             {
                 m_operationsDrained.TrySetResult(true);
             }
@@ -464,7 +476,7 @@ namespace Opc.Ua.Server
         {
             try
             {
-                // before the drain: what the steps stop can hold an operation.
+                // before the drain: what the steps stop can hold an operation, and so can what they start.
                 EnterTeardownCallback();
                 List<Exception> errors;
                 try
@@ -475,7 +487,7 @@ namespace Opc.Ua.Server
                 {
                     ExitTeardownCallback();
                 }
-                await m_operationsDrained.Task.ConfigureAwait(false);
+                await DrainOperationsAsync().ConfigureAwait(false);
                 DisposeSessionClosingHandlers();
                 DisposeValueReadAuthorizations();
                 EnterTeardownCallback();
@@ -545,11 +557,22 @@ namespace Opc.Ua.Server
         /// </summary>
         private void EnterTeardownCallback()
         {
+            object callback = new();
             lock (m_operationLifetimeLock)
             {
-                m_disposeAsyncCoreActive = true;
+                m_teardownCallback = callback;
             }
-            m_disposeAsyncCoreContext.Value = true;
+            m_disposeAsyncCoreContext.Value = callback;
+        }
+
+        /// <summary>
+        /// Whether this flow belongs to the callback of the disposal that runs now, and not to an
+        /// earlier one that it outlived.
+        /// </summary>
+        private bool IsInTeardownCallbackLocked()
+        {
+            return m_teardownCallback != null &&
+                ReferenceEquals(m_teardownCallback, m_disposeAsyncCoreContext.Value);
         }
 
         /// <summary>
@@ -557,10 +580,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private void ExitTeardownCallback()
         {
-            m_disposeAsyncCoreContext.Value = false;
+            m_disposeAsyncCoreContext.Value = null;
             lock (m_operationLifetimeLock)
             {
-                m_disposeAsyncCoreActive = false;
+                m_teardownCallback = null;
             }
         }
 
@@ -12575,7 +12598,9 @@ namespace Opc.Ua.Server
                     return false;
                 }
                 // a caller that does not tell when it commits still has the items in the old session.
-                return transferOptions.Committed == null || (item.Session?.Id ?? NodeId.Null) == destination;
+                return transferOptions.Committed == null ||
+                    transferOptions.KeepsSession ||
+                    (item.Session?.Id ?? NodeId.Null) == destination;
             }
 
             bool IsMonitored(IMonitoredItem item)
@@ -14314,10 +14339,10 @@ namespace Opc.Ua.Server
         private readonly Lock m_operationLifetimeLock = new();
 
         /// <summary>
-        /// Completes once admission is closed and every admitted operation has exited.
+        /// Completes once every admitted operation has exited. The disposal sets it when it begins to
+        /// wait, see <see cref="DrainOperationsAsync"/>.
         /// </summary>
-        private readonly TaskCompletionSource<bool> m_operationsDrained =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource<bool>? m_operationsDrained;
 
         /// <summary>
         /// Publishes the shared cleanup result awaited by every asynchronous disposal caller.
@@ -14330,12 +14355,12 @@ namespace Opc.Ua.Server
         /// </summary>
         // Ambient (keep): admits calls a DisposeAsyncCore override makes through the public, context-free manager
         // API.
-        private readonly AsyncLocal<bool> m_disposeAsyncCoreContext = new();
+        private readonly AsyncLocal<object?> m_disposeAsyncCoreContext = new();
 
         /// <summary>
         /// Limits teardown access to the callback's lifetime, rejecting captured contexts afterward.
         /// </summary>
-        private volatile bool m_disposeAsyncCoreActive;
+        private object? m_teardownCallback;
 
         /// <summary>
         /// Counts admitted operations until their semaphore work and deferred callbacks finish.

@@ -191,11 +191,28 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Registers an item of <see cref="CreateUnsampledItem"/> for sampling, once its first value
-        /// is queued.
+        /// was read.
         /// </summary>
-        internal void StartSampling(OperationContext context, ISampledDataChangeMonitoredItem monitoredItem)
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="initialValueQueued">
+        /// Whether the item has taken its first value. It is sampled at once otherwise.
+        /// </param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
+        internal void StartSampling(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            bool initialValueQueued,
+            IUserIdentity? savedOwnerIdentity = null)
         {
-            m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem);
+            if (initialValueQueued)
+            {
+                m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem, savedOwnerIdentity);
+            }
+            else
+            {
+                m_samplingGroupManager.StartMonitoring(context, monitoredItem, savedOwnerIdentity);
+            }
         }
 
         /// <inheritdoc/>
@@ -580,16 +597,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Starts to sample a registered item that was not sampled so far. The caller has queued its
-        /// first value, and applies the change.
+        /// Starts to sample a registered item that was not sampled so far. The caller applies the change.
         /// </summary>
-        internal void StartSampling(
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="initialValueQueued">
+        /// Whether the item has taken its first value. It is sampled at once otherwise.
+        /// </param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
+        internal void ContinueSampling(
             OperationContext context,
             ISampledDataChangeMonitoredItem monitoredItem,
+            bool initialValueQueued,
             IUserIdentity savedOwnerIdentity)
         {
             m_samplingGroupManager.StopMonitoring(monitoredItem);
-            m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem, savedOwnerIdentity);
+            StartSampling(context, monitoredItem, initialValueQueued, savedOwnerIdentity);
         }
 
         /// <inheritdoc/>
@@ -867,8 +890,7 @@ namespace Opc.Ua.Server
                 {
                     // the source queues the value the item continues with, so the group does not take
                     // an immediate sample.
-                    bound();
-                    initialValueQueued = true;
+                    initialValueQueued = bound();
                 }
                 if (isEvent)
                 {

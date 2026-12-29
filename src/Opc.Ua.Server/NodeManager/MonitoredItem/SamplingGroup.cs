@@ -509,13 +509,28 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// When the loop may sample an item whose first value is read now: an interval later, less
-        /// what a timer can be early.
+        /// When the loop may sample an item whose first value is read now: an interval later. An earlier
+        /// cycle leaves the item out.
         /// </summary>
         private long GetNextSample()
         {
-            double interval = m_samplingInterval - Math.Min(m_samplingInterval / 10, kTimerTolerance);
-            return m_timeProvider.GetTimestamp() + (long)(interval * m_timeProvider.TimestampFrequency / 1000.0);
+            return m_timeProvider.GetTimestamp() +
+                (long)Math.Ceiling(m_samplingInterval * m_timeProvider.TimestampFrequency / 1000.0);
+        }
+
+        /// <summary>
+        /// When the first item of a group is due whose items all have their first value only, or
+        /// <c>null</c> while that value is still read. The cycles of such a group follow that item, so
+        /// it does not lose one because its timer was a little early. The caller holds the lock.
+        /// </summary>
+        private long? GetFirstDeadline()
+        {
+            if (m_firstSamples.Count == 0)
+            {
+                return null;
+            }
+            long nextSample = m_firstSamples.Values.Min(firstSample => firstSample.NextSample);
+            return nextSample == long.MaxValue ? null : nextSample;
         }
 
         /// <summary>
@@ -688,6 +703,7 @@ namespace Opc.Ua.Server
                     // get current items to sample; the snapshot is rebuilt only when items
                     // were added or removed.
                     ISampledDataChangeMonitoredItem[] items;
+                    long? firstDeadline = null;
 
                     lock (m_lock)
                     {
@@ -698,6 +714,10 @@ namespace Opc.Ua.Server
                         }
 
                         items = GetItemsToSample();
+                        if (items.Length == 0)
+                        {
+                            firstDeadline = GetFirstDeadline();
+                        }
                     }
 
                     if (!hasRun)
@@ -708,6 +728,13 @@ namespace Opc.Ua.Server
                             schedule.Advance(m_timeProvider.GetTimestamp());
                             continue;
                         }
+                    }
+
+                    if (firstDeadline is { } deadline)
+                    {
+                        // the delay counts in whole milliseconds.
+                        schedule.Restart(deadline + (frequency / 1000));
+                        continue;
                     }
 
                     // sample the values.
@@ -1975,11 +2002,6 @@ namespace Opc.Ua.Server
         /// without revalidation, in milliseconds.
         /// </summary>
         private const double kPermissionRevalidationPeriod = 1000;
-
-        /// <summary>
-        /// How much earlier than an interval a cycle may follow the first value of an item, in milliseconds.
-        /// </summary>
-        private const double kTimerTolerance = 50;
 
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;

@@ -24,6 +24,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     [Parallelizable]
     public sealed class NodeProviderHostTests
     {
+        private static readonly string[] s_stopAndDispose = ["stop", "dispose"];
         private static readonly NodeId s_nodeId = new("Speed", 2);
         private static readonly NodeId s_foreignId = new("Foreign", 3);
 
@@ -917,6 +918,51 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Once);
             disposable.Verify(d => d.DisposeAsync(), Times.Once);
+        }
+
+        /// <summary>
+        /// The disposal stops a provider that was started when nothing deleted the address space before,
+        /// and disposes it also when it fails to stop.
+        /// </summary>
+        [Test]
+        public async Task DisposalStopsAStartedProviderAsync([Values] bool isMonitoring, [Values] bool fails)
+        {
+            var calls = new List<string>();
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.As<IAsyncDisposable>().Setup(d => d.DisposeAsync()).Returns(() =>
+            {
+                calls.Add("dispose");
+                return default;
+            });
+            if (isMonitoring)
+            {
+                provider.As<IMonitoringNodeProvider>();
+            }
+            provider.Setup(p => p.StopAsync(It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                calls.Add("stop");
+                return fails ? throw new InvalidOperationException("The device is busy.") : default;
+            });
+            IAsyncNodeManager host = Host(provider.Object);
+            await host.CreateAddressSpaceAsync(new ExternalReferences()).ConfigureAwait(false);
+
+            if (fails)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(DisposeAsync).ConfigureAwait(false);
+            }
+            else
+            {
+                await DisposeAsync().ConfigureAwait(false);
+            }
+            // nothing stops a provider that is disposed.
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+
+            Assert.That(calls, Is.EqualTo(s_stopAndDispose));
+
+            Task DisposeAsync()
+            {
+                return ((IAsyncDisposable)host).DisposeAsync().AsTask();
+            }
         }
 
         /// <summary>

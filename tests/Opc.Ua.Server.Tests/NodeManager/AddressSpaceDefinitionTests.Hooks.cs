@@ -227,6 +227,63 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The disposal of an idle manager waits for an operation that a deactivating step starts and
+        /// does not wait for. What the step left behind cannot begin another one after that.
+        /// </summary>
+        [Test]
+        public async Task DisposalWaitsForWhatADeactivatingStepStartedAsync()
+        {
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var released = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int nodes = -1;
+            Task operation = Task.CompletedTask;
+            Task late = Task.CompletedTask;
+            Exception? failure = null;
+            using Harness h = CreateHarness();
+            h.Define = definition => definition
+                .AddNodes(context => [CreateTree(context, 0)])
+                .OnDeactivating(() =>
+                {
+                    operation = h.Manager.RunAsync(async () =>
+                    {
+                        await release.Task.ConfigureAwait(false);
+                        nodes = h.Manager.PredefinedNodes.Count;
+                    }).AsTask();
+                    late = RunLateAsync();
+                    return default;
+                })
+                .OnDispose(async () =>
+                {
+                    released.SetResult(true);
+                    try
+                    {
+                        await late.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    }
+                    catch (ObjectDisposedException exception)
+                    {
+                        failure = exception;
+                    }
+                });
+            await h.ActivateAsync().ConfigureAwait(false);
+
+            Task disposal = h.Manager.DisposeAsync().AsTask();
+            await Task.WhenAny(disposal, Task.Delay(300)).ConfigureAwait(false);
+            bool isDisposedEarly = disposal.IsCompleted || released.Task.IsCompleted;
+            release.SetResult(true);
+            await Task.WhenAll(operation, disposal).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            Assert.That(isDisposedEarly, Is.False);
+            Assert.That(nodes, Is.Positive);
+            Assert.That(failure, Is.Not.Null);
+
+            async Task RunLateAsync()
+            {
+                await released.Task.ConfigureAwait(false);
+                await h.Manager.RunAsync(() => default).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// What a configure step started is stopped before the rollback removes the nodes.
         /// </summary>
         [Test]

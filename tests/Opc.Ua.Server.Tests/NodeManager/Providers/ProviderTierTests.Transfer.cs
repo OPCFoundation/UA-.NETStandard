@@ -82,6 +82,39 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A caller of the node manager that does not tell when it commits the transfer moves the items to
+        /// the other session later. The observers hear of the items nevertheless.
+        /// </summary>
+        [Test]
+        public async Task ObserverHearsOfATransferWithoutACommitAsync([Values] bool sendsInitialValues)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var observer = new SessionObserver();
+            NodeManagerSlot slot = await AddObservedAsync([observer], timeout.Token).ConfigureAwait(false);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            IMonitoredItem item = observer.Items.Single();
+            ServiceResult[] errors = [null!];
+            using var context = new OperationContext(
+                new RequestHeader(),
+                null!,
+                RequestType.TransferSubscriptions,
+                RequestLifetime.None,
+                SubscriptionOf(destination)!.Session);
+
+            await m_server.CurrentInstance.NodeManager.TransferMonitoredItemsAsync(
+                context, sendsInitialValues, [item], errors, new MonitoredItemTransferOptions(), timeout.Token)
+                .ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+            Assert.That(observer.Sessions, Is.EqualTo(new[] { SubscriptionOf(source)!.Session.Id }));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The deletion another request asks for waits until all observers have heard of the transfer.
         /// </summary>
         [Test]

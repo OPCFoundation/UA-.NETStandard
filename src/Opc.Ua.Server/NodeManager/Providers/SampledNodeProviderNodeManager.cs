@@ -141,10 +141,16 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    await base.DisposeAsync().ConfigureAwait(false);
-                    m_requestWork.Dispose();
-                    m_items.Dispose();
-                    m_registrationLock.Dispose();
+                    try
+                    {
+                        await base.DisposeAsync().ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        m_requestWork.Dispose();
+                        m_items.Dispose();
+                        m_registrationLock.Dispose();
+                    }
                 }
             }
         }
@@ -321,36 +327,47 @@ namespace Opc.Ua.Server
                     }
                     // a provider can ignore the cancellation, and an item that nothing samples is no result.
                     cancellationToken.ThrowIfCancellationRequested();
-                    Queue(
+                    bool isQueued = Queue(
                         context,
                         item,
                         denial == null ? value : CreateDenial(denial),
                         denial ?? error,
                         ignoreFilters: false,
                         initialValue: true);
-                    m_items.StartSampling(context, item);
+                    m_items.StartSampling(context, item, isQueued);
                     operation.SetResult(item);
                 }
             }
             finally
             {
-                // a provider that stops samples none of the items, so those before the cut are no
-                // result either.
-                for (int ii = 0; completed < created.Count && m_stopping.IsCancellationRequested && ii < completed; ii++)
+                // the stop cancels its token before it takes the lock to end the sampling: it is seen
+                // here, or it finds the items of this request.
+                await m_registrationLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                try
                 {
-                    (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[ii];
-                    if (ReferenceEquals(operation.MonitoredItem, item))
+                    // a provider that stops samples none of the items, so those that are complete are no
+                    // result either.
+                    int discarded = m_stopping.IsCancellationRequested ? completed : 0;
+                    for (int ii = 0; ii < discarded; ii++)
                     {
-                        Discard(systemContext, item);
-                        operation.SetResult(null!, StatusCodes.BadNodeIdUnknown);
+                        (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[ii];
+                        if (ReferenceEquals(operation.MonitoredItem, item))
+                        {
+                            Discard(systemContext, item);
+                            operation.SetResult(null!, StatusCodes.BadNodeIdUnknown);
+                        }
                     }
+                    // items without a result after a failure or a cancellation.
+                    for (; completed < created.Count; completed++)
+                    {
+                        Discard(systemContext, created[completed].Item);
+                    }
+                    m_items.ApplyChanges();
                 }
-                // items without a result after a failure or a cancellation.
-                for (; completed < created.Count; completed++)
+                finally
                 {
-                    Discard(systemContext, created[completed].Item);
+                    m_registrationLock.Release();
                 }
-                m_items.ApplyChanges();
             }
         }
 
@@ -702,7 +719,8 @@ namespace Opc.Ua.Server
 #pragma warning restore CA2000
                     if (source == null)
                     {
-                        Queue(context, item, CreateDenial(error), error, ignoreFilters: false, initialValue: false);
+                        _ = Queue(
+                            context, item, CreateDenial(error), error, ignoreFilters: false, initialValue: false);
                         return error;
                     }
                     if (item.SamplingInterval != samplingInterval ||
@@ -711,8 +729,9 @@ namespace Opc.Ua.Server
                         // the client has modified the item meanwhile.
                         continue;
                     }
-                    Continue(item, source, ignoreFilters: false);
-                    m_items.StartSampling(context, item, item.EffectiveIdentity ?? savedOwnerIdentity);
+                    bool isQueued = Continue(item, source, ignoreFilters: false);
+                    m_items.ContinueSampling(
+                        context, item, isQueued, item.EffectiveIdentity ?? savedOwnerIdentity);
                     m_items.ApplyChanges();
                     return ServiceResult.Good;
                 }
@@ -745,7 +764,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Takes over the settings an item has at this provider, and queues its first value.
         /// </summary>
-        private static void Continue(ISampledDataChangeMonitoredItem item, AdoptedSource source, bool ignoreFilters)
+        /// <returns>
+        /// <c>false</c> when the item belongs to another subscriber since the value was read: the host has
+        /// to sample the item at once.
+        /// </returns>
+        private static bool Continue(ISampledDataChangeMonitoredItem item, AdoptedSource source, bool ignoreFilters)
         {
             if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
             {
@@ -755,7 +778,7 @@ namespace Opc.Ua.Server
                 }
                 native.SetPolling(source.SamplingInterval);
             }
-            Queue(source.Context, item, source.Value, source.Error, ignoreFilters, initialValue: false);
+            return Queue(source.Context, item, source.Value, source.Error, ignoreFilters, initialValue: false);
         }
 
         /// <inheritdoc/>
@@ -848,8 +871,13 @@ namespace Opc.Ua.Server
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 adoption.Bound = () => Continue(monitoredItem.DataChangeItem!, source, ignoreFilters: true);
+                // the session can have changed since the value was read.
+                // CA2000: the shared context is owned by the item and never disposed by callers.
+#pragma warning disable CA2000
+                OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(monitoredItem);
+#pragma warning restore CA2000
                 (ServiceResult result, _) = ((IMonitoredItemSourceManager)m_items).AdoptSource(
-                    GetSystemContext(source.Context),
+                    GetSystemContext(context),
                     source.Handle,
                     monitoredItem,
                     s_addNoNode,
@@ -1085,7 +1113,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Queues a value that was read for the user of the context.
         /// </summary>
-        private static void Queue(
+        /// <returns>
+        /// <c>false</c> when the item belongs to another user by now, who may not see the value.
+        /// </returns>
+        private static bool Queue(
             OperationContext context,
             ISampledDataChangeMonitoredItem item,
             in DataValue value,
@@ -1095,9 +1126,9 @@ namespace Opc.Ua.Server
         {
             if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
             {
-                native.QueueValueIfCurrent(context, value, error, ignoreFilters, initialValue);
+                return native.QueueValueIfCurrent(context, value, error, ignoreFilters, initialValue);
             }
-            else if (initialValue)
+            if (initialValue)
             {
                 item.QueueInitialValue(value, error, ignoreFilters);
             }
@@ -1105,6 +1136,7 @@ namespace Opc.Ua.Server
             {
                 item.QueueValue(value, error, ignoreFilters);
             }
+            return true;
         }
 
         private void Discard(ServerSystemContext context, ISampledDataChangeMonitoredItem item)

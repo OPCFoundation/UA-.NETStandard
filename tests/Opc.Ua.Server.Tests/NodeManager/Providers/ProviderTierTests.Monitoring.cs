@@ -766,7 +766,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private sealed class SessionObserver : NodeManagerObserver
         {
+            /// <summary>The sessions the transferred items belong to.</summary>
             public ConcurrentQueue<NodeId> Sessions { get; } = new();
+
+            /// <summary>The items that were created.</summary>
+            public ConcurrentQueue<IMonitoredItem> Items { get; } = new();
+
+            public override void OnMonitoredItemCreated(
+                ServerSystemContext context,
+                NodeHandle handle,
+                ISampledDataChangeMonitoredItem monitoredItem)
+            {
+                Items.Enqueue(monitoredItem);
+            }
 
             public override ValueTask OnMonitoredItemsTransferredAsync(
                 ServerSystemContext context,
@@ -1079,15 +1091,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
 
             /// <summary>
-            /// The next status that the server reports for a subscription of the session.
+            /// The next status that the server reports for a subscription of the session. The other
+            /// answers of the server do not extend the time the status has.
             /// </summary>
             public async Task<StatusCode> NextStatusAsync()
             {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 while (true)
                 {
                     PublishResponse response = await m_server
                         .PublishAsync(m_channel, Header(), [], RequestLifetime.None).AsTask()
-                        .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                        .WaitAsync(timeout.Token).ConfigureAwait(false);
                     foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
                     {
                         if (data.TryGetValue(out StatusChangeNotification? change))

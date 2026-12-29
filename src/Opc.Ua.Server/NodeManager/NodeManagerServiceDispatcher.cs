@@ -4475,7 +4475,8 @@ namespace Opc.Ua.Server
             {
                 DeferInitialValues = sendInitialValues ||
                     transferOptions.DeferInitialValues,
-                Committed = transferOptions.Committed ?? []
+                Committed = transferOptions.Committed ?? [],
+                KeepsSession = transferOptions.Committed == null
             };
 
             // preset results for unknown nodes

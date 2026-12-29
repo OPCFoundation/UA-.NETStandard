@@ -378,6 +378,13 @@ namespace Opc.Ua.Server
         internal ConcurrentQueue<Func<CancellationToken, ValueTask>>? Committed { get; init; }
 
         /// <summary>
+        /// Whether the caller of the server's transfer does not tell when it commits. What is in
+        /// <see cref="Committed"/> then runs at the end of the call, when the monitored items can still
+        /// belong to the old session.
+        /// </summary>
+        internal bool KeepsSession { get; init; }
+
+        /// <summary>
         /// Runs what the node managers deferred until the transfer is committed.
         /// </summary>
         internal async ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)

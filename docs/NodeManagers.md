@@ -669,7 +669,8 @@ the methods of the condition find the branch by the EventId.
   `ReadAsync` and `GetMetadataAsync`: the server waits 30 seconds for a sample. After that the
   removal, the reload or the shutdown goes on without the provider, which is stopped and
   disposed when the last read has ended. As with every node manager, it waits for the
-  requests of clients without a limit.
+  requests of clients without a limit. The disposal of the host stops a provider that was
+  started when no deletion of the address space did, and disposes it also when the stop fails.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the

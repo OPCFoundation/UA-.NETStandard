@@ -77,6 +77,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Continues with a sample that is due at <paramref name="deadline"/>.
+        /// </summary>
+        public void Restart(long deadline)
+        {
+            Deadline = deadline;
+        }
+
+        /// <summary>
         /// Moves to the deadline after the sample just taken.
         /// </summary>
         /// <returns><c>true</c> when the schedule had fallen too far behind and restarted.</returns>

@@ -1180,7 +1180,8 @@ namespace Opc.Ua.Server
                     errors,
                     new MonitoredItemTransferOptions
                     {
-                        DeferInitialValues = sendInitialValues
+                        DeferInitialValues = sendInitialValues,
+                        Committed = []
                     },
                     cancellationToken)
                     .ConfigureAwait(false);

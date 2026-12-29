@@ -71,6 +71,8 @@ namespace Opc.Ua.Server
             ExternalReferences externalReferences,
             CancellationToken cancellationToken = default)
         {
+            // also a start that fails can leave something to stop.
+            m_isStarted = true;
             return m_provider.StartAsync(m_context, externalReferences, cancellationToken);
         }
 
@@ -151,6 +153,9 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        /// <remarks>
+        /// Stops the provider first when no deletion did. The provider is disposed also when that fails.
+        /// </remarks>
         public virtual async ValueTask DisposeAsync()
         {
             if (!m_isStopped)
@@ -161,19 +166,32 @@ namespace Opc.Ua.Server
             }
             // the provider keeps what it needs until a stop that runs has ended. No later call stops a
             // provider that is disposed.
+            bool isOwnStop;
             TaskCompletionSource<bool> stop;
-            while (!TryBeginStop(out stop) && !await stop.Task.ConfigureAwait(false))
+            do
             {
+                isOwnStop = TryBeginStop(out stop);
             }
-            stop.TrySetResult(true);
-            switch (m_provider)
+            while (!isOwnStop && !await stop.Task.ConfigureAwait(false));
+            try
             {
-                case IAsyncDisposable asyncDisposable:
-                    await asyncDisposable.DisposeAsync().ConfigureAwait(false);
-                    break;
-                case IDisposable disposable:
-                    disposable.Dispose();
-                    break;
+                if (isOwnStop && m_isStarted)
+                {
+                    await m_provider.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                stop.TrySetResult(true);
+                switch (m_provider)
+                {
+                    case IAsyncDisposable asyncDisposable:
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                        break;
+                    case IDisposable disposable:
+                        disposable.Dispose();
+                        break;
+                }
             }
         }
 
@@ -3144,6 +3162,9 @@ namespace Opc.Ua.Server
         private readonly Dictionary<NodeId, bool> m_foreignSources = [];
         private readonly Lock m_stopLock = new();
         private TaskCompletionSource<bool>? m_stop;
+
+        /// <summary>Whether <see cref="CreateAddressSpaceAsync"/> has started the provider.</summary>
+        private volatile bool m_isStarted;
         private readonly Lock m_replacementsLock = new();
         private readonly List<NodeProviderNodeManager> m_replacements = [];
         private volatile WeakReference<NodeProviderNodeManager>? m_replaced;
