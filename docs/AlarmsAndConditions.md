@@ -238,7 +238,8 @@ the message and whether a state must be acknowledged:
   from it.
 - Each published value of the input is evaluated, after the monitored items got it. A
   delay or sampling interval that ends in the meantime waits for them, too. If a sink
-  of the variable fails, the evaluation continues when the variable is published again.
+  of the variable fails, the value is not evaluated, because the clients may not have
+  it. The evaluation continues when the variable is published again.
   The alarm does not wait for the event sinks: its state always follows the input. If a
   sink is much slower than the input, up to 100 events wait for it. Then a new one
   replaces the newest of them: the last state is always reported, but not each change
@@ -290,18 +291,21 @@ await reporter.ApplyAsync(new AlarmTransition
 - Up to 100 events wait for a slow or failing sink. Then a new event of the alarm
   replaces its newest waiting one, and all but the last events of branches that ended are
   dropped. The last state of the alarm and of each branch is always reported.
-- Create one reporter per alarm. It continues from the state the alarm has.
+- Create one reporter per alarm. It continues from the state the alarm has. A branch
+  is rejected: the reporter of its alarm creates and ends the branches.
 - The cancellation token cancels a call until its evaluation starts, and after that
   only the delivery of the event, which the next call repeats. If you already
   published the input, pass `CancellationToken.None`, or the alarm misses the value.
 
 `EvaluateAsync` passes the current state to a callback. The callback needs it for
-deadbands and to keep the state while the input is unusable.
+deadbands and to keep the state while the input is unusable. If something else changes
+the state in the meantime, the callback runs again with the new one.
 
 Transitions are applied and their events delivered in order. If another call is
-delivering events at the moment, it also delivers yours, and your call returns at
-once. Set `WaitForDelivery` in `AlarmReporterOptions` when a call must not end
-before its own events are delivered.
+delivering events or notifying the state-change sinks at the moment, it also delivers
+yours, and your call returns at once. Set `WaitForDelivery` in `AlarmReporterOptions`
+when a call must not end before its own events are delivered. A call from a method
+handler or a sink of the alarm never waits, because the events follow after it.
 
 The events of the condition methods and of an expired shelving take the same path.
 They follow the events of earlier transitions and never show a part of a transition.
@@ -310,7 +314,9 @@ A method does not wait for a delivery that is running, so a client can get the
 response of `Acknowledge` before its event. The state-change sinks of the alarm are
 notified once per transition, after all of its nodes changed and before its event. If
 a sink fails, the event waits until the next transition or evaluation notifies the
-sinks again.
+sinks again. If your handler of a shelving, suppression, silence, reset or service
+method, for example `OnShelve`, changes the condition, the notifications and events of
+other transitions wait until the handler returned. So keep such a handler short.
 
 The alarm uses the clock of the server for its events, its methods and its shelving.
 

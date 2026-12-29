@@ -123,8 +123,9 @@ namespace Opc.Ua.Server.Fluent
                         ? ServiceResult.Good
                         : StatusCodes.BadConditionNotShelved;
                 }
-                condition.SetShelvingState(context, true, oneShot, duration);
-                return ServiceResult.Good;
+                return condition.TryShelve(context, oneShot, duration)
+                    ? ServiceResult.Good
+                    : StatusCodes.BadConditionAlreadyShelved;
             };
             alarm.OnTimedUnshelve = static (context, condition) =>
             {

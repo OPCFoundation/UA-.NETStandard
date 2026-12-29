@@ -354,6 +354,108 @@ namespace Opc.Ua.Server.Tests.Alarms
                 Throws.ArgumentException);
         }
 
+        [Test]
+        public async Task BranchIsRejectedAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            var branch = (AlarmConditionState)alarm.CreateBranch(manager.SystemContext, new NodeId("Branch", 1))!;
+
+            Assert.That(() => new AlarmConditionReporter(manager.SystemContext, branch), Throws.ArgumentException);
+        }
+
+        [Test]
+        public async Task StateChangedDuringTheEvaluationIsEvaluatedAgainAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            var evaluated = new List<LimitAlarmStates>();
+
+            // The value is in the deadband: the alarm keeps the state it has.
+            await reporter.EvaluateAsync(state =>
+            {
+                evaluated.Add(state);
+                if (evaluated.Count == 1)
+                {
+                    alarm.SetActiveState(manager.SystemContext, false);
+                }
+                return state == LimitAlarmStates.Inactive ? Normal : High;
+            });
+
+            Assert.That(evaluated, Is.EqualTo(new[] { LimitAlarmStates.High, LimitAlarmStates.Inactive }));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task CallWaitsForTheNotificationOfAnEarlierTransitionAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.Severity!.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task change = alarm.ReportChangeAsync(
+                manager.SystemContext,
+                () =>
+                {
+                    alarm.SetSeverity(manager.SystemContext, EventSeverity.Max);
+                    return true;
+                }).AsTask();
+            alarm.Severity.OnStateChangedAsync = null;
+
+            Task evaluation = reporter.ApplyAsync(High).AsTask();
+            Assert.That(evaluation.IsCompleted, Is.False, "its event is not delivered");
+            Assert.That(manager.Events, Is.Empty);
+            release.SetResult(true);
+            await evaluation;
+
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            await change;
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        [CancelAfter(30000)]
+        public async Task SinkThatCausesATransitionDoesNotWaitForItselfAsync(bool eventSink)
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            bool caused = false;
+            async ValueTask CauseAsync()
+            {
+                if (!caused)
+                {
+                    caused = true;
+                    await Task.Yield();
+                    await reporter.ApplyAsync(High).ConfigureAwait(false);
+                }
+            }
+            if (eventSink)
+            {
+                manager.Root.OnReportEventAsync = (_, _, _, _) => CauseAsync();
+            }
+            else
+            {
+                alarm.Severity!.OnStateChangedAsync = (_, _, _, _) => CauseAsync();
+            }
+
+            Task change = alarm.ReportChangeAsync(
+                manager.SystemContext,
+                () =>
+                {
+                    alarm.SetSeverity(manager.SystemContext, EventSeverity.Max);
+                    return true;
+                }).AsTask();
+
+            Assert.That(await Task.WhenAny(change, Task.Delay(10_000)), Is.SameAs(change), "deadlock");
+            await change;
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+        }
+
         /// <summary>
         /// The events 1 to 12 and 14 of Part 9 Table B.2. The auto-confirmation of event 13 is
         /// application specific, so the second branch is confirmed like the first.

@@ -17,9 +17,9 @@ namespace Opc.Ua.Server.Alarms
     /// monitored items were: a client never gets an event before the value that caused it, and a later write,
     /// also one of a change handler, does not hide the captured one. Later publications and expired timers wait
     /// for the notification of the earlier publications, so the samples are evaluated in their order. A timer
-    /// evaluates the last published values, not one that a writer set but did not publish yet. A
-    /// publication whose notification failed waits, like all later samples, until the variable was published
-    /// again without a failure. One thread at a time evaluates.
+    /// evaluates the last published values, not one that a writer set but did not publish yet. A value whose
+    /// publication failed is not evaluated, because the clients may not have it: it and the later samples that
+    /// contain it are discarded once the variable was published again. One thread at a time evaluates.
     /// </remarks>
     internal abstract class SampleMonitor : IAsyncDisposable, INodeStateChangeObserver
     {
@@ -276,10 +276,11 @@ namespace Opc.Ua.Server.Alarms
                 sample.State = state;
 
                 // The samples before the first that still notifies and before a failed one whose variable was not
-                // published again: the monitored items do not have its value yet, which the later samples have too.
+                // published again: the monitored items do not have its value, which the later samples have too.
                 int count = 0;
                 bool inputFailed = false;
                 bool referenceFailed = false;
+                SampleKind discarded = SampleKind.Publication;
                 foreach (Sample captured in m_captured)
                 {
                     if (captured.State == SampleState.Notifying)
@@ -299,16 +300,24 @@ namespace Opc.Ua.Server.Alarms
                             referenceFailed = failed;
                         }
                     }
-                    if (!inputFailed && !referenceFailed)
+                    captured.IsDiscarded = inputFailed || referenceFailed;
+                    if (captured.IsDiscarded)
                     {
-                        ready = count;
+                        discarded = captured.Kind > discarded ? captured.Kind : discarded;
+                        continue;
+                    }
+                    ready = count;
+                    if (captured.Kind != SampleKind.Publication && captured.Kind < discarded)
+                    {
+                        // The rule has not seen the last values of the discarded samples or the end of its delay.
+                        captured.Kind = discarded;
                     }
                 }
                 for (int i = 0; i < ready; i++)
                 {
                     Sample next = m_captured.First!.Value;
                     m_captured.RemoveFirst();
-                    if (next.Kind != SampleKind.Publication)
+                    if (next.Kind != SampleKind.Publication && !next.IsDiscarded)
                     {
                         dropped |= Add(m_samples, next, waits: false);
                     }
@@ -440,7 +449,7 @@ namespace Opc.Ua.Server.Alarms
             Completed,
 
             /// <summary>
-            /// A sink failed. The later samples wait until the variable publishes its value again.
+            /// A sink failed. The later samples wait until the variable is published again, which discards them.
             /// </summary>
             Failed
         }
@@ -458,6 +467,11 @@ namespace Opc.Ua.Server.Alarms
 
             /// <summary>Protected by the lock of the monitor.</summary>
             public SampleState State { get; set; }
+
+            /// <summary>
+            /// Whether it has a value whose publication failed. Protected by the lock of the monitor.
+            /// </summary>
+            public bool IsDiscarded { get; set; }
         }
 
         /// <summary>

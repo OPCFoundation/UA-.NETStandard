@@ -253,6 +253,47 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        [CancelAfter(30000)]
+        public async Task MaintenanceModeStaysInStepWithTheAlarmsWhenASinkFailsAsync(bool variableFails)
+        {
+            var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new AlarmNodeManager(
+                AlarmTestManager.CreateServer(new FakeTimeProvider()).AsNodeProviderContext(),
+                configuration,
+                new AlarmNodeManagerFactory().NamespacesUris.ToArray()!);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
+            ushort ns = manager.NamespaceIndexes[0];
+            BaseVariableState mode = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.MaintenanceMode", ns));
+            BaseVariableState source = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.AnalogSource", ns));
+            var children = new List<BaseInstanceState>();
+            source.GetChildren(manager.SystemContext, children);
+            AlarmConditionState[] alarms = [.. children.OfType<AlarmConditionState>()];
+            Assert.That(alarms, Is.Not.Empty);
+            bool fails = true;
+            (variableFails ? mode : alarms[0].SuppressedState!).OnStateChangedAsync = (_, _, _, _) =>
+                fails ? throw new InvalidOperationException("sink") : default;
+
+            Assert.That(ServiceResult.IsBad(await WriteAsync(true)), Is.True);
+            Assert.That(mode.WrappedValue, Is.EqualTo(new Variant(true)));
+            Assert.That(alarms.All(alarm => alarm.SuppressedState!.Id!.Value), Is.True);
+
+            fails = false;
+            Assert.That(ServiceResult.IsGood(await WriteAsync(false)), Is.True);
+            Assert.That(mode.WrappedValue, Is.EqualTo(new Variant(false)));
+            Assert.That(alarms.Any(alarm => alarm.SuppressedState!.Id!.Value), Is.False);
+            await manager.DeleteAddressSpaceAsync();
+
+            Task<ServiceResult> WriteAsync(bool enabled)
+            {
+                return mode.WriteAttributeAsync(
+                    manager.SystemContext, Attributes.Value, default, new DataValue(new Variant(enabled))).AsTask();
+            }
+        }
+
         [Test]
         public void EndOfTheCyclesDoesNotReplaceAWrittenValue()
         {

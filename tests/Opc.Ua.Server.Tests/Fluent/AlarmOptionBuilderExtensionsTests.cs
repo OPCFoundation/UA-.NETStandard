@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
@@ -522,6 +523,75 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(StatusCode.IsBad(result), Is.True);
             Assert.That(notified, Is.EqualTo(1));
             Assert.That(manager.Events, Is.Empty);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        [CancelAfter(30000)]
+        public async Task ChangeOfAMethodHandlerIsReportedWithItsEventAsync(bool changes)
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            using var entered = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            AlarmConditionShelveEventHandler shelve = alarm.OnShelve!;
+            alarm.OnShelve = (context, condition, shelving, oneShot, time) =>
+            {
+                ServiceResult? result = changes ? shelve(context, condition, shelving, oneShot, time) : null;
+                entered.Set();
+                release.Wait(10_000);
+                return result ?? shelve(context, condition, shelving, oneShot, time);
+            };
+            int notified = 0;
+            alarm.SuppressedOrShelved!.StateChanged += (_, _, _) => notified++;
+
+            Task call = Task.Run(() => ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10)));
+            Assert.That(entered.Wait(10_000), Is.True);
+            Task evaluation = reporter.ApplyAsync(new AlarmTransition
+            {
+                State = LimitAlarmStates.High,
+                Severity = EventSeverity.High
+            }).AsTask();
+
+            Assert.That(notified, Is.Zero, "the change of the method is not complete");
+            Assert.That(evaluation.IsCompleted, Is.EqualTo(!changes), "its event waits for a change of the method");
+            Assert.That(manager.Events, Has.Count.EqualTo(changes ? 0 : 1));
+            release.Set();
+            await call;
+            await evaluation;
+
+            Assert.That(notified, Is.EqualTo(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public async Task SecondOfTwoShelveCallsIsRejectedAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            AlarmConditionShelveEventHandler shelve = alarm.OnShelve!;
+            bool first = true;
+            alarm.OnShelve = (context, condition, shelving, oneShot, time) =>
+            {
+                if (first)
+                {
+                    // Both calls found the alarm unshelved.
+                    first = false;
+                    ShelveAsync(manager, alarm, TimeSpan.FromMinutes(1)).GetAwaiter().GetResult();
+                }
+                return shelve(context, condition, shelving, oneShot, time);
+            };
+
+            ServiceResult result = await alarm.ShelvingState!.TimedShelve!.CallAsync(
+                manager.SystemContext,
+                alarm.NodeId,
+                [new Variant(600_000.0)],
+                new List<ServiceResult>(),
+                new List<Variant>());
+
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadConditionAlreadyShelved));
+            Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.EqualTo(60_000));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
         }
 
         [Test]

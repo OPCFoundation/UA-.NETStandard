@@ -107,6 +107,26 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Shelves the alarm if its current state permits the method, which another call can have changed since
+        /// the method looked at it.
+        /// </summary>
+        /// <returns>Whether this call shelved the alarm.</returns>
+        internal bool TryShelve(ISystemContext context, bool oneShot, double shelvingTime)
+        {
+            using TransitionScope transition = EnterTransition(context);
+            if (ShelvingState?.IsCausePermitted(
+                context,
+                oneShot ? Methods.ShelvedStateMachineType_OneShotShelve : Methods.ShelvedStateMachineType_TimedShelve,
+                false) != true)
+            {
+                return false;
+            }
+            UpdateShelvingState(context, true, oneShot, shelvingTime);
+            NotifyStateChange(context);
+            return true;
+        }
+
+        /// <summary>
         /// Unshelves the alarm unless it is not shelved anymore.
         /// </summary>
         /// <returns>Whether this call unshelved the alarm.</returns>

@@ -98,8 +98,9 @@ namespace Opc.Ua.Server.Alarms
         {
             lock (SyncRoot)
             {
-                if (m_updating)
+                if (IsDisposed || m_updating)
                 {
+                    // The disposal waits for the running report only, and nothing may run after it.
                     return;
                 }
                 m_updating = true;

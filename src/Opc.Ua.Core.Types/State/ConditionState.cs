@@ -848,7 +848,9 @@ namespace Opc.Ua
         /// <summary>
         /// Runs the handler of the application for a method and then the change of the method, and reports the
         /// result with one event. The state observers are notified after the event was captured, also of the
-        /// changes the handler makes: what an observer changes in return belongs to a later event.
+        /// changes the handler makes: what an observer changes in return belongs to a later event. Transitions of
+        /// other threads run meanwhile, but once the handler changed the condition their notifications and events
+        /// wait for the method, too: nobody gets a part of its change.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="handler">The handler, which runs without a lock; null stands for a good result.</param>
@@ -858,23 +860,28 @@ namespace Opc.Ua
             ISystemContext context, Func<ServiceResult?> handler, Func<ServiceResult>? change)
         {
             ConditionState root = GetRootCondition();
-            ConditionState? outer = t_handled;
+            (ConditionState? outer, bool outerChanged) = (t_handled, t_handlerChanged);
             lock (root.m_transitionLock)
             {
                 root.m_handlers++;
             }
-            t_handled = root;
+            (t_handled, t_handlerChanged) = (root, false);
             ServiceResult? result = null;
             try
             {
+                using CallbackScope callback = root.BeginCallback();
                 result = handler() ?? ServiceResult.Good;
             }
             finally
             {
                 using (EnterTransition(context))
                 {
-                    t_handled = outer;
                     root.m_handlers--;
+                    if (t_handlerChanged)
+                    {
+                        root.m_changingHandlers--;
+                    }
+                    (t_handled, t_handlerChanged) = (outer, outerChanged);
                     if (result != null && change != null && !ServiceResult.IsBad(result))
                     {
                         result = change();
@@ -946,11 +953,57 @@ namespace Opc.Ua
         /// <summary>
         /// Delivers the captured events of the condition and its branches in their order.
         /// </summary>
-        /// <param name="wait">Whether to wait for a delivery that is running.</param>
+        /// <param name="wait">
+        /// Whether to wait for the notifications the events wait for and for a delivery that is running. A handler,
+        /// state observer or event sink of the condition does not wait: they would wait for itself.
+        /// </param>
         /// <param name="cancellationToken">Cancels the delivery.</param>
         internal ValueTask DeliverEventsAsync(bool wait, CancellationToken cancellationToken)
         {
-            return m_eventQueue?.DeliverAsync(wait, cancellationToken) ?? default;
+            return m_eventQueue?.DeliverAsync(wait && !IsInCallback, cancellationToken) ?? default;
+        }
+
+        /// <summary>
+        /// Begins a call of a handler, a state observer or an event sink of the condition.
+        /// </summary>
+        internal CallbackScope BeginCallback()
+        {
+            var callback = new CallbackScope(GetRootCondition(), CurrentCallback);
+            s_callback.Value = callback;
+            return callback;
+        }
+
+        /// <summary>
+        /// Whether a handler, a state observer or an event sink of the condition that still runs made this call.
+        /// </summary>
+        private bool IsInCallback
+        {
+            get
+            {
+                ConditionState root = GetRootCondition();
+                CallbackScope? callback = CurrentCallback;
+                while (callback != null && !ReferenceEquals(callback.Condition, root))
+                {
+                    callback = callback.Outer;
+                }
+                return callback != null;
+            }
+        }
+
+        /// <summary>
+        /// The innermost running callback. Work that a callback started and did not wait for can outlive it.
+        /// </summary>
+        private static CallbackScope? CurrentCallback
+        {
+            get
+            {
+                CallbackScope? callback = s_callback.Value;
+                while (callback is { IsEnded: true })
+                {
+                    callback = callback.Outer;
+                }
+                return callback;
+            }
         }
 
         /// <summary>
@@ -980,17 +1033,29 @@ namespace Opc.Ua
         {
             deliver = false;
             StateNotification notification = default;
-            // The method whose handler runs on this thread notifies and delivers after it captured its event.
-            if (--m_transitionDepth == 0 && !ReferenceEquals(t_handled, this))
+            if (--m_transitionDepth == 0)
             {
-                if (m_changed != null)
+                // A method whose handler changed something notifies and delivers after it captured its event.
+                // The last of several such methods does it, also for the transitions of other threads.
+                if (ReferenceEquals(t_handled, this))
                 {
-                    m_eventQueue ??= new ConditionEventQueue(this);
-                    notification = new StateNotification(
-                        m_eventQueue, m_changed, m_eventQueue.BeginNotification(m_changed));
-                    m_changed = null;
+                    if (!t_handlerChanged && m_changed != null)
+                    {
+                        t_handlerChanged = true;
+                        m_changingHandlers++;
+                    }
                 }
-                (deliver, m_deliverEvents) = (m_deliverEvents, false);
+                else if (m_changingHandlers == 0)
+                {
+                    if (m_changed != null)
+                    {
+                        m_eventQueue ??= new ConditionEventQueue(this);
+                        notification = new StateNotification(
+                            this, m_eventQueue, m_changed, m_eventQueue.BeginNotification(m_changed));
+                        m_changed = null;
+                    }
+                    (deliver, m_deliverEvents) = (m_deliverEvents, false);
+                }
             }
             m_transitionLock.Exit();
             return notification;
@@ -999,11 +1064,12 @@ namespace Opc.Ua
         /// <summary>
         /// The notification of the state observers of a condition and its branches after a transition.
         /// </summary>
+        /// <param name="root">The condition.</param>
         /// <param name="queue">The events of the condition.</param>
         /// <param name="changed">The condition and branches to notify.</param>
         /// <param name="number">The number of the notification in the queue.</param>
         internal readonly struct StateNotification(
-            ConditionEventQueue queue, List<ConditionState> changed, long number)
+            ConditionState root, ConditionEventQueue queue, List<ConditionState> changed, long number)
         {
             /// <summary>
             /// Notifies the observers.
@@ -1017,6 +1083,7 @@ namespace Opc.Ua
                 }
                 try
                 {
+                    using CallbackScope callback = root.BeginCallback();
                     foreach (ConditionState condition in changed)
                     {
                         condition.ClearChangeMasks(context, includeChildren: true);
@@ -1044,6 +1111,7 @@ namespace Opc.Ua
                 }
                 try
                 {
+                    using CallbackScope callback = root.BeginCallback();
                     foreach (NodeState? node in first)
                     {
                         if (node != null)
@@ -1889,6 +1957,39 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// A running call of a handler, a state observer or an event sink.
+        /// </summary>
+        /// <param name="condition">The condition that calls it.</param>
+        /// <param name="outer">The callback that caused this one, or null.</param>
+        internal sealed class CallbackScope(ConditionState condition, CallbackScope? outer) : IDisposable
+        {
+            /// <summary>The condition that calls it.</summary>
+            public ConditionState Condition { get; } = condition;
+
+            /// <summary>The callback that caused this one, or null.</summary>
+            public CallbackScope? Outer { get; } = outer;
+
+            /// <summary>Whether the callback returned.</summary>
+            public bool IsEnded => Volatile.Read(ref m_ended);
+
+            /// <summary>
+            /// Ends the callback.
+            /// </summary>
+            public void Dispose()
+            {
+                Volatile.Write(ref m_ended, true);
+                s_callback.Value = Outer;
+            }
+
+            private bool m_ended;
+        }
+
+        /// <summary>
+        /// Leads from a callback to the calls it makes.
+        /// </summary>
+        private static readonly AsyncLocal<CallbackScope?> s_callback = new();
+
+        /// <summary>
         /// Branches
         /// </summary>
         protected Dictionary<string, ConditionState>? m_branches;
@@ -1924,10 +2025,21 @@ namespace Opc.Ua
         private int m_handlers;
 
         /// <summary>
+        /// Those of <see cref="m_handlers"/> that changed the condition: the change is not reported yet.
+        /// </summary>
+        private int m_changingHandlers;
+
+        /// <summary>
         /// The condition whose method runs a handler of the application on this thread.
         /// </summary>
         [ThreadStatic]
         private static ConditionState? t_handled;
+
+        /// <summary>
+        /// Whether the handler on this thread changed <see cref="t_handled"/>.
+        /// </summary>
+        [ThreadStatic]
+        private static bool t_handlerChanged;
 
         /// <summary>The condition and branches to notify after the transition in progress.</summary>
         private List<ConditionState>? m_changed;

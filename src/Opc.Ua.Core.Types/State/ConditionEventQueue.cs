@@ -158,6 +158,7 @@ namespace Opc.Ua
             {
                 bool wasReady = IsReady(m_events.First);
                 m_notifications.Remove(number);
+                SignalProgress();
                 if (failed != null)
                 {
                     m_failed = m_failed == 0 ? number : Math.Min(m_failed, number);
@@ -188,7 +189,7 @@ namespace Opc.Ua
         {
             if (node is not { Value: var pending } ||
                 pending.Notification == kInTransition ||
-                (m_failed != 0 && m_failed <= pending.WaitsFor))
+                HasFailed(pending))
             {
                 return false;
             }
@@ -215,6 +216,7 @@ namespace Opc.Ua
             {
                 try
                 {
+                    using ConditionState.CallbackScope callback = m_condition.BeginCallback();
                     pending.Condition.ReportEvent(pending.Context, pending.Snapshot);
                 }
                 catch
@@ -230,55 +232,85 @@ namespace Opc.Ua
         /// Delivers the events. An event that a sink rejects or whose delivery is canceled stays in the queue.
         /// </summary>
         /// <param name="wait">
-        /// Whether to wait for a delivery that is running: it can end before the events of the caller or fail.
+        /// Whether to wait for a delivery that is running and for the notifications the events wait for. The
+        /// delivery can end before the events of the caller or fail. An event whose notification failed waits for
+        /// the next transition, so nobody waits for it here.
         /// </param>
         /// <param name="cancellationToken">Cancels the delivery.</param>
         public async ValueTask DeliverAsync(bool wait, CancellationToken cancellationToken)
         {
-            Task? running;
-            while (!TryBegin(out running))
+            do
             {
-                if (!wait || running == null)
+                Task? progress;
+                while (!TryBegin(out progress))
                 {
-                    return;
+                    if (!wait || progress == null)
+                    {
+                        return;
+                    }
+                    await progress.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
-                await running.WaitAsync(cancellationToken).ConfigureAwait(false);
+                while (TryGetNext() is { } pending)
+                {
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using ConditionState.CallbackScope callback = m_condition.BeginCallback();
+                        await pending.Condition.ReportEventAsync(pending.Context, pending.Snapshot, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        End();
+                        throw;
+                    }
+                    RemoveFirst();
+                }
             }
-            while (TryGetNext() is { } pending)
-            {
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await pending.Condition.ReportEventAsync(pending.Context, pending.Snapshot, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    End();
-                    throw;
-                }
-                RemoveFirst();
-            }
+            while (wait);
         }
 
         /// <summary>
         /// Begins a delivery if the first event is ready and none is running.
         /// </summary>
-        /// <param name="running">Completes when the running delivery ends; null if there is nothing to deliver.</param>
-        private bool TryBegin(out Task? running)
+        /// <param name="progress">
+        /// Completes when the running delivery or a notification ends; null if there is nothing to wait for.
+        /// </param>
+        private bool TryBegin(out Task? progress)
         {
             lock (m_lock)
             {
-                running = null;
-                if (m_delivering)
+                progress = null;
+                if (!m_delivering)
                 {
-                    m_ended ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    running = m_ended.Task;
-                    return false;
+                    LinkedListNode<PendingEvent>? first = m_events.First;
+                    m_delivering = IsReady(first);
+                    if (m_delivering || first == null || HasFailed(first.Value))
+                    {
+                        return m_delivering;
+                    }
                 }
-                m_delivering = IsReady(m_events.First);
-                return m_delivering;
+                m_progress ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                progress = m_progress.Task;
+                return false;
             }
+        }
+
+        /// <summary>
+        /// Whether an event waits for a transition that repeats a failed notification. The caller holds the lock.
+        /// </summary>
+        private bool HasFailed(PendingEvent pending)
+        {
+            return pending.Notification != kInTransition && m_failed != 0 && m_failed <= pending.WaitsFor;
+        }
+
+        /// <summary>
+        /// Lets the waiting calls look again. The caller holds the lock.
+        /// </summary>
+        private void SignalProgress()
+        {
+            m_progress?.TrySetResult(true);
+            m_progress = null;
         }
 
         /// <summary>
@@ -311,8 +343,7 @@ namespace Opc.Ua
             lock (m_lock)
             {
                 m_delivering = false;
-                m_ended?.TrySetResult(true);
-                m_ended = null;
+                SignalProgress();
             }
         }
 
@@ -388,6 +419,8 @@ namespace Opc.Ua
         private long m_failed;
         private readonly List<ConditionState> m_failedConditions = [];
         private bool m_delivering;
-        private TaskCompletionSource<bool>? m_ended;
+
+        /// <summary>Completes when a delivery or a notification ends; created for the first call that waits.</summary>
+        private TaskCompletionSource<bool>? m_progress;
     }
 }

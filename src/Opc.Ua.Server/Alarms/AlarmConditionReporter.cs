@@ -34,13 +34,14 @@ namespace Opc.Ua.Server.Alarms
     /// </para>
     /// <para>
     /// Event and state-change sinks of the alarm must not wait for another transition or for the disposal of
-    /// its reporter.
+    /// its reporter. A transition they or a method handler cause never waits for its delivery.
     /// </para>
     /// </remarks>
     public sealed class AlarmConditionReporter : IAsyncDisposable
     {
         /// <summary>
-        /// Creates a reporter for an initialized alarm. An alarm has at most one reporter.
+        /// Creates a reporter for an initialized alarm. An alarm has at most one reporter, which also creates its
+        /// branches.
         /// </summary>
         /// <param name="context">The system context of the owning node manager.</param>
         /// <param name="alarm">The alarm to drive.</param>
@@ -48,7 +49,9 @@ namespace Opc.Ua.Server.Alarms
         /// <exception cref="ArgumentNullException">
         /// <paramref name="context"/> or <paramref name="alarm"/> is <c>null</c>.
         /// </exception>
-        /// <exception cref="ArgumentException">The options contradict each other.</exception>
+        /// <exception cref="ArgumentException">
+        /// The options contradict each other or <paramref name="alarm"/> is a branch.
+        /// </exception>
         public AlarmConditionReporter(
             ISystemContext context,
             AlarmConditionState alarm,
@@ -56,6 +59,10 @@ namespace Opc.Ua.Server.Alarms
         {
             m_context = context ?? throw new ArgumentNullException(nameof(context));
             Alarm = alarm ?? throw new ArgumentNullException(nameof(alarm));
+            if (alarm.BranchId is { Value.IsNull: false })
+            {
+                throw new ArgumentException("A branch keeps the state it was created with.", nameof(alarm));
+            }
             m_options = options ?? new AlarmReporterOptions();
             if (m_options.BranchPolicy != AlarmBranchPolicy.None && !m_options.RequireAcknowledgement)
             {
@@ -95,8 +102,9 @@ namespace Opc.Ua.Server.Alarms
         /// Derives the next state of the alarm from its current state and reports the change.
         /// </summary>
         /// <param name="evaluate">
-        /// Returns the new state for the current one. It runs while no other transition does, so the last of
-        /// several concurrent evaluations sees the latest input.
+        /// Returns the new state for the current one. It runs while no other evaluation does, so the last of
+        /// several concurrent evaluations sees the latest input. It runs again if the state of the alarm changed in
+        /// the meantime.
         /// </param>
         /// <param name="cancellationToken">
         /// Cancels before the evaluation, or the delivery of the event, which the next call repeats. A caller
@@ -218,32 +226,21 @@ namespace Opc.Ua.Server.Alarms
                 {
                     await ReadAlarmAsync().ConfigureAwait(false);
                 }
-                AlarmTransition transition = evaluate(m_state);
-                if (transition.Severity is < EventSeverity.Min or > EventSeverity.Max)
+                bool applied;
+                do
                 {
-                    throw new ArgumentOutOfRangeException(
-                        nameof(evaluate), transition.Severity, "The severity of an alarm must be between 1 and 1000.");
+                    AlarmTransition transition = evaluate(m_state);
+                    if (transition.Severity is < EventSeverity.Min or > EventSeverity.Max)
+                    {
+                        throw new ArgumentOutOfRangeException(
+                            nameof(evaluate),
+                            transition.Severity,
+                            "The severity of an alarm must be between 1 and 1000.");
+                    }
+                    transition = transition with { State = Normalize(transition.State) };
+                    await Apply(transition, out applied, out caused).NotifyAsync(m_context).ConfigureAwait(false);
                 }
-                transition = transition with { State = Normalize(transition.State) };
-                if (m_updatePending || HasChanged(transition))
-                {
-                    // An application callback that failed leaves a partly updated alarm: the next evaluation
-                    // completes it.
-                    bool repeated = m_updatePending;
-                    m_updatePending = true;
-                    ConditionState.StateNotification notification = UpdateAlarm(transition, repeated, out caused);
-                    m_updatePending = false;
-                    m_evaluated = true;
-                    await notification.NotifyAsync(m_context).ConfigureAwait(false);
-                }
-                else if (Alarm.HasFailedNotification)
-                {
-                    // A state-change sink failed: the nodes kept the changes it did not get.
-                    Alarm.EnterTransition(m_context);
-                    Alarm.NotifyStateChange(m_context);
-                    await Alarm.LeaveTransition(out _).NotifyAsync(m_context).ConfigureAwait(false);
-                }
-                m_evaluated = true;
+                while (!applied);
             }
             finally
             {
@@ -371,17 +368,44 @@ namespace Opc.Ua.Server.Alarms
         /// after it, but never a part of it. The caller holds the gate and notifies the state-change sinks.
         /// </summary>
         /// <param name="transition">The new state.</param>
-        /// <param name="repeated">Whether an earlier update failed and left the alarm partly updated.</param>
+        /// <param name="applied">
+        /// Whether the alarm still had the state the transition was evaluated for. Otherwise it is unchanged.
+        /// </param>
         /// <param name="caused">Whether events were queued.</param>
         /// <returns>The notification of the state-change sinks; the events wait for it.</returns>
-        private ConditionState.StateNotification UpdateAlarm(
-            in AlarmTransition transition, bool repeated, out bool caused)
+        private ConditionState.StateNotification Apply(
+            in AlarmTransition transition, out bool applied, out bool caused)
         {
+            applied = true;
+            caused = false;
             Alarm.EnterTransition(m_context);
             try
             {
-                caused = UpdateAlarmCore(transition, repeated);
-                Alarm.NotifyStateChange(m_context);
+                if (!m_updatePending)
+                {
+                    LimitAlarmStates evaluated = m_state;
+                    ReadState();
+                    applied = m_state == evaluated;
+                }
+                if (applied)
+                {
+                    if (m_updatePending || HasChanged(transition))
+                    {
+                        // An application callback that failed leaves a partly updated alarm: the next evaluation
+                        // completes it.
+                        bool repeated = m_updatePending;
+                        m_updatePending = true;
+                        caused = UpdateAlarm(transition, repeated);
+                        m_updatePending = false;
+                        Alarm.NotifyStateChange(m_context);
+                    }
+                    else if (Alarm.HasFailedNotification)
+                    {
+                        // A state-change sink failed: the nodes kept the changes it did not get.
+                        Alarm.NotifyStateChange(m_context);
+                    }
+                    m_evaluated = true;
+                }
             }
             catch
             {
@@ -391,14 +415,8 @@ namespace Opc.Ua.Server.Alarms
             return Alarm.LeaveTransition(out _);
         }
 
-        private bool UpdateAlarmCore(in AlarmTransition transition, bool repeated)
+        private bool UpdateAlarm(in AlarmTransition transition, bool repeated)
         {
-            if (!repeated)
-            {
-                // The application can have changed the alarm during the evaluation.
-                ReadState();
-            }
-
             // A restored alarm has an EventId that clients got from the server before.
             Alarm.RecordEventId();
             bool stateChanged = transition.State != m_state;

@@ -178,7 +178,8 @@ namespace Alarms
             boolean.OnWrite(async (value, _) =>
                 await SynchronizedAsync(() => booleanController.ManualWrite(value)).ConfigureAwait(false));
             rate.OnWrite(OnWriteRateAsync);
-            maintenance.OnWrite(SetMaintenanceModeAsync);
+            maintenance.OnWrite(
+                (_, node, value, ct) => SetMaintenanceModeAsync((BaseVariableState)node, value, ct));
 
             // Looks more often than the sources step, so that all of them step on time.
             builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _, _) => new ValueTask(
@@ -470,12 +471,16 @@ namespace Alarms
             AlarmConditionShelveEventHandler shelve = alarm.OnShelve!;
             alarm.OnShelve = (context, state, shelving, oneShot, duration) =>
             {
-                state.Message!.Value = LocalizedText.From(
-                    !shelving ? "The alarm is Unshelved"
-                    : oneShot ? "The alarm is Shelved due to OneShotShelve"
-                    : string.Format(
-                        CultureInfo.InvariantCulture, "The alarm is Shelved due to TimedShelve of {0}", duration));
-                return shelve(context, state, shelving, oneShot, duration);
+                ServiceResult result = shelve(context, state, shelving, oneShot, duration);
+                if (ServiceResult.IsGood(result))
+                {
+                    state.Message!.Value = LocalizedText.From(
+                        !shelving ? "The alarm is Unshelved"
+                        : oneShot ? "The alarm is Shelved due to OneShotShelve"
+                        : string.Format(
+                            CultureInfo.InvariantCulture, "The alarm is Shelved due to TimedShelve of {0}", duration));
+                }
+                return result;
             };
             return alarmBuilder;
         }
@@ -523,22 +528,38 @@ namespace Alarms
 
         /// <summary>
         /// Suppresses all alarms while the maintenance mode is on and reports the change of the active ones
-        /// (Part 9 Table B.3).
+        /// (Part 9 Table B.3). The variable has the mode before that: it stays in step with the alarms, also if a
+        /// sink rejects a value or an event and the write fails.
         /// </summary>
-        private async ValueTask SetMaintenanceModeAsync(bool enabled, CancellationToken cancellationToken)
+        private async ValueTask<AttributeWriteResult> SetMaintenanceModeAsync(
+            BaseVariableState mode, Variant value, CancellationToken cancellationToken)
         {
+            if (!value.TryGetValue(out bool _))
+            {
+                return StatusCodes.BadTypeMismatch;
+            }
             cancellationToken.ThrowIfCancellationRequested();
-            m_maintenanceMode = enabled;
-
-            // Changes every alarm, also when the event of one is rejected.
-            await Task.WhenAll(m_alarms.ConvertAll(alarm => alarm.ReportChangeAsync(
-                SystemContext, () => Suppress(alarm), cancellationToken: CancellationToken.None).AsTask()))
-                .ConfigureAwait(false);
+            mode.WrappedValue = value;
+            mode.StatusCode = StatusCodes.Good;
+            mode.Timestamp = DateTimeUtc.Now;
+            try
+            {
+                await mode.ClearChangeMasksAsync(SystemContext, includeChildren: false, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                // Changes every alarm, also when the event of one is rejected.
+                await Task.WhenAll(m_alarms.ConvertAll(alarm => alarm.ReportChangeAsync(
+                    SystemContext, () => Suppress(alarm), cancellationToken: CancellationToken.None).AsTask()))
+                    .ConfigureAwait(false);
+            }
+            return new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true };
 
             bool Suppress(AlarmConditionState alarm)
             {
                 // Another client can have changed the mode in the meantime: the last one counts.
-                bool suppressed = m_maintenanceMode;
+                bool suppressed = mode.WrappedValue.GetBoolean();
                 if (alarm.SuppressedState!.Id!.Value == suppressed)
                 {
                     return false;
@@ -687,7 +708,6 @@ namespace Alarms
         private readonly Lock m_lock = new();
         private readonly List<AlarmConditionState> m_alarms = [];
         private int m_conditionCount;
-        private volatile bool m_maintenanceMode;
 
         /// <summary>The actions to run one after the other; protected by the lock.</summary>
         private readonly Queue<(Action Action, TaskCompletionSource<bool> Completion)> m_actions = new();

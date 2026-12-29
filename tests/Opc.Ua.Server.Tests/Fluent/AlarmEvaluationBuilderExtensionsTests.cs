@@ -693,6 +693,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             manager.Input.OnStateChangedAsync = null;
 
             manager.Write(manager.Input, new Variant(50.0));
+            Assert.That(manager.Events, Is.Empty, "the clients never got the high value");
+            manager.Write(manager.Input, new Variant(75.0));
+            manager.Write(manager.Input, new Variant(50.0));
 
             Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
             await manager.DeleteAddressSpaceAsync();
@@ -724,13 +727,68 @@ namespace Opc.Ua.Server.Tests.Fluent
             manager.Write(manager.Input, new Variant(50.0));
             await manager.StartAsync();
             (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
-            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Input, new Variant(95.0));
 
             release.SetException(new InvalidOperationException("rejected"));
             await Assert.ThrowsAsync<InvalidOperationException>(async () => await write);
 
-            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            Assert.That(manager.Events, Has.Count.EqualTo(1), "only the value the clients got is evaluated");
+            Assert.That(manager.Events[0].Severity, Is.EqualTo(manager.Events.Max(e => e.Severity)));
             await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task FailedReferenceDoesNotHideALaterInputAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Reference, new Variant(50.0));
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
+            await manager.StartAsync();
+            manager.Reference.OnStateChangedAsync =
+                (_, _, _, _) => throw new InvalidOperationException("rejected");
+            Assert.That(
+                () => manager.Write(manager.Reference, new Variant(-50.0)), Throws.InvalidOperationException);
+            manager.Reference.OnStateChangedAsync = null;
+
+            manager.Write(manager.Input, new Variant(125.0));
+            Assert.That(manager.Events, Is.Empty, "the clients do not have the reference");
+            manager.Write(manager.Reference, new Variant(50.0));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Active, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task NothingIsReportedAfterTheEvaluationEndedAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            Task? end = null;
+            bool ends = false;
+            manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscreteAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateState((value, _) =>
+                {
+                    if (ends)
+                    {
+                        end = manager.DeleteAddressSpaceAsync().AsTask();
+                    }
+                    return value.WrappedValue.GetDouble() > 70 ? LimitAlarmStates.High : LimitAlarmStates.Inactive;
+                });
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.StartAsync();
+            manager.BeforeReport = () => throw new InvalidOperationException("rejected");
+            manager.Write(manager.Input, new Variant(75.0));
+            manager.BeforeReport = null;
+
+            // The event of the high value waits while the evaluation of the next one ends the monitor.
+            ends = true;
+            manager.Write(manager.Input, new Variant(50.0));
+            await end!;
+
+            Assert.That(manager.Events, Is.Empty);
         }
 
         [Test]

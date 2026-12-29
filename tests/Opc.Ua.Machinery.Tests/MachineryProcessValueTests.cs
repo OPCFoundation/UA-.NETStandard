@@ -422,7 +422,7 @@ namespace Opc.Ua.Machinery.Tests
         }
 
         [Test]
-        public async Task FailingHandlerDoesNotCollectEvaluationsWithoutLimitAsync()
+        public async Task ValueWhosePublicationFailedIsNotEvaluatedAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
             var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
@@ -436,19 +436,55 @@ namespace Opc.Ua.Machinery.Tests
                 }
             };
 
-            for (int i = 0; i < 500; i++)
-            {
-                double value = i % 2 == 0 ? 70.0 : 45.0;
-                Assert.That(async () => await handle.SetValueAsync(value), Throws.InvalidOperationException);
-            }
-            Assert.That(events, Is.Empty);
+            Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
+            await handle.SetSetpointAsync(0.0);
+            Assert.That(events, Is.Empty, "the clients do not have the reading");
 
             fails = false;
-            await handle.SetValueAsync(70.0);
+            await handle.SetValueAsync(45.0);
 
-            Assert.That(events, Is.Not.Empty);
-            Assert.That(events, Has.Count.LessThanOrEqualTo(200), "one event of each alarm per kept evaluation");
-            Assert.That(limit.ActiveState!.Id!.Value, Is.True, "the last value is evaluated");
+            Assert.That(events, Has.Count.EqualTo(1), "the deviation from the new setpoint");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.False, "nobody got the high reading");
+        }
+
+        [Test]
+        public async Task SetpointWhosePublicationFailedIsNotEvaluatedAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            bool fails = true;
+            handle.State.ProcessValueSetpoint!.StateChanged += (_, _, _) =>
+            {
+                if (fails)
+                {
+                    throw new InvalidOperationException("sink");
+                }
+            };
+
+            Assert.That(async () => await handle.SetSetpointAsync(0.0), Throws.InvalidOperationException);
+            await handle.SetValueAsync(70.0);
+            Assert.That(events, Has.Count.EqualTo(1), "only the limit does not depend on the setpoint");
+
+            fails = false;
+            await handle.SetSetpointAsync(0.0);
+            Assert.That(events, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public async Task SetpointGetsTheTimeOfItsWriteAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            BaseVariableState setpoint = handle.State.ProcessValueSetpoint!;
+            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            DateTimeUtc before = setpoint.Timestamp;
+            Assert.That(before, Is.GreaterThan(DateTimeUtc.MinValue));
+            await Task.Delay(20);
+
+            await handle.SetSetpointAsync(0.0);
+
+            Assert.That(setpoint.Timestamp, Is.GreaterThan(before));
+            Assert.That(deviation.ActiveState!.Id!.Value, Is.True);
+            Assert.That(deviation.Time!.Value, Is.EqualTo(setpoint.Timestamp));
         }
 
         [Test]
@@ -513,6 +549,7 @@ namespace Opc.Ua.Machinery.Tests
             if (fails)
             {
                 Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
+                Assert.That(events, Is.Empty, "the clients got only the normal reading of the handler");
             }
             else
             {
