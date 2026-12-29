@@ -339,20 +339,22 @@ manager can opt in to a smaller representation for optional inline data:
   each optional value. It omits the payloads that save the most bytes first,
   keeping earlier entries on ties. It never omits a payload if reporting the
   error would cost as much or more, and it does not split notifications.
-  Configure this option before
-  monitoring starts: the built-in data change item captures the setting on
+  Configure this option before monitoring starts: the built-in data change item captures the setting on
   creation, restoration or source rebind. Queued samples retain their original
-  policy across a rebind. Publish chooses the representation on first delivery,
-  never for a tracked final observation or on Republish. See the
-  [store migration notes](MigrationGuide.md#subscription-snapshots-and-retransmission-mirrors)
-  for durable subscriptions and failover.
+  policy across a rebind. Publish never omits a tracked final observation.
+  It fits every message in a batch to the request that creates it, **before**
+  queueing or mirroring it. A later Publish or Republish returns that same
+  representation. A smaller channel limit or more acknowledgement data on
+  the later request can therefore make a queued message too large to send.
+  A larger limit cannot recover payloads already omitted.
 - Custom sampled items can implement `IOptionalDataChangeMonitoredItem`.
   `PublishWithOmissionPolicy` returns one flag per appended notification, in
   the same order. Record that flag when queuing each sample, not from the
   current source at Publish time. Never mark a required final observation
   optional. Without explicit, aligned flags the server keeps all the item's
-  payloads. An unusable stored map or encoding error during fitting also
-  leaves the original message for normal delivery and transport checks.
+  payloads. A wrapper can expose the implementation through `DataChangeItem`.
+  An encoding error during fitting leaves the original message for normal
+  delivery and transport checks.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
   the successful result. Keep the output signature and do not repeat the
   method's side effects. The dispatcher can project a result during dispatch
@@ -627,11 +629,13 @@ setpoint.ValueSource = new CallbackValueSource(
 ```
 
 An `IValueIo` normally receives its Value reads in one `ReadAsync` batch in
-request order. For a budgeted Read, an optional value after an intervening
-provider can start another batch. For example, with providers A, B, A and an
-optional last value, the manager completes the first A and B before reading
-the last A. This preserves middleware order without accumulating optional
-payloads across providers. It selects the session's translation before
+request order. For interleaved providers A, B, A, a budgeted Read can fetch
+both A values together while still running completion middleware in A, B, A
+order. For optional values waiting behind other providers, the manager reserves
+space using the scalar type or the configured string or byte string quota.
+When the bound is unknown or would exceed the remaining read-ahead budget,
+the manager defers the later A value to another batch. It does not assume a
+cached sample bounds a future one. It selects the session's translation before
 deciding whether to retain a payload. The dispatcher checks the final
 response after applying timestamps and adding operation diagnostics.
 A node with node middleware is read on its own so the middleware sees it.

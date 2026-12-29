@@ -310,8 +310,7 @@ namespace Opc.Ua.Server
                 m_logger,
                 storedSubscription.SentMessages,
                 storedSubscription.SequenceNumber,
-                storedSubscription.LastSentMessage,
-                (storedSubscription as IStoredSubscriptionOmissions)?.OptionalNotificationIndices);
+                storedSubscription.LastSentMessage);
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = storedSubscription.IsDurable;
             m_owner = new SubscriptionOwnerIdentity(storedSubscription);
@@ -1808,8 +1807,7 @@ namespace Opc.Ua.Server
                     availableSequenceNumberList,
                     Items.ToPublishCount > 0,
                     out moreNotifications,
-                    out lease,
-                    new NotificationBudget(context, m_server))
+                    out lease)
                 : null;
             if (queuedMessage != null)
             {
@@ -1880,8 +1878,7 @@ namespace Opc.Ua.Server
                 out moreNotifications,
                 out uint discardedMessageCount,
                 out NotificationMessageLease newLease,
-                Batch.RentedArrays,
-                new NotificationBudget(context, m_server));
+                Batch.RentedArrays);
             lease = newLease;
             Batch.ClearMessages();
             moreNotifications |= Items.ToPublishCount > 0;
@@ -3263,7 +3260,6 @@ namespace Opc.Ua.Server
             return new StoredSubscription
             {
                 SentMessages = MessageQueue.CreateSnapshot(),
-                OptionalNotificationIndices = MessageQueue.CreateOptionalIndicesSnapshot(),
                 Id = Id,
                 SequenceNumber = MessageQueue.NextSequenceNumber,
                 LastSentMessage = MessageQueue.LastSentMessage,

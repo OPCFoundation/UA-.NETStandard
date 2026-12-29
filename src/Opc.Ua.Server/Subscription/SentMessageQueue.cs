@@ -101,10 +101,9 @@ namespace Opc.Ua.Server
             ILogger logger,
             List<NotificationMessage>? sentMessages,
             uint nextSequenceNumber,
-            int lastSentMessage,
-            IReadOnlyDictionary<uint, ArrayOf<int>>? optionalNotificationIndices = null)
+            int lastSentMessage)
         {
-            var queue = new SentMessageQueue(
+            return new SentMessageQueue(
                 subscriptionIdProvider,
                 maxMessageCount,
                 retransmissionStore,
@@ -112,8 +111,6 @@ namespace Opc.Ua.Server
                 sentMessages,
                 nextSequenceNumber,
                 lastSentMessage);
-            queue.RestoreOptionalIndices(optionalNotificationIndices);
-            return queue;
         }
 
         /// <summary>
@@ -148,29 +145,6 @@ namespace Opc.Ua.Server
         public List<NotificationMessage> CreateSnapshot()
         {
             return m_sent.ConvertAll(lease => CoreUtils.Clone(lease.Message)!);
-        }
-
-        /// <summary>
-        /// Captures only the optional values still awaiting their first Publish request.
-        /// Sequence numbers keep the map aligned across acknowledgements and missing mirror keys.
-        /// </summary>
-        internal IReadOnlyDictionary<uint, ArrayOf<int>>? CreateOptionalIndicesSnapshot()
-        {
-            return CreateOptionalIndicesSnapshot(m_lastSentMessage);
-        }
-
-        private Dictionary<uint, ArrayOf<int>>? CreateOptionalIndicesSnapshot(int firstUnsent)
-        {
-            Dictionary<uint, ArrayOf<int>>? snapshot = null;
-            for (int ii = firstUnsent; ii < m_sent.Count; ii++)
-            {
-                NotificationMessageLease lease = m_sent[ii];
-                if (lease.OptionalIndices is { Length: > 0 } indices)
-                {
-                    (snapshot ??= [])[lease.Message.SequenceNumber] = [.. indices];
-                }
-            }
-            return snapshot;
         }
 
         /// <summary>
@@ -219,13 +193,11 @@ namespace Opc.Ua.Server
         /// longer reads the message (when the Publish response was sent); <c>null</c> when no
         /// message is returned.
         /// </param>
-        /// <param name="budget">The budget of the request selecting this message.</param>
         public NotificationMessage? TryDequeueQueued(
             List<uint> availableSequenceNumbers,
             bool hasItemsToPublish,
             out bool moreNotifications,
-            out NotificationMessageLease? lease,
-            NotificationBudget budget = default)
+            out NotificationMessageLease? lease)
         {
             moreNotifications = false;
             lease = null;
@@ -240,17 +212,7 @@ namespace Opc.Ua.Server
 
                 moreNotifications = (m_lastSentMessage < m_sent.Count - 1) || hasItemsToPublish;
 
-                lease = m_sent[m_lastSentMessage];
-                if (lease.FitForFirstPublish(budget, availableSequenceNumbers.Count, m_logger) &&
-                    m_retransmissionStore != null)
-                {
-                    StoreRetransmissionState([lease.Message], [lease.Message.SequenceNumber]);
-                }
-                else if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
-                {
-                    Commit(commitStore, [], [], m_lastSentMessage + 1);
-                }
-                m_lastSentMessage++;
+                lease = m_sent[m_lastSentMessage++];
                 lease.AddReference();
                 StoreSendState();
                 return lease.Message;
@@ -335,15 +297,13 @@ namespace Opc.Ua.Server
         /// hold the notifications of each
         /// message, returned to the pools with the payload. Trimmed with the messages.
         /// </param>
-        /// <param name="budget">The budget of the request selecting the first message.</param>
         public NotificationMessage Enqueue(
             List<NotificationMessage> messages,
             List<uint> availableSequenceNumbers,
             out bool moreNotifications,
             out uint discardedMessageCount,
             out NotificationMessageLease lease,
-            List<RentedNotificationArrays>? rentedItemArrays = null,
-            NotificationBudget budget = default)
+            List<RentedNotificationArrays>? rentedItemArrays = null)
         {
             discardedMessageCount = 0;
             uint effectiveMaxMessageCount = Math.Max(1u, MaxMessageCount);
@@ -391,6 +351,8 @@ namespace Opc.Ua.Server
             {
                 m_sent.Add(new NotificationMessageLease(messages[ii], rentedItemArrays?[ii] ?? default));
             }
+            StoreRetransmissionState(messages, removedSequenceNumbers);
+
             // check if there are more notifications to send.
             moreNotifications = messages.Count > 1;
 
@@ -400,10 +362,7 @@ namespace Opc.Ua.Server
                 availableSequenceNumbers.Add(m_sent[ii].Message.SequenceNumber);
             }
 
-            lease = m_sent[m_lastSentMessage];
-            lease.FitForFirstPublish(budget, availableSequenceNumbers.Count, m_logger);
-            StoreRetransmissionState(messages, removedSequenceNumbers);
-            m_lastSentMessage++;
+            lease = m_sent[m_lastSentMessage++];
             lease.AddReference();
             StoreSendState();
             return lease.Message;
@@ -433,15 +392,8 @@ namespace Opc.Ua.Server
                     // the payload is recycled once the response that carries it was sent,
                     // which may happen after the client acknowledged it.
                     removed.Release();
-                    if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
-                    {
-                        Commit(commitStore, [], [sequenceNumber], m_lastSentMessage);
-                    }
-                    else
-                    {
-                        m_retransmissionStore?.AcknowledgeNotification(Id, sequenceNumber);
-                        StoreSendState();
-                    }
+                    m_retransmissionStore?.AcknowledgeNotification(Id, sequenceNumber);
+                    StoreSendState();
                     return true;
                 }
             }
@@ -532,27 +484,7 @@ namespace Opc.Ua.Server
                     m_lastSentMessage = firstUnsent;
                 }
             }
-            RestoreOptionalIndices(state.OptionalNotificationIndices);
             m_mirroredFirstUnsentSequenceNumber = GetFirstUnsentSequenceNumber();
-        }
-
-        /// <summary>
-        /// Applies persisted omission eligibility only after the sent prefix has been resolved.
-        /// </summary>
-        private void RestoreOptionalIndices(IReadOnlyDictionary<uint, ArrayOf<int>>? snapshot)
-        {
-            if (snapshot == null)
-            {
-                return;
-            }
-            for (int ii = m_lastSentMessage; ii < m_sent.Count; ii++)
-            {
-                NotificationMessageLease lease = m_sent[ii];
-                if (snapshot.TryGetValue(lease.Message.SequenceNumber, out ArrayOf<int> indices) && !indices.IsEmpty)
-                {
-                    lease.OptionalIndices = indices.Span.ToArray();
-                }
-            }
         }
 
         /// <summary>
@@ -568,30 +500,22 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Mirrors which retained messages are still queued for a Publish response when the
-        /// store tracks it and the boundary changed. Invalidation always clears the stored state.
+        /// store tracks it and the boundary changed.
         /// </summary>
-        private void StoreSendState(bool clear = false)
+        private void StoreSendState()
         {
             if (m_retransmissionStore is not ISubscriptionRetransmissionSendStateStore sendStateStore)
             {
                 return;
             }
 
-            uint firstUnsentSequenceNumber = clear ? 0 : GetFirstUnsentSequenceNumber();
-            if (!clear && firstUnsentSequenceNumber == m_mirroredFirstUnsentSequenceNumber)
+            uint firstUnsentSequenceNumber = GetFirstUnsentSequenceNumber();
+            if (firstUnsentSequenceNumber == m_mirroredFirstUnsentSequenceNumber)
             {
                 return;
             }
 
-            if (sendStateStore is ISubscriptionRetransmissionOmissionStore omissionStore)
-            {
-                omissionStore.StoreSendState(
-                    Id, m_sequenceNumber, firstUnsentSequenceNumber, clear ? null : CreateOptionalIndicesSnapshot());
-            }
-            else
-            {
-                sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, firstUnsentSequenceNumber);
-            }
+            sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, firstUnsentSequenceNumber);
             m_mirroredFirstUnsentSequenceNumber = firstUnsentSequenceNumber;
         }
 
@@ -629,12 +553,6 @@ namespace Opc.Ua.Server
                     m_retiredSequenceNumbers!.Add(removedSequenceNumbers[ii]);
                 }
             }
-            if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
-            {
-                Commit(commitStore, [], removedSequenceNumbers, m_sent.Count);
-                Clear();
-                return;
-            }
             if (m_retransmissionStore is ISubscriptionRetransmissionDeltaStore deltaStore)
             {
                 deltaStore.StoreRetransmissionStateDelta(
@@ -644,8 +562,12 @@ namespace Opc.Ua.Server
             {
                 m_retransmissionStore?.StoreRetransmissionState(Id, m_sequenceNumber, []);
             }
-            StoreSendState(clear: true);
+            if (m_retransmissionStore is ISubscriptionRetransmissionSendStateStore sendStateStore)
+            {
+                sendStateStore.StoreFirstUnsentSequenceNumber(Id, m_sequenceNumber, 0);
+            }
             Clear();
+            m_mirroredFirstUnsentSequenceNumber = 0;
         }
 
         /// <summary>
@@ -662,34 +584,15 @@ namespace Opc.Ua.Server
 
             if (m_retransmissionStore is ISubscriptionRetransmissionDeltaStore deltaStore)
             {
-                ArrayOf<NotificationMessage> copies = addedMessages.Select(message => CoreUtils.Clone(message)!)
-                    .ToArrayOf();
-                if (deltaStore is ISubscriptionRetransmissionCommitStore commitStore)
-                {
-                    // This message is selected but the local send point advances only after
-                    // the store accepts the payload and the matching boundary together.
-                    Commit(commitStore, copies, removedSequenceNumbers, m_lastSentMessage + 1);
-                }
-                else
-                {
-                    deltaStore.StoreRetransmissionStateDelta(Id, m_sequenceNumber, copies, removedSequenceNumbers);
-                }
+                deltaStore.StoreRetransmissionStateDelta(
+                    Id,
+                    m_sequenceNumber,
+                    addedMessages.Select(message => CoreUtils.Clone(message)!).ToArrayOf(),
+                    removedSequenceNumbers);
                 return;
             }
 
             m_retransmissionStore.StoreRetransmissionState(Id, m_sequenceNumber, [.. CreateSnapshot()]);
-        }
-
-        private void Commit(
-            ISubscriptionRetransmissionCommitStore store,
-            ArrayOf<NotificationMessage> additions,
-            ArrayOf<uint> removals,
-            int firstUnsent)
-        {
-            uint boundary = firstUnsent < m_sent.Count ? m_sent[firstUnsent].Message.SequenceNumber : 0;
-            store.CommitRetransmissionState(
-                Id, m_sequenceNumber, additions, removals, boundary, CreateOptionalIndicesSnapshot(firstUnsent));
-            m_mirroredFirstUnsentSequenceNumber = boundary;
         }
 
         /// <summary>
@@ -798,20 +701,5 @@ namespace Opc.Ua.Server
             int count,
             uint subscriptionId,
             uint maxMessageCount);
-
-        /// <summary>
-        /// A restored eligibility map did not describe its notification message.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.SentMessageQueue + 1, Level = LogLevel.Warning,
-            Message = "Ignoring invalid optional data change positions for sequence {SequenceNumber}.")]
-        public static partial void InvalidOptionalIndices(this ILogger logger, uint sequenceNumber);
-
-        /// <summary>
-        /// A sizing error must not prevent first delivery of later messages.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.SentMessageQueue + 2, Level = LogLevel.Warning,
-            Message = "Could not size notification {SequenceNumber}; sending the original payload.")]
-        public static partial void NotificationSizingFailed(
-            this ILogger logger, uint sequenceNumber, Exception exception);
     }
 }
