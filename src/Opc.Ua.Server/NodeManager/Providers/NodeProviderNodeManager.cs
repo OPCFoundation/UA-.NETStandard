@@ -1131,7 +1131,8 @@ namespace Opc.Ua.Server
             {
                 if (!ServiceResult.IsBad(errors[ii]) &&
                     !StatusCode.IsBad(values[ii].StatusCode) &&
-                    values[ii].WrappedValue.TryGetValue(out double interval))
+                    values[ii].WrappedValue.TryGetValue(out double interval) &&
+                    !double.IsNaN(interval))
                 {
                     intervals[indexes[ii]] = interval;
                 }

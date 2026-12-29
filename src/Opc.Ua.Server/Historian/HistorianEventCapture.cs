@@ -97,6 +97,13 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// Snapshots a reported event and attempts to queue it for historical capture.
         /// </summary>
+        /// <remarks>
+        /// The event is copied, because its source can change it once it is reported. Before the
+        /// publication of the notifier the copy keeps every field, so the capabilities the notifier is
+        /// published with select them. Of an event that is no <see cref="NodeState"/>, no
+        /// <see cref="InstanceStateSnapshot"/> and not <see cref="ICloneable"/>, only the fields of the
+        /// capabilities the notifier has when the event is reported are known later.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
         public void Enqueue(
             ISystemContext context,
@@ -133,12 +140,14 @@ namespace Opc.Ua.Server.Historian
             ReportedEvent? reported = null;
             if (m_published is { IsCompleted: false })
             {
-                // the source can change the event once it is reported.
-                reported = new ReportedEvent(
-                    eventInstance is NodeState state ? (IFilterTarget)state.Clone() : eventInstance,
-                    m_timeProvider.GetUtcNow().UtcDateTime);
+                if (!TryCopyEvent(context, notifier, eventInstance, out IFilterTarget? copy))
+                {
+                    return;
+                }
+                reported = new ReportedEvent(copy, m_timeProvider.GetUtcNow().UtcDateTime);
             }
             else if (!TryCreateRecord(
+                m_captured,
                 (context as ServerSystemContext)?.OperationContext,
                 notifier,
                 eventInstance,
@@ -199,10 +208,40 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
+        /// Copies an event the source can change before the capabilities that select its fields are known.
+        /// </summary>
+        private bool TryCopyEvent(
+            ISystemContext context,
+            NodeState notifier,
+            IFilterTarget eventInstance,
+            [NotNullWhen(true)] out IFilterTarget? copy)
+        {
+            copy = eventInstance switch
+            {
+                InstanceStateSnapshot snapshot => snapshot.Copy(),
+                ICloneable cloneable => cloneable.Clone() as IFilterTarget,
+                _ => null
+            };
+            if (copy == null &&
+                TryCreateRecord(
+                    m_captured.ForAnyPublication(),
+                    (context as ServerSystemContext)?.OperationContext,
+                    notifier,
+                    eventInstance,
+                    reportedAt: null,
+                    out HistorianEventRecord? record))
+            {
+                copy = new HistorianEventFilterTarget(record);
+            }
+            return copy != null;
+        }
+
+        /// <summary>
         /// Creates the record of an event, or reports that the event is dropped because it is not valid for
         /// the history of the notifier.
         /// </summary>
         private bool TryCreateRecord(
+            CapturedEvents captured,
             OperationContext? operationContext,
             NodeState notifier,
             IFilterTarget eventInstance,
@@ -211,7 +250,7 @@ namespace Opc.Ua.Server.Historian
         {
             try
             {
-                record = CreateRecord(operationContext, notifier, eventInstance, reportedAt);
+                record = CreateRecord(captured, operationContext, notifier, eventInstance, reportedAt);
                 return true;
             }
             catch (Exception exception) when (
@@ -229,6 +268,7 @@ namespace Opc.Ua.Server.Historian
         }
 
         private HistorianEventRecord CreateRecord(
+            CapturedEvents captured,
             OperationContext? operationContext,
             NodeState notifier,
             IFilterTarget eventInstance,
@@ -243,7 +283,6 @@ namespace Opc.Ua.Server.Historian
                 StringComparer.Ordinal);
             var qualifiedFields =
                 new Dictionary<HistorianEventFieldKey, Variant>();
-            CapturedEvents captured = m_captured;
             for (int i = 0; i < captured.Fields.Count; i++)
             {
                 SimpleAttributeOperand operand = captured.Fields[i];
@@ -552,7 +591,8 @@ namespace Opc.Ua.Server.Historian
         {
             HistorianEventRecord? record = captured.Record;
             if (captured.Reported is { } reported &&
-                !TryCreateRecord(null, captured.Notifier, reported.Event, reported.ReportedAt, out record))
+                !TryCreateRecord(
+                    m_captured, null, captured.Notifier, reported.Event, reported.ReportedAt, out record))
             {
                 return;
             }
@@ -719,13 +759,38 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// The types and the fields of the events to capture.
         /// </summary>
-        private sealed class CapturedEvents(HistorianNodeCapabilities capabilities)
+        private sealed class CapturedEvents
         {
-            public ArrayOf<NodeId> EventTypes { get; } = capabilities.EventTypes;
+            public CapturedEvents(HistorianNodeCapabilities capabilities)
+                : this(
+                    capabilities.EventTypes,
+                    BuildCaptureFields(capabilities.EventFields, capabilities.MandatoryEventFields))
+            {
+            }
 
-            public ArrayOf<SimpleAttributeOperand> Fields { get; } = BuildCaptureFields(
-                capabilities.EventFields,
-                capabilities.MandatoryEventFields);
+            private CapturedEvents(ArrayOf<NodeId> eventTypes, ArrayOf<SimpleAttributeOperand> fields)
+            {
+                EventTypes = eventTypes;
+                Fields = fields;
+            }
+
+            public ArrayOf<NodeId> EventTypes { get; }
+
+            public ArrayOf<SimpleAttributeOperand> Fields { get; }
+
+            /// <summary>
+            /// The whole values of the same fields, of the events of every type. The capabilities of the
+            /// publication select the types and the index ranges.
+            /// </summary>
+            public CapturedEvents ForAnyPublication()
+            {
+                return new CapturedEvents([], Fields.ConvertAll(static field => new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = field.TypeDefinitionId,
+                    BrowsePath = field.BrowsePath,
+                    AttributeId = field.AttributeId
+                }));
+            }
         }
 
         /// <summary>

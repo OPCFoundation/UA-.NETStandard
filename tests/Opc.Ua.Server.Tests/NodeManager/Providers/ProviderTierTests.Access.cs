@@ -1206,31 +1206,42 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// The events a node manager reports while it is activated are recorded as the application wants it
         /// when the node manager is published: with those types and fields, and as they were reported.
         /// </summary>
+        /// <param name="kind">What the source reports: its event, a snapshot, or an object of its own.</param>
         [Test]
-        public async Task EventsOfAnActivationAreRecordedWithThePublishedCapabilitiesAsync()
+        public async Task EventsOfAnActivationAreRecordedWithThePublishedCapabilitiesAsync([Values] ReportedKind kind)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var historian = new InMemoryHistorianProvider();
+            ArrayOf<SimpleAttributeOperand> fields =
+            [
+                new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                    BrowsePath = [QualifiedName.From(BrowseNames.ConditionClassName)],
+                    AttributeId = Attributes.Value
+                },
+                new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                    BrowsePath = [QualifiedName.From("Samples")],
+                    AttributeId = Attributes.Value,
+                    IndexRange = "1:2"
+                }
+            ];
             var staged = new HistorianNodeCapabilities
             {
                 ReadEventHistory = true,
                 UpdateEvent = true,
-                EventTypes = [ObjectTypeIds.AuditEventType]
+                EventTypes = [ObjectTypeIds.AuditEventType],
+                // an object the server cannot copy has to be read when it is reported.
+                EventFields = kind == ReportedKind.Other ? fields : []
             };
             var newest = new HistorianNodeCapabilities
             {
                 ReadEventHistory = true,
                 UpdateEvent = true,
                 EventTypes = [ObjectTypeIds.SystemEventType],
-                EventFields =
-                [
-                    new SimpleAttributeOperand
-                    {
-                        TypeDefinitionId = ObjectTypeIds.BaseEventType,
-                        BrowsePath = [QualifiedName.From(BrowseNames.ConditionClassName)],
-                        AttributeId = Attributes.Value
-                    }
-                ]
+                EventFields = fields
             };
             BaseObjectState notifier = null!;
             LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
@@ -1254,6 +1265,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     Assert.That(record.EventType, Is.EqualTo(ObjectTypeIds.SystemEventType));
                     Assert.That(record.TryGetField(BrowseNames.ConditionClassName, out Variant value), Is.True);
                     Assert.That(value.TryGetValue(out LocalizedText name) ? name.Text : null, Is.EqualTo("Class"));
+                    Assert.That(record.TryGetField("Samples", out Variant samples), Is.True);
+                    Assert.That(
+                        samples.TryGetValue(out ArrayOf<int> recorded) ? recorded.ToArray() : null,
+                        Is.EqualTo(s_recordedSamples));
                 }
             }
             finally
@@ -1275,14 +1290,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     capabilities: staged,
                     captureOptions: new HistorianCaptureOptions { BatchTarget = 1 },
                     cancellationToken: cancellationToken).ConfigureAwait(false);
-                BaseEventState first = Report(new SystemEventState(null), "First");
+                Action<LocalizedText> change = Report(new SystemEventState(null), "First");
                 Report(new AuditEventState(null), "Audit");
                 historian.SetCapabilities(notifier.NodeId, newest);
                 // the source uses its event again.
-                first.Message!.Value = new LocalizedText("Changed");
+                change(new LocalizedText("Changed"));
                 Report(new SystemEventState(null), "Last");
 
-                BaseEventState Report(BaseEventState reported, string message)
+                Action<LocalizedText> Report(BaseEventState reported, string message)
                 {
                     reported.Initialize(nodes.Context, notifier, EventSeverity.Medium, new LocalizedText(message));
                     reported.AddChild(new PropertyState<LocalizedText>.Implementation<VariantBuilder>(reported)
@@ -1290,8 +1305,29 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         BrowseName = QualifiedName.From(BrowseNames.ConditionClassName),
                         Value = new LocalizedText("Class")
                     });
-                    notifier.ReportEvent(nodes.Context, reported);
-                    return reported;
+                    reported.AddChild(new PropertyState<ArrayOf<int>>.Implementation<VariantBuilder>(reported)
+                    {
+                        BrowseName = QualifiedName.From("Samples"),
+                        Value = [0, 1, 2, 3]
+                    });
+                    if (kind == ReportedKind.Node)
+                    {
+                        notifier.ReportEvent(nodes.Context, reported);
+                        return changed => reported.Message!.Value = changed;
+                    }
+                    var snapshot = new InstanceStateSnapshot();
+                    snapshot.Initialize(nodes.Context, reported);
+                    // the fields of an event that was not created from its type have no BrowseName.
+                    Set(BrowseNames.EventType, reported.EventType!.Value);
+                    Set(BrowseNames.Message, new LocalizedText(message));
+                    notifier.ReportEvent(
+                        nodes.Context, kind == ReportedKind.Snapshot ? snapshot : new ReportedObject(snapshot));
+                    return changed => Set(BrowseNames.Message, changed);
+
+                    void Set(string name, Variant value)
+                    {
+                        snapshot.SetChildValue(QualifiedName.From(name), NodeClass.Variable, value);
+                    }
                 }
             }
 
@@ -1324,6 +1360,38 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         private static readonly string[] s_recordedEvents = ["First", "Last"];
+        private static readonly int[] s_recordedSamples = [1, 2];
+
+        /// <summary>
+        /// What a source reports as an event.
+        /// </summary>
+        public enum ReportedKind
+        {
+            Node,
+            Snapshot,
+            Other
+        }
+
+        /// <summary>
+        /// An event the server cannot copy.
+        /// </summary>
+        private sealed class ReportedObject(InstanceStateSnapshot current) : IFilterTarget
+        {
+            public bool IsTypeOf(IFilterContext context, NodeId typeDefinitionId)
+            {
+                return current.IsTypeOf(context, typeDefinitionId);
+            }
+
+            public Variant GetAttributeValue(
+                IFilterContext context,
+                NodeId typeDefinitionId,
+                ArrayOf<QualifiedName> relativePath,
+                uint attributeId,
+                NumericRange indexRange)
+            {
+                return current.GetAttributeValue(context, typeDefinitionId, relativePath, attributeId, indexRange);
+            }
+        }
 
         /// <summary>
         /// A continuation point of the historian is stored and restored.

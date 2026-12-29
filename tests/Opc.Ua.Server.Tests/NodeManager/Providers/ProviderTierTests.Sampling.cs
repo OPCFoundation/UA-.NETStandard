@@ -707,7 +707,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// when that source reported its changes itself, and no faster than the variable supports.
         /// </summary>
         [Test]
-        public async Task RestoredItemIsSampledAsTheProviderSupportsAsync([Values(0, 5000)] double minimumInterval)
+        public async Task RestoredItemIsSampledAsTheProviderSupportsAsync(
+            [Values(0.0, double.NaN, 5000.0)] double minimumInterval)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);

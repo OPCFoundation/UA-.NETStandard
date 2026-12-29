@@ -182,7 +182,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The items of a provider have the sampling interval the server revises for those of every
-        /// other node manager, also after a modification. A node that reports continuously has none.
+        /// other node manager, also after a modification. A node that reports continuously has none, and
+        /// NaN tells nothing about the node.
         /// </summary>
         [TestCase(10.0, 100.0, null, Attributes.Value, 100.0)]
         [TestCase(150.0, 100.0, null, Attributes.Value, 150.0)]
@@ -192,6 +193,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [TestCase(10.0, 100.0, -1.0, Attributes.Value, 100.0)]
         [TestCase(10.0, 100.0, 0.0, Attributes.Value, 10.0)]
         [TestCase(10.0, 100.0, 0.0, Attributes.DisplayName, 100.0)]
+        [TestCase(10.0, 100.0, double.NaN, Attributes.Value, 100.0)]
         public async Task ItemsHaveTheSamplingIntervalTheServerSupportsAsync(
             double chosen, double supported, double? minimum, uint attributeId, double expected)
         {
