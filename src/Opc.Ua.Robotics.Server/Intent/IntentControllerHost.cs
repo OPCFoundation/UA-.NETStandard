@@ -366,6 +366,8 @@ namespace Opc.Ua.RobotIntent.Server
                 foreach (IntentEntry entry in m_intents.Values.ToList())
                 {
                     if (!IntentOutcome.IsTerminal(entry.State) &&
+                        (!m_missions.TryGetValue(entry.MissionId, out MissionEntry? mission) ||
+                            mission.CancellationRequested || IntentOutcome.IsTerminal(mission.State)) &&
                         CanCancelForRequestLocked(entry, confirmed) &&
                         CancelLocked(context, entry, IntentFailureEnum.None, stopMode))
                     {
@@ -1703,39 +1705,39 @@ namespace Opc.Ua.RobotIntent.Server
             return Check.Pass;
         }
 
-        private IntentEntry[] GetCancellableActiveLocked(string? missionId)
-        {
-            return m_active.Where(intent =>
-                (missionId is null || intent.MissionId == missionId) &&
-                !IntentOutcome.IsTerminal(intent.State) &&
-                CapabilityPermitsCancelLocked(intent.Intent)).ToArray();
-        }
-
         private HashSet<IntentEntry> ConfirmCancellationLocked(string? missionId)
         {
-            IntentEntry[] active = GetCancellableActiveLocked(missionId);
+            var checkedIntents = new HashSet<IntentEntry>();
             var confirmed = new HashSet<IntentEntry>();
-            if (active.Length == 0)
+            while (true)
             {
-                // Decide queued cancellation before the pump can start those operations.
-                return confirmed;
-            }
-            m_lock.Exit();
-            try
-            {
-                foreach (IntentEntry intent in active)
+                // Dispatch can proceed during CanCancel. Check each new operation once,
+                // including refusals, and commit the decision under the same lock.
+                IntentEntry[] active = m_active.Where(intent =>
+                    (missionId is null || intent.MissionId == missionId) &&
+                    !IntentOutcome.IsTerminal(intent.State) &&
+                    CapabilityPermitsCancelLocked(intent.Intent) &&
+                    checkedIntents.Add(intent)).ToArray();
+                if (active.Length == 0)
                 {
-                    if (intent.Execution is { } execution && m_executor.CanCancel(execution))
+                    return confirmed;
+                }
+                m_lock.Exit();
+                try
+                {
+                    foreach (IntentEntry intent in active)
                     {
-                        confirmed.Add(intent);
+                        if (intent.Execution is { } execution && m_executor.CanCancel(execution))
+                        {
+                            confirmed.Add(intent);
+                        }
                     }
                 }
+                finally
+                {
+                    m_lock.Enter();
+                }
             }
-            finally
-            {
-                m_lock.Enter();
-            }
-            return confirmed;
         }
 
         private bool CanCancelForRequestLocked(IntentEntry intent, HashSet<IntentEntry> confirmed)
@@ -2816,9 +2818,12 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
-            NodeId currentOperation = m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
-                ? entry.Node?.NodeId ?? NodeId.Null
-                : NodeId.Null;
+            // A long recovery can outlive the retained operation that caused it.
+            NodeId currentOperation = mission.Parallel?.End is { } end
+                ? end.Operation
+                : m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
+                    ? entry.Node?.NodeId ?? NodeId.Null
+                    : NodeId.Null;
             string failedStepId = causedByStep ? mission.CurrentStepId : string.Empty;
             NodeId failedOperation = string.IsNullOrEmpty(failedStepId) ? NodeId.Null : currentOperation;
             if (mission.Compensation is { } compensation)
