@@ -45,7 +45,7 @@ namespace UaLens.Tests.Connection
                 TreeView tree = picker.FindControl<TreeView>("Tree")!;
                 tree.SelectedItem = tree.Items.OfType<PickerNode>().Single(node => node.Endpoint == endpoint);
                 Assert.That(picker.Owner, Is.SameAs(scope.Window));
-                Assert.That(picker.TryGetPlatformHandle()?.Handle, Is.Not.EqualTo(System.IntPtr.Zero));
+                Assert.That(picker.TryGetPlatformHandle()?.Handle, Is.Not.EqualTo(nint.Zero));
                 DesktopWindowScope.Click(picker.FindControl<Button>("OkButton")!);
 
                 EndpointCredentialsPicker.Result? choice =
