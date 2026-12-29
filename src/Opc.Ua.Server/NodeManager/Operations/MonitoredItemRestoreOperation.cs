@@ -59,9 +59,10 @@ namespace Opc.Ua.Server
         /// Drops the item: the node manager owns the node and cannot restore the item.
         /// </summary>
         /// <param name="error">The reason.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="error"/> is <c>null</c>.</exception>
         public void SetError(ServiceResult error)
         {
-            m_batch.Errors[m_index] = error;
+            m_batch.Errors[m_index] = error ?? throw new ArgumentNullException(nameof(error));
             m_batch.HasOutcome[m_index] = true;
         }
 

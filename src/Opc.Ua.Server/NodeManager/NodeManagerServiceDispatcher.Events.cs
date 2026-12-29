@@ -271,12 +271,13 @@ namespace Opc.Ua.Server
                     AdmitOwners(context, dispatched, admissions, isRetry: attempt > 1),
                     cancellationToken).ConfigureAwait(false);
 
-                List<EventSubscriptionChange>? moved = null;
-                foreach (EventSubscriptionChange change in dispatched)
+                // the callback of a retry can also move an item that was subscribed before it.
+                List<int>? moved = null;
+                for (int ii = 0; ii < changes.Count; ii++)
                 {
-                    if (!change.IsDispatched || !change.IsSourceCurrent)
+                    if (!changes[ii].IsDispatched || !changes[ii].IsSourceCurrent)
                     {
-                        (moved ??= []).Add(change);
+                        (moved ??= []).Add(ii);
                     }
                 }
                 if (moved == null)
@@ -284,11 +285,12 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                await ReleaseMovedItemsAsync(context, moved).ConfigureAwait(false);
+                bool released = await ReleaseMovedItemsAsync(context, changes, moved).ConfigureAwait(false);
 
                 var retries = new List<EventSubscriptionChange>();
-                foreach (EventSubscriptionChange change in moved)
+                foreach (int position in moved)
                 {
+                    EventSubscriptionChange change = changes[position];
                     var retry = EventSubscriptionChange.AtCurrentSource(
                         change.Index, change.SubscriptionId, change.MonitoredItem, unsubscribe: false);
                     if (retry == null)
@@ -310,7 +312,7 @@ namespace Opc.Ua.Server
                     {
                         retry.SetException(new OperationCanceledException(cancellationToken));
                     }
-                    else if (attempt == MaxSourceAttempts)
+                    else if (attempt >= MaxSourceAttempts)
                     {
                         retry.SetResult(StatusCodes.BadInvalidState);
                     }
@@ -318,9 +320,12 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
-                    changes[changes.FindIndex(entry => entry.Index == change.Index)] = retry;
+                    changes[position] = retry;
                 }
-                if (retries.Count == 0)
+
+                // the callback of a release can move further items. This ends after the last
+                // attempt too, because a released item is not passed to an owner again then.
+                if (retries.Count == 0 && !released)
                 {
                     return;
                 }
@@ -329,15 +334,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Releases items from the owners that subscribed them while they moved to another one.
+        /// Releases items from the owners that subscribed them before they moved to another one.
         /// </summary>
-        private async ValueTask ReleaseMovedItemsAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="changes">The changes of the request.</param>
+        /// <param name="moved">The positions of the moved items in <paramref name="changes"/>.</param>
+        /// <returns>Whether an owner was called.</returns>
+        private async ValueTask<bool> ReleaseMovedItemsAsync(
             OperationContext context,
-            List<EventSubscriptionChange> moved)
+            List<EventSubscriptionChange> changes,
+            List<int> moved)
         {
             var releases = new List<EventSubscriptionChange>();
-            foreach (EventSubscriptionChange change in moved)
+            foreach (int position in moved)
             {
+                EventSubscriptionChange change = changes[position];
+
                 // the registration at the same owner belongs to the new source.
                 if (change.IsDispatched && !ReferenceEquals(change.MonitoredItem.NodeManager, change.Owner))
                 {
@@ -357,6 +369,7 @@ namespace Opc.Ua.Server
                 // the item works at its new source, so a failure is only logged.
                 LogReleaseFailure(release);
             }
+            return releases.Count > 0;
         }
 
         /// <summary>
@@ -389,17 +402,28 @@ namespace Opc.Ua.Server
                     AdmitOwners(context, dispatched, admissions, isRetry: attempt > 1),
                     CancellationToken.None).ConfigureAwait(false);
 
-                var retries = new List<EventSubscriptionChange>();
-                List<EventSubscriptionChange> completed = [.. dispatched];
-                foreach (EventSubscriptionChange change in completed)
+                if (attempt > 1)
                 {
-                    if (change.IsDispatched && change.IsSourceCurrent)
+                    foreach (EventSubscriptionChange change in dispatched)
                     {
-                        if (attempt > 1 && change.Exception == null && !IsEventReleaseFailure(change.Result))
+                        if (change.IsDispatched &&
+                            change.IsSourceCurrent &&
+                            change.Exception == null &&
+                            !IsEventReleaseFailure(change.Result))
                         {
                             // released at this source before the item was bound to it again.
                             change.SetResult(ServiceResult.Good);
                         }
+                    }
+                }
+
+                // the callback of a retry can also move an item that was released before it.
+                var retries = new List<EventSubscriptionChange>();
+                for (int ii = 0; ii < changes.Count; ii++)
+                {
+                    EventSubscriptionChange change = changes[ii];
+                    if (change.IsDispatched && change.IsSourceCurrent)
+                    {
                         continue;
                     }
                     if (change.IsDispatched)
@@ -425,7 +449,7 @@ namespace Opc.Ua.Server
                         // an owner that was not called although the item is still there is retired,
                         // and drops the withdrawn item with its other registrations.
                         retry.SetResult(
-                            !change.IsDispatched && change.IsSourceCurrent
+                            !change.IsDispatched && change.IsSourceCurrent && !change.HasOutcome
                                 ? ServiceResult.Good
                                 : StatusCodes.BadInvalidState);
                     }
@@ -433,7 +457,7 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
-                    changes[changes.FindIndex(entry => entry.Index == change.Index)] = retry;
+                    changes[ii] = retry;
                 }
                 if (retries.Count == 0)
                 {

@@ -81,6 +81,21 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.B.Restored, Has.Count.EqualTo(1));
         }
 
+        /// <summary>
+        /// An item dropped without a reason would disappear unnoticed, so the reason is required.
+        /// </summary>
+        [Test]
+        public void RestoreRefusesToDropAnItemWithoutAnError()
+        {
+            using var harness = new Harness();
+            harness.A.FailAt = "a-dropped";
+            harness.A.RestoreError = null;
+
+            Assert.That(
+                () => harness.RestoreAsync(harness.A.Node("a-dropped")),
+                Throws.ArgumentNullException.With.Property("ParamName").EqualTo("error"));
+        }
+
         private static void AssertWithoutNode(IMonitoredItem item)
         {
             Assert.That(item, Is.InstanceOf<IMonitoredItemGenerationBinding>());
@@ -128,6 +143,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public List<IMonitoredItem> Restored { get; } = [];
 
+            /// <summary>
+            /// The error the owner drops an item with.
+            /// </summary>
+            public ServiceResult? RestoreError { get; set; } = StatusCodes.BadMonitoredItemFilterUnsupported;
+
             public void SetupRestore()
             {
                 m_mock.Setup(m => m.RestoreMonitoredItemsAsync(
@@ -149,7 +169,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     string name = Name(operation.StoredItem.NodeId);
                     if (name.Equals(FailAt, StringComparison.Ordinal))
                     {
-                        operation.SetError(StatusCodes.BadMonitoredItemFilterUnsupported);
+                        operation.SetError(RestoreError!);
                     }
                     else if (!name.Equals(Harness.LeftAlone, StringComparison.Ordinal))
                     {
