@@ -88,6 +88,50 @@ namespace Opc.Ua.AI.Tests
                 TargetOf(nm, deployment, ReferenceTypeIds.UsesModel), out _), Is.False);
         }
 
+        /// <summary>
+        /// Reported aliases are explicit, case sensitive and frozen when the deployment is admitted.
+        /// </summary>
+        [TestCase("weld-2026-01", true)]
+        [TestCase("WELD-2026-01", false)]
+        [TestCase("later", false)]
+        public async Task ReportedAliasUsesOnlyTheAdmittedModelIdentityAsync(string reported, bool accepted)
+        {
+            var options = new InferenceBackendOptions { AcceptedModelAliases = { "weld-2026-01" } };
+            AIServerTestHarness.AddTestModel(options, "weld");
+            using var definition = new AIServiceDefinition(
+                new InferenceBackends(new FakeInferenceBackend("primary") { ReportedModel = reported }),
+                new AIOptions { EnableFallback = false }, options);
+            options.AcceptedModelAliases.Clear();
+            options.AcceptedModelAliases.Add("later");
+            using AINodeManager manager = await AIServerTestHarness.CreateAsync(definition).ConfigureAwait(false);
+            var deployment = manager.FindPredefinedNode<DeploymentState>(manager.PrimaryDeploymentId);
+
+            InvokeMethodStateResult result = await InvokeAsync(manager, deployment).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode,
+                Is.EqualTo(accepted ? StatusCodes.Good : StatusCodes.BadUnexpectedError));
+            NodeId configured = TargetOf(manager, deployment, ReferenceTypeIds.UsesModel);
+            Assert.That(manager.TryGetRetainedInferenceModel(configured, out _), Is.EqualTo(accepted));
+            if (accepted)
+            {
+                Assert.That(result.ModelUsed, Is.EqualTo(configured));
+                Assert.That(result.ModelUsedIdentity!.ModelId, Is.EqualTo("test/weld:1"));
+            }
+        }
+
+        [Test]
+        public void EmptyReportedModelAliasIsRejectedAtAdmission()
+        {
+            var options = new InferenceBackendOptions { AcceptedModelAliases = { " " } };
+            AIServerTestHarness.AddTestModel(options);
+            Assert.That(() =>
+            {
+                using var definition = new AIServiceDefinition(
+                    new InferenceBackends(new FakeInferenceBackend("primary")),
+                    new AIOptions { EnableFallback = false }, options);
+            }, Throws.InvalidOperationException.With.Message.Contains("empty reported model name"));
+        }
+
         [Test]
         public async Task ConfiguredModelsDoNotClaimAnImportFromTheDiscoveryEndpointAsync()
         {

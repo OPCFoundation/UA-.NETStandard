@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -162,11 +163,18 @@ namespace Opc.Ua.AI.Inference
         public IList<BackendModel> Models => m_models;
 
         /// <summary>
+        /// Additional exact, case-sensitive names the backend may report for the configured deployment model.
+        /// Only list aliases for the same model version and artifact.
+        /// </summary>
+        public ISet<string> AcceptedModelAliases => m_acceptedModelAliases;
+
+        /// <summary>
         /// Takes an owned copy for provider admission, including mutable model metadata.
         /// </summary>
         internal InferenceBackendOptions Snapshot()
         {
             var snapshot = (InferenceBackendOptions)MemberwiseClone();
+            snapshot.m_acceptedModelAliases = new HashSet<string>(AcceptedModelAliases, StringComparer.Ordinal);
             snapshot.m_models = Models.Select(model => model with
             {
                 Capabilities = model.Capabilities.ToArray(),
@@ -176,5 +184,6 @@ namespace Opc.Ua.AI.Inference
         }
 
         private IList<BackendModel> m_models = new List<BackendModel>();
+        private HashSet<string> m_acceptedModelAliases = new(StringComparer.Ordinal);
     }
 }

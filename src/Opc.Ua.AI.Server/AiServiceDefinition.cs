@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using System.Threading;
 using Opc.Ua.AI.Inference;
 
@@ -167,6 +168,12 @@ namespace Opc.Ua.AI.Server
             {
                 throw new InvalidOperationException(
                     $"AI deployment '{deploymentId}' requires a configured model publisher, name and version.");
+            }
+
+            if (options.AcceptedModelAliases.Any(string.IsNullOrWhiteSpace))
+            {
+                throw new InvalidOperationException(
+                    $"AI deployment '{deploymentId}' cannot accept an empty reported model name.");
             }
 
             IInferenceBackend provider = resolveProvider(options.Snapshot())

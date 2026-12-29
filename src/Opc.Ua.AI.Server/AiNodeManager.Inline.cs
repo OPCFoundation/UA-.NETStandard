@@ -172,7 +172,8 @@ namespace Opc.Ua.AI.Server
                 AIInferenceBinding? binding = primary ? m_definition.Primary : m_definition.Fallback;
                 if (node is null || deployment is null || binding is null || node.NodeId != outcome.ModelUsed ||
                     !ReferenceEquals(FindPredefinedNode<ModelState>(node.NodeId), node) ||
-                    !string.Equals(outcome.Result.ModelUsed, binding.Model.Name, StringComparison.Ordinal))
+                    (!string.Equals(outcome.Result.ModelUsed, binding.Model.Name, StringComparison.Ordinal) &&
+                        !binding.Options.AcceptedModelAliases.Contains(outcome.Result.ModelUsed)))
                 {
                     return null;
                 }
