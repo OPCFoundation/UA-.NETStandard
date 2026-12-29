@@ -42,6 +42,14 @@ namespace Opc.Ua.OpenUsd.Client
         public static partial void CrossServerFederationFailed(
             this ILogger logger, [NetworkAddress] string endpointUrl, Exception exception);
 
+        /// <summary>
+        /// Reports a remote placement that can no longer receive verified live values.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 24, Level = LogLevel.Warning,
+            Message = "OpenUSD remote component at {TargetPrimPath} is inactive; live updates were rejected.")]
+        public static partial void RemoteComponentInactive(
+            this ILogger logger, [SensitiveText] string targetPrimPath, Exception exception);
+
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 4, Level = LogLevel.Warning,
             Message = "Closing connector-owned remote session failed.")]
         public static partial void RemoteSessionCloseFailed(this ILogger logger, Exception exception);

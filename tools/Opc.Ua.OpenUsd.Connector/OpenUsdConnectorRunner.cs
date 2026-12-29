@@ -158,6 +158,13 @@ namespace Opc.Ua.OpenUsd.Connector
             // viewer renders the twin with no external asset resolver. live.usda is
             // written into the same directory.
             string? cacheDir = options.FetchAssetsPath;
+            if (options.Insecure && (HasFlag(args, "--fetch-assets") || (view && string.IsNullOrEmpty(stageOption))))
+            {
+                Console.Error.WriteLine(
+                    "ERROR: --fetch-assets and --view without --stage require a signed channel " +
+                    "(Sign or SignAndEncrypt). Remove --insecure and trust the server certificate.");
+                return 3;
+            }
             if (view && string.IsNullOrEmpty(cacheDir) && string.IsNullOrEmpty(stageOption))
             {
                 // Rendering needs a resolvable asset closure. Without an explicit stage the
