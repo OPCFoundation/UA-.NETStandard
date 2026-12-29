@@ -1014,6 +1014,32 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
+        /// Keeps the <c>Server.UrisVersion</c> in a file, so that it rises across restarts
+        /// whatever the clock of the computer does (OPC 10000-5 §6.3.1).
+        /// </summary>
+        /// <remarks>
+        /// Clients compare the UrisVersion to tell whether the namespace and server indexes they
+        /// know are still valid, and send it in SessionlessInvoke requests. Register an
+        /// <see cref="IUrisVersionStore"/> to keep it elsewhere.
+        /// </remarks>
+        /// <param name="builder">The server builder.</param>
+        /// <param name="filePath">The file, which no other server uses.</param>
+        /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException"><paramref name="filePath"/> is null or empty.</exception>
+        public static IOpcUaServerBuilder AddPersistentUrisVersion(
+            this IOpcUaServerBuilder builder,
+            string filePath)
+        {
+            if (builder is null)
+            {
+                throw new ArgumentNullException(nameof(builder));
+            }
+            builder.Services.AddSingleton<IUrisVersionStore>(new FileUrisVersionStore(filePath));
+            return builder;
+        }
+
+        /// <summary>
         /// Registers a session manager factory used by the hosted server.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>

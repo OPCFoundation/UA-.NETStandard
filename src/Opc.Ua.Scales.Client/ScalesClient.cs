@@ -383,9 +383,14 @@ namespace Opc.Ua.Scales.Client
                 ct).ConfigureAwait(false);
             for (int ii = 0; ii < positions.Count; ii++)
             {
-                results[positions[ii]] = ii < response.Results.Count
+                DataValue value = ii < response.Results.Count
                     ? response.Results[ii]
                     : DataValue.FromStatusCode(StatusCodes.BadNoData);
+                if (StatusCode.IsNotBad(value.StatusCode))
+                {
+                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
+                }
+                results[positions[ii]] = value;
             }
             return results;
         }

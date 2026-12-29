@@ -311,7 +311,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             provider.Overlay = metadata =>
             {
                 // the host limits what the provider answers to the bits of the node.
-                metadata.WriteMask = (AttributeWriteMask)3;
+                metadata.WriteMask = AttributeWriteMask.AccessLevel | AttributeWriteMask.ArrayDimensions;
                 metadata.RolePermissions =
                 [
                     new RolePermissionType

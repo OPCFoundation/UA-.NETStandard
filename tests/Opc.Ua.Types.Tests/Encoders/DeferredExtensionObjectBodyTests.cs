@@ -344,7 +344,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(bytes.ToArray(), Is.EqualTo(body));
         }
 
+        // Other notification tests can rent the same EventFieldList bucket between the two decodes.
         [Test]
+        [NonParallelizable]
         public void TruncatedBodyReturnsPartiallyFilledArrayAndDecoderRecovers()
         {
             ServiceMessageContext context = CreateContext(defer: true);

@@ -23,6 +23,8 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
+                {{Tokens.EncodeableValueContainers}}
+
                 {{Tokens.ListOfTypeActivators}}
 
                 /// <summary>
@@ -196,6 +198,18 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
+        /// Scope the guard to the base call so its local cannot hide a derived property during decoding.
+        /// </summary>
+        public static readonly TemplateString GuardedBaseDecode = TemplateString.Parse(
+            $$"""
+            {
+                var baseFields = new global::Opc.Ua.BaseFieldCaptureGuard(decoder);
+                base.Decode(decoder);
+                baseFields.Validate();
+            }
+            """);
+
+        /// <summary>
         /// Partial class body for a non-sealed derived class.
         /// Uses <c>override</c> instead of <c>virtual</c>, calls base in
         /// Encode, Decode and IsEqual, and omits the interface list.
@@ -230,7 +244,7 @@ namespace Opc.Ua.SourceGeneration
                 /// <inheritdoc/>
                 public override void Decode(global::Opc.Ua.IDecoder decoder)
                 {
-                    base.Decode(decoder);
+                    {{Tokens.DecodeBase}}
                     decoder.PushNamespace({{Tokens.XmlNamespaceUri}});
                     {{Tokens.ListOfDecodedFields}}
                     decoder.PopNamespace();
@@ -397,7 +411,7 @@ namespace Opc.Ua.SourceGeneration
                 /// <inheritdoc/>
                 public override void Decode(global::Opc.Ua.IDecoder decoder)
                 {
-                    base.Decode(decoder);
+                    {{Tokens.DecodeBase}}
                     decoder.PushNamespace({{Tokens.XmlNamespaceUri}});
                     {{Tokens.ListOfDecodedFields}}
                     decoder.PopNamespace();
