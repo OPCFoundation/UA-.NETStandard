@@ -197,6 +197,21 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 certificate, chain, SslPolicyErrors.RemoteCertificateChainErrors, channel)), Is.True);
             Assert.That(validate(new MqttClientCertificateValidationEventArgs(
                 certificate, chain, SslPolicyErrors.RemoteCertificateNameMismatch, channel)), Is.False);
+
+            // Framework certificate equality compares only issuer and serial, not the complete certificate.
+            using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var otherRequest = new CertificateRequest(certificate.SubjectName, otherKey, HashAlgorithmName.SHA256);
+            otherRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+            byte[] serial = certificate.GetSerialNumber();
+            Array.Reverse(serial);
+            using X509Certificate2 other = otherRequest.Create(
+                certificate.IssuerName, X509SignatureGenerator.CreateForECDsa(otherKey),
+                certificate.NotBefore, certificate.NotAfter, serial);
+            using var otherChain = new X509Chain();
+            otherChain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+            _ = otherChain.Build(other);
+            Assert.That(validate(new MqttClientCertificateValidationEventArgs(
+                other, otherChain, SslPolicyErrors.RemoteCertificateChainErrors, channel)), Is.False);
 #else
             Assert.That(channel.TlsOptions.TrustChain, Is.EqualTo(new X509Certificate2Collection(certificate)));
             Assert.That(channel.TlsOptions.CertificateValidationHandler, Is.Null);

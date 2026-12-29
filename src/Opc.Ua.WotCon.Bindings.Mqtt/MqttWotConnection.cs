@@ -304,9 +304,14 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
             }
             foreach (X509ChainElement element in chain.ChainElements)
             {
-                if (trustAnchors.Contains(element.Certificate))
+                // X509Certificate.Equals on .NET Framework checks only issuer and serial number.
+                ReadOnlySpan<byte> encoded = element.Certificate.RawData;
+                foreach (X509Certificate2 anchor in trustAnchors)
                 {
-                    return true;
+                    if (encoded.SequenceEqual(anchor.RawData))
+                    {
+                        return true;
+                    }
                 }
             }
             return false;
