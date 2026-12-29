@@ -47,12 +47,12 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 bindings.Object,
                 reconnectPolicy ??
                 new ExponentialBackoffChannelReconnectPolicy
-                    {
-                        MinDelay = TimeSpan.Zero,
-                        MaxDelay = TimeSpan.Zero,
-                        MaxAttempts = 1,
-                        ParticipantTimeout = Timeout.InfiniteTimeSpan
-                    },
+                {
+                    MinDelay = TimeSpan.Zero,
+                    MaxDelay = TimeSpan.Zero,
+                    MaxAttempts = 1,
+                    ParticipantTimeout = Timeout.InfiniteTimeSpan
+                },
                 TimeProvider);
         }
 

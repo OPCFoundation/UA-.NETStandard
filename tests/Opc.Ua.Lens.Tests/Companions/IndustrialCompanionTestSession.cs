@@ -71,10 +71,10 @@ internal sealed class IndustrialCompanionTestSession
                 }
                 BrowseNextResponse response = NextHandler?.Invoke(release, points, token) ??
                     new BrowseNextResponse
-                        {
-                            ResponseHeader = new ResponseHeader(),
-                            Results = [new BrowseResult { StatusCode = StatusCodes.Good }]
-                        };
+                    {
+                        ResponseHeader = new ResponseHeader(),
+                        Results = [new BrowseResult { StatusCode = StatusCodes.Good }]
+                    };
                 return new ValueTask<BrowseNextResponse>(response);
             });
         Session.Setup(session => session.ReadAsync(

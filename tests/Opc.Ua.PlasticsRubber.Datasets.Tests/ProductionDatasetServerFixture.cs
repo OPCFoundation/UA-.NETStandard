@@ -33,14 +33,14 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             m_select = select;
             m_options = options ??
                 new ProductionDatasetOptions
-                    {
-                        MaximumFileBytes = 1024,
-                        MaximumTransfers = 4,
-                        MaximumDatasetCount = 8,
-                        MaximumComponents = 16,
-                        MaximumStringLength = 64,
-                        TransferTimeout = TimeSpan.FromSeconds(10)
-                    };
+                {
+                    MaximumFileBytes = 1024,
+                    MaximumTransfers = 4,
+                    MaximumDatasetCount = 8,
+                    MaximumComponents = 16,
+                    MaximumStringLength = 64,
+                    TransferTimeout = TimeSpan.FromSeconds(10)
+                };
             m_root = Path.Combine(
                 Path.GetTempPath(), "ds-" + Guid.NewGuid().ToString("N"));
         }

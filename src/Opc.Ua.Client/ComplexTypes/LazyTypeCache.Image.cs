@@ -308,12 +308,12 @@ namespace Opc.Ua.Client
             {
                 return Type is IEncodeableType &&
                     key.Encoding switch
-                        {
-                            EncodingType.Binary => key.Id == Binary,
-                            EncodingType.Xml => key.Id == Id || key.Id == Xml,
-                            EncodingType.Json => key.Id == Id,
-                            _ => false
-                        };
+                    {
+                        EncodingType.Binary => key.Id == Binary,
+                        EncodingType.Xml => key.Id == Id || key.Id == Xml,
+                        EncodingType.Json => key.Id == Id,
+                        _ => false
+                    };
             }
 
             public IEnumerable<ExpandedNodeId> Ids()

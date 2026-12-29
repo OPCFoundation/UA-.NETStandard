@@ -396,11 +396,11 @@ namespace Opc.Ua.PADIM.Client
         {
             return actual.Type == expected.Type &&
                 (expected switch
-                    {
-                        IEncodeableType => actual is IEncodeableType,
-                        IEnumeratedType => actual is IEnumeratedType,
-                        _ => false
-                    });
+                {
+                    IEncodeableType => actual is IEncodeableType,
+                    IEnumeratedType => actual is IEnumeratedType,
+                    _ => false
+                });
         }
 
         /// <summary>The per-discovery and per-browse node bound.</summary>

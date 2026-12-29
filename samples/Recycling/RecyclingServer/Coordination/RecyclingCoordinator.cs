@@ -93,11 +93,11 @@ namespace Opc.Ua.Recycling
                     .ConfigureAwait(false);
                 RecyclingCheckpoint checkpoint = recovered ??
                     new RecyclingCheckpoint
-                        {
-                            ConfigurationHash = identity,
-                            LineId = lineId,
-                            Snapshot = engine.CreateRun(Guid.NewGuid().ToString("N")) with { ConfigurationId = identity }
-                        };
+                    {
+                        ConfigurationHash = identity,
+                        LineId = lineId,
+                        Snapshot = engine.CreateRun(Guid.NewGuid().ToString("N")) with { ConfigurationId = identity }
+                    };
                 if (checkpoint.Snapshot.ConfigurationId != identity)
                 {
                     throw new InvalidDataException("Snapshot configuration/model identity mismatch.");

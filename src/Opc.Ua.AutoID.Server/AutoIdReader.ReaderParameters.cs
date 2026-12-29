@@ -230,16 +230,16 @@ namespace Opc.Ua.AutoID.Server
         {
             return m_parameterCapabilities != null &&
                 (name switch
-                    {
-                        "TagTypes" => !m_parameterCapabilities.TagTypes.IsNull,
-                        "CodeTypesRWData" => !m_parameterCapabilities.CodeTypesRWData.IsNull,
-                        "RfPower" => m_parameterCapabilities.SupportsRfPower,
-                        "MinRssi" => m_parameterCapabilities.SupportsMinRssi,
-                        "EnableAntennas" => m_parameterCapabilities.ConfiguredAntennas.HasValue,
-                        "TemplateName" => !m_parameterCapabilities.TemplateNames.IsNull,
-                        "MatchCode" => m_parameterCapabilities.SupportsMatchCode,
-                        _ => false
-                    });
+                {
+                    "TagTypes" => !m_parameterCapabilities.TagTypes.IsNull,
+                    "CodeTypesRWData" => !m_parameterCapabilities.CodeTypesRWData.IsNull,
+                    "RfPower" => m_parameterCapabilities.SupportsRfPower,
+                    "MinRssi" => m_parameterCapabilities.SupportsMinRssi,
+                    "EnableAntennas" => m_parameterCapabilities.ConfiguredAntennas.HasValue,
+                    "TemplateName" => !m_parameterCapabilities.TemplateNames.IsNull,
+                    "MatchCode" => m_parameterCapabilities.SupportsMatchCode,
+                    _ => false
+                });
         }
 
         /// <summary>The frozen reader-specific capability declaration.</summary>

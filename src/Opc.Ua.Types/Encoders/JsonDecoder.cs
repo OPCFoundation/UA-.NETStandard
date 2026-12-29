@@ -5203,7 +5203,7 @@ namespace Opc.Ua
                 JsonElement body = decoder.Root;
                 if (!decoder.m_options.ParseStrict &&
                     decoder.GetPropertyElement(JsonProperties.UaBody) is
-                        { ValueKind: not JsonValueKind.Undefined } uaBody)
+                    { ValueKind: not JsonValueKind.Undefined } uaBody)
                 {
                     body = uaBody;
                     decoder.m_outerDepth++;

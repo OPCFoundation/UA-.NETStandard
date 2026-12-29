@@ -117,17 +117,17 @@ namespace Opc.Ua.MachineTool.Client
 
             bool missing = values[0].IsNull ||
                 kind switch
-                    {
-                        MachineToolPrognosisKind.Maintenance or MachineToolPrognosisKind.ManualActivity => values[1].IsNull,
-                        MachineToolPrognosisKind.ProcessChangeover => values[1].IsNull || values[2].IsNull,
-                        MachineToolPrognosisKind.PartLoad or MachineToolPrognosisKind.PartUnload =>
-                            values[2].IsNull || values[7].IsNull,
-                        MachineToolPrognosisKind.ToolLoad or MachineToolPrognosisKind.ToolUnload or
-                            MachineToolPrognosisKind.ToolChange => values[2].IsNull,
-                        MachineToolPrognosisKind.ProductionJobEnd => values[9].IsNull,
-                        MachineToolPrognosisKind.UtilityChange => values[11].IsNull,
-                        _ => false
-                    };
+                {
+                    MachineToolPrognosisKind.Maintenance or MachineToolPrognosisKind.ManualActivity => values[1].IsNull,
+                    MachineToolPrognosisKind.ProcessChangeover => values[1].IsNull || values[2].IsNull,
+                    MachineToolPrognosisKind.PartLoad or MachineToolPrognosisKind.PartUnload =>
+                        values[2].IsNull || values[7].IsNull,
+                    MachineToolPrognosisKind.ToolLoad or MachineToolPrognosisKind.ToolUnload or
+                        MachineToolPrognosisKind.ToolChange => values[2].IsNull,
+                    MachineToolPrognosisKind.ProductionJobEnd => values[9].IsNull,
+                    MachineToolPrognosisKind.UtilityChange => values[11].IsNull,
+                    _ => false
+                };
             if (missing)
             {
                 throw MissingMandatory("a declared prognosis component");

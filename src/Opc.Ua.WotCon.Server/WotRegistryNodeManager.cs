@@ -457,13 +457,13 @@ namespace Opc.Ua.WotCon.Server
             }
             var folder = existingFolder as FolderState ??
                 new FolderState(registry)
-                    {
-                        NodeId = new NodeId("WoTRegistry/SupportedBindings", ns),
-                        BrowseName = folderName,
-                        DisplayName = new LocalizedText(BrowseNames.SupportedBindings),
-                        ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
-                        TypeDefinitionId = Ua.ObjectTypeIds.FolderType
-                    };
+                {
+                    NodeId = new NodeId("WoTRegistry/SupportedBindings", ns),
+                    BrowseName = folderName,
+                    DisplayName = new LocalizedText(BrowseNames.SupportedBindings),
+                    ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
+                    TypeDefinitionId = Ua.ObjectTypeIds.FolderType
+                };
             if (existingFolder is null)
             {
                 registry.AddChild(folder);

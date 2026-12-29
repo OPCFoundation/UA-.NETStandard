@@ -65,13 +65,13 @@ namespace Opc.Ua.Machinery.Tests
                         AttributeReads++;
                         return ReadState?.Invoke(ct) ??
                             new ValueTask<ReadResponse>(new ReadResponse
-                                {
-                                    ResponseHeader = new ResponseHeader(),
-                                    Results =
+                            {
+                                ResponseHeader = new ResponseHeader(),
+                                Results =
                                     [
                                         new DataValue(Variant.From(Opc.Ua.ObjectIds.FileTransferStateMachineType_ReadTransfer))
                                     ]
-                                });
+                            });
                     });
                 Client = new MachineryClient(Session.Object, Context.Telemetry);
             }

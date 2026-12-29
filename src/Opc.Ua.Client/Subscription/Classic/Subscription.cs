@@ -4553,9 +4553,9 @@ namespace Opc.Ua.Client
                 }
                 return owner.Reconnecting ||
                     owner.TransportChannel is IManagedTransportChannel
-                        {
-                            State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
-                        };
+                    {
+                        State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
+                    };
             }
         }
 
