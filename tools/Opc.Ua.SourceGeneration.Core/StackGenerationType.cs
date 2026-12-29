@@ -27,8 +27,13 @@ namespace Opc.Ua.SourceGeneration
         Models,
 
         /// <summary>
-        /// Generate both stack and models
+        /// Generate both stack and models, without the client assembly's implementation.
         /// </summary>
-        All
+        All = Stack | Models,
+
+        /// <summary>
+        /// Generate only the session service implementations compiled into Opc.Ua.Client.
+        /// </summary>
+        Client = 4
     }
 }

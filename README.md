@@ -31,7 +31,8 @@ SPDX-License-Identifier: MIT
 
 The official OPC Foundation reference implementation of OPC UA for
 .NET — a cross-platform stack with client, server, PubSub,
-GDS, complex types, and source-generated tooling. Used in production
+GDS, [on-demand complex types](docs/ComplexTypes.md#lazy-complex-types-in-the-client),
+and source-generated tooling. Used in production
 across industrial control, manufacturing, energy, and IoT systems.
 
 ## 📦 What it is

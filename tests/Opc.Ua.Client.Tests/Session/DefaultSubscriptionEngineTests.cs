@@ -689,7 +689,7 @@ namespace Opc.Ua.Client.Tests
                     RevisedLifetimeCount = 6000,
                     ResponseHeader = new ResponseHeader { ServiceResult = StatusCodes.Good }
                 });
-            m_mockContext.Setup(value => value.DeleteSubscriptionsAsync(
+            services.Setup(value => value.DeleteSubscriptionsAsync(
                 It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new DeleteSubscriptionsResponse
                 {

@@ -364,6 +364,69 @@ namespace Opc.Ua.Client.Tests
             });
         }
 
+        /// <summary>
+        /// A rejected filter keeps the raw result from each create or modify attempt alongside the server error.
+        /// </summary>
+        [Test]
+        public void RejectedFilterKeepsCreateAndModifyDiagnostics()
+        {
+            MonitoredItem item = CreateItem();
+            var first = new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(1, 2));
+            var second = new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(3, 4));
+            item.SetCreateResult(BuildCreateRequest(), new MonitoredItemCreateResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid,
+                FilterResult = first
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.RawFilterResult, Is.EqualTo(first));
+            Assert.That(item.Created, Is.False);
+            item.SetModifyResult(new MonitoredItemModifyRequest(), new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid,
+                FilterResult = second
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.RawFilterResult, Is.EqualTo(second));
+            Assert.That(item.Status.Error!.Code, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
+            item.SetModifyResult(new MonitoredItemModifyRequest(), new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.RawFilterResult.IsNull, Is.True);
+        }
+
+        /// <summary>
+        /// A rejected modification with no new diagnostics leaves the accepted filter result in place.
+        /// </summary>
+        [Test]
+        public void EmptyRejectionKeepsAcceptedFilterResult()
+        {
+            MonitoredItem item = CreateItem();
+            item.SetCreateResult(BuildCreateRequest(), new MonitoredItemCreateResult
+            {
+                MonitoredItemId = 1,
+                FilterResult = new ExtensionObject(new EventFilterResult())
+            }, 0, [], new ResponseHeader());
+            MonitoringFilterResult? accepted = item.Status.FilterResult;
+            Assert.That(accepted, Is.InstanceOf<EventFilterResult>());
+            item.SetModifyResult(new MonitoredItemModifyRequest(), new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid,
+                FilterResult = new ExtensionObject(new EventFilterResult())
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.FilterResult, Is.Not.SameAs(accepted));
+            item.SetModifyResult(new MonitoredItemModifyRequest(), new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.FilterResult, Is.SameAs(accepted));
+            Assert.That(item.Status.RawFilterResult.IsNull, Is.True);
+            var failure = new ComplexTypeDeliveryException(new ModifyMonitoredItemsResponse(),
+                ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
+            item.Status.FilterResultError = failure;
+            Assert.That(item.Status.FilterResult, Is.Null);
+            Assert.That(item.Status.FilterResultError, Is.SameAs(failure));
+        }
+
         [Test]
         public void SetCreateResultBadStoresError()
         {

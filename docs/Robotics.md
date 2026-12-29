@@ -1266,6 +1266,14 @@ IntentResultDataType result = await handle.Completion;
 Console.WriteLine($"{handle.IntentId} ended with {handle.Current.ExecutionState}: {result.Failure}");
 ```
 
+Tracking requires decoded structures: `CurrentPose` and `Result` for an intent, and `Mission` for a
+mission. With [Explicit delivery](ComplexTypes.md#lazy-complex-types-in-the-client), the OPC UA controller
+client rejects `SubmitIntentAsync` and `SubmitAndTrackMissionAsync` with `BadNotSupported` before submitting work.
+Use `TrySubmitIntentAsync` or `SubmitMissionAsync` for submission alone. To track existing work with
+`TrackOperationAsync` or `TrackMissionAsync`, use a session that delivers decoded values.
+With a redundant session, submission and the initial snapshot use the same leader. The handle keeps
+the redundant session so that later commands and refreshes use the new leader after a role change.
+
 Use `TrySubmitIntentAsync` when refusal is part of the normal control flow and you want the fixed
 `IntentFailureEnum` rather than an exception:
 

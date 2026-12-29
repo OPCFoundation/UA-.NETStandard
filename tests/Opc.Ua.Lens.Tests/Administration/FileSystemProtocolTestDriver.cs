@@ -25,6 +25,8 @@ internal sealed class FileSystemProtocolTestDriver
     {
         ServiceMessageContext messages = ServiceMessageContext.Create(new AppTelemetryContext(new LogRingBuffer(32)));
         Session.SetupGet(s => s.MessageContext).Returns(messages);
+        Session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+        Session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
         Session.SetupGet(s => s.NamespaceUris).Returns(messages.NamespaceUris);
         var types = new Mock<ITypeTable>(MockBehavior.Strict);
         types.Setup(t => t.IsTypeOf(It.IsAny<NodeId>(), It.IsAny<NodeId>()))

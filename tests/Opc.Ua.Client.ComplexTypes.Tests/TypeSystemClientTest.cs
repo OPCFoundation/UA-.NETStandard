@@ -2,13 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Server.TestFramework;
@@ -126,6 +130,289 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await m_serverFixture.StopAsync().ConfigureAwait(false);
             m_clientFixture?.Dispose();
             m_server?.Dispose();
+        }
+
+        /// <summary>
+        /// Managed connections use the final per-connection policy and only the corresponding registered loader.
+        /// </summary>
+        [TestCase(ComplexTypeMode.Manual)]
+        [TestCase(ComplexTypeMode.Full)]
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task ManagedComplexTypePolicySelectsOneLoaderAsync(ComplexTypeMode mode, CancellationToken ct)
+        {
+            var services = new ServiceCollection();
+            var full = new Mock<IComplexTypeSystemFactory>(MockBehavior.Strict);
+            full.Setup(f => f.Create(It.IsAny<ISession>()))
+                .Returns((ISession session) => ComplexTypeSystem.Create(session, m_telemetry));
+            services.AddSingleton(full.Object);
+            int batches = 0;
+            services.AddSingleton<Func<IComplexTypeFactory>>(() =>
+            {
+                Interlocked.Increment(ref batches);
+                return new DefaultComplexTypeFactory();
+            });
+            services.AddOpcUa().AddManagedClient(options => options.Configuration = m_clientFixture.Config);
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            IManagedSessionFactory factory = provider.GetRequiredService<IManagedSessionFactory>();
+            await using ManagedSession client = await factory.ConnectAsync(
+                Session.ConfiguredEndpoint,
+                builder =>
+                {
+                    if (mode != ComplexTypeMode.OnDemand)
+                    {
+                        builder.WithComplexTypes(mode);
+                    }
+                    if (mode == ComplexTypeMode.Full)
+                    {
+                        // A matching factory policy must not conflict with the loader supplied by DI.
+                        builder.UseSessionFactory(new DefaultSessionFactory(m_telemetry)
+                        {
+                            ComplexTypes = new() { Mode = mode }
+                        });
+                    }
+                }, ct).ConfigureAwait(false);
+
+            Assert.That(client.ComplexTypes.Mode, Is.EqualTo(mode));
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector),
+                Is.EqualTo(mode == ComplexTypeMode.Full));
+            Assert.That(batches, Is.Zero);
+            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_VectorStructure,
+                client.NamespaceUris);
+            DataValue sample = await client.ReadValueAsync(id, ct).ConfigureAwait(false);
+            Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(body.TryGetAsBinary(out _),
+                Is.EqualTo(mode is ComplexTypeMode.Manual or ComplexTypeMode.Explicit));
+            Assert.That(batches, mode == ComplexTypeMode.OnDemand ? Is.Positive : Is.Zero);
+            if (mode == ComplexTypeMode.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(batches, Is.Positive);
+            }
+            if (mode != ComplexTypeMode.Manual)
+            {
+                Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True);
+                Assert.That(decoded!.TypeId, Is.EqualTo(TestData.DataTypeIds.Vector));
+            }
+            full.Verify(f => f.Create(It.IsAny<ISession>()),
+                mode == ComplexTypeMode.Full ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// Recreating a standalone session loads the model once for the new session, not again for its subscriptions.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task FullDiscoveryRunsOncePerServerSessionAsync(CancellationToken ct)
+        {
+            var loads = new ConcurrentQueue<(NodeId SessionId, IEncodeableFactory Factory)>();
+            var loader = new Mock<IComplexTypeSystemFactory>(MockBehavior.Strict);
+            loader.Setup(f => f.Create(It.IsAny<ISession>()))
+                .Callback<ISession>(owner => loads.Enqueue((owner.SessionId, owner.Factory)))
+                .Returns((ISession session) => ComplexTypeSystem.Create(session, m_telemetry));
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                ComplexTypes = new ClientComplexTypeOptions
+                {
+                    Mode = ComplexTypeMode.Full,
+                    SystemFactory = loader.Object
+                }
+            };
+            await using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, "Full", 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            NodeId original = client.SessionId;
+            loader.Verify(f => f.Create(client), Times.Once);
+            IEncodeableFactory originalFactory = client.Factory;
+            var session = (Session)client;
+            await session.RecreateInPlaceAsync(ct: ct).ConfigureAwait(false);
+            Assert.That(client.SessionId, Is.Not.EqualTo(original));
+            // Recovery lends the loader a generation-bound session and returns before discovery finishes.
+            await TestPolling.WaitUntilAsync(() => session.BackgroundWork.PendingCount == 0,
+                timeoutMessage: "Full discovery did not finish after session recreation.").ConfigureAwait(false);
+            loader.Verify(f => f.Create(It.IsAny<ISession>()), Times.Exactly(2));
+            (NodeId SessionId, IEncodeableFactory Factory)[] observed = loads.ToArray();
+            Assert.That(observed[0].SessionId, Is.EqualTo(original));
+            Assert.That(observed[0].Factory, Is.SameAs(originalFactory));
+            Assert.That(observed[1].SessionId, Is.EqualTo(client.SessionId));
+            Assert.That(observed[1].Factory, Is.SameAs(client.Factory));
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector), Is.True);
+        }
+
+        /// <summary>
+        /// The first monitored value must obey the session contract even if speculative
+        /// discovery has not finished when Publish returns.
+        /// </summary>
+        [TestCase(ComplexTypeMode.OnDemand, false)]
+        [TestCase(ComplexTypeMode.Explicit, false)]
+        [TestCase(ComplexTypeMode.OnDemand, true)]
+        [TestCase(ComplexTypeMode.Explicit, true)]
+        [CancelAfter(60_000)]
+        public async Task LazyFirstMonitoredStructureAsync(
+            ComplexTypeMode delivery, bool bridge, CancellationToken ct)
+        {
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                SubscriptionEngineFactory = bridge
+                    ? DefaultSubscriptionEngineFactory.Instance
+                    : ClassicSubscriptionEngineFactory.Instance,
+                ComplexTypes = new ClientComplexTypeOptions { Mode = delivery }
+            };
+            await using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            var first = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ((Session)client).ComplexTypeDeliveryFailed += (_, failure) =>
+                first.TrySetException(failure.Error.GetServiceResultException());
+            using var subscription = new TestableSubscription(m_telemetry)
+            {
+                PublishingEnabled = true,
+                PublishingInterval = 100,
+                KeepAliveCount = 10,
+                LifetimeCount = 100
+            };
+            var item = new TestableMonitoredItem(subscription.DefaultItem)
+            {
+                StartNodeId = ExpandedNodeId.ToNodeId(
+                    TestData.VariableIds.Data_Static_Structure_VectorStructure, client.NamespaceUris),
+                SamplingInterval = 100
+            };
+            item.Notification += (source, _) =>
+            {
+                foreach (DataValue sample in source.DequeueValues())
+                {
+                    first.TrySetResult(sample);
+                }
+            };
+            subscription.AddItem(item);
+            Assert.That(client.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            DataValue value = await first.Task.WaitAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+            Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeMode.Explicit));
+            if (delivery == ComplexTypeMode.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True);
+            Assert.That(decoded, Is.InstanceOf<IStructure>());
+            Assert.That(decoded!.TypeId, Is.EqualTo(TestData.DataTypeIds.Vector));
+            await client.RemoveSubscriptionAsync(subscription, ct).ConfigureAwait(false);
+            await client.CloseAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A cold read of a server-defined type uses a private factory. Resolving one sample
+        /// must not affect the next one, even on the same session.
+        /// </summary>
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task LazyReadOfServerDefinedStructureAsync(ComplexTypeMode delivery, CancellationToken ct)
+        {
+            int loads = 0;
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                ComplexTypes = new ClientComplexTypeOptions
+                {
+                    Mode = delivery,
+                    TypeBuilderFactory = () =>
+                    {
+                        Interlocked.Increment(ref loads);
+                        return new DefaultComplexTypeFactory();
+                    }
+                }
+            };
+            await using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            // The scalar fixture's random Variant can introduce an unrelated, unregistered encoding.
+            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_VectorStructure,
+                client.NamespaceUris);
+            Assert.That(id.IsNull, Is.False);
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector), Is.False);
+            ExtensionObject original = default;
+            for (int i = 0; i < 2; i++)
+            {
+                var elapsed = Stopwatch.StartNew();
+                DataValue sample = await client.ReadValueAsync(id, ct).ConfigureAwait(false);
+                TimeSpan read = elapsed.Elapsed;
+                Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+                if (delivery == ComplexTypeMode.Explicit)
+                {
+                    original = body;
+                    Assert.That(body.TryGetAsBinary(out ByteString _), Is.True);
+                    Assert.That(loads, Is.EqualTo(i));
+                    elapsed.Restart();
+                    body = await body.ResolveAsync(ct).ConfigureAwait(false);
+                    Assert.That(original.TryGetValue(out IEncodeable? _, client.MessageContext), Is.False);
+                }
+                TimeSpan resolve = delivery == ComplexTypeMode.Explicit ? elapsed.Elapsed : TimeSpan.Zero;
+                TestContext.Out.WriteLine("{0} sample {1}: read {2:F2} ms, explicit resolve {3:F2} ms, loads {4}",
+                    delivery, i, read.TotalMilliseconds, resolve.TotalMilliseconds, loads);
+                Assert.That(loads, Is.EqualTo(1));
+                Assert.That(body.TryGetValue(out IEncodeable? value), Is.True);
+                Assert.That(value, Is.InstanceOf<IStructure>());
+                var fields = (IStructure)value!;
+                fields["X"] = Variant.From(42.5);
+                Assert.That(fields["X"].TryGetValue(out double edited), Is.True);
+                Assert.That(edited, Is.EqualTo(42.5));
+                Assert.That(client.Factory.ContainsEncodeableType(value.TypeId), Is.False);
+                using var writer = new BinaryEncoder(client.MessageContext);
+                writer.WriteExtensionObject(null, body);
+                using var reader = new BinaryDecoder(writer.CloseAndReturnBuffer()!, client.MessageContext);
+                ExtensionObject encoded = reader.ReadExtensionObject(null);
+                Assert.That(encoded.TypeId, Is.EqualTo(value.BinaryEncodingId));
+                Assert.That(encoded.TryGetAsBinary(out ByteString bytes), Is.True);
+                Assert.That(bytes.IsEmpty, Is.False);
+            }
+            await client.CloseAsync(ct).ConfigureAwait(false);
+            if (delivery == ComplexTypeMode.Explicit)
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await original.ResolveAsync(ct).ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+        }
+
+        /// <summary>
+        /// Local delivery failure happens after both wire batches, not on the first result.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task LazyDeliveryFailurePreservesAllReadBatchesAsync(CancellationToken ct)
+        {
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                ComplexTypes = new ClientComplexTypeOptions
+                {
+                    Mode = ComplexTypeMode.OnDemand,
+                    MaxBodiesPerDelivery = 1
+                }
+            };
+            await using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, "BatchedRead", 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            client.OperationLimits.MaxNodesPerRead = 1;
+            var item = new ReadValueId
+            {
+                AttributeId = Attributes.Value,
+                NodeId = ExpandedNodeId.ToNodeId(
+                    TestData.VariableIds.Data_Static_Structure_VectorStructure, client.NamespaceUris)
+            };
+            ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await client.ReadAsync(null, 0, TimestampsToReturn.Both, [item, item], ct)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            var response = (ReadResponse)failure.Response;
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            for (int i = 0; i < response.Results.Count; i++)
+            {
+                Assert.That(StatusCode.IsGood(response.Results[i].StatusCode), Is.True);
+                Assert.That(response.Results[i].WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            }
+            await client.CloseAsync(ct).ConfigureAwait(false);
         }
 
         [Test]

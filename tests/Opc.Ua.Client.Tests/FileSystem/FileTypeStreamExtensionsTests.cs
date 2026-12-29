@@ -35,6 +35,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
             telemetry.SetupGet(t => t.LoggerFactory).Returns(factory.Object);
             var context = ServiceMessageContext.Create(telemetry.Object);
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);
+            m_session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_session.SetupGet(s => s.MessageContext).Returns(context);
             m_session.Setup(s => s.CallAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
@@ -59,6 +61,173 @@ namespace Opc.Ua.Client.Tests.FileSystem
                     });
                 });
             m_file = new FileTypeClient(m_session.Object, new NodeId("bounded-file", 2), telemetry.Object);
+        }
+
+        /// <summary>
+        /// An Open response that cannot be delivered still releases its handle through the matching Close method.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task OpenFailureClosesUndeliveredHandleWithMatchingMethodAsync(bool instance)
+        {
+            NodeId open = instance ? new NodeId(410u) : MethodIds.FileType_Open;
+            NodeId close = instance ? new NodeId(420u) : MethodIds.FileType_Close;
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse
+                {
+                    Results = [new CallMethodResult
+                    {
+                        StatusCode = StatusCodes.Good,
+                        OutputArguments = [Variant.From(kHandle), Variant.From(42)]
+                    }]
+                }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == open)
+                {
+                    throw failure;
+                }
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.OpenOwnedAsync(6, instance ? open : default, instance ? close : default,
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(m_calls, Has.Count.EqualTo(2));
+            Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(close));
+            Assert.That(m_calls[1].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Malformed Open diagnostics trigger cleanup on the original session binding before it is disposed.
+        /// </summary>
+        [Test]
+        public async Task OpenAndMalformedResponseCleanupUseTheSameBindingAsync(
+            [Values] bool instance, [Values] bool surplus)
+        {
+            var owner = new Mock<ISessionClient>(MockBehavior.Strict);
+            owner.As<ISessionBindingProvider>().Setup(p => p.CreateBindingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(m_session.Object);
+            m_session.Setup(s => s.Dispose());
+            NodeId open = instance ? new NodeId(502u) : MethodIds.FileType_Open;
+            NodeId close = instance ? new NodeId(503u) : MethodIds.FileType_Close;
+            var issued = new CallMethodResult { OutputArguments = [Variant.From(kHandle)] };
+            m_session.Setup(s => s.CallAsync(null, It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == open),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new CallResponse
+                {
+                    Results = surplus ? [issued, new CallMethodResult()] : [issued],
+                    DiagnosticInfos = surplus ? [] : [new DiagnosticInfo(), new DiagnosticInfo()]
+                });
+            var file = new FileTypeClient(owner.Object, m_file.ObjectId, m_file.Telemetry);
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await file.OpenOwnedAsync(6, instance ? open : default, instance ? close : default)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.Response.Results.Count, Is.EqualTo(surplus ? 2 : 1));
+            Assert.That(failure.Response.DiagnosticInfos.Count, Is.EqualTo(surplus ? 0 : 2));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(m_calls, Has.Count.EqualTo(1));
+            Assert.That(m_calls[0].Request.MethodId, Is.EqualTo(close));
+            Assert.That(m_calls[0].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            m_session.Verify(s => s.Dispose(), Times.Once);
+        }
+
+        /// <summary>
+        /// A channel change prevents an unbound client from closing a handle on the replacement channel.
+        /// </summary>
+        [Test]
+        public async Task UnboundOpenDoesNotSendCleanupThroughReplacementChannelAsync()
+        {
+            var replacement = new Mock<ITransportChannel>();
+            m_session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).Returns(() =>
+                {
+                    m_session.SetupGet(s => s.TransportChannel).Returns(replacement.Object);
+                    return new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }],
+                        DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                    });
+                });
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await m_file.OpenOwnedAsync(6).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            m_session.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// After the standard Open is rejected, the client caches the instance method and tolerates extra outputs.
+        /// </summary>
+        [Test]
+        public async Task OwnedOpenCachesFallbackAndAcceptsAdditionalOutputsAsync()
+        {
+            NodeId instance = new(502u);
+            m_session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>((_, requests, _) =>
+                    new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [requests[0].MethodId == instance
+                            ? new CallMethodResult { OutputArguments = [Variant.From(kHandle), Variant.From(1u)] }
+                            : new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
+                    }));
+            m_session.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>())).ReturnsAsync(
+                    new TranslateBrowsePathsToNodeIdsResponse
+                    {
+                        Results = [new BrowsePathResult
+                        {
+                            Targets = [new BrowsePathTarget { TargetId = instance, RemainingPathIndex = uint.MaxValue }]
+                        }]
+                    });
+            Assert.That(await m_file.OpenOwnedAsync(6).ConfigureAwait(false), Is.EqualTo(kHandle));
+            Assert.That(await m_file.OpenOwnedAsync(6).ConfigureAwait(false), Is.EqualTo(kHandle));
+            m_session.Verify(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()), Times.Once);
+            m_session.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(3));
+        }
+
+        /// <summary>
+        /// Cleanup retries the issued handle with the instance method only after the standard Close is rejected.
+        /// </summary>
+        [Test]
+        public async Task UndeliveredHandleCloseFallsBackOnlyAfterMethodRejectionAsync()
+        {
+            NodeId instanceClose = new(501u);
+            m_closeResult.StatusCode = StatusCodes.BadMethodInvalid;
+            m_session.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                    null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = instanceClose,
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == MethodIds.FileType_Open)
+                {
+                    throw failure;
+                }
+            };
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.OpenOwnedAsync(6, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(m_calls, Has.Count.EqualTo(3));
+            Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(MethodIds.FileType_Close));
+            Assert.That(m_calls[2].Request.MethodId, Is.EqualTo(instanceClose));
+            Assert.That(m_calls[2].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
         [Test]
@@ -366,6 +535,40 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(destination.CanWrite, Is.True);
             AssertClosedOnceWithoutCancellation();
             AssertCleanupLogged(cleanup);
+        }
+
+        /// <summary>
+        /// Upload and download cleanup propagate an uncertain Close delivery error without repeating the call.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task UncertainCloseIsNotRepeatedOnLocalDeliveryFailureAsync(bool upload)
+        {
+            using var stream = new MemoryStream();
+            m_reads.Enqueue(ByteString.Empty);
+            var error = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Uncertain }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == MethodIds.FileType_Close)
+                {
+                    throw error;
+                }
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (upload)
+                {
+                    await m_file.UploadFromAsync(stream, 8).ConfigureAwait(false);
+                }
+                else
+                {
+                    await m_file.DownloadToStreamAsync(stream, 8).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(m_calls.Count(c => c.Request.MethodId == MethodIds.FileType_Close), Is.EqualTo(1));
         }
 
         [Test]

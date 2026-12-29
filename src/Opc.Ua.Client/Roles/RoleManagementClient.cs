@@ -141,7 +141,8 @@ namespace Opc.Ua.Client.Roles
                     continuationPoint = result.ContinuationPoint;
                 }
             }
-            catch (Exception) when (!continuationPoint.IsEmpty)
+            catch (Exception ex) when (!continuationPoint.IsEmpty &&
+                ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
             {
                 // Part 4 §5.9.3.2: release the point we stop following on any
                 // failure (cancellation, transport fault, no progress), best
@@ -581,6 +582,7 @@ namespace Opc.Ua.Client.Roles
             if (dv.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> incoming))
             {
                 ValidateMappingCount(incoming.Count, maxEntries);
+                ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
             }
             if (dv.WrappedValue.TryGetStructure(out ArrayOf<T> typed))
             {

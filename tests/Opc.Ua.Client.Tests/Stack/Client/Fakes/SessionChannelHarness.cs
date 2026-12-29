@@ -80,6 +80,11 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// </summary>
         public List<ScriptedChannel> CreatedChannels { get; } = [];
 
+        /// <summary>
+        /// Gets whether the scripted transport accepts per-request delivery policies.
+        /// </summary>
+        public bool UseResponsePolicy { get; init; }
+
         /// <inheritdoc/>
         /// <remarks>
         /// Delegates asynchronous cleanup to the real channel manager.
@@ -186,7 +191,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             var channel = new ScriptedChannel(Configuration.CreateMessageContext(), TimeProvider);
             m_configureChannel?.Invoke(channel);
             CreatedChannels.Add(channel);
-            return channel.Channel;
+            return UseResponsePolicy ? channel.WithResponsePolicy() : channel.Channel;
         }
 
         private readonly Action<ScriptedChannel>? m_configureChannel;
