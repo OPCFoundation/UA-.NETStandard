@@ -520,7 +520,8 @@ the result of the request nor what the other observers see: the manager logs the
 error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves to
 the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
 runs once the subscription belongs to its new session; a transfer that fails is not
-reported.
+reported. It can delete that subscription or close a session and wait for it. Other
+requests for them wait until all observers have run.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -636,6 +637,8 @@ the methods of the condition find the branch by the EventId.
   `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
   created, modified or restored, and when a replacement of the provider takes it over.
   Without an answer, or with one that is not positive, only the limits of the server apply.
+  The host reads it for itself, with a context that has no Session and no user
+  (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
 - An item on an attribute that the `NodeClass` of the metadata does not have answers
   `Bad_AttributeIdInvalid`. An `AggregateFilter` answers
   `Bad_MonitoredItemFilterUnsupported`.
@@ -694,10 +697,10 @@ the methods of the condition find the branch by the EventId.
   configuration, whatever size the provider passes on.
 - The sampling interval of an item is never shorter than `MinSupportedSamplingInterval`
   of the server configuration and the `MinimumSamplingInterval` attribute of the node,
-  which the host reads with `ReadAsync`. No limit applies when that attribute is 0, for
-  a node that reports continuously. Sample the source with the
-  `SamplingInterval` of the item after `Create` or `Modify`, not with the value the
-  provider passed on.
+  which the host reads for itself with `ReadAsync`, as for the items it samples. No limit
+  applies when that attribute is 0, for a node that reports continuously. Sample the
+  source with the `SamplingInterval` of the item after `Create` or `Modify`, not with
+  the value the provider passed on.
 - A provider can own types. Return their supertype as an inverse `HasSubtype`
   reference: the type tree of the server does not have them, so the host asks the
   provider when a Browse, a path translation or a call depends on a subtype.

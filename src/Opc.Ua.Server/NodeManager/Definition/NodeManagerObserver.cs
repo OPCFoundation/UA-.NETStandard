@@ -112,7 +112,9 @@ namespace Opc.Ua.Server
         /// Monitored items of the manager moved to another session with their subscription.
         /// </summary>
         /// <remarks>
-        /// The items belong to the new session already. A transfer that fails is not reported.
+        /// The items belong to the new session already. A transfer that fails is not reported. The
+        /// observer can delete the subscription or close a session and wait for it; other requests
+        /// for them wait until all observers have run.
         /// </remarks>
         public virtual ValueTask OnMonitoredItemsTransferredAsync(
             ServerSystemContext context,

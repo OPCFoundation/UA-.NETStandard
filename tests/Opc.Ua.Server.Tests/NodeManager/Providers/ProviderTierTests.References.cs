@@ -227,15 +227,74 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [Test]
         public async Task ReferenceThatComesAfterTheStopIsRemovedAsync()
         {
-            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            // the server has another node manager with the node Tools, so that reference stays.
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync("Tools", "Own")
+                .ConfigureAwait(false);
             await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
 
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line"), "Own").ConfigureAwait(false);
             await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
 
-            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
+            Assert.That(await EventSourcesAsync(provider, "Own").ConfigureAwait(false), Is.Empty);
             List<LocalReference> removed = await RemovedReferencesAsync(host).ConfigureAwait(false);
             Assert.That(removed, Has.Count.EqualTo(1));
             Assert.That(removed[0].SourceId, Is.EqualTo(InMemoryId("Plant.Line")));
+            Assert.That(removed[0].TargetId, Is.EqualTo(provider.Id("Own")));
+        }
+
+        /// <summary>
+        /// A stop that is cancelled while the host asks the provider for its nodes does not make the
+        /// references on the nodes of another manager go, whether or not the stop is repeated.
+        /// </summary>
+        [Test]
+        public async Task CancelledStopKeepsTheReferencesOnNodesOfAnotherManagerAsync([Values] bool isRepeated)
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync("Tools", "Own")
+                .ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line"), "Own").ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+            provider.Overlays["Own"] = _ =>
+            {
+                cancellation.Cancel();
+                cancellation.Token.ThrowIfCancellationRequested();
+            };
+            await Assert.CatchAsync<OperationCanceledException>(
+                async () => await host.DeleteAddressSpaceAsync(cancellation.Token).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(provider.Stopped, Is.True);
+            provider.ClearOverlays();
+            if (isRepeated)
+            {
+                await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            }
+
+            List<LocalReference> removed = await RemovedReferencesAsync(host).ConfigureAwait(false);
+
+            Assert.That(removed, Has.Count.EqualTo(1));
+            Assert.That(removed[0].TargetId, Is.EqualTo(provider.Id("Own")));
+        }
+
+        /// <summary>
+        /// A provider can drop a reference that the host has added. When its removal fails, the host
+        /// does not add it again.
+        /// </summary>
+        [Test]
+        public async Task FailedRemovalDoesNotAddAReferenceTheProviderDroppedAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync().ConfigureAwait(false);
+            await AddEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);
+            provider.ForgetReferences("Tools", ReferenceTypeIds.HasEventSource);
+            provider.AfterReferenceChange = () =>
+            {
+                provider.AfterReferenceChange = null;
+                throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+            };
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                () => DeleteEventSourceAsync(host, provider, InMemoryId("Plant.Line"))).ConfigureAwait(false);
+
+            Assert.That(await EventSourcesAsync(provider).ConfigureAwait(false), Is.Empty);
         }
 
         /// <summary>

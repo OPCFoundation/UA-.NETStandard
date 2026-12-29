@@ -431,6 +431,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before every read of the provider.</summary>
         public Func<ValueTask>? BeforeRead { get; set; }
 
+        /// <summary>Cancels the last read the host asked for.</summary>
+        public CancellationToken LastReadToken { get; private set; }
+
+        /// <summary>
+        /// Whether the host read the MinimumSamplingInterval of a variable for a user.
+        /// </summary>
+        public bool IsIntervalReadForUser { get; private set; }
+
         /// <summary>Runs before every change of a reference another provider makes.</summary>
         public Func<ValueTask>? BeforeReferenceChange { get; set; }
 
@@ -677,6 +685,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref m_activeReads);
+            LastReadToken = cancellationToken;
+            IsIntervalReadForUser |= !context.IsServerInitiated &&
+                operations.Span[0].Request.AttributeId == Attributes.MinimumSamplingInterval;
             try
             {
                 if (BeforeRead is { } beforeRead)
@@ -696,9 +707,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             foreach (ReadOperation operation in operations)
             {
                 string path = operation.Handle!.NodeId.IdentifierAsString;
-                Received.Enqueue(operation.Request.AttributeId == Attributes.MinimumSamplingInterval
-                    ? "Read the interval of " + path
-                    : "Read " + path);
+                Received.Enqueue(operation.Request.AttributeId switch
+                {
+                    Attributes.MinimumSamplingInterval => "Read the interval of ",
+                    Attributes.DisplayName => "Read the name of ",
+                    _ => "Read "
+                } + path);
                 if (!TryGet(operation.Handle, out Node? node))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);

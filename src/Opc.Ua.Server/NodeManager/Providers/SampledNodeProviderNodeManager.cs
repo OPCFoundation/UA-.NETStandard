@@ -146,7 +146,6 @@ namespace Opc.Ua.Server
                 accepted.Add((operation, handle, filter));
             }
             double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
-                context,
                 accepted.ConvertAll(entry => (entry.Handle, entry.Operation.Request.ItemToMonitor.AttributeId)),
                 cancellationToken).ConfigureAwait(false);
 
@@ -174,34 +173,68 @@ namespace Opc.Ua.Server
                         createDurable,
                         monitoredItemIdFactory)));
                 }
+                // the provider can have changed the access since the check above. It does not read a
+                // value the subscriber may not see: the item reports the denial.
+                var denials = new ServiceResult?[created.Count];
+                var readable = new List<ISampledDataChangeMonitoredItem>(created.Count);
+                for (int ii = 0; ii < denials.Length; ii++)
+                {
+                    ISampledDataChangeMonitoredItem item = created[ii].Item;
+                    ServiceResult permission = await ValidateRolePermissionsAsync(
+                        context,
+                        item.ManagerHandle!.NodeId,
+                        MonitoredReadAuthorization.PermissionFor(item.AttributeId),
+                        cancellationToken).ConfigureAwait(false);
+                    if (ServiceResult.IsBad(permission))
+                    {
+                        denials[ii] = permission;
+                    }
+                    else
+                    {
+                        readable.Add(item);
+                    }
+                }
                 (DataValue[] values, ServiceResult[] errors) = await ReadItemsAsync(
-                    context, created.ConvertAll(entry => entry.Item), cancellationToken).ConfigureAwait(false);
+                    context, readable, cancellationToken).ConfigureAwait(false);
+                int read = 0;
                 for (; completed < created.Count; completed++)
                 {
                     (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[completed];
-                    if (IsRefused(errors[completed], values[completed], out ServiceResult? refusal))
+                    DataValue value = default;
+                    ServiceResult error = ServiceResult.Good;
+                    ServiceResult? denial = denials[completed];
+                    if (denial == null)
                     {
-                        Discard(systemContext, item);
-                        operation.SetError(refusal);
-                        continue;
+                        value = values[read];
+                        error = errors[read++];
+                        if (IsRefused(error, value, out ServiceResult? refusal))
+                        {
+                            Discard(systemContext, item);
+                            operation.SetError(refusal);
+                            continue;
+                        }
+                        // the provider can change the access to a node while it reads the value. The check
+                        // reads a value that depends on the user again.
+                        DeliveryAccess access = await CheckDeliveryAsync(
+                            context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken)
+                            .ConfigureAwait(false);
+                        if (ServiceResult.IsBad(access.Status))
+                        {
+                            denial = access.Status;
+                        }
+                        else if (MonitoredReadAuthorization.DependsOnUser(item.AttributeId))
+                        {
+                            value = access.Value;
+                            error = access.Status;
+                        }
                     }
-                    // the provider can change the access to a node while it reads the value. The check
-                    // reads a value that depends on the user again.
-                    DeliveryAccess access = await CheckDeliveryAsync(
-                        context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken).ConfigureAwait(false);
                     // a provider can ignore the cancellation, and an item that nothing samples is no result.
                     cancellationToken.ThrowIfCancellationRequested();
-                    bool isDenied = ServiceResult.IsBad(access.Status);
-                    if (!isDenied && MonitoredReadAuthorization.DependsOnUser(item.AttributeId))
-                    {
-                        values[completed] = access.Value;
-                        errors[completed] = access.Status;
-                    }
                     Queue(
                         context,
                         item,
-                        isDenied ? CreateDenial(access.Status) : values[completed],
-                        isDenied ? access.Status : errors[completed],
+                        denial == null ? value : CreateDenial(denial),
+                        denial ?? error,
                         ignoreFilters: false,
                         initialValue: true);
                     m_items.StartSampling(context, item);
@@ -210,6 +243,17 @@ namespace Opc.Ua.Server
             }
             finally
             {
+                // a provider that stops samples none of the items, so those before the cut are no
+                // result either.
+                for (int ii = 0; completed < created.Count && m_stopping.IsCancellationRequested && ii < completed; ii++)
+                {
+                    (MonitoredItemCreateOperation operation, ISampledDataChangeMonitoredItem item) = created[ii];
+                    if (ReferenceEquals(operation.MonitoredItem, item))
+                    {
+                        Discard(systemContext, item);
+                        operation.SetResult(null!, StatusCodes.BadNodeIdUnknown);
+                    }
+                }
                 // items without a result after a failure or a cancellation.
                 for (; completed < created.Count; completed++)
                 {
@@ -281,7 +325,6 @@ namespace Opc.Ua.Server
                 accepted.Add((operation, item, filter));
             }
             double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
-                context,
                 accepted.ConvertAll(entry => (entry.Operation.MonitoredItem.ManagerHandle!, entry.Item.AttributeId)),
                 cancellationToken).ConfigureAwait(false);
             // from here on all of the items are modified, or none.
@@ -437,7 +480,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
                     double samplingInterval = await ReviseSamplingIntervalAsync(
-                        owner, handle, stored.AttributeId, stored.SamplingInterval, cancellationToken)
+                        handle, stored.AttributeId, stored.SamplingInterval, cancellationToken)
                         .ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                     stored.SamplingInterval = samplingInterval;
@@ -631,7 +674,14 @@ namespace Opc.Ua.Server
                 return (MonitoredItemFilterValidation.ToAttachResult(validation.StatusCode), null);
             }
             double samplingInterval = await ReviseSamplingIntervalAsync(
-                context, handle, item.AttributeId, item.SamplingInterval, cancellationToken).ConfigureAwait(false);
+                handle, item.AttributeId, item.SamplingInterval, cancellationToken).ConfigureAwait(false);
+            // the provider can have changed the access since it described the node.
+            (error, metadata) = await GetMonitoredNodeAsync(
+                context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return (error, null);
+            }
             ServiceResult access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
                 .ConfigureAwait(false);
             if (ServiceResult.IsBad(access))
@@ -718,11 +768,10 @@ namespace Opc.Ua.Server
         /// provider does not tell it. The host samples a node that reports continuously too.
         /// </summary>
         private async ValueTask<double[]> ReadMinimumSamplingIntervalsAsync(
-            OperationContext context,
             List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
         {
-            double[] intervals = await GetMinimumSamplingIntervalsAsync(context, nodes, cancellationToken)
+            double[] intervals = await GetMinimumSamplingIntervalsAsync(nodes, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < intervals.Length; ii++)
             {
@@ -739,14 +788,13 @@ namespace Opc.Ua.Server
         /// before: no faster than its variable supports.
         /// </summary>
         private async ValueTask<double> ReviseSamplingIntervalAsync(
-            OperationContext context,
             NodeHandle handle,
             uint attributeId,
             double samplingInterval,
             CancellationToken cancellationToken)
         {
             double[] minimumIntervals = await ReadMinimumSamplingIntervalsAsync(
-                context, [(handle, attributeId)], cancellationToken).ConfigureAwait(false);
+                [(handle, attributeId)], cancellationToken).ConfigureAwait(false);
             double revised = ReviseSamplingInterval(samplingInterval, samplingInterval, minimumIntervals[0]);
             // as for a new item: 0 asks for the fastest rate.
             return revised > 0 ? revised : DataChangeMonitoredItem.PolledSourceInterval;

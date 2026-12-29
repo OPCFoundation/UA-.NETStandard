@@ -4771,6 +4771,71 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// An item that is taken over continues with a value its source has queued. The sampling groups
+        /// do not read it at once, also when another request applies its changes meanwhile.
+        /// </summary>
+        [Test]
+        public async Task AdoptedItemIsNotSampledAtOnceAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            {
+                int reads = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.SetupRead((_, _, _, _, _, _) =>
+                {
+                    Interlocked.Increment(ref reads);
+                    return default;
+                });
+                nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+                using var samplingGroups = new TrackingSamplingGroupManager(
+                    server.Object, nodeManager.Object, forwardToBase: true);
+                using var manager = new SamplingGroupMonitoredItemManager(
+                    nodeManager.Object, server.Object, samplingGroups);
+                var node = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId("Adopted", 1),
+                    DataType = DataTypeIds.Int32,
+                    Value = 1
+                };
+                using DataChangeMonitoredItem item = CreateMonitoredItem(
+                    server.Object, nodeManager.Object, new NodeHandle(), node.NodeId);
+                item.SetSamplingInterval(60000);
+                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
+                long revision = MonitoredItemBinding.Get(item).SourceRevision;
+                bool isQueued = false;
+                Task other = Task.CompletedTask;
+                samplingGroups.StartingCallback = () =>
+                {
+                    other = Task.Run(samplingGroups.ApplyChanges);
+                    // it can only end here when nothing keeps it out.
+                    other.Wait(TimeSpan.FromMilliseconds(500));
+                };
+
+                (ServiceResult result, bool changed) = ((IMonitoredItemSourceManager)manager).AdoptSource(
+                    server.Object.DefaultSystemContext,
+                    new NodeHandle(node.NodeId, node),
+                    item,
+                    static (_, _, nodeToCache) => nodeToCache,
+                    static (_, _) => { },
+                    revision,
+                    new MonitoredItemAdoption(revision) { Bound = () => isQueued = true });
+                await other.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                samplingGroups.ApplyChanges();
+                await Task.Delay(500).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(changed, Is.True);
+                Assert.That(isQueued, Is.True);
+                Assert.That(Volatile.Read(ref reads), Is.Zero);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RestoreMonitoredItemMarksFoundNodeAsAttached(bool useSamplingGroups)
@@ -5995,6 +6060,11 @@ namespace Opc.Ua.Server.Tests
             public bool FailNextApply { get; set; }
 
             /// <summary>
+            /// Gets or sets the callback invoked before an item is added to a group.
+            /// </summary>
+            public Action? StartingCallback { get; set; }
+
+            /// <summary>
             /// Gets or sets the callback invoked after sampling has started for a restored item.
             /// </summary>
             public Action<ISampledDataChangeMonitoredItem>? RestoredCallback { get; set; }
@@ -6020,6 +6090,7 @@ namespace Opc.Ua.Server.Tests
                 IUserIdentity? savedOwnerIdentity = null)
             {
                 StartCount++;
+                StartingCallback?.Invoke();
                 if (m_forwardToBase)
                 {
                     base.StartMonitoring(context, monitoredItem, savedOwnerIdentity);

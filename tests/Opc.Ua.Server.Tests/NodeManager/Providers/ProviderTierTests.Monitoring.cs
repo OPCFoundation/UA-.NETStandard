@@ -1054,21 +1054,50 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 MonitoringFilter? filter = null,
                 uint attributeId = Attributes.Value)
             {
+                return (await MonitorAsync(nodeId, [attributeId], filter).ConfigureAwait(false))[0];
+            }
+
+            /// <summary>
+            /// Monitors several attributes of a node with one request.
+            /// </summary>
+            public async Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
+                NodeId nodeId,
+                uint[] attributeIds,
+                MonitoringFilter? filter = null)
+            {
                 CreateMonitoredItemsResponse response = await m_server.CreateMonitoredItemsAsync(
                     m_channel,
                     Header(),
                     m_subscriptionId,
                     TimestampsToReturn.Both,
-                    [
-                        new MonitoredItemCreateRequest
-                        {
-                            ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
-                            MonitoringMode = MonitoringMode.Reporting,
-                            RequestedParameters = Parameters(filter)
-                        }
-                    ],
+                    Array.ConvertAll(attributeIds, attributeId => new MonitoredItemCreateRequest
+                    {
+                        ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
+                        MonitoringMode = MonitoringMode.Reporting,
+                        RequestedParameters = Parameters(filter)
+                    }).ToArrayOf(),
                     RequestLifetime.None).ConfigureAwait(false);
-                return response.Results[0];
+                return response.Results;
+            }
+
+            /// <summary>
+            /// The next status that the server reports for a subscription of the session.
+            /// </summary>
+            public async Task<StatusCode> NextStatusAsync()
+            {
+                while (true)
+                {
+                    PublishResponse response = await m_server
+                        .PublishAsync(m_channel, Header(), [], RequestLifetime.None).AsTask()
+                        .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    foreach (ExtensionObject data in response.NotificationMessage.NotificationData)
+                    {
+                        if (data.TryGetValue(out StatusChangeNotification? change))
+                        {
+                            return change!.Status;
+                        }
+                    }
+                }
             }
 
             /// <summary>

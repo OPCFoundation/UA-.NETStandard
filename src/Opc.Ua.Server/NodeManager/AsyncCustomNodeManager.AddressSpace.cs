@@ -324,6 +324,8 @@ namespace Opc.Ua.Server
                 await deactivation.Task.ConfigureAwait(false);
                 return failures;
             }
+            // the steps can use the manager, also when its disposal begins meanwhile and waits for them.
+            using NodeManagerOperation operation = BeginTeardownOperation();
             try
             {
                 await RunReleaseStepsAsync(Definition.DeactivatingSteps, failures).ConfigureAwait(false);

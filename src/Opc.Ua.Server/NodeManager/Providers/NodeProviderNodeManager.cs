@@ -87,15 +87,67 @@ namespace Opc.Ua.Server
             {
                 if (!m_isStopped)
                 {
-                    await FindForeignSourcesAsync(cancellationToken).ConfigureAwait(false);
+                    await FindSourceOwnersAsync(cancellationToken).ConfigureAwait(false);
                 }
             }
             finally
             {
+                // before the host shows that it is stopped, so a disposal finds the stop it waits for.
+                bool isOwnStop = TryBeginStop(out TaskCompletionSource<bool> stop);
                 EndService();
                 m_referenceGate.Release();
+                await StopProviderAsync(stop, isOwnStop, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Begins the stop of the provider, unless another call runs it or has completed it.
+        /// </summary>
+        /// <param name="stop">
+        /// The stop of this call, which has to complete it, or that of the other one. The result tells
+        /// whether the provider has stopped.
+        /// </param>
+        private bool TryBeginStop(out TaskCompletionSource<bool> stop)
+        {
+            lock (m_stopLock)
+            {
+                bool isOwn = m_stop == null;
+                stop = m_stop ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                return isOwn;
+            }
+        }
+
+        /// <summary>
+        /// Stops the provider once: a call that finds it stopping waits for that stop. A stop that
+        /// failed is repeated by the next call.
+        /// </summary>
+        private async ValueTask StopProviderAsync(
+            TaskCompletionSource<bool> stop,
+            bool isOwn,
+            CancellationToken cancellationToken)
+        {
+            while (!isOwn)
+            {
+                if (await stop.Task.WaitAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return;
+                }
+                isOwn = TryBeginStop(out stop);
+            }
+            try
+            {
                 await m_provider.StopAsync(cancellationToken).ConfigureAwait(false);
             }
+            catch
+            {
+                lock (m_stopLock)
+                {
+                    m_stop = null;
+                }
+                stop.SetResult(false);
+                throw;
+            }
+            stop.SetResult(true);
         }
 
         /// <inheritdoc/>
@@ -107,6 +159,13 @@ namespace Opc.Ua.Server
                 EndService();
                 m_referenceGate.Release();
             }
+            // the provider keeps what it needs until a stop that runs has ended. No later call stops a
+            // provider that is disposed.
+            TaskCompletionSource<bool> stop;
+            while (!TryBeginStop(out stop) && !await stop.Task.ConfigureAwait(false))
+            {
+            }
+            stop.TrySetResult(true);
             switch (m_provider)
             {
                 case IAsyncDisposable asyncDisposable:
@@ -808,7 +867,6 @@ namespace Opc.Ua.Server
                 return;
             }
             double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                context,
                 allowed.ConvertAll(entry =>
                     (entry.Operation.Handle!, entry.Operation.Request.ItemToMonitor.AttributeId)),
                 cancellationToken).ConfigureAwait(false);
@@ -940,8 +998,11 @@ namespace Opc.Ua.Server
         /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
         /// provider does not tell it.
         /// </summary>
+        /// <remarks>
+        /// The server reads it for itself and not for the subscriber: the interval says what the node
+        /// supports, so it applies to a subscriber that may not see the attribute too.
+        /// </remarks>
         protected async ValueTask<double[]> GetMinimumSamplingIntervalsAsync(
-            OperationContext context,
             List<(NodeHandle Handle, uint AttributeId)> nodes,
             CancellationToken cancellationToken)
         {
@@ -981,10 +1042,12 @@ namespace Opc.Ua.Server
             }
             try
             {
+                using var context = OperationContext.CreateServerInitiated();
                 await ReadAsync(context, 0, operations, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OutOfMemoryException and not OperationCanceledException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 // the minimum of the server applies, as for a node without the attribute.
                 m_logger.MinimumSamplingIntervalNotRead(exception);
                 return intervals;
@@ -1212,6 +1275,7 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return new ServiceResult(exception);
             }
             ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
@@ -1321,7 +1385,6 @@ namespace Opc.Ua.Server
                 return;
             }
             double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                context,
                 allowed.ConvertAll(entry => (
                     entry.Operation.MonitoredItem.ManagerHandle!,
                     ((DataChangeMonitoredItem)entry.Operation.MonitoredItem).AttributeId)),
@@ -1481,6 +1544,7 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException exception)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 return new ServiceResult(exception);
             }
         }
@@ -1752,11 +1816,10 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             bool isRecorded = m_addedReferences.Contains(reference);
-            // the provider has got a recorded one if it has the node; for its own ones it has to tell.
-            bool existed = isRecorded
-                ? await m_provider.ResolveAsync(reference.SourceId, cancellationToken).ConfigureAwait(false) != null
-                : (await FindReferencesAsync(reference.SourceId, cancellationToken).ConfigureAwait(false))
-                    .Contains(reference);
+            // the provider can have dropped a recorded one since then, so it has to tell.
+            HashSet<ExternalReference> references = await FindReferencesAsync(
+                reference.SourceId, cancellationToken).ConfigureAwait(false);
+            bool existed = references.Contains(reference);
             // recorded first: a provider can fail after it has removed the reference.
             int index = changes.Count;
             changes.Add(new ReferenceChange(this, reference, existed, isRecorded));
@@ -1944,28 +2007,47 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Finds out which of the nodes other node managers declared references on belong to yet
         /// another node manager with the same namespace. Those references stay when this provider goes.
-        /// Only the provider can tell, so this runs before it stops. The caller holds the gate.
+        /// The provider can only tell before it stops. The nodes that a cancellation leaves out stay
+        /// unknown, and <see cref="GetRemovedExternalReferencesAsync"/> looks for their owner. The caller
+        /// holds the gate.
         /// </summary>
-        private async ValueTask FindForeignSourcesAsync(CancellationToken cancellationToken)
+        private async ValueTask FindSourceOwnersAsync(CancellationToken cancellationToken)
         {
             foreach (IGrouping<NodeId, ExternalReference> source in m_addedReferences.GroupBy(
                 reference => reference.SourceId))
             {
+                bool isForeign = false;
                 try
                 {
                     (ServiceResult error, NodeMetadata? metadata) = await FindNodeAsync(
                         source.Key, cancellationToken).ConfigureAwait(false);
-                    if (metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown)
-                    {
-                        m_foreignSources.Add(source.Key);
-                    }
+                    isForeign = metadata == null && error.StatusCode == StatusCodes.BadNodeIdUnknown;
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
                     // a provider that cannot tell must be stopped nevertheless.
                     m_logger.ReferenceTargetResolutionFailed(exception, source.Key);
                 }
+                m_foreignSources[source.Key] = isForeign;
             }
+        }
+
+        /// <summary>
+        /// Whether another node manager serves a node, for one this provider was not asked about before
+        /// it stopped.
+        /// </summary>
+        private async ValueTask<bool> IsServedByAnotherAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            (NodeHandle? handle, IAsyncNodeManager? owner) = await Server.NodeManager
+                .GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            if (handle == null || owner == null || ReferenceEquals(owner, this))
+            {
+                return false;
+            }
+            using var context = OperationContext.CreateServerInitiated();
+            return await owner
+                .GetNodeMetadataAsync(context, handle, BrowseResultMask.None, cancellationToken)
+                .ConfigureAwait(false) != null;
         }
 
         /// <summary>
@@ -1978,8 +2060,22 @@ namespace Opc.Ua.Server
             await m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                if (!m_isStopped)
+                {
+                    // the provider can still tell.
+                    await FindSourceOwnersAsync(cancellationToken).ConfigureAwait(false);
+                }
+                foreach (NodeId sourceId in m_addedReferences.Select(reference => reference.SourceId).Distinct())
+                {
+                    if (!m_foreignSources.ContainsKey(sourceId))
+                    {
+                        m_foreignSources.Add(
+                            sourceId,
+                            await IsServedByAnotherAsync(sourceId, cancellationToken).ConfigureAwait(false));
+                    }
+                }
                 var removed = new HashSet<ExternalReference>(m_addedReferences);
-                removed.RemoveWhere(reference => m_foreignSources.Contains(reference.SourceId));
+                removed.RemoveWhere(reference => m_foreignSources[reference.SourceId]);
                 foreach (NodeProviderNodeManager replacement in GetReplacements())
                 {
                     await replacement.m_referenceGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -2346,6 +2442,8 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException exception)
             {
+                // the error of a request that was given up says nothing about the node.
+                cancellationToken.ThrowIfCancellationRequested();
                 return (new ServiceResult(exception), null);
             }
         }
@@ -2980,7 +3078,14 @@ namespace Opc.Ua.Server
         private readonly SemaphoreSlim m_referenceGate = new(1, 1);
 #pragma warning restore CA2213
         private readonly HashSet<ExternalReference> m_addedReferences = [];
-        private readonly HashSet<NodeId> m_foreignSources = [];
+
+        /// <summary>
+        /// Whether the nodes of <see cref="m_addedReferences"/> belong to another node manager, as far
+        /// as that is known.
+        /// </summary>
+        private readonly Dictionary<NodeId, bool> m_foreignSources = [];
+        private readonly Lock m_stopLock = new();
+        private TaskCompletionSource<bool>? m_stop;
         private readonly Lock m_replacementsLock = new();
         private readonly List<NodeProviderNodeManager> m_replacements = [];
         private volatile WeakReference<NodeProviderNodeManager>? m_replaced;

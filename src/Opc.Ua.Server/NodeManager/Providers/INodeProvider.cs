@@ -154,7 +154,9 @@ namespace Opc.Ua.Server
         /// </para>
         /// <para>
         /// The host also reads the values of monitored items here, unless the provider monitors its
-        /// nodes itself (<see cref="IMonitoringNodeProvider"/>).
+        /// nodes itself (<see cref="IMonitoringNodeProvider"/>). It reads the MinimumSamplingInterval
+        /// for itself, with a context that has no Session and no user
+        /// (<see cref="OperationContext.IsServerInitiated"/>).
         /// </para>
         /// </remarks>
         ValueTask ReadAsync(

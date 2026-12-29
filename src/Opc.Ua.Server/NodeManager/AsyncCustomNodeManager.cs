@@ -303,6 +303,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Admits a part of the teardown, also when the disposal has begun: what it calls keeps access
+        /// to the manager, and the disposal releases the resources after it.
+        /// </summary>
+        private NodeManagerOperation BeginTeardownOperation()
+        {
+            NodeManagerOperationContext context;
+            lock (m_operationLifetimeLock)
+            {
+                m_lockedOperationCount++;
+                context = new NodeManagerOperationContext(m_operationContext.Value, kLockedOperationSlot);
+            }
+            m_operationContext.Value = context;
+            return new NodeManagerOperation(this, context);
+        }
+
+        /// <summary>
         /// Admits a nested step of the caller's admitted operation, such as a per-item check
         /// it awaits. The admission is counted in the stripe of that operation, so the step
         /// keeps the manager alive even if it outlives the operation, without a new execution
@@ -12445,6 +12461,8 @@ namespace Opc.Ua.Server
                 return;
             }
             var transferred = transferredItems.ToArrayOf();
+            // a sub-class can keep its items elsewhere; they do not count as deleted.
+            HashSet<IMonitoredItem> kept = [.. transferredItems.Where(item => !IsMonitored(item))];
             if (transferOptions.Committed is { } committed)
             {
                 // the items still belong to the old session, and the transfer can fail.
@@ -12462,14 +12480,27 @@ namespace Opc.Ua.Server
                     using NodeManagerOperation notification = BeginNodeManagerOperation();
                     await NotifyObserversAsync(
                         (systemContext, transferred),
-                        static (observer, items, token) => observer.OnMonitoredItemsTransferredAsync(
-                            items.systemContext, items.transferred, token),
+                        (observer, items, token) =>
+                        {
+                            // another request, or an observer that was told before, can have deleted them.
+                            ArrayOf<IMonitoredItem> current = items.transferred
+                                .Filter(item => kept.Contains(item) || IsMonitored(item));
+                            return current.Count == 0
+                                ? default
+                                : observer.OnMonitoredItemsTransferredAsync(items.systemContext, current, token);
+                        },
                         ct).ConfigureAwait(false);
                 }
                 catch (ObjectDisposedException)
                 {
                     // the manager is gone, and its items with it.
                 }
+            }
+
+            bool IsMonitored(IMonitoredItem item)
+            {
+                return m_monitoredItemManager.MonitoredItems.TryGetValue(item.Id, out IMonitoredItem? current) &&
+                    ReferenceEquals(current, item);
             }
         }
 

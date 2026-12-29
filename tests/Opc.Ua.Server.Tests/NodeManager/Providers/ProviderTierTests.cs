@@ -30,7 +30,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
 
-        private static readonly string[] s_allowedReads = ["Read Plant.Line.Station", "Read Plant.Line.Station.Speed"];
+        private static readonly string[] s_allowedReads =
+            ["Read Plant.Line.Station", "Read the name of Plant.Line.Station.Speed"];
         private static readonly string[] s_allowedWrites = ["Write Plant.Line.Station.Speed"];
         private static readonly string[] s_calledEcho = ["Call Tools.Echo"];
 

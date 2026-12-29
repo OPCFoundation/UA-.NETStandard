@@ -47,6 +47,9 @@ namespace Opc.Ua.Server
     /// claimed, not dropped, until the commit, and closing either session or deleting the
     /// subscription waits for the transfer, so the source queue and the abandoned set still
     /// exist when the claim is restored.</item>
+    /// <item>The observers of a committed transfer hear of it before other requests change the
+    /// subscription or its sessions. What an observer itself calls does not wait for the transfer,
+    /// which would wait for the observer (<see cref="EnterNotification"/>).</item>
     /// </list>
     /// </remarks>
     internal sealed class SubscriptionRegistry : IDisposable
@@ -94,7 +97,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The gate is released while waiting, so the transfer can take it to commit or roll
-        /// back. On return the caller holds the gate.
+        /// back. On return the caller holds the gate. A transfer that tells its observers does not
+        /// hold up what these observers do: it waits for them.
         /// </remarks>
         public async ValueTask EnterAfterTransfersAsync(
             Func<uint, Transfer, bool>? conflicts,
@@ -104,11 +108,13 @@ namespace Opc.Ua.Server
             {
                 await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 Task? pending = null;
-                foreach (KeyValuePair<uint, Transfer> entry in m_transfers)
+                foreach (KeyValuePair<Transfer, bool> entry in m_transfers)
                 {
-                    if (conflicts == null || conflicts(entry.Key, entry.Value))
+                    Transfer transfer = entry.Key;
+                    if ((conflicts == null || conflicts(transfer.SubscriptionId, transfer)) &&
+                        !IsCalledBy(transfer))
                     {
-                        pending = entry.Value.Completion;
+                        pending = transfer.Completion;
                         break;
                     }
                 }
@@ -152,8 +158,35 @@ namespace Opc.Ua.Server
         public Transfer BeginTransfer(uint subscriptionId, NodeId sourceSessionId, NodeId destinationSessionId)
         {
             var transfer = new Transfer(subscriptionId, sourceSessionId, destinationSessionId);
-            m_transfers[subscriptionId] = transfer;
+            m_transfers[transfer] = true;
             return transfer;
+        }
+
+        /// <summary>
+        /// Begins to tell the observers that a transfer is committed. Until the result is disposed,
+        /// what they call does not wait for the transfer, while other requests still do.
+        /// </summary>
+        public Notification EnterNotification(Transfer transfer)
+        {
+            Notification? outer = m_notification.Value;
+            var notification = new Notification(this, transfer, outer);
+            m_notification.Value = notification;
+            return notification;
+        }
+
+        /// <summary>
+        /// Whether an observer of the transfer makes the current call.
+        /// </summary>
+        private bool IsCalledBy(Transfer transfer)
+        {
+            for (Notification? entry = m_notification.Value; entry != null; entry = entry.Outer)
+            {
+                if (ReferenceEquals(entry.Transfer, transfer))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -162,7 +195,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public void EndTransfer(Transfer transfer)
         {
-            RemoveExact(m_transfers, transfer.SubscriptionId, transfer);
+            m_transfers.TryRemove(transfer, out _);
             transfer.SetCompleted();
         }
 
@@ -346,8 +379,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A transfer that has reserved its subscription and not yet committed or
-        /// rolled back.
+        /// A transfer that has reserved its subscription and not yet rolled back, or
+        /// committed and told its observers.
         /// </summary>
         internal sealed class Transfer
         {
@@ -391,13 +424,40 @@ namespace Opc.Ua.Server
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
+        /// <summary>
+        /// The time in which a transfer tells its observers, in the flow that calls them.
+        /// </summary>
+        internal sealed class Notification(
+            SubscriptionRegistry registry,
+            Transfer transfer,
+            Notification? outer) : IDisposable
+        {
+            /// <summary>
+            /// The transfer the observers are told about.
+            /// </summary>
+            public Transfer Transfer { get; } = transfer;
+
+            /// <summary>
+            /// The transfer whose observer made this one, if any.
+            /// </summary>
+            public Notification? Outer { get; } = outer;
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                registry.m_notification.Value = Outer;
+            }
+        }
+
         private readonly SemaphoreSlim m_gate = new(1, 1);
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions = new();
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions = new();
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues = [];
 
         // Transfers between the reservation and the end of the commit or rollback. Added
-        // under the gate; removed without it, then completed.
-        private readonly ConcurrentDictionary<uint, Transfer> m_transfers = new();
+        // under the gate; removed without it, then completed. An observer of a transfer can
+        // transfer the same subscription again.
+        private readonly ConcurrentDictionary<Transfer, bool> m_transfers = new();
+        private readonly AsyncLocal<Notification?> m_notification = new();
     }
 }

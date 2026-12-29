@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -162,6 +164,130 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.ClearOverlays();
             }
+        }
+
+        /// <summary>
+        /// The provider can hide a value while the host reads the interval of the variable. It is not
+        /// read for the subscriber any more, while the other items of the request get their values.
+        /// </summary>
+        [Test]
+        public async Task ValueHiddenBeforeTheFirstReadIsNotReadAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.BeforeRead = () =>
+            {
+                // the value is hidden, but the node and its name are not.
+                raw.Overlays[SpeedPath] = AllowWriteAttribute;
+                return default;
+            };
+            try
+            {
+                ArrayOf<MonitoredItemCreateResult> items = await client
+                    .MonitorAsync(raw.Id(SpeedPath), [Attributes.Value, Attributes.DisplayName])
+                    .ConfigureAwait(false);
+                Assert.That(items.ToList().ConvertAll(item => item.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+
+                DataValue[] values =
+                [
+                    await client.NextAsync().ConfigureAwait(false),
+                    await client.NextAsync().ConfigureAwait(false)
+                ];
+
+                DataValue denied = values.Single(value => value.StatusCode == StatusCodes.BadUserAccessDenied);
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+                Assert.That(
+                    values.Single(value => value.StatusCode == StatusCodes.Good).WrappedValue,
+                    Is.EqualTo(Variant.From(new LocalizedText("Speed"))));
+                await Task.Delay(300).ConfigureAwait(false);
+                Assert.That(raw.Received, Has.Member("Read the interval of " + SpeedPath));
+                Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// The minimum interval says what the variable supports. The server reads it for itself, so it
+        /// applies to a subscriber that may only read the value.
+        /// </summary>
+        [Test]
+        public async Task MinimumIntervalAppliesWithoutAccessToItAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.MinimumSamplingIntervals[SpeedPath] = 5000;
+            raw.Overlays[SpeedPath] = metadata => metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)PermissionType.Read
+                }
+            ];
+            try
+            {
+                MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+                MonitoredItemModifyResult modified = await client.ModifyItemAsync(item.MonitoredItemId, null)
+                    .ConfigureAwait(false);
+
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(item.RevisedSamplingInterval, Is.GreaterThanOrEqualTo(5000));
+                Assert.That(modified.RevisedSamplingInterval, Is.GreaterThanOrEqualTo(5000));
+                Assert.That(raw.IsIntervalReadForUser, Is.False);
+            }
+            finally
+            {
+                raw.MinimumSamplingIntervals.Clear();
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// The stop of the provider can cut off a request that has some of its items already. None of
+        /// them is sampled, so the request does not answer that they were created.
+        /// </summary>
+        [Test]
+        public async Task RequestCutOffByTheStopCreatesNoItemAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ReloadNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            int reads = 0;
+            Task stop = Task.CompletedTask;
+            provider.BeforeRead = async () =>
+            {
+                // after the interval and both values: the access level is read again for the user, when
+                // the item of the value is complete.
+                if (Interlocked.Increment(ref reads) == 3)
+                {
+                    stop = host.DeleteAddressSpaceAsync(timeout.Token).AsTask();
+                    var cut = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (provider.LastReadToken.Register(() => cut.SetResult(true)))
+                    {
+                        await cut.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                }
+            };
+
+            ArrayOf<MonitoredItemCreateResult> items = await client
+                .MonitorAsync(provider.Id(SpeedPath), [Attributes.Value, Attributes.UserAccessLevel])
+                .ConfigureAwait(false);
+
+            await stop.ConfigureAwait(false);
+            Assert.That(reads, Is.EqualTo(3));
+            Assert.That(
+                items.ToList().ConvertAll(item => item.StatusCode),
+                Is.EqualTo(new StatusCode[] { StatusCodes.BadNodeIdUnknown, StatusCodes.BadNodeIdUnknown }));
+            Assert.That(SubscriptionOf(client)!.MonitoredItemCount, Is.Zero);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -458,11 +584,101 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     await SampledAsync(raw).ConfigureAwait(false);
                 }
                 await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+                Assert.That(raw.IsIntervalReadForUser, Is.False);
             }
             finally
             {
                 raw.MinimumSamplingIntervals.Clear();
             }
+        }
+
+        /// <summary>
+        /// The first read of a restored item can take longer than its interval. It is not sampled
+        /// meanwhile, because the older value could come last.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsNotSampledDuringItsFirstReadAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            raw.BeforeRead = async () =>
+            {
+                // the first read is the one of the interval.
+                if (Interlocked.Increment(ref reads) == 2)
+                {
+                    entered.SetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                await Task.Delay(500).ConfigureAwait(false);
+
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(2));
+            }
+            finally
+            {
+                release.SetResult(true);
+                raw.BeforeRead = null;
+            }
+            await SampledAsync(raw).ConfigureAwait(false);
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The first value of a restored item is read when the server runs, which can be shortly before
+        /// the next cycle of its group. The variable is read no faster than it supports nevertheless.
+        /// </summary>
+        [Test]
+        public async Task SecondSampleOfARestoredItemKeepsTheIntervalAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var server = (ServerInternalData)m_server.CurrentInstance;
+            var times = new ConcurrentQueue<long>();
+            raw.MinimumSamplingIntervals[SpeedPath] = 1000;
+            raw.BeforeRead = () =>
+            {
+                times.Enqueue(Stopwatch.GetTimestamp());
+                return default;
+            };
+            var items = new IMonitoredItem[1];
+            server.CurrentState = ServerState.Suspended;
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await Task.Delay(600).ConfigureAwait(false);
+                server.CurrentState = ServerState.Running;
+                var elapsed = Stopwatch.StartNew();
+                // the interval, and two samples.
+                while (times.Count < 3)
+                {
+                    Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The provider is not sampled.");
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+
+                long[] reads = [.. times];
+                double interval = (reads[2] - reads[1]) * 1000.0 / Stopwatch.Frequency;
+                // less what a timer and the clock can be early.
+                Assert.That(interval, Is.GreaterThan(900));
+            }
+            finally
+            {
+                server.CurrentState = ServerState.Running;
+                raw.BeforeRead = null;
+                raw.MinimumSamplingIntervals.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -553,6 +769,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await Task.Delay(500, timeout.Token).ConfigureAwait(false);
             // one before the replacement is published, and one when it takes the item over.
             Assert.That(provider.Received.Count(operation => operation == "Read " + SpeedPath), Is.EqualTo(2));
+            Assert.That(provider.IsIntervalReadForUser, Is.False);
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 

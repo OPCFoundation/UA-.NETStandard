@@ -480,15 +480,19 @@ namespace Opc.Ua.Server
         /// Starts monitoring an item whose initial value the node manager queues itself, so the
         /// group does not take an immediate sample.
         /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
         internal void StartMonitoringWithInitialValue(
             OperationContext context,
-            ISampledDataChangeMonitoredItem monitoredItem)
+            ISampledDataChangeMonitoredItem monitoredItem,
+            IUserIdentity? savedOwnerIdentity = null)
         {
             // together: the changes another request applies in between would forget the mark.
             lock (m_lock)
             {
                 MarkInitialValueQueued(monitoredItem);
-                StartMonitoring(context, monitoredItem);
+                StartMonitoring(context, monitoredItem, savedOwnerIdentity);
             }
         }
 

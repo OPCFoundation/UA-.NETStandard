@@ -619,9 +619,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>
         /// A started host of the raw provider that the server does not know.
         /// </summary>
-        private async Task<(IAsyncNodeManager Host, DictionaryNodeProvider Provider)> HostAsync(string? omitted = null)
+        private async Task<(IAsyncNodeManager Host, DictionaryNodeProvider Provider)> HostAsync(
+            string? omitted = null,
+            string? extra = null)
         {
-            var provider = new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri) { Omitted = omitted };
+            var provider = new DictionaryNodeProvider(ProviderTierTestServer.RawNamespaceUri)
+            {
+                Omitted = omitted,
+                Extra = extra
+            };
             IAsyncNodeManager host = NodeProviders.Host(m_server.CurrentInstance.AsNodeProviderContext(), provider);
             await host.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             return (host, provider);
@@ -630,10 +636,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static async Task AddEventSourceAsync(
             IAsyncNodeManager host,
             DictionaryNodeProvider provider,
-            ExpandedNodeId targetId)
+            ExpandedNodeId targetId,
+            string source = "Tools")
         {
             var references = new ExternalReferences();
-            references.Add(provider.Id("Tools"), ReferenceTypeIds.HasEventSource, false, targetId);
+            references.Add(provider.Id(source), ReferenceTypeIds.HasEventSource, false, targetId);
             await host.AddReferencesAsync(references).ConfigureAwait(false);
         }
 
@@ -651,10 +658,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(ServiceResult.IsGood(deleted), Is.True);
         }
 
-        private static async Task<List<ExpandedNodeId>> EventSourcesAsync(DictionaryNodeProvider provider)
+        private static async Task<List<ExpandedNodeId>> EventSourcesAsync(
+            DictionaryNodeProvider provider,
+            string source = "Tools")
         {
             ArrayOf<ProviderReference> references = await provider.GetReferencesAsync(
-                null, new NodeHandle { NodeId = provider.Id("Tools") }, CancellationToken.None).ConfigureAwait(false);
+                null, new NodeHandle { NodeId = provider.Id(source) }, CancellationToken.None).ConfigureAwait(false);
             return references.ToList()
                 .FindAll(reference => reference.ReferenceTypeId == ReferenceTypeIds.HasEventSource)
                 .ConvertAll(reference => reference.TargetId);

@@ -388,7 +388,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     runs++;
                     entered.SetResult(true);
                     await release.Task.ConfigureAwait(false);
-                    nodes = h.Manager.PredefinedNodes.Count;
+                    // the step belongs to the deletion, and can use the manager that is disposed meanwhile.
+                    await h.Manager.RunAsync(() =>
+                    {
+                        nodes = h.Manager.PredefinedNodes.Count;
+                        return default;
+                    }).ConfigureAwait(false);
                 });
             await h.ActivateAsync().ConfigureAwait(false);
 

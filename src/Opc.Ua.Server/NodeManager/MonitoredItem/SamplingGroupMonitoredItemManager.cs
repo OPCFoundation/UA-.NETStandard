@@ -759,8 +759,7 @@ namespace Opc.Ua.Server
                         try
                         {
                             using var operation = new OperationContext(monitoredItem);
-                            m_samplingGroupManager.MarkInitialValueQueued(sampled);
-                            m_samplingGroupManager.StartMonitoring(
+                            m_samplingGroupManager.StartMonitoringWithInitialValue(
                                 operation, sampled, monitoredItem.EffectiveIdentity);
                             m_samplingGroupManager.ApplyChanges();
                         }
@@ -842,6 +841,7 @@ namespace Opc.Ua.Server
             bool attached = false;
             bool rollbackAttempted = false;
             bool sourceBound = false;
+            bool initialValueQueued = false;
             long boundRevision = 0;
             try
             {
@@ -850,12 +850,12 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, false);
                 }
                 sourceBound = true;
-                if (adoption?.Bound is { } bound && monitoredItem.DataChangeItem is { } dataItem)
+                if (adoption?.Bound is { } bound && monitoredItem.DataChangeItem != null)
                 {
                     // the source queues the value the item continues with, so the group does not take
                     // an immediate sample.
                     bound();
-                    m_samplingGroupManager.MarkInitialValueQueued(dataItem);
+                    initialValueQueued = true;
                 }
                 if (isEvent)
                 {
@@ -892,14 +892,21 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    m_samplingGroupManager.StartMonitoring(
-                        // Either borrowed from the caller or created for the sampling group, which
-                        // keeps using it, so it is not disposed here. It tracks no request.
+                    // Either borrowed from the caller or created for the sampling group, which
+                    // keeps using it, so it is not disposed here. It tracks no request.
 #pragma warning disable CA2000
-                        context.OperationContext ?? new OperationContext(monitoredItem),
+                    OperationContext operation = context.OperationContext ?? new OperationContext(monitoredItem);
 #pragma warning restore CA2000
-                        monitoredItem.DataChangeItem!,
-                        monitoredItem.EffectiveIdentity);
+                    if (initialValueQueued)
+                    {
+                        m_samplingGroupManager.StartMonitoringWithInitialValue(
+                            operation, monitoredItem.DataChangeItem!, monitoredItem.EffectiveIdentity);
+                    }
+                    else
+                    {
+                        m_samplingGroupManager.StartMonitoring(
+                            operation, monitoredItem.DataChangeItem!, monitoredItem.EffectiveIdentity);
+                    }
                     monitoringStarted = true;
                 }
 

@@ -64,7 +64,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemOperation> items = Items(out _);
             SetupMetadata(provider, NodeClass.Variable);
             provider.Setup(p => p.ReadAsync(
-                m_operationContext,
+                It.Is<OperationContext>(context => context.IsServerInitiated && context.Session == null),
                 0,
                 It.Is<ReadOnlyMemory<ReadOperation>>(operations => AsksForTheSamplingInterval(operations)),
                 ct)).Throws<InvalidOperationException>();
@@ -860,6 +860,101 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await host.DeleteAddressSpaceAsync(new CancellationToken(canceled: true)).ConfigureAwait(false);
 
             provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// Every call that ends the host waits for the one stop of the provider, which keeps what it
+        /// needs until then.
+        /// </summary>
+        [Test]
+        public async Task ProviderIsDisposedAfterItsOnlyStopAsync([Values] bool isMonitoring)
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            Mock<IAsyncDisposable> disposable = provider.As<IAsyncDisposable>();
+            disposable.Setup(d => d.DisposeAsync()).Returns(default(ValueTask));
+            if (isMonitoring)
+            {
+                provider.As<IMonitoringNodeProvider>();
+            }
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            provider.Setup(p => p.StopAsync(It.IsAny<CancellationToken>())).Returns(() =>
+            {
+                stopping.TrySetResult(true);
+                return new ValueTask(release.Task);
+            });
+            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            Task[] calls;
+            try
+            {
+                Task deletion = host.DeleteAddressSpaceAsync().AsTask();
+                await stopping.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                calls =
+                [
+                    deletion,
+                    host.DeleteAddressSpaceAsync().AsTask(),
+                    ((IAsyncDisposable)host).DisposeAsync().AsTask()
+                ];
+                await Task.Delay(200).ConfigureAwait(false);
+
+                Assert.That(Array.Exists(calls, call => call.IsCompleted), Is.False);
+                disposable.Verify(d => d.DisposeAsync(), Times.Never);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await Task.WhenAll(calls).WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Once);
+            disposable.Verify(d => d.DisposeAsync(), Times.Once);
+        }
+
+        /// <summary>
+        /// A provider that could not stop is asked again, but not after it has stopped.
+        /// </summary>
+        [Test]
+        public async Task FailedStopOfTheProviderIsRepeatedAsync()
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.SetupSequence(p => p.StopAsync(It.IsAny<CancellationToken>()))
+                .Throws(new InvalidOperationException("The device is busy."))
+                .Returns(default(ValueTask));
+            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await host.DeleteAddressSpaceAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
+
+            provider.Verify(p => p.StopAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        /// <summary>
+        /// A provider can report a cancelled request with an error of its own. The request ends as
+        /// cancelled, because that error says nothing about the node.
+        /// </summary>
+        [Test]
+        public async Task CancelledRequestDoesNotFailWithTheErrorOfTheProviderAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            var provider = new Mock<IMonitoringNodeProvider>();
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    cancellation.Cancel();
+                    throw new ServiceResultException(StatusCodes.BadRequestCancelledByClient);
+                });
+            IAsyncNodeManager host = NodeProviders.Host(m_context, provider.Object);
+            MonitoredItemCreateOperation[] create = CreateItem(out ServiceResult[] errors);
+
+            await Assert.CatchAsync<OperationCanceledException>(async () => await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Server, create, false, new MonitoredItemIdFactory(),
+                cancellation.Token).ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(errors[0]?.StatusCode, Is.Not.EqualTo(StatusCodes.BadRequestCancelledByClient));
         }
 
         [Test]

@@ -167,6 +167,7 @@ namespace Opc.Ua.Server
             {
                 StopSamplingLoop();
                 m_items.Clear();
+                m_firstSamples.Clear();
                 m_itemSnapshot = null;
             }
         }
@@ -400,18 +401,30 @@ namespace Opc.Ua.Server
             {
                 // add items.
                 var itemsToSample = new List<ISampledDataChangeMonitoredItem>();
+                FirstSample? firstSample = m_providerHost == null ? null : new FirstSample();
+                FirstSample? initialValue = null;
 
                 for (int ii = 0; ii < m_itemsToAdd.Count; ii++)
                 {
                     ISampledDataChangeMonitoredItem monitoredItem = m_itemsToAdd[ii];
+                    if (!m_items.TryAdd(monitoredItem.Id, monitoredItem))
+                    {
+                        continue;
+                    }
 
                     // an item whose initial value the caller already queued is not
                     // sampled again right away (Part 4 5.13.2.1: queued once).
-                    if (m_items.TryAdd(monitoredItem.Id, monitoredItem) &&
-                        monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
-                        !m_itemsWithInitialValue.Contains(monitoredItem.Id))
+                    bool isSampledNow = monitoredItem.MonitoringMode != MonitoringMode.Disabled &&
+                        !m_itemsWithInitialValue.Contains(monitoredItem.Id);
+                    if (isSampledNow)
                     {
                         itemsToSample.Add(monitoredItem);
+                    }
+                    if (firstSample != null)
+                    {
+                        m_firstSamples[monitoredItem.Id] = isSampledNow
+                            ? firstSample
+                            : initialValue ??= new FirstSample { NextSample = GetNextSample() };
                     }
                 }
 
@@ -431,7 +444,18 @@ namespace Opc.Ua.Server
                         async ct =>
                         {
                             await WaitForServerAsync(itemsToSample, ct).ConfigureAwait(false);
-                            await DoSampleAsync(itemsToSample, loopCts: null, ct).ConfigureAwait(false);
+                            long nextSample = GetNextSample();
+                            try
+                            {
+                                await DoSampleAsync(itemsToSample, loopCts: null, ct).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                lock (m_lock)
+                                {
+                                    firstSample?.NextSample = nextSample;
+                                }
+                            }
                         });
                 }
 
@@ -439,6 +463,7 @@ namespace Opc.Ua.Server
                 for (int ii = 0; ii < m_itemsToRemove.Count; ii++)
                 {
                     m_items.Remove(m_itemsToRemove[ii].Id);
+                    m_firstSamples.Remove(m_itemsToRemove[ii].Id);
                 }
 
                 m_itemsToRemove.Clear();
@@ -457,6 +482,52 @@ namespace Opc.Ua.Server
                 // can be shutdown if no items left.
                 return m_items.Count == 0;
             }
+        }
+
+        /// <summary>
+        /// The items of the next cycle, in an array that stays the same until they change. The caller
+        /// holds the lock.
+        /// </summary>
+        private ISampledDataChangeMonitoredItem[] GetItemsToSample()
+        {
+            if (m_firstSamples.Count > 0)
+            {
+                long now = m_timeProvider.GetTimestamp();
+                foreach (uint id in m_firstSamples
+                    .Where(entry => entry.Value.NextSample <= now)
+                    .Select(entry => entry.Key)
+                    .ToArray())
+                {
+                    m_firstSamples.Remove(id);
+                    m_itemSnapshot = null;
+                }
+            }
+            return m_itemSnapshot ??= m_firstSamples.Count == 0
+                ? [.. m_items.Values]
+                : [.. m_items.Values.Where(item => !m_firstSamples.ContainsKey(item.Id))];
+        }
+
+        /// <summary>
+        /// When the loop may sample an item whose first value is read now: an interval later, less
+        /// what a timer can be early.
+        /// </summary>
+        private long GetNextSample()
+        {
+            double interval = m_samplingInterval - Math.Min(m_samplingInterval / 10, kTimerTolerance);
+            return m_timeProvider.GetTimestamp() + (long)(interval * m_timeProvider.TimestampFrequency / 1000.0);
+        }
+
+        /// <summary>
+        /// The first value of items that joined the group of a raw provider. Reading a provider can
+        /// take long, so the loop leaves the items out until the value is queued: it could overtake an
+        /// older one otherwise. It then samples them no earlier than their interval allows.
+        /// </summary>
+        private sealed class FirstSample
+        {
+            /// <summary>
+            /// When the loop may sample the items; not before the first value was read.
+            /// </summary>
+            public long NextSample { get; set; } = long.MaxValue;
         }
 
         /// <summary>
@@ -625,7 +696,7 @@ namespace Opc.Ua.Server
                             break;
                         }
 
-                        items = m_itemSnapshot ??= [.. m_items.Values];
+                        items = GetItemsToSample();
                     }
 
                     if (!hasRun)
@@ -639,7 +710,10 @@ namespace Opc.Ua.Server
                     }
 
                     // sample the values.
-                    await loop.SampleAsync(items, cancellationToken).ConfigureAwait(false);
+                    if (items.Length > 0)
+                    {
+                        await loop.SampleAsync(items, cancellationToken).ConfigureAwait(false);
+                    }
 
                     if (cancellationToken.IsCancellationRequested)
                     {
@@ -1902,6 +1976,11 @@ namespace Opc.Ua.Server
         /// </summary>
         private const int kServerPollInterval = 50;
 
+        /// <summary>
+        /// How much earlier than an interval a cycle may follow the first value of an item, in milliseconds.
+        /// </summary>
+        private const double kTimerTolerance = 50;
+
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;
         private readonly BackgroundTaskScope m_backgroundWork;
@@ -1929,6 +2008,9 @@ namespace Opc.Ua.Server
         private readonly Dictionary<uint, ISampledDataChangeMonitoredItem> m_items;
         private readonly List<SamplingRateGroup> m_samplingRates;
         private ISampledDataChangeMonitoredItem[]? m_itemSnapshot;
+
+        /// <summary>The items of a raw provider that the loop does not sample yet.</summary>
+        private readonly Dictionary<uint, FirstSample> m_firstSamples = [];
         private DefaultPermissionsVersion? m_defaultPermissionsVersion;
         private Task? m_samplingTask;
         // Dispose detaches the source and CancelSamplingLoop disposes it once the loop completes.
