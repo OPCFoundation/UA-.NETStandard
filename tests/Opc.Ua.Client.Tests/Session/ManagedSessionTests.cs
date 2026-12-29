@@ -2071,6 +2071,46 @@ namespace Opc.Ua.Client.Tests.ManagedSession
         }
 
 #pragma warning disable IDE0051, RCS1213 // Test scaffold kept for tests that inject an already-created inner Session.
+        /// <summary>
+        /// A session whose first connect failed is reconnecting without ever having been
+        /// connected, so there is nothing to fail over and no known member to check against.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailoverAsyncBeforeFirstConnectionThrowsInvalidStateAsync(bool withTarget)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var handler = new Mock<IServerRedundancyHandler>();
+            await using Client.ManagedSession managed = CreateManagedSessionWithInner(
+                CreateClientConfiguration(telemetry),
+                CreateEndpoint(),
+                innerSession: null,
+                telemetry,
+                redundancyHandler: handler.Object);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var reconnecting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            managed.StateMachine.ConnectAsync =
+                _ => Task.FromResult(new ServiceResult(StatusCodes.BadNotConnected));
+            managed.StateMachine.ReconnectWithBudgetAsync = async (_, ct) =>
+            {
+                reconnecting.TrySetResult(true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                return ServiceResult.Good;
+            };
+            managed.StateMachine.Start();
+            managed.StateMachine.RequestConnect();
+            await reconnecting.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(managed.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+
+            await Assert.ThatAsync(
+                () => managed.FailoverAsync(withTarget ? CreateEndpoint() : null, timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadInvalidState)).ConfigureAwait(false);
+
+            handler.VerifyNoOtherCalls();
+            Assert.That(managed.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+        }
+
         private static Client.ManagedSession CreateManagedSessionWithInner(
             ApplicationConfiguration configuration,
             ConfiguredEndpoint endpoint,

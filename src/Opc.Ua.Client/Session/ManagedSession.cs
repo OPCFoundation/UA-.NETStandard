@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
@@ -1060,13 +1061,42 @@ namespace Opc.Ua.Client
             // An explicit reconnect always runs, even after a channel recovery, until a
             // reconnect that started after this request completed.
             Interlocked.Increment(ref m_explicitReconnectRequests);
-            if (!StateMachine.RequestReconnect(operation))
+            TaskCompletionSource<bool>? superseded = operation == null
+                ? null
+                : new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!StateMachine.RequestReconnect(operation, superseded: superseded))
             {
                 Interlocked.Decrement(ref m_explicitReconnectRequests);
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "The managed session cannot start the requested reconnect.");
             }
-            await StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+            if (superseded == null)
+            {
+                await StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+                return;
+            }
+
+            using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            Task connected = StateMachine.WaitForConnectedAsync(waiting.Token).AsTask();
+            await Task.WhenAny(connected, superseded.Task).ConfigureAwait(false);
+            if (superseded.Task.IsCompleted)
+            {
+                // The outcome of the failover says nothing about the connection or channel the
+                // caller supplied, so it is not waited for.
+                await waiting.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await connected.ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is OperationCanceledException or ServiceResultException)
+                {
+                    // Replaced by the error below.
+                }
+                throw new ServiceResultException(
+                    StatusCodes.BadRequestCancelledByClient,
+                    "A failover to another server replaced the requested reconnect.");
+            }
+            await connected.ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -2735,17 +2765,16 @@ namespace Opc.Ua.Client
                     return switched;
                 }
 
+                ClearFailedFailoverTarget(failoverEndpoint);
                 m_logger.ManagedSessionFailoverComplete();
 
                 return ServiceResult.Good;
             }
             catch (Exception ex)
             {
-                if (ex is not OperationCanceledException &&
-                    failoverEndpoint != null &&
-                    m_redundancyHandler is IServerRedundancyEndpointCache cache)
+                if (ex is not OperationCanceledException && failoverEndpoint != null)
                 {
-                    cache.InvalidateEndpoint(failoverEndpoint);
+                    InvalidateFailoverTarget(failoverEndpoint);
                 }
                 m_logger.ManagedSessionFailoverFailed(ex);
                 return ToAttemptFailure(ex);
@@ -3498,6 +3527,7 @@ namespace Opc.Ua.Client
             long mark = Interlocked.Read(ref m_reconnectTriggerMark);
             return mark != NoReconnectTrigger &&
                 Interlocked.Read(ref m_channelSessionReactivations) > mark &&
+                !session.ChannelReactivationSkipped &&
                 !session.ChannelRecoveryInProgress &&
                 session.ManagedChannel?.State == ChannelState.Ready;
         }
@@ -4100,6 +4130,7 @@ namespace Opc.Ua.Client
         private long m_explicitReconnectRequests;
         private long m_explicitReconnectsServed;
         private ServerRedundancyInfo? m_redundancyInfo;
+        private readonly ConcurrentDictionary<Uri, bool> m_failedFailoverTargets = new();
         private Task<ServerRedundancyInfo>? m_redundancyRefreshTask;
         private Task<ServerRedundancyInfo>? m_redundancyEndpointRefreshTask;
         private readonly TimeSpan m_redundancyRefreshTimeout;
