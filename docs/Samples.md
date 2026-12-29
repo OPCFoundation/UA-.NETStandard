@@ -32,6 +32,9 @@ Minimal Client together.
   a subscription, browses, and reads; Native-AOT publishable.
 - [Minimal Calc Server](../samples/MinimalApi/MinimalCalcServer) — minimal
   server built on the source-generated NodeManager pipeline and Calc model.
+- [Node Provider Server](../samples/NodeProviders/README.md) — the raw
+  [provider tier](NodeManagers.md#provider-tiers): a warehouse store shown as
+  nodes without node objects; Native-AOT publishable.
 
 ## Reference applications
 

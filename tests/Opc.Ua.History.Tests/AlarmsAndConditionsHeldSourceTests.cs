@@ -685,6 +685,80 @@ namespace Opc.Ua.History.Tests
             Assert.That(refreshed, Is.Empty, "An alarm that is not retained is not refreshed.");
         }
 
+        /// <summary>
+        /// A branch that still has to be acknowledged keeps the condition retained, and ConditionRefresh
+        /// reports the condition and each of its branches once (Part 9 §5.5.7).
+        /// </summary>
+        [Test]
+        public async Task RefreshReportsEachBranchOnceWhileItIsRetainedAsync()
+        {
+            NodeId alarm = RequireCttAlarm("NonExclusiveLevelAlarmType");
+            await NormalizeAlarmAsync(alarm).ConfigureAwait(false);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync().ConfigureAwait(false);
+            try
+            {
+                await CallAlarmsFolderMethodAsync("Alarms.StartBranch", new Variant(uint.MaxValue)).ConfigureAwait(false);
+                await StopSimulationAsync().ConfigureAwait(false);
+                await NormalizeAlarmAsync(alarm).ConfigureAwait(false);
+
+                // The change from HighHigh to High creates a branch for the unacknowledged HighHigh state.
+                await WriteSequenceAsync(95, 75).ConfigureAwait(false);
+                ArrayOf<Variant>[] refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
+                Assert.That(refreshed.Count(e => BranchId(e).IsNull), Is.EqualTo(1), "Refreshed condition");
+                Assert.That(refreshed.Count(e => !BranchId(e).IsNull), Is.EqualTo(1), "Refreshed branches");
+
+                // The condition itself needs no attention any more, only the branch does.
+                await AcknowledgeAndConfirmAsync(alarm).ConfigureAwait(false);
+                await WriteSourceAsync(AnalogSource, new Variant(Normal)).ConfigureAwait(false);
+                await ResetAsync(alarm).ConfigureAwait(false);
+                Assert.That(await ReadRetainAsync(alarm).ConfigureAwait(false), Is.True, "Retain after Reset");
+
+                // An event of the inactive condition does not release the branch.
+                CallMethodResult shelved = await CallMethodOnAlarmAsync(
+                    alarm, MethodIds.ShelvedStateMachineType_OneShotShelve).ConfigureAwait(false);
+                Assert.That(shelved.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "OneShotShelve");
+                Assert.That(
+                    await ReadRetainAsync(alarm).ConfigureAwait(false), Is.True, "Retain after OneShotShelve");
+                refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
+                ArrayOf<Variant>[] branches = [.. refreshed.Where(e => !BranchId(e).IsNull)];
+                Assert.That(branches, Has.Length.EqualTo(1), "Refreshed branches of the inactive condition");
+
+                // Acknowledge and Confirm find the branch by its EventId.
+                await CallOnEventAsync(alarm, branches[0], MethodIds.AcknowledgeableConditionType_Acknowledge)
+                    .ConfigureAwait(false);
+                refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
+                branches = [.. refreshed.Where(e => !BranchId(e).IsNull)];
+                Assert.That(branches, Has.Length.EqualTo(1), "Refreshed branches after Acknowledge");
+                await CallOnEventAsync(alarm, branches[0], MethodIds.AcknowledgeableConditionType_Confirm)
+                    .ConfigureAwait(false);
+
+                Assert.That(await ReadRetainAsync(alarm).ConfigureAwait(false), Is.False, "Retain without branches");
+                refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
+                Assert.That(refreshed, Is.Empty, "Neither the condition nor a branch is retained.");
+            }
+            finally
+            {
+                await CallMethodOnAlarmAsync(
+                    alarm, MethodIds.ShelvedStateMachineType_Unshelve).ConfigureAwait(false);
+                // Start turns branching off again.
+                await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(uint.MaxValue)).ConfigureAwait(false);
+                await StopSimulationAsync().ConfigureAwait(false);
+            }
+
+            static NodeId BranchId(ArrayOf<Variant> e)
+            {
+                Assert.That(e[6].TryGetValue(out NodeId branchId), Is.True, "BranchId");
+                return branchId;
+            }
+        }
+
+        private async Task CallOnEventAsync(NodeId alarm, ArrayOf<Variant> e, NodeId method)
+        {
+            CallMethodResult result = await CallMethodOnAlarmAsync(
+                alarm, method, e[1], new Variant(new LocalizedText("en", "branch"))).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), $"{method} on the branch");
+        }
+
         // ---------------------------------------------------------------
         // Helpers
         // ---------------------------------------------------------------
@@ -717,7 +791,8 @@ namespace Opc.Ua.History.Tests
                     AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.ConditionType, BrowseNames.Retain),
                     AlarmsAndConditionsEventProbe.Select(
                         ObjectTypeIds.AlarmConditionType, BrowseNames.SuppressedOrShelved),
-                    AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.EventType)
+                    AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.BaseEventType, BrowseNames.EventType),
+                    AlarmsAndConditionsEventProbe.Select(ObjectTypeIds.ConditionType, BrowseNames.BranchId)
                 ],
                 WhereClause = new ContentFilter()
             };
@@ -782,17 +857,24 @@ namespace Opc.Ua.History.Tests
         /// </summary>
         private static async Task<ArrayOf<Variant>[]> RefreshAsync(AlarmsAndConditionsEventProbe probe, NodeId alarm)
         {
-            static bool IsEnd(ArrayOf<Variant> e)
+            static bool IsOfType(ArrayOf<Variant> e, NodeId expected)
             {
-                return e[5].TryGetValue(out NodeId type) && type == ObjectTypeIds.RefreshEndEventType;
+                return e[5].TryGetValue(out NodeId type) && type == expected;
             }
 
             int mark = probe.Events(0).Count;
             Assert.That(StatusCode.IsGood(await probe.ConditionRefreshAsync().ConfigureAwait(false)), Is.True);
             Assert.That(
-                await probe.WaitForAsync(p => p.Events(0).Skip(mark).Any(IsEnd), s_eventTimeout).ConfigureAwait(false),
+                await probe.WaitForAsync(
+                    p => p.Events(0).Skip(mark).Any(e => IsOfType(e, ObjectTypeIds.RefreshEndEventType)),
+                    s_eventTimeout).ConfigureAwait(false),
                 Is.True,
                 "RefreshEndEvent");
+            // events queued before the refresh can still arrive ahead of its start.
+            while (!IsOfType(probe.Events(0)[mark], ObjectTypeIds.RefreshStartEventType))
+            {
+                mark++;
+            }
             return EventsOf(probe, alarm, mark);
         }
 

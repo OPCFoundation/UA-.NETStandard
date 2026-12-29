@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using MemoryBuffer;
 using Moq;
@@ -53,6 +55,12 @@ namespace Opc.Ua.Server.Tests
                             Name = "UInt32",
                             TagCount = kTagCount,
                             DataType = "UInt32"
+                        },
+                        new MemoryBufferInstance
+                        {
+                            Name = "Double",
+                            TagCount = kTagCount,
+                            DataType = "Double"
                         }
                     ]
                 });
@@ -325,12 +333,96 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.Invocations, Is.Not.Empty, "the scan did not run");
 
             await manager.DisposeAsync().ConfigureAwait(false);
-            // a scan already running when the timer stopped may still finish.
-            await Task.Delay(150).ConfigureAwait(false);
             int queuedAtDispose = item.Invocations.Count;
             await Task.Delay(500).ConfigureAwait(false);
 
             Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDispose));
+
+            // an item whose creation was already admitted does not start a scan. The other buffer
+            // never had an item, so this one would create the timer.
+            var late = new Mock<ISampledDataChangeMonitoredItem>();
+            manager.Buffers["Double"].AddMonitoredItem(late.Object, 0);
+            await Task.Delay(500).ConfigureAwait(false);
+            Assert.That(late.Invocations, Is.Empty);
+        }
+
+        /// <summary>
+        /// The scan feeds an item that moved to the manager until the item leaves again.
+        /// </summary>
+        [Test]
+        public async Task ItemTakenOverIsScannedUntilItLeavesAsync()
+        {
+            var manager = new MemoryBufferNodeManager(
+                m_server.CurrentInstance.AsNodeProviderContext(),
+                m_fixture.Config,
+                [
+                    global::MemoryBuffer.Namespaces.MemoryBuffer,
+                    global::MemoryBuffer.Namespaces.MemoryBuffer + "/Instance"
+                ]);
+            await manager.CreateAddressSpaceAsync(
+                new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            var tag = new MemoryTagState(manager.Buffers["UInt32"], 0);
+            var handle = new NodeHandle(tag.NodeId, tag);
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
+            item.SetupGet(value => value.AttributeId).Returns(Attributes.Value);
+            var moved = new Mock<IMonitoredItem>();
+            moved.SetupGet(value => value.DataChangeItem).Returns(item.Object);
+            var observer = new MemoryBufferMonitoringObserver();
+
+            await observer.OnMonitoredItemAttachedAsync(
+                null!, handle, moved.Object, CancellationToken.None).ConfigureAwait(false);
+            item.Invocations.Clear();
+            for (int ii = 0; ii < 50 && item.Invocations.Count == 0; ii++)
+            {
+                await Task.Delay(100).ConfigureAwait(false);
+            }
+            Assert.That(item.Invocations, Is.Not.Empty, "the scan did not run");
+
+            await observer.OnMonitoredItemDetachedAsync(
+                null!, handle, moved.Object, CancellationToken.None).ConfigureAwait(false);
+            // a scan already running when the item left may still finish.
+            await Task.Delay(150).ConfigureAwait(false);
+            int queuedAtDetach = item.Invocations.Count;
+            await Task.Delay(500).ConfigureAwait(false);
+            Assert.That(item.Invocations, Has.Count.EqualTo(queuedAtDetach));
+
+            await manager.DisposeAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A tag has one id: other spellings of its offset and other namespaces are unknown.
+        /// </summary>
+        [Test]
+        public async Task OtherSpellingsOfTagIdAreUnknownAsync()
+        {
+            ushort modelNamespaceIndex = (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(
+                global::MemoryBuffer.Namespaces.MemoryBuffer);
+            NodeId[] unknown =
+            [
+                new NodeId("UInt32[04]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[x]", m_instanceNamespaceIndex),
+                new NodeId("UInt32[4]", modelNamespaceIndex)
+            ];
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            ReadResponse read = await m_server.ReadAsync(
+                m_secureChannelContext,
+                m_requestHeader,
+                0,
+                TimestampsToReturn.Both,
+                [
+                    new ReadValueId { NodeId = TagId(4), AttributeId = Attributes.Value },
+                    .. unknown.Select(id => new ReadValueId { NodeId = id, AttributeId = Attributes.Value })
+                ],
+                RequestLifetime.None).ConfigureAwait(false);
+
+            Assert.That(read.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            for (int ii = 0; ii < unknown.Length; ii++)
+            {
+                Assert.That(
+                    read.Results[ii + 1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown), unknown[ii].ToString());
+            }
         }
 
         /// <summary>

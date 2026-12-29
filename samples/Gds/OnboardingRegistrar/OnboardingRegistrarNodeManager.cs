@@ -5,7 +5,6 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Gds;
 using Opc.Ua.Gds.Server;
@@ -13,6 +12,7 @@ using Opc.Ua.Gds.Server.Onboarding;
 using Opc.Ua.Identity;
 using Opc.Ua.Onboarding;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Hosting;
 
 namespace OnboardingRegistrar
@@ -20,6 +20,11 @@ namespace OnboardingRegistrar
     /// <summary>
     /// Creates the Part 21 onboarding registrar node manager.
     /// </summary>
+    /// <remarks>
+    /// The node manager has no class of its own: a <see cref="FluentNodeManagerFactory"/> takes
+    /// a definition that loads the generated OPC 10000-21 model and binds its standard registrar
+    /// administration instance to the injected ticket store.
+    /// </remarks>
     public sealed class OnboardingRegistrarNodeManagerFactory : IAsyncNodeManagerFactory
     {
         /// <summary>
@@ -51,93 +56,50 @@ namespace OnboardingRegistrar
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-#pragma warning disable CA2000 // Ownership is transferred to the server.
-            return new ValueTask<IAsyncNodeManager>(
-                new OnboardingRegistrarNodeManager(
-                    server,
-                    configuration,
-                    m_ticketStore,
-                    m_ticketTrustProvider,
-                    m_certificateManager));
-#pragma warning restore CA2000
+            server.Factory.Builder
+                .AddOpcUaGds()
+                .AddOpcUaOnboarding()
+                .Commit();
+            server.MessageContext.Factory.Builder
+                .AddOpcUaGds()
+                .AddOpcUaOnboarding()
+                .Commit();
+            var factory = new FluentNodeManagerFactory(
+                definition => Define(definition, server),
+                [.. NamespacesUris]);
+            return factory.CreateAsync(server, configuration, cancellationToken);
         }
 
-        private readonly ITicketStore m_ticketStore;
-
-        /// <summary>The injected managed ticket authority policy.</summary>
-        private readonly IOnboardingTicketTrustProvider m_ticketTrustProvider;
-
-        /// <summary>The borrowed manager owns the named authority stores.</summary>
-        private readonly ICertificateManager m_certificateManager;
-    }
-
-    /// <summary>
-    /// Loads the generated OPC 10000-21 model and binds its standard
-    /// registrar administration instance to an injected ticket store.
-    /// </summary>
-    public sealed class OnboardingRegistrarNodeManager : AsyncCustomNodeManager
-    {
         /// <summary>
-        /// Initializes the node manager.
+        /// Describes the address space of one node manager.
         /// </summary>
-        public OnboardingRegistrarNodeManager(
-            INodeProviderContext server,
-            ApplicationConfiguration configuration,
-            ITicketStore ticketStore,
-            IOnboardingTicketTrustProvider ticketTrustProvider,
-            ICertificateManager certificateManager)
-            : base(
-                server,
-                configuration,
-                server.Telemetry.CreateLogger<OnboardingRegistrarNodeManager>(),
-                Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding,
-                Opc.Ua.Gds.Namespaces.OpcUaGds)
+        private void Define(AddressSpaceDefinitionBuilder definition, INodeProviderContext server)
         {
-            m_ticketStore = ticketStore ??
-                throw new ArgumentNullException(nameof(ticketStore));
-            m_ticketValidator = new OnboardingTicketValidator(ticketTrustProvider, server.MessageContext);
-            m_certificateManager = certificateManager ??
-                throw new ArgumentNullException(nameof(certificateManager));
-
-            Context.Factory.Builder
-                .AddOpcUaGds()
-                .AddOpcUaOnboarding()
-                .Commit();
-            Context.MessageContext.Factory.Builder
-                .AddOpcUaGds()
-                .AddOpcUaOnboarding()
-                .Commit();
-        }
-
-        /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            base.DefineAddressSpace(definition);
-            definition.AddNodes(CreatePredefinedNodes);
-        }
-
-        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
-        {
-            NodeStateCollection nodes = new NodeStateCollection()
-                .AddOpcUaGds(context)
-                .AddOpcUaOnboarding(context);
-            DeviceRegistrarState registrar =
-                nodes.OfType<DeviceRegistrarState>().Single();
-            DeviceRegistrarAdminState administration = registrar.Administration ??
-                throw new InvalidOperationException(
-                    "The generated DeviceRegistrar has no Administration child.");
-            ConfigurePermissions(context, administration);
-            administration.BindToTicketStore(m_ticketStore, m_ticketValidator);
-            m_authorityTrustLists = new DeviceRegistrarAuthorityTrustLists(
-                administration, context, m_certificateManager, Context, Context.Telemetry);
-            return nodes;
-        }
-
-        /// <inheritdoc/>
-        protected override ValueTask DisposeAsyncCore()
-        {
-            m_authorityTrustLists?.Dispose();
-            return base.DisposeAsyncCore();
+            var ticketValidator = new OnboardingTicketValidator(m_ticketTrustProvider, server.MessageContext);
+            DeviceRegistrarAuthorityTrustLists? authorityTrustLists = null;
+            definition
+                .AddNodes(context =>
+                {
+                    NodeStateCollection nodes = new NodeStateCollection()
+                        .AddOpcUaGds(context)
+                        .AddOpcUaOnboarding(context);
+                    DeviceRegistrarState registrar =
+                        nodes.OfType<DeviceRegistrarState>().Single();
+                    DeviceRegistrarAdminState administration = registrar.Administration ??
+                        throw new InvalidOperationException(
+                            "The generated DeviceRegistrar has no Administration child.");
+                    ConfigurePermissions(context, administration);
+                    administration.BindToTicketStore(m_ticketStore, ticketValidator);
+                    authorityTrustLists = new DeviceRegistrarAuthorityTrustLists(
+                        administration, context, m_certificateManager, server, server.Telemetry);
+                    return nodes;
+                })
+                // the authority file handlers are released after the active requests drained.
+                .OnDispose(() =>
+                {
+                    authorityTrustLists?.Dispose();
+                    return default;
+                });
         }
 
         private static void ConfigurePermissions(
@@ -169,14 +131,11 @@ namespace OnboardingRegistrar
 
         private readonly ITicketStore m_ticketStore;
 
-        /// <summary>The validator bound to this server's message context.</summary>
-        private readonly IOnboardingTicketValidator m_ticketValidator;
+        /// <summary>The injected managed ticket authority policy.</summary>
+        private readonly IOnboardingTicketTrustProvider m_ticketTrustProvider;
 
-        /// <summary>The borrowed manager shares validation and administration stores.</summary>
+        /// <summary>The borrowed manager owns the named authority stores.</summary>
         private readonly ICertificateManager m_certificateManager;
-
-        /// <summary>The owned authority file handlers are released after active requests drain.</summary>
-        private DeviceRegistrarAuthorityTrustLists? m_authorityTrustLists;
     }
 
     /// <summary>

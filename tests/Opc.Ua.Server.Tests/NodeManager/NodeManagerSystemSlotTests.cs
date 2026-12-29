@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -60,7 +61,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             foundReference = true;
                             Assert.That(reference.NamespaceIndex, Is.EqualTo(2));
                         }
-                        foundBoiler |= manager is Boiler.BoilerNodeManager;
+                        foundBoiler |= manager.NamespaceUris.Contains(Boiler.Namespaces.Boiler);
                     }
                     Assert.That(foundReference, Is.EqualTo(!provisioningMode),
                         "Only non-provisioning startup uses the asynchronous reference model factory.");

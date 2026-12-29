@@ -82,12 +82,14 @@ namespace MemoryBuffer
         }
 
         /// <summary>
-        /// Stops the buffer scan.
+        /// Stops the buffer scan for good: a running scan is finished when this returns, and
+        /// an item that arrives later does not start it again.
         /// </summary>
         public void StopScanning()
         {
             lock (m_dataLock)
             {
+                m_scanStopped = true;
                 m_scanTimer?.Dispose();
                 m_scanTimer = null;
             }
@@ -420,6 +422,11 @@ namespace MemoryBuffer
         {
             lock (m_dataLock)
             {
+                if (m_scanStopped)
+                {
+                    return;
+                }
+
                 int elementCount = (int)(SizeInBytes!.Value / ElementSize);
 
                 if (m_monitoringTable == null)
@@ -468,6 +475,11 @@ namespace MemoryBuffer
 
             lock (m_dataLock)
             {
+                if (m_scanStopped)
+                {
+                    return;
+                }
+
                 for (int ii = 0; ii < m_buffer.Length; ii += m_elementSize)
                 {
                     m_buffer[ii]++;
@@ -603,6 +615,7 @@ namespace MemoryBuffer
         private DateTimeUtc m_lastScanTime;
         private byte[] m_buffer = null!;
         private ITimer? m_scanTimer;
+        private bool m_scanStopped;
         private int m_updateCount;
         private int m_itemCount;
     }

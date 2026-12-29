@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
@@ -790,10 +791,34 @@ namespace TestData
             }
         }
 
+        /// <summary>
+        /// Stops the sampling for good and waits for the samples that are still being reported.
+        /// An item that arrives later does not start it again.
+        /// </summary>
+        public Task StopAsync()
+        {
+            lock (m_lock)
+            {
+                m_stopped = true;
+                m_timer?.Dispose();
+                m_timer = null;
+                if (m_runningSamples == 0)
+                {
+                    m_samplesDrained.TrySetResult(true);
+                }
+            }
+            return m_samplesDrained.Task;
+        }
+
         public void SetSamplingInterval(double samplingInterval)
         {
             lock (m_lock)
             {
+                if (m_stopped)
+                {
+                    return;
+                }
+
                 if (samplingInterval < 0)
                 {
                     // m_samplingEvent.Set();
@@ -827,6 +852,33 @@ namespace TestData
         }
 
         private void DoSample(object? state)
+        {
+            lock (m_lock)
+            {
+                if (m_stopped)
+                {
+                    return;
+                }
+                m_runningSamples++;
+            }
+
+            try
+            {
+                ReportSamples();
+            }
+            finally
+            {
+                lock (m_lock)
+                {
+                    if (--m_runningSamples == 0 && m_stopped)
+                    {
+                        m_samplesDrained.TrySetResult(true);
+                    }
+                }
+            }
+        }
+
+        private void ReportSamples()
         {
             if (m_logger.IsEnabled(LogLevel.Trace))
             {
@@ -930,6 +982,10 @@ namespace TestData
         private Dictionary<uint, BaseVariableState>? m_monitoredNodes;
         private IList<BaseVariableState>? m_samplingNodes;
         private ITimer? m_timer;
+        private bool m_stopped;
+        private int m_runningSamples;
+        private readonly TaskCompletionSource<bool> m_samplesDrained =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TimeProvider m_timeProvider;
         private StatusCode m_systemStatus;
     }

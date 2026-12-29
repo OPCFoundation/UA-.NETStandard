@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Fluent;
 
 namespace MemoryBuffer
 {
@@ -44,7 +45,7 @@ namespace MemoryBuffer
     /// the buffer feeds from its own scan, so the server never samples the
     /// short-lived tag objects.
     /// </remarks>
-    public class MemoryBufferNodeManager : AsyncCustomNodeManager
+    public class MemoryBufferNodeManager : FluentNodeManagerBase
     {
         /// <summary>
         /// Initializes the node manager.
@@ -71,6 +72,12 @@ namespace MemoryBuffer
             base.DefineAddressSpace(definition);
             definition.AddNodes(CreatePredefinedNodes);
             definition.Configure(ConfigureAddressSpaceAsync);
+            definition.ConfigureFluent(builder => builder
+                .ResolveNodes(IsTag, ResolveTagAsync)
+                .OnCreateMonitoredItem(CreateTagItemAsync));
+            definition.ValidateMonitoringFilter(RefuseTagFilterAsync);
+            definition.Observe(new MemoryBufferMonitoringObserver());
+            definition.OnDeactivating(StopScans);
         }
 
         private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
@@ -146,94 +153,47 @@ namespace MemoryBuffer
         }
 
         /// <summary>
-        /// Frees any resources allocated for the address space.
+        /// Stops the buffer scans before the tags and their monitored items are released.
         /// </summary>
-        public override async ValueTask DeleteAddressSpaceAsync(
-            CancellationToken cancellationToken = default)
+        private ValueTask StopScans()
         {
             foreach (MemoryBufferState buffer in m_buffers.Values)
             {
                 buffer.StopScanning();
             }
-
-            await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+            return default;
         }
 
         /// <summary>
-        /// Stops the buffer scans when the manager is disposed without its
-        /// address space being deleted first.
+        /// Refuses filters on tags when an item is created or modified.
         /// </summary>
-        protected override async ValueTask DisposeAsyncCore()
-        {
-            foreach (MemoryBufferState buffer in m_buffers.Values)
-            {
-                buffer.StopScanning();
-            }
-
-            await base.DisposeAsyncCore().ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Refuses filters on tags, so creating and modifying an item apply
-        /// the same policy.
-        /// </summary>
-        protected override ValueTask<ValidateMonitoringFilterResult> ValidateMonitoringFilterAsync(
+        private static ValueTask<StatusCode> RefuseTagFilterAsync(
             ServerSystemContext context,
             NodeHandle handle,
             uint attributeId,
-            double samplingInterval,
-            uint queueSize,
             ExtensionObject filter,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (handle.Node is MemoryTagState &&
-                ExtensionObject.ToEncodeable(filter) is MonitoringFilter)
-            {
-                return new ValueTask<ValidateMonitoringFilterResult>(
-                    new ValidateMonitoringFilterResult { StatusCode = StatusCodes.BadFilterNotAllowed });
-            }
-
-            return base.ValidateMonitoringFilterAsync(
-                context,
-                handle,
-                attributeId,
-                samplingInterval,
-                queueSize,
-                filter,
-                cancellationToken);
+            bool refused = handle.Node is MemoryTagState &&
+                ExtensionObject.ToEncodeable(filter) is MonitoringFilter;
+            return new ValueTask<StatusCode>(
+                refused ? StatusCodes.BadFilterNotAllowed : StatusCodes.Good);
         }
 
         /// <summary>
-        /// Returns a unique handle for the node.
+        /// Whether the id names a tag of a buffer.
         /// </summary>
         /// <remarks>
-        /// Tag ids have the syntax <c>&lt;bufferName&gt;[&lt;address&gt;]</c>
-        /// and resolve to a tag created for the operation. An id in any other
-        /// shape is an ordinary registered node - the buffer and its own
-        /// properties - so it falls through to the base lookup.
+        /// An id in any other shape is an ordinary registered node - the buffer
+        /// and its own properties - or unknown.
         /// </remarks>
-        protected override ValueTask<NodeHandle> GetManagerHandleAsync(
-            ServerSystemContext context,
-            NodeId nodeId,
-            IDictionary<NodeId, NodeState> cache,
-            CancellationToken cancellationToken = default)
+        private bool IsTag(NodeId nodeId)
         {
-            if (IsNodeIdInNamespace(nodeId) &&
-                nodeId.TryGetValue(out string? id) &&
-                ResolveVirtualTag(id!) is MemoryTagState tag)
-            {
-                return new ValueTask<NodeHandle>(new NodeHandle(nodeId, tag)
-                {
-                    Validated = true
-                });
-            }
-
-            return base.GetManagerHandleAsync(context, nodeId, cache, cancellationToken);
+            return TryParseTag(nodeId, out _, out _);
         }
 
         /// <summary>
-        /// Resolves an identifier of the form <c>&lt;bufferName&gt;[&lt;address&gt;]</c>
-        /// to a tag inside that buffer.
+        /// Creates the tag for one operation.
         /// </summary>
         /// <remarks>
         /// The tags carry all the metadata the UA operations need plus
@@ -241,53 +201,53 @@ namespace MemoryBuffer
         /// operation completes. That is what lets the server expose millions
         /// of nodes without holding millions of objects in memory.
         /// </remarks>
-        /// <param name="id">The string identifier to parse.</param>
-        /// <returns>The tag, or <c>null</c> when the id is not a tag id.</returns>
-        private MemoryTagState? ResolveVirtualTag(string id)
+        private ValueTask<NodeState?> ResolveTagAsync(
+            ISystemContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
         {
-            if (id.Length == 0 || id[^1] != ']')
+            return new ValueTask<NodeState?>(
+                TryParseTag(nodeId, out MemoryBufferState? buffer, out uint offset)
+                    ? new MemoryTagState(buffer!, offset)
+                    : null);
+        }
+
+        /// <summary>
+        /// Parses an identifier of the form <c>&lt;bufferName&gt;[&lt;offset&gt;]</c>.
+        /// </summary>
+        /// <param name="nodeId">The identifier to parse.</param>
+        /// <param name="buffer">The buffer that holds the tag.</param>
+        /// <param name="offset">The offset of the tag in the buffer.</param>
+        /// <returns>
+        /// <c>true</c> when the whole tag lies inside the buffer and the id is the one the tag has;
+        /// an offset with leading zeros is not.
+        /// </returns>
+        private bool TryParseTag(NodeId nodeId, out MemoryBufferState? buffer, out uint offset)
+        {
+            buffer = null;
+            offset = 0;
+
+            if (!nodeId.TryGetValue(out string? id) || id!.Length == 0 || id[^1] != ']')
             {
-                return null;
+                return false;
             }
 
             int index = id.IndexOf('[', StringComparison.Ordinal);
-
-            if (index == -1)
+            if (index == -1 ||
+                !m_buffers.TryGetValue(id[..index], out buffer) ||
+                nodeId.NamespaceIndex != buffer.NodeId.NamespaceIndex)
             {
-                return null;
-            }
-
-            if (!m_buffers.TryGetValue(id[..index], out MemoryBufferState? buffer))
-            {
-                return null;
+                return false;
             }
 
             string offsetText = id.Substring(index + 1, id.Length - index - 2);
-
-            if (offsetText.Length == 0)
-            {
-                return null;
-            }
-
-            for (int ii = 0; ii < offsetText.Length; ii++)
-            {
-                if (!char.IsDigit(offsetText[ii]))
-                {
-                    return null;
-                }
-            }
-
-            if (!uint.TryParse(
+            return (offsetText.Length <= 1 || offsetText[0] != '0') &&
+                uint.TryParse(
                     offsetText,
                     NumberStyles.None,
                     CultureInfo.InvariantCulture,
-                    out uint offset) ||
-                (ulong)offset + buffer.ElementSize > buffer.SizeInBytes!.Value)
-            {
-                return null;
-            }
-
-            return new MemoryTagState(buffer, offset);
+                    out offset) &&
+                (ulong)offset + buffer.ElementSize <= buffer.SizeInBytes!.Value;
         }
 
         /// <summary>
@@ -296,25 +256,14 @@ namespace MemoryBuffer
         /// <remarks>
         /// Value subscriptions on tags become push items fed by the buffer
         /// scan. Other attributes of a tag are static and use the default
-        /// item. Filters, index ranges and data encodings are not supported
-        /// on tags.
+        /// item. Index ranges and data encodings are not supported on tags;
+        /// <see cref="RefuseTagFilterAsync"/> refuses filters.
         /// </remarks>
-        protected override ValueTask<MonitoredItemCreateDecision> OnCreatingMonitoredItemAsync(
+        private static ValueTask<MonitoredItemCreateDecision> CreateTagItemAsync(
             MonitoredItemCreateContext context,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            if (context.Source is not MemoryTagState)
-            {
-                return base.OnCreatingMonitoredItemAsync(context, cancellationToken);
-            }
-
             ReadValueId itemToMonitor = context.Request.ItemToMonitor;
-
-            if (ExtensionObject.ToEncodeable(context.Request.RequestedParameters.Filter)
-                is MonitoringFilter)
-            {
-                return Decide(MonitoredItemCreateDecision.Refuse(StatusCodes.BadFilterNotAllowed));
-            }
 
             if (!string.IsNullOrEmpty(itemToMonitor.IndexRange))
             {
@@ -338,133 +287,6 @@ namespace MemoryBuffer
             {
                 return new ValueTask<MonitoredItemCreateDecision>(decision);
             }
-        }
-
-        /// <summary>
-        /// Connects a new value item on a tag to the buffer scan.
-        /// </summary>
-        /// <remarks>
-        /// Also runs for items restored after a restart. A push item gets no
-        /// initial value from the stack, so the current value is queued here;
-        /// a restored item gets one too, since it resumes with fresh data.
-        /// </remarks>
-        protected override void OnMonitoredItemCreated(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem)
-        {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                // read first: a failed read must leave nothing registered
-                // with the scan, since a failed create does not delete.
-                DataValue initialValue = buffer!.ReadDataValue(offset);
-                buffer.AddMonitoredItem(monitoredItem, offset);
-                monitoredItem.QueueValue(initialValue, null);
-            }
-
-            base.OnMonitoredItemCreated(context, handle, monitoredItem);
-        }
-
-        /// <summary>
-        /// Disconnects a deleted value item from the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemDeletedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.RemoveMonitoredItem(monitoredItem, offset);
-            }
-
-            return base.OnMonitoredItemDeletedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Connects a value item that moved to this manager to the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemAttachedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            IMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (monitoredItem.DataChangeItem is { } dataItem &&
-                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.AddMonitoredItem(dataItem, offset);
-            }
-
-            return base.OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Disconnects a value item that left this manager from the buffer scan.
-        /// </summary>
-        protected override ValueTask OnMonitoredItemDetachedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            IMonitoredItem monitoredItem,
-            CancellationToken cancellationToken = default)
-        {
-            if (monitoredItem.DataChangeItem is { } dataItem &&
-                TryGetTag(handle, dataItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                buffer!.RemoveMonitoredItem(dataItem, offset);
-            }
-
-            return base.OnMonitoredItemDetachedAsync(context, handle, monitoredItem, cancellationToken);
-        }
-
-        /// <summary>
-        /// Provides an immediate update when a value item on a tag is enabled again.
-        /// </summary>
-        protected override ValueTask OnMonitoringModeChangedAsync(
-            ServerSystemContext context,
-            NodeHandle handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            MonitoringMode previousMode,
-            MonitoringMode monitoringMode,
-            CancellationToken cancellationToken = default)
-        {
-            if (previousMode == MonitoringMode.Disabled &&
-                monitoringMode != MonitoringMode.Disabled &&
-                TryGetTag(handle, monitoredItem, out MemoryBufferState? buffer, out uint offset))
-            {
-                monitoredItem.QueueValue(buffer!.ReadDataValue(offset), null);
-            }
-
-            return base.OnMonitoringModeChangedAsync(
-                context,
-                handle,
-                monitoredItem,
-                previousMode,
-                monitoringMode,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Gets the buffer and offset behind a value item on a tag.
-        /// </summary>
-        private static bool TryGetTag(
-            NodeHandle? handle,
-            ISampledDataChangeMonitoredItem monitoredItem,
-            out MemoryBufferState? buffer,
-            out uint offset)
-        {
-            if (monitoredItem.AttributeId == Attributes.Value &&
-                handle?.Node is MemoryTagState { Parent: MemoryBufferState parent } tag)
-            {
-                buffer = parent;
-                offset = tag.Offset;
-                return true;
-            }
-
-            buffer = null;
-            offset = 0;
-            return false;
         }
 
         /// <summary>

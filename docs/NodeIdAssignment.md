@@ -75,6 +75,12 @@ decorate `DefaultNodeIdFactory` with a custom rule—for example, claim one
 subtree and delegate other nodes—instead of overriding `New` on the
 NodeManager and scattering the rule across it.
 
+A server with a [replica identity policy](ReplicaNodeIdentity.md) refuses a
+decorated factory. A NodeManager that also has to run there overrides `New`
+and calls the base for the nodes its rule does not cover, as the
+[FlatTagServer](../samples/WotCon/FlatTagServer/FlatTagNodeManager.cs) sample
+does.
+
 The property is nullable; a null factory disables automatic assignment.
 Code that requires a factory should call `ISystemContext.RequireNodeIdFactory()`
 for a diagnosable failure when none is configured. Node copying suppresses new

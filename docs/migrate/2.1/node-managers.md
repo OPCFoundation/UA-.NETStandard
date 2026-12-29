@@ -698,6 +698,18 @@ keep their `IServerInternal` constructors and an obsolete `Server` property.
 `FluentNodeManagerFactory` to configure an in-memory node manager without a subclass. Existing node managers don't have to change.
 See [Provider tiers](../../NodeManagers.md#provider-tiers).
 
+The Quickstarts Boiler sample uses the factory: `Boiler.BoilerNodeManagerFactory`
+passes it a definition, and the class `Boiler.BoilerNodeManager` was removed from
+`Quickstarts.Servers`. The nodes did not change. Code that registers
+`BoilerNodeManagerFactory` is unaffected. Code that derived from the class copies the
+2.0 class. Code that looked for it in the list of node managers finds the manager by
+its namespace `Boiler.Namespaces.Boiler`.
+
+The Quickstarts alarm sample no longer overrides `CallAsync` and
+`ConditionRefreshAsync`; the base class handles condition branches. The public helpers
+`AlarmNodeManager.FindBranchNodeHandle` and `GetBranchesForConditionRefresh`, and
+`AlarmHolder.HasBranches`, `GetBranch` and `GetBranchesForConditionRefresh` were removed.
+
 ## Behaviour changes
 
 - Permissions are checked by the dispatcher after routing and before any

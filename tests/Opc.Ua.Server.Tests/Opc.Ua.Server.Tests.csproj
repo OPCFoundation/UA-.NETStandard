@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -39,6 +43,12 @@
     <Compile Include="..\Common\Main.cs" />
     <Compile Include="..\..\samples\Network\NetworkModelSample\NetworkScenario.cs">
       <Link>Network\NetworkScenario.cs</Link>
+    </Compile>
+    <Compile Include="..\..\samples\NodeProviders\NodeProviderServer\WarehouseNodeProvider.cs">
+      <Link>NodeProviderServer\WarehouseNodeProvider.cs</Link>
+    </Compile>
+    <Compile Include="..\..\samples\NodeProviders\NodeProviderServer\WarehouseStore.cs">
+      <Link>NodeProviderServer\WarehouseStore.cs</Link>
     </Compile>
     <Compile Include="..\Opc.Ua.Types.Tests\Wot\WotSpecRequirementLedger.cs">
       <Link>Wot\WotSpecRequirementLedger.cs</Link>

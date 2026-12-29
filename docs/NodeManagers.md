@@ -547,6 +547,19 @@ server.AddNodeManager(NodeProviders.CreateFactory(
 Without a server builder, pass the same delegates to a factory:
 `standardServer.AddNodeManager(new FluentNodeManagerFactory("urn:example:machine", nodes => ...))`.
 
+The samples show each form:
+
+| Form | Sample |
+| :--- | :--- |
+| Delegate with a fluent callback | [BasicFluentApiServer](../samples/FluentApi/README.md) |
+| Delegate with a definition | [Quickstarts Boiler](../samples/Quickstarts.Servers/Boiler/BoilerNodeManagerFactory.cs) |
+| `[NodeManager]` | [MinimalBoilerServer](../samples/MinimalApi/MinimalBoilerServer) |
+| `FluentNodeManagerBase` subclass | [FlatTagServer](../samples/WotCon/FlatTagServer) |
+| `FluentNodeManagerBase` subclass with virtual nodes (`ResolveNodes`) | [Quickstarts MemoryBuffer](../samples/Quickstarts.Servers/MemoryBuffer/MemoryBufferNodeManager.cs) |
+| Steps for the ready server and before the nodes are released | [Quickstarts reference server](../samples/Quickstarts.Servers/ReferenceServer/ReferenceNodeManager.cs), [Quickstarts Alarms](../samples/Quickstarts.Servers/Alarms/AlarmNodeManager.cs) |
+| `AsyncCustomNodeManager` subclass with an observer, a historian and a release step | [Quickstarts TestData](../samples/Quickstarts.Servers/TestData/TestDataNodeManager.cs) |
+| Raw `INodeProvider` | [NodeProviderServer](../samples/NodeProviders/README.md) |
+
 ### Observers and the historian
 
 `definition.Observe(observer)` adds a `NodeManagerObserver`: override the members
