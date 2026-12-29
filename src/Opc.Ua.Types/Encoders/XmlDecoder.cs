@@ -3444,7 +3444,8 @@ namespace Opc.Ua
             if (binary)
             {
                 ByteString bytes = ReadBinaryBody();
-                if (m_undefinedIndexesAreUnknown && !m_keepsMappingsWithBodies && !bytes.IsEmpty)
+                // the field of a typed value cannot keep a body
+                if (m_undefinedIndexesAreUnknown && (typed || !m_keepsMappingsWithBodies) && !bytes.IsEmpty)
                 {
                     if (Context.Factory.TryGetEncodeableType(typeId, out _))
                     {
@@ -3461,7 +3462,10 @@ namespace Opc.Ua
                                 m_undefinedIndexesAreUnknown,
                                 m_keepsMappingsWithBodies));
                     }
-                    IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                    if (!m_keepsMappingsWithBodies)
+                    {
+                        IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                    }
                 }
                 return KeepMappingsWithBody(new ExtensionObject(typeId, bytes));
             }
@@ -3548,7 +3552,7 @@ namespace Opc.Ua
         private ExtensionObject KeepMappingsWithBody(ExtensionObject value)
         {
             return m_keepsMappingsWithBodies
-                ? value.WithIndexMappings(m_namespaceMappings, m_serverMappings)
+                ? value.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings)
                 : value;
         }
 
@@ -3777,12 +3781,12 @@ namespace Opc.Ua
                 }
                 else if (mapped != null)
                 {
-                    // the binary bodies in this one stay encoded, so nothing counts there
+                    // the binary bodies of all typed fields count together, the others stay encoded
                     decoder.InheritDecodingState(
                         mapped.NamespaceMappings,
                         mapped.ServerMappings,
                         nestingLevel: 0,
-                        recoveries: null,
+                        recoveries: new DecoderRecoveries(),
                         undefinedIndexesAreUnknown: true,
                         keepsMappingsWithBodies: true);
                 }

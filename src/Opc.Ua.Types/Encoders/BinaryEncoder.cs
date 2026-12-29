@@ -330,6 +330,7 @@ namespace Opc.Ua
             int outerDefinedNamespaces = m_definedNamespaces;
             int outerDefinedServers = m_definedServers;
             int outerTypeNamespaces = m_typeNamespaces;
+            DefinedIndexMappings? outerDefinedMappings = m_definedMappings;
             try
             {
                 Context = context;
@@ -341,6 +342,7 @@ namespace Opc.Ua
                 m_definedNamespaces = definedNamespaces ?? int.MaxValue;
                 m_definedServers = definedServers ?? int.MaxValue;
                 m_typeNamespaces = namespaceMappings?.Length ?? m_definedNamespaces;
+                m_definedMappings = null;
                 value.Encode(this);
             }
             finally
@@ -353,6 +355,7 @@ namespace Opc.Ua
                 m_definedNamespaces = outerDefinedNamespaces;
                 m_definedServers = outerDefinedServers;
                 m_typeNamespaces = outerTypeNamespaces;
+                m_definedMappings = outerDefinedMappings;
             }
         }
 
@@ -385,6 +388,8 @@ namespace Opc.Ua
             encoder.m_usedNamespaces = namespaces;
             encoder.m_usedServers = servers;
             encoder.m_translatesBodies = true;
+            encoder.m_definedNamespaces = namespaces.Length;
+            encoder.m_definedServers = servers.Length;
             value.Encode(encoder);
         }
 
@@ -1257,13 +1262,36 @@ namespace Opc.Ua
                 return;
             }
 
+            if (m_usedNamespaces != null && value.CapturePolicy != null)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingError,
+                    "The body of the ExtensionObject {0} has to be resolved to find the indexes in it.",
+                    value.TypeId);
+            }
+
+            int definedNamespaces = m_definedNamespaces;
+            int definedServers = m_definedServers;
             // A JSON body is only decoded to find the indexes in it: this encoder cannot write it.
             if ((m_translatesBodies &&
                     (m_usedNamespaces != null || value.Encoding != ExtensionObjectEncoding.Json)) ||
                 value.HasOtherIndexesThan(Context))
             {
                 // the indexes in an encoded body are not those to write.
+                bool isEncoded = value.Encoding != ExtensionObjectEncoding.EncodeableObject;
+                if (m_translatesBodies && isEncoded)
+                {
+                    // the context can have got other indexes since the value was created
+                    m_definedMappings ??= new DefinedIndexMappings(m_definedNamespaces, m_definedServers);
+                    value = value.WithDefinedIndexes(Context, m_definedMappings, appendUris: false);
+                }
                 value = value.WithDecodedBody(Context);
+                if (isEncoded && value.Encoding == ExtensionObjectEncoding.EncodeableObject)
+                {
+                    // what the body cannot use is unknown now, so the context has all other indexes
+                    definedNamespaces = int.MaxValue;
+                    definedServers = int.MaxValue;
+                }
             }
 
             // write the type id.
@@ -1298,10 +1326,10 @@ namespace Opc.Ua
             }
 
             // the index is that of the URI, whether the value can use it or not
-            int definedNamespaces = m_definedNamespaces;
-            m_definedNamespaces = hasTypeUri ? int.MaxValue : definedNamespaces;
+            int outerDefinedNamespaces = m_definedNamespaces;
+            m_definedNamespaces = hasTypeUri ? int.MaxValue : outerDefinedNamespaces;
             WriteNodeId(null, localTypeId);
-            m_definedNamespaces = definedNamespaces;
+            m_definedNamespaces = outerDefinedNamespaces;
 
             if (m_usedNamespaces != null)
             {
@@ -1373,6 +1401,19 @@ namespace Opc.Ua
                     value);
             }
 
+            int outerDefinedServers = m_definedServers;
+            m_definedNamespaces = definedNamespaces;
+            m_definedServers = definedServers;
+            WriteEncodeableBody(encodeable);
+            m_definedNamespaces = outerDefinedNamespaces;
+            m_definedServers = outerDefinedServers;
+        }
+
+        /// <summary>
+        /// Writes the length and the fields of a decoded body.
+        /// </summary>
+        private void WriteEncodeableBody(IEncodeable encodeable)
+        {
             // check if it possible to write the extension directly to the stream.
             BinaryWriter? writer = m_writer;
             if (writer?.BaseStream.CanSeek == true)
@@ -1425,6 +1466,7 @@ namespace Opc.Ua
                 encoder.m_definedNamespaces = m_definedNamespaces;
                 encoder.m_definedServers = m_definedServers;
                 encoder.m_typeNamespaces = m_typeNamespaces;
+                encoder.m_definedMappings = m_definedMappings;
                 encoder.m_usedNamespaces = m_usedNamespaces;
                 encoder.m_usedServers = m_usedServers;
                 encoder.m_nestingLevel = m_nestingLevel;
@@ -3250,6 +3292,7 @@ namespace Opc.Ua
         private int m_definedNamespaces = int.MaxValue;
         private int m_definedServers = int.MaxValue;
         private int m_typeNamespaces = int.MaxValue;
+        private DefinedIndexMappings? m_definedMappings;
         private bool[]? m_usedNamespaces;
         private bool[]? m_usedServers;
         private uint m_nestingLevel;

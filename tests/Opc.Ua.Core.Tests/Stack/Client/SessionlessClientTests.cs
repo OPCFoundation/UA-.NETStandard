@@ -2006,6 +2006,53 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A body that one client has received can be sent by another one. That one has as many
+        /// URIs, but with other indexes, so the body is only sent if its indexes can be translated.
+        /// </summary>
+        [Test]
+        public async Task ABodyOfAnotherClientKeepsItsMeaningAsync(
+            [Values] bool useVersion,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding encoding)
+        {
+            var source = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient reader = CreateClient(source, useVersion);
+            ushort sourceIndex = source.NamespaceIndex(UriA);
+            source.Handler = _ => FakeServer.Response(
+                new Variant(Structure.Encoded(encoding, sourceIndex, source.ServerContext)));
+            ReadResponse response = await ReadAsync(reader, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+
+            var target = new FakeServer(m_encoding, m_telemetry);
+            target.ServerContext.NamespaceUris.Update(
+                [Ua.Namespaces.OpcUa, UriA, UriB, "urn:sessionless:other"]);
+            target.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            Assert.That(target.NamespaceIndex(UriA), Is.Not.EqualTo(sourceIndex), "the test needs different indexes");
+            using SessionlessClient writer = CreateClient(target, useVersion);
+            if (!useVersion)
+            {
+                // the client gets the URIs with the first response, or reads them before the first call
+                await ReadAsync(writer, ObjectIds.Server).ConfigureAwait(false);
+                Assert.That(writer.NamespaceUris.Count, Is.EqualTo(reader.NamespaceUris.Count));
+            }
+            target.Requests.Clear();
+            await AssertCannotBeSentAsync(writer, target, body).ConfigureAwait(false);
+
+            using SessionlessClient other = CreateClient(target, useVersion);
+            other.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            if (!useVersion)
+            {
+                await ReadAsync(other, ObjectIds.Server).ConfigureAwait(false);
+            }
+            Structure received = await WriteStructureAsync(other, target, body).ConfigureAwait(false);
+
+            Assert.That(received.Node, Is.EqualTo(new NodeId("node", target.NamespaceIndex(UriA))));
+            Assert.That(body.TryGetValue(out Structure? structure, other.MessageContext), Is.True);
+            Assert.That(
+                structure!.Node,
+                Is.EqualTo(new NodeId("node", (ushort)other.NamespaceUris.GetIndex(UriA))));
+        }
+
+        /// <summary>
         /// Whether a message can have a body with this encoding. Only JSON messages can have a
         /// JSON body.
         /// </summary>

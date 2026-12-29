@@ -2177,7 +2177,7 @@ namespace Opc.Ua
             if (m_keepsMappingsWithBodies)
             {
                 value = value.WithIndexMappings(
-                    m_namespaceMappings, m_serverMappings, m_options.UpdateNamespaceTable);
+                    Context, m_namespaceMappings, m_serverMappings, m_options.UpdateNamespaceTable);
             }
         }
 

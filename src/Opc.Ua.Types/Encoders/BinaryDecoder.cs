@@ -1891,7 +1891,7 @@ namespace Opc.Ua
                     extension.TypeId,
                     ReadByteStringBytes(length));
                 return m_keepsMappingsWithBodies
-                    ? extension.WithIndexMappings(m_namespaceMappings, m_serverMappings)
+                    ? extension.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings)
                     : extension;
             }
 
@@ -4392,7 +4392,7 @@ namespace Opc.Ua
 
                 if (m_keepsMappingsWithBodies)
                 {
-                    return extension.WithIndexMappings(m_namespaceMappings, m_serverMappings);
+                    return extension.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings);
                 }
                 if (m_undefinedIndexesAreUnknown && extension.Encoding == ExtensionObjectEncoding.Xml)
                 {

@@ -540,6 +540,7 @@ namespace Opc.Ua
         /// itself if it has no such body, or a body that a policy retains: that one keeps its own
         /// mappings.
         /// </summary>
+        /// <param name="messageContext">The context the extension object was received with.</param>
         /// <param name="namespaceMappings">The index in the context for each namespace index in
         /// the body.</param>
         /// <param name="serverMappings">The index in the context for each server index in the
@@ -548,28 +549,48 @@ namespace Opc.Ua
         /// context does not know is appended to its tables when the body is decoded.</param>
         [Pure]
         internal ExtensionObject WithIndexMappings(
+            IServiceMessageContext messageContext,
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             bool appendUris = false)
         {
-            switch (m_rawBody)
+            if (!IsUnmappedBody(out bool mayHaveIndexes))
             {
-                case ByteString { IsNull: false }:
-                case XmlElement { IsEmpty: false }:
-                    break;
-                case string json when MayHaveIndexes(json):
-                    break;
-                case string when appendUris:
-                    // there are no indexes to translate, so only the URIs matter
-                    namespaceMappings = null;
-                    serverMappings = null;
-                    break;
-                default:
-                    return this;
+                return this;
             }
-            return new ExtensionObject(
-                TypeId,
-                new MappedExtensionObjectBody(m_rawBody, namespaceMappings, serverMappings, appendUris));
+            // without indexes only the URIs matter
+            return mayHaveIndexes
+                ? WithMappedBody(messageContext, namespaceMappings, serverMappings, appendUris)
+                : WithMappedBody(messageContext, null, null, appendUris);
+        }
+
+        /// <summary>
+        /// Keeps with a body that the caller created which indexes it can use, like
+        /// <see cref="WithIndexMappings"/> does with a received one. The others stay unknown, also if
+        /// the context gets them before the body is decoded.
+        /// </summary>
+        /// <param name="messageContext">The context the extension object belongs to.</param>
+        /// <param name="defined">The indexes that the body can use.</param>
+        /// <param name="appendUris">Whether a namespace or server URI in a JSON body that the
+        /// context does not know is appended to its tables when the body is decoded.</param>
+        [Pure]
+        internal ExtensionObject WithDefinedIndexes(
+            IServiceMessageContext messageContext,
+            DefinedIndexMappings defined,
+            bool appendUris)
+        {
+            if (!IsUnmappedBody(out bool mayHaveIndexes))
+            {
+                return this;
+            }
+            // the mappings are as long as the tables, so they are only created if they are needed
+            return mayHaveIndexes
+                ? WithMappedBody(
+                    messageContext,
+                    defined.GetNamespaces(messageContext),
+                    defined.GetServers(messageContext),
+                    appendUris)
+                : WithMappedBody(messageContext, null, null, appendUris);
         }
 
         /// <summary>
@@ -582,6 +603,8 @@ namespace Opc.Ua
         /// The decoded body does not have a URI in a JSON body that the context does not know,
         /// unless <see cref="WithIndexMappings"/> kept that it is appended to the tables: a NodeId
         /// becomes a string in namespace 0 (OPC 10000-6 §5.4.2.10).
+        /// A body that a policy retains is returned as it is: only the application resolves it, and
+        /// <see cref="ValidateForwarding"/> has refused it if an index in it changes.
         /// </remarks>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if the body cannot be decoded.</exception>
@@ -589,7 +612,8 @@ namespace Opc.Ua
         internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext)
         {
             object? body = ResolvedBody;
-            if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true } ||
+            if (CapturePolicy != null ||
+                body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true } ||
                 (body is string json && !MayHaveIndexes(json)))
             {
                 return this;
@@ -721,7 +745,16 @@ namespace Opc.Ua
             {
                 return false;
             }
-            var mapped = m_rawBody as MappedExtensionObjectBody;
+            MappedExtensionObjectBody? mapped = null;
+            if (m_rawBody is MappedExtensionObjectBody received)
+            {
+                // the context can be another one than the body was received with
+                mapped = received.MapTo(context);
+                if (mapped == null)
+                {
+                    return false;
+                }
+            }
             IEncodeable? decoded = raw switch
             {
                 ByteString binary when !binary.IsNull =>
@@ -848,6 +881,39 @@ namespace Opc.Ua
         private bool MayHaveIndexes(string json)
         {
             return IndexMapping.MayHaveIndexes(json, skipTypeId: !TypeId.IsNull && TypeId.ServerIndex == 0);
+        }
+
+        private ExtensionObject WithMappedBody(
+            IServiceMessageContext messageContext,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
+            bool appendUris)
+        {
+            if (namespaceMappings == null && serverMappings == null && !appendUris)
+            {
+                return this;
+            }
+            return new ExtensionObject(
+                TypeId,
+                new MappedExtensionObjectBody(
+                    m_rawBody!, messageContext, namespaceMappings, serverMappings, appendUris));
+        }
+
+        /// <summary>
+        /// Whether the body is encoded and has the indexes of the context, and not those of a
+        /// message or of a policy that retains it.
+        /// </summary>
+        /// <param name="mayHaveIndexes">Whether there can be an index in the body.</param>
+        private bool IsUnmappedBody(out bool mayHaveIndexes)
+        {
+            mayHaveIndexes = m_rawBody switch
+            {
+                ByteString binary => !binary.IsNull,
+                XmlElement xml => !xml.IsEmpty,
+                string json => MayHaveIndexes(json),
+                _ => false
+            };
+            return mayHaveIndexes || m_rawBody is string;
         }
 
         private bool TryDecodeValue(

@@ -2801,9 +2801,8 @@ namespace Opc.Ua
             {
                 // The context gets the URIs in a JSON body, so that they are written again. The
                 // indexes in the body are those of the tables before.
-                m_sameNamespaces ??= IndexMapping.CreateIdentity((int)m_definedNamespaces);
-                m_sameServers ??= IndexMapping.CreateIdentity((int)m_definedServers);
-                value = value.WithIndexMappings(m_sameNamespaces, m_sameServers, appendUris: true);
+                m_definedMappings ??= new DefinedIndexMappings((int)m_definedNamespaces, (int)m_definedServers);
+                value = value.WithDefinedIndexes(Context, m_definedMappings, appendUris: true);
             }
             value = value.WithDecodedBody(Context);
 
@@ -3247,8 +3246,7 @@ namespace Opc.Ua
         // the indexes from here on are unknown, unless a body that was decoded for this has them
         private long m_definedNamespaces = long.MaxValue;
         private long m_definedServers = long.MaxValue;
-        private ushort[]? m_sameNamespaces;
-        private ushort[]? m_sameServers;
+        private DefinedIndexMappings? m_definedMappings;
         private bool m_disposed;
         private long m_messageStart = -1;
         private const int kMaxPooledJsonWriters = 32;

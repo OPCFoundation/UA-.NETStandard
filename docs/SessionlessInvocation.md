@@ -355,6 +355,10 @@ registered, such a structure can only be sent while the client has the same name
 and servers with the same indexes as the server it is from. Otherwise the call fails
 with `Bad_EncodingError`. A JSON structure without indexes in its fields can always be
 sent.
+The structure remembers the URIs of its indexes. So another client, whose tables differ,
+can decode and send it as well if it knows the type and all namespaces and servers that
+the first client knew from the server. Otherwise `TryGetValue` with the `MessageContext` of
+that client returns `false`, and the call fails with `Bad_EncodingError`.
 An undecoded body that the caller creates has the indexes of the client, like the rest
 of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
 can have URIs that the client does not know. The client can append them to its tables
@@ -365,7 +369,8 @@ before the server got another namespace. Decode bodies to compare their values.
 A body that a Session retains in the mode `Explicit` (see
 [Client Complex Types](ComplexTypes.md)) has the indexes of that Session. It can only be
 sent as it is if the tables of the client and the encoding match. Otherwise the call fails
-with `Bad_EncodingError`: resolve the body and use the indexes of the client in it.
+with `Bad_EncodingError`: resolve the body and use the indexes of the client in it. The same
+is true if the client has to find the indexes in the request, see **A series of calls**.
 A server built with this stack refuses a structure of a type that it does not know with
 `Bad_DataTypeIdUnknown` if the request lists the URIs, because it cannot translate the
 indexes in it. Write such a structure with `UseUrisVersion`: the client translates the

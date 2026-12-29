@@ -16,6 +16,7 @@ namespace Opc.Ua
         /// Creates the body.
         /// </summary>
         /// <param name="body">The binary, XML or JSON body as it was received.</param>
+        /// <param name="context">The context with the tables the mappings are for.</param>
         /// <param name="namespaceMappings">The index in the context for each namespace index in
         /// the body; <c>null</c> if the body has none.</param>
         /// <param name="serverMappings">The index in the context for each server index in the
@@ -24,6 +25,7 @@ namespace Opc.Ua
         /// context does not know is appended to its tables when the body is decoded.</param>
         public MappedExtensionObjectBody(
             object body,
+            IServiceMessageContext context,
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             bool appendUris)
@@ -32,6 +34,9 @@ namespace Opc.Ua
             NamespaceMappings = namespaceMappings;
             ServerMappings = serverMappings;
             AppendUris = appendUris;
+            // the URIs are shared with the table and not copied for every body
+            m_namespaceUris = namespaceMappings == null ? default : context.NamespaceUris.CapturePrefix(out _);
+            m_serverUris = serverMappings == null ? default : context.ServerUris.CapturePrefix(out _);
         }
 
         /// <summary>
@@ -61,19 +66,41 @@ namespace Opc.Ua
         /// Whether every index means the same in the body and in a context, so that the body can
         /// be used in the context as it is.
         /// </summary>
-        /// <param name="context">The context the body was received with. Its tables can have
-        /// grown since then.</param>
+        /// <param name="context">The context. It need not be the one the body was received with,
+        /// whose tables can have changed since then as well.</param>
         public bool HasIndexesOf(IServiceMessageContext context)
         {
-            return !IndexMapping.ChangesIndexes(context, NamespaceMappings, ServerMappings);
+            return !IndexMapping.ChangesIndexes(context, NamespaceMappings, ServerMappings) &&
+                ReferenceEquals(MapTo(context), this);
+        }
+
+        /// <summary>
+        /// Returns the body with mappings to the indexes of a context: the body itself if they are
+        /// the same, and <c>null</c> if the context does not have a URI that the body can refer to.
+        /// </summary>
+        /// <param name="context">The context, like that of <see cref="HasIndexesOf"/>.</param>
+        public MappedExtensionObjectBody? MapTo(IServiceMessageContext context)
+        {
+            ushort[]? namespaceMappings = NamespaceMappings;
+            ushort[]? serverMappings = ServerMappings;
+            if (!TryMapTo(context.NamespaceUris, m_namespaceUris, ref namespaceMappings) ||
+                !TryMapTo(context.ServerUris, m_serverUris, ref serverMappings))
+            {
+                return null;
+            }
+            return ReferenceEquals(namespaceMappings, NamespaceMappings) &&
+                ReferenceEquals(serverMappings, ServerMappings)
+                    ? this
+                    : new MappedExtensionObjectBody(
+                        Body, context, namespaceMappings, serverMappings, AppendUris);
         }
 
         /// <summary>
         /// Whether every index means the same in two bodies.
         /// </summary>
-        /// <param name="left">The indexes of the first body; <c>null</c> for those of the
+        /// <param name="left">The first body; <c>null</c> for one with the indexes of the
         /// context.</param>
-        /// <param name="right">The indexes of the second body, like <paramref name="left"/>.</param>
+        /// <param name="right">The second body, like <paramref name="left"/>.</param>
         /// <remarks>
         /// The indexes in the bodies are not known, so all that a body can have are compared. An
         /// index beyond the end of a mapping is <see cref="IndexMapping.Unknown"/>, but one of a
@@ -82,26 +109,108 @@ namespace Opc.Ua
         /// </remarks>
         public static bool HaveSameIndexes(MappedExtensionObjectBody? left, MappedExtensionObjectBody? right)
         {
+            if (left == null || right == null)
+            {
+                return (left ?? right) is null or { NamespaceMappings: null, ServerMappings: null };
+            }
             return ReferenceEquals(left, right) ||
-                (HaveSameIndexes(left?.NamespaceMappings, right?.NamespaceMappings) &&
-                    HaveSameIndexes(left?.ServerMappings, right?.ServerMappings));
+                (HaveSameIndexes(
+                    left.NamespaceMappings, left.m_namespaceUris, right.NamespaceMappings, right.m_namespaceUris) &&
+                    HaveSameIndexes(
+                        left.ServerMappings, left.m_serverUris, right.ServerMappings, right.m_serverUris));
         }
 
-        private static bool HaveSameIndexes(ushort[]? left, ushort[]? right)
+        private static bool HaveSameIndexes(
+            ushort[]? left,
+            ArrayOf<string> leftUris,
+            ushort[]? right,
+            ArrayOf<string> rightUris)
         {
             if (left == null || right == null)
             {
                 return left == right;
             }
+            bool isSameTable = AreOfSameTable(leftUris, rightUris);
+            if (isSameTable && ReferenceEquals(left, right))
+            {
+                // the responses with one version of the Server's tables share the mappings
+                return true;
+            }
             for (int ii = 0; ii < Math.Max(left.Length, right.Length); ii++)
             {
-                if (IndexMapping.Map(left, (uint)ii, undefinedIsUnknown: true) !=
-                    IndexMapping.Map(right, (uint)ii, undefinedIsUnknown: true))
+                ushort leftIndex = IndexMapping.Map(left, (ushort)ii, undefinedIsUnknown: true);
+                ushort rightIndex = IndexMapping.Map(right, (ushort)ii, undefinedIsUnknown: true);
+                string? leftUri = isSameTable ? null : GetUri(leftUris, leftIndex);
+                string? rightUri = isSameTable ? null : GetUri(rightUris, rightIndex);
+                if (leftUri == null && rightUri == null
+                    ? leftIndex != rightIndex
+                    : !string.Equals(leftUri, rightUri, StringComparison.Ordinal))
                 {
                     return false;
                 }
             }
             return true;
         }
+
+        /// <summary>
+        /// Replaces mappings to the indexes of other URIs with those to the indexes of a table.
+        /// Keeps the mappings if each of their indexes has the same URI in the table.
+        /// </summary>
+        /// <param name="table">The table.</param>
+        /// <param name="uris">The URIs of the indexes in <paramref name="mappings"/>.</param>
+        /// <param name="mappings">The mappings; <c>null</c> if there are none.</param>
+        /// <returns><c>false</c> if the table does not have one of the URIs.</returns>
+        private static bool TryMapTo(StringTable table, ArrayOf<string> uris, ref ushort[]? mappings)
+        {
+            if (mappings == null)
+            {
+                return true;
+            }
+            ArrayOf<string> current = table.CapturePrefix(out _);
+            if (AreOfSameTable(uris, current))
+            {
+                return true;
+            }
+            ushort[]? changed = null;
+            for (int ii = 0; ii < mappings.Length; ii++)
+            {
+                ushort index = mappings[ii];
+                string? uri = GetUri(uris, index);
+                if (string.Equals(uri, GetUri(current, index), StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                int newIndex = string.IsNullOrEmpty(uri) ? -1 : table.GetIndex(uri!);
+                if (newIndex < 0)
+                {
+                    return false;
+                }
+                changed ??= (ushort[])mappings.Clone();
+                changed[ii] = (ushort)newIndex;
+            }
+            mappings = changed ?? mappings;
+            return true;
+        }
+
+        /// <summary>
+        /// Whether the URIs were taken from one table that only got others in between. It keeps
+        /// them in the same memory then, unless it had to move them.
+        /// </summary>
+        private static bool AreOfSameTable(ArrayOf<string> left, ArrayOf<string> right)
+        {
+            return left.Count > 0 && right.Count > 0 && left.Span[..1] == right.Span[..1];
+        }
+
+        /// <summary>
+        /// Returns the URI of an index; <c>null</c> for index 0, which is OPC UA or the server itself
+        /// in every table, and for an index the table does not have.
+        /// </summary>
+        private static string? GetUri(ArrayOf<string> uris, ushort index)
+        {
+            return index != 0 && index < uris.Count ? uris[index] : null;
+        }
+
+        private readonly ArrayOf<string> m_namespaceUris;
+        private readonly ArrayOf<string> m_serverUris;
     }
 }
