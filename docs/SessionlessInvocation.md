@@ -331,7 +331,8 @@ and refuses those of the [REST binding](WebApi.md), which have no envelope.
 **Indexes.** The indexes in requests and responses are those of
 `client.NamespaceUris` and `client.ServerUris`, not those of the server. Get the
 index for a URI with `GetIndexOrAppend`. The client appends the URIs the server
-uses, so an index keeps its meaning even if the server changes its tables.
+uses, so an index keeps its meaning even if the server changes its tables. An index
+beyond the end of the tables of the client is sent as an unknown one.
 
 **Namespaces the server does not know.** The binary encoding sends one as an unknown
 index, the JSON encoding as its URI, as OPC 10000-6
@@ -351,7 +352,8 @@ with `Bad_EncodingError`. A JSON structure without indexes in its fields can alw
 sent.
 An undecoded body that the caller creates has the indexes of the client, like the rest
 of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
-can have URIs that the client does not know.
+can have URIs that the client does not know. The client can append them to its tables
+while it encodes the request, but that defines no index in it.
 Undecoded bodies are only equal if their indexes mean the same as well. So a body from
 the server differs from one the caller created, and from the same body in a response from
 before the server got another namespace. Decode bodies to compare their values.
@@ -397,10 +399,9 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
 - A server without a UrisVersion gets the lists. So does one that cannot return the
   UrisVersion and both tables in one Read, because its `MaxNodesPerRead` is less than
   three (`Bad_TooManyOperations`) or the tables are too long for a response
-  (`Bad_ResponseTooLarge`).
-- A request with an undecoded body of an unknown type has the lists as well, unless
-  the indexes of the client are those of the server: the client cannot translate the
-  indexes in it.
+  (`Bad_ResponseTooLarge`). The client does not try to read them again then.
+- A request with an undecoded body of an unknown type has the lists as well: the
+  client cannot translate the indexes in it.
 - Disposing the client while it reads the tables ends the calls that wait for them
   with `Bad_SecureChannelClosed`.
 

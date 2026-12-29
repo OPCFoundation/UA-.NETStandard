@@ -283,8 +283,7 @@ namespace Opc.Ua
 
         private bool TryDecodeValue(
             IServiceMessageContext messageContext,
-            [NotNullWhen(true)] out IEncodeable? encodeable,
-            bool appendUris = false)
+            [NotNullWhen(true)] out IEncodeable? encodeable)
         {
             try
             {
@@ -295,7 +294,7 @@ namespace Opc.Ua
                     XmlElement xml =>
                         DecodeXml(xml, messageContext),
                     string json =>
-                        DecodeJson(json, messageContext, appendUris),
+                        DecodeJson(json, messageContext),
                     _ => default
                 };
                 return encodeable != null &&
@@ -388,7 +387,7 @@ namespace Opc.Ua
             }
         }
 
-        private IEncodeable? DecodeJson(string json, IServiceMessageContext messageContext, bool appendUris)
+        private IEncodeable? DecodeJson(string json, IServiceMessageContext messageContext)
         {
             if (!messageContext.Factory.TryGetEncodeableType(TypeId, out _))
             {
@@ -399,7 +398,7 @@ namespace Opc.Ua
             using var decoder = new JsonDecoder(
                 "{\"" + JsonProperties.UaBody + "\":" + json + "}",
                 messageContext,
-                new JsonDecoderOptions { UpdateNamespaceTable = appendUris || mapped?.AppendUris == true });
+                new JsonDecoderOptions { UpdateNamespaceTable = mapped?.AppendUris == true });
             if (mapped != null)
             {
                 decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
@@ -748,13 +747,15 @@ namespace Opc.Ua
         /// decoded: nothing in it is to translate.
         /// </summary>
         /// <param name="messageContext">The context the extension object belongs to.</param>
-        /// <param name="appendUris">Whether a namespace or server URI in a JSON body that the
-        /// context does not know is appended to its tables. Otherwise the decoded body does not
-        /// have the URI: a NodeId becomes a string in namespace 0 (OPC 10000-6 §5.4.2.10).</param>
+        /// <remarks>
+        /// The decoded body does not have a URI in a JSON body that the context does not know,
+        /// unless <see cref="WithIndexMappings"/> kept that it is appended to the tables: a NodeId
+        /// becomes a string in namespace 0 (OPC 10000-6 §5.4.2.10).
+        /// </remarks>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if the body cannot be decoded.</exception>
         [Pure]
-        internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext, bool appendUris = false)
+        internal ExtensionObject WithDecodedBody(IServiceMessageContext messageContext)
         {
             object? body = ResolvedBody;
             if (body is null or IEncodeable or ByteString { IsNull: true } or XmlElement { IsEmpty: true } ||
@@ -762,7 +763,7 @@ namespace Opc.Ua
             {
                 return this;
             }
-            if (TryDecodeValue(messageContext, out IEncodeable? encodeable, appendUris))
+            if (TryDecodeValue(messageContext, out IEncodeable? encodeable))
             {
                 return new ExtensionObject(TypeId, encodeable);
             }

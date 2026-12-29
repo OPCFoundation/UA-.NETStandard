@@ -371,19 +371,17 @@ namespace Opc.Ua
             ArrayOf<string?> serverUris = response.ServerUris;
             if (tables != null)
             {
-                if (namespaceUris.Count > 0 || serverUris.Count > 0)
-                {
-                    // The Server accepted the version, but a table changed while the Service ran.
-                    // The response can use an index that is not in the tables with that version.
-                    Forget(tables);
-                }
-                if (namespaceUris.Count == 0)
+                if (namespaceUris.Count == 0 && serverUris.Count == 0)
                 {
                     namespaceUris = WithoutIndexZero(tables.Namespaces);
-                }
-                if (serverUris.Count == 0)
-                {
                     serverUris = WithoutIndexZero(tables.Servers);
+                }
+                else
+                {
+                    // The Server accepted the version, but a table changed while the Service ran.
+                    // The response can use an index that is not in the tables with that version, so
+                    // it lists the URIs of both. An empty list is a table with index 0 only.
+                    Forget(tables);
                 }
             }
 
@@ -429,26 +427,18 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Refers to the tables of the Server by their version.
+        /// Refers to the tables of the Server by their version. There are mappings also if the
+        /// Server has the same tables as this channel: an index that neither of them defines has
+        /// to be sent as unknown, because the Server could define it later.
         /// </summary>
         private MessageUris GetUris(ServerTables tables)
         {
             return new MessageUris(
                 [],
                 [],
-                MapToServer(tables.Namespaces, MessageContext.NamespaceUris),
-                MapToServer(tables.Servers, MessageContext.ServerUris),
+                tables.Namespaces.CreateIndexMapping(WithoutIndexZero(MessageContext.NamespaceUris)),
+                tables.Servers.CreateIndexMapping(WithoutIndexZero(MessageContext.ServerUris)),
                 tables);
-        }
-
-        /// <summary>
-        /// Returns the index in a table of the Server for each index in a table of this channel;
-        /// <c>null</c> if every index means the same in both, so that nothing is to translate.
-        /// </summary>
-        private static ushort[]? MapToServer(StringTable serverTable, StringTable table)
-        {
-            ushort[] mapping = serverTable.CreateIndexMapping(WithoutIndexZero(table));
-            return IndexMapping.ChangesIndexes(mapping, serverTable.Count) ? mapping : null;
         }
 
         /// <summary>
@@ -523,18 +513,24 @@ namespace Opc.Ua
                     }
 
                     SessionlessInvokeConnection connection = m_connection;
-                    // the request uses no index but 0, so it lists no URIs
-                    IServiceResponse response = (await InvokeAsync(
-                        CreateReadRequest(request.RequestHeader),
-                        DataTypes.ReadRequest,
-                        new MessageUris([], []),
-                        ct).ConfigureAwait(false))!;
+                    IServiceResponse response;
+                    try
+                    {
+                        // the request uses no index but 0, so it lists no URIs
+                        response = (await InvokeAsync(
+                            CreateReadRequest(request.RequestHeader),
+                            DataTypes.ReadRequest,
+                            new MessageUris([], []),
+                            ct).ConfigureAwait(false))!;
+                    }
+                    catch (ServiceResultException e) when (IsReadLimitExceeded(e.StatusCode))
+                    {
+                        // UA TCP aborts a response that is too long, and there is no fault then
+                        return (DoNotReadServerTables(), null);
+                    }
                     if (IsReadLimitExceeded(response.ResponseHeader.ServiceResult))
                     {
-                        // The Server can still accept requests that list their URIs.
-                        tables = ServerTables.CreateWithoutVersion(connection);
-                        m_serverTables = tables;
-                        return (tables, null);
+                        return (DoNotReadServerTables(), null);
                     }
                     if (response is not ReadResponse read ||
                         StatusCode.IsBad(read.ResponseHeader.ServiceResult))
@@ -556,6 +552,19 @@ namespace Opc.Ua
             {
                 m_readLock.Release();
             }
+        }
+
+        /// <summary>
+        /// Makes all requests list their URIs, which the Server can still accept. The tables are
+        /// not read again, also not on another connection: a channel can close its connection, which
+        /// Sessions can use as well, when a response is too long.
+        /// </summary>
+        private ServerTables DoNotReadServerTables()
+        {
+            // nobody loses this connection
+            var tables = ServerTables.CreateWithoutVersion(new SessionlessInvokeConnection());
+            m_serverTables = tables;
+            return tables;
         }
 
         /// <summary>
@@ -685,9 +694,9 @@ namespace Opc.Ua
         /// <param name="NamespaceUris">The namespace URIs of the indexes 1, 2, ….</param>
         /// <param name="ServerUris">The server URIs of the indexes 1, 2, ….</param>
         /// <param name="NamespaceMappings">The namespace index in the message for each index of
-        /// this channel; <c>null</c> if they are the same.</param>
+        /// this channel; <c>null</c> if the lists have all of them, in the same order.</param>
         /// <param name="ServerMappings">The server index in the message for each index of this
-        /// channel; <c>null</c> if they are the same.</param>
+        /// channel, like <paramref name="NamespaceMappings"/>.</param>
         /// <param name="Tables">The tables of the Server the message refers to by their version;
         /// <c>null</c> if the message lists the URIs.</param>
         private readonly record struct MessageUris(

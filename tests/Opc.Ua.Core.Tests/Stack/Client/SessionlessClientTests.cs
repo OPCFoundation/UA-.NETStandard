@@ -147,6 +147,51 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// An index that is in no table is also unknown to a server that has the same tables as
+        /// the client. It could define the index later, for a namespace the caller did not mean.
+        /// </summary>
+        [Test]
+        public async Task AnIndexNeitherSideDefinesIsUnknownAsync([Values] bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            Assert.That(client.NamespaceUris.ToArray(), Is.EqualTo(server.ServerContext.NamespaceUris.ToArray()));
+            Assert.That(client.ServerUris.ToArray(), Is.EqualTo(server.ServerContext.ServerUris.ToArray()));
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            ushort undefined = (ushort)client.NamespaceUris.Count;
+            var node = new NodeId("node", undefined);
+            var bodies = new List<ExtensionObject>
+            {
+                new(new Structure { Node = node }),
+                Structure.Encoded(ExtensionObjectEncoding.Binary, undefined, client.MessageContext),
+                Structure.Encoded(ExtensionObjectEncoding.Xml, undefined, client.MessageContext)
+            };
+            if (CanSend(ExtensionObjectEncoding.Json))
+            {
+                bodies.Add(Structure.Encoded(ExtensionObjectEncoding.Json, undefined, client.MessageContext));
+            }
+
+            Variant[] received = await WriteAsync(
+                client,
+                server,
+                [
+                    new Variant(new ExpandedNodeId(node, null, (uint)client.ServerUris.Count)),
+                    .. bodies.Select(body => new Variant(body))
+                ]).ConfigureAwait(false);
+
+            var unknown = new NodeId("node", ushort.MaxValue);
+            Assert.That(
+                received[0].TryGetValue(out ExpandedNodeId remote) ? remote : default,
+                Is.EqualTo(new ExpandedNodeId(unknown, null, ushort.MaxValue)));
+            Assert.That(
+                received.Skip(1).Select(value => GetNode(value, server.ServerContext)),
+                Is.EqualTo(bodies.Select(_ => unknown)));
+            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(useVersion ? server.Version : 0));
+        }
+
+        /// <summary>
         /// Without a version every request lists the URIs, without index 0.
         /// </summary>
         [Test]
@@ -477,6 +522,31 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// The response lists the URIs of both tables or of none. So an empty list next to another
+        /// one is a table that has only index 0 now, and not the one the client has read.
+        /// </summary>
+        [Test]
+        public async Task AnEmptyListInTheResponseReplacesTheTableAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            uint remote = server.ServerIndex(RemoteUri);
+            Assert.That(client.ServerUris.GetIndex(RemoteUri), Is.EqualTo(remote));
+            server.Handler = _ =>
+            {
+                server.InsertNamespace("urn:sessionless:inserted");
+                server.ServerContext.ServerUris.Update([ServerUri]);
+                return FakeServer.Response(new Variant(new ExpandedNodeId(new NodeId("x", 0), null, remote)));
+            };
+
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(response.Results[0].WrappedValue.TryGetValue(out ExpandedNodeId nodeId), Is.True);
+            Assert.That(nodeId.ServerIndex, Is.EqualTo((uint)ushort.MaxValue));
+        }
+
+        /// <summary>
         /// A server without a version gets the lists.
         /// </summary>
         [Test]
@@ -516,23 +586,29 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
-        /// A server whose limits do not allow to read the tables gets the lists. The client does
-        /// not try again on the same connection.
+        /// A server whose limits do not allow to read the tables gets the lists, whether it answers
+        /// with a fault or the channel fails the request, as it does if the server aborts a response
+        /// that is too long. The client does not try again, also not on another connection.
         /// </summary>
         [Test]
-        public async Task AServerThatCannotReadTheTablesGetsTheUrisAsync([Values] bool tooManyNodes)
+        public async Task AServerThatCannotReadTheTablesGetsTheUrisAsync(
+            [Values] bool tooManyNodes,
+            [Values] bool isThrown)
         {
             StatusCode refused = tooManyNodes ? StatusCodes.BadTooManyOperations : StatusCodes.BadResponseTooLarge;
             var server = new FakeServer(m_encoding, m_telemetry)
             {
                 Refuse = envelope => envelope.Request is ReadRequest { NodesToRead.Count: > 1 }
                     ? refused
-                    : StatusCodes.Good
+                    : StatusCodes.Good,
+                ThrowsRefusals = isThrown
             };
-            using SessionlessClient client = CreateClient(server, useVersion: true);
+            Mock<IManagedTransportChannel> channel = CreateManagedChannel(server);
+            using var client = new SessionlessClient(channel.Object, m_telemetry, s_versionMode);
             ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
 
             await ReadAsync(client, new NodeId("node", a)).ConfigureAwait(false);
+            RaiseStateChanged(channel, ChannelState.Ready, ChannelState.TransportReconnecting);
             await ReadAsync(client, new NodeId("node", a)).ConfigureAwait(false);
 
             Assert.That(server.Requests, Has.Count.EqualTo(3));
@@ -1086,6 +1162,8 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                         Throws.ArgumentNullException);
                 });
                 await channel.CloseAsync().ConfigureAwait(false);
+                // the second Dispose, at the end of the block, does nothing
+                channel.Dispose();
             }
 
             inner.Verify(c => c.CloseAsync(It.IsAny<CancellationToken>()), Times.Once);
@@ -1230,12 +1308,13 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
-        /// The indexes in a body of an unknown type need no translation if the client has the same
-        /// as the server.
+        /// That is also so if the client has the indexes of the server, because the body can have
+        /// one that neither of them defines. The server accepts the body, also if it does not know
+        /// the type either.
         /// </summary>
         [TestCase(ExtensionObjectEncoding.Binary)]
         [TestCase(ExtensionObjectEncoding.Xml)]
-        public async Task ABodyWithTheIndexesOfTheServerIsSentWithTheVersionAsync(ExtensionObjectEncoding encoding)
+        public async Task ABodyWithTheIndexesOfTheServerIsSentWithTheUrisAsync(ExtensionObjectEncoding encoding)
         {
             var server = new FakeServer(m_encoding, m_telemetry);
             using SessionlessClient client = CreateClient(server, useVersion: true);
@@ -1246,7 +1325,8 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             Assert.That(await WriteAsync(client, server, body).ConfigureAwait(false), Is.EqualTo(body));
 
-            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(server.Version));
+            Assert.That(server.Requests[^1].UrisVersion, Is.Zero);
+            Assert.That(server.Requests[^1].NamespaceUris[a - 1], Is.EqualTo(UriA));
         }
 
         /// <summary>
@@ -1390,6 +1470,59 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 received.Inner.TryGetValue(out Structure? inner, server.ServerContext) ? inner.Node : default,
                 Is.EqualTo(hasIndex ? new NodeId("node", server.NamespaceIndex(UriA)) : default));
             Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(useVersion ? server.Version : 0));
+        }
+
+        /// <summary>
+        /// The client appends such a URI while it encodes the request. That does not define the
+        /// index for the caller: one beyond the end of the tables stays unknown in the same body
+        /// and in the rest of the request.
+        /// </summary>
+        [Test]
+        public async Task AUriInAJsonBodyDefinesNoIndexOfTheRequestAsync(
+            [Values] bool useVersion,
+            [Values] bool hasManyUris)
+        {
+            if (m_encoding == RequestEncoding.Binary)
+            {
+                Assert.Ignore("Only JSON messages can have a JSON body.");
+            }
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            // the first call can append the URIs of the server, which do define indexes
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            for (int ii = 0; hasManyUris && ii <= SessionlessInvokeRequest.MaxUris; ii++)
+            {
+                client.NamespaceUris.Append("urn:sessionless:many:" + ii);
+            }
+            Assert.That(client.NamespaceUris.GetIndex(UriUnknown), Is.Negative);
+            client.MessageContext.Factory.AddEncodeableType(typeof(Structure));
+            server.ServerContext.Factory.AddEncodeableType(typeof(Structure));
+            ushort undefined = (ushort)client.NamespaceUris.Count;
+            var node = new NodeId("node", undefined);
+            string appended = "\"Node\":\"nsu=" + UriUnknown + ";s=node\"";
+            string inner = "{\"UaTypeId\":\"nsu=" + UriA + ";i=1\",\"Node\":\"ns=" + undefined + ";s=node\"}";
+
+            Variant[] received = await WriteAsync(
+                client,
+                server,
+                [
+                    new Variant(new ExtensionObject(
+                        new Structure().TypeId, "{" + appended + ",\"Inner\":" + inner + "}")),
+                    new Variant(Structure.Encoded(ExtensionObjectEncoding.Json, undefined, client.MessageContext)),
+                    new Variant(new ExtensionObject(new Structure { Node = node })),
+                    new Variant(node)
+                ]).ConfigureAwait(false);
+
+            var unknown = new NodeId("node", ushort.MaxValue);
+            Structure outer = GetStructure(received[0], server.ServerContext);
+            Assert.Multiple(() =>
+            {
+                Assert.That(outer.Node, Is.EqualTo(new NodeId("nsu=" + UriUnknown + ";s=node", 0)));
+                Assert.That(GetNode(new Variant(outer.Inner), server.ServerContext), Is.EqualTo(unknown));
+                Assert.That(GetNode(received[1], server.ServerContext), Is.EqualTo(unknown));
+                Assert.That(GetNode(received[2], server.ServerContext), Is.EqualTo(unknown));
+                Assert.That(received[3].TryGetValue(out NodeId last) ? last : default, Is.EqualTo(unknown));
+            });
         }
 
         /// <summary>
@@ -1544,24 +1677,36 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             FakeServer server,
             ExtensionObject value)
         {
+            Variant[] received = await WriteAsync(client, server, [new Variant(value)]).ConfigureAwait(false);
+            return received[0].TryGetValue(out ExtensionObject body) ? body : default;
+        }
+
+        /// <summary>
+        /// Writes values and returns what the server received.
+        /// </summary>
+        private static async Task<Variant[]> WriteAsync(
+            SessionlessClient client,
+            FakeServer server,
+            Variant[] values)
+        {
             Func<IServiceRequest, IServiceResponse> handler = server.Handler;
-            ExtensionObject received = default;
+            Variant[] received = [];
             server.Handler = request =>
             {
-                ((WriteRequest)request).NodesToWrite[0].Value.WrappedValue.TryGetValue(out received);
-                return new WriteResponse { Results = [StatusCodes.Good] };
+                received = [.. ((WriteRequest)request).NodesToWrite.ToArray()!.Select(n => n.Value.WrappedValue)];
+                return new WriteResponse { Results = [.. received.Select(_ => (StatusCode)StatusCodes.Good)] };
             };
             try
             {
                 await client.WriteAsync(
                     null,
                     [
-                        new WriteValue
+                        .. values.Select(value => new WriteValue
                         {
                             NodeId = ObjectIds.Server,
                             AttributeId = Attributes.Value,
-                            Value = new DataValue(new Variant(value))
-                        }
+                            Value = new DataValue(value)
+                        })
                     ],
                     CancellationToken.None).ConfigureAwait(false);
             }
@@ -1570,6 +1715,21 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 server.Handler = handler;
             }
             return received;
+        }
+
+        private static Structure GetStructure(Variant value, IServiceMessageContext context)
+        {
+            Structure? structure = null;
+            Assert.That(
+                value.TryGetValue(out ExtensionObject body) && body.TryGetValue(out structure, context),
+                Is.True,
+                "the structure cannot be decoded");
+            return structure!;
+        }
+
+        private static NodeId GetNode(Variant value, IServiceMessageContext context)
+        {
+            return GetStructure(value, context).Node;
         }
 
         private SessionlessClient CreateClient(FakeServer server, bool useVersion)
@@ -1786,6 +1946,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             public Func<SessionlessInvokeRequest, StatusCode>? Refuse { get; set; }
 
             /// <summary>
+            /// Whether a refused request fails in the channel and is not answered with a fault.
+            /// </summary>
+            public bool ThrowsRefusals { get; init; }
+
+            /// <summary>
             /// Returns what a request waits for before the server gets it.
             /// </summary>
             public Func<CancellationToken, Task>? Hold { get; init; }
@@ -1868,7 +2033,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 StatusCode refused = Refuse?.Invoke(envelope) ?? StatusCodes.Good;
                 if (StatusCode.IsBad(refused))
                 {
-                    return Fault(refused);
+                    return ThrowsRefusals ? throw new ServiceResultException(refused) : Fault(refused);
                 }
                 if (envelope.UrisVersion != 0 && envelope.UrisVersion != Version)
                 {

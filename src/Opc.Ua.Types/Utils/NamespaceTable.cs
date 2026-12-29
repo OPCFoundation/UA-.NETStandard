@@ -115,6 +115,7 @@ namespace Opc.Ua
                 EnsureMutable();
                 m_strings.Clear();
                 m_strings.AddRange(updated);
+                m_storage.Indexes = null;
                 Interlocked.Increment(ref m_version);
 
 #if DEBUG
@@ -218,7 +219,7 @@ namespace Opc.Ua
 
             lock (m_syncRoot)
             {
-                int index = m_strings.IndexOf(value);
+                int index = FindIndex(value, 0);
 
                 if (index == -1)
                 {
@@ -463,9 +464,39 @@ namespace Opc.Ua
                     return -1;
                 }
 
-                return m_strings.IndexOf(value, Math.Min(startIndex, m_strings.Count));
+                return FindIndex(value, startIndex);
             }
         }
+
+        /// <summary>
+        /// Finds the first of equal strings from an index on. The caller holds the lock.
+        /// </summary>
+        /// <remarks>
+        /// A peer decides how many URIs it sends, and each is looked up. So a long table is not
+        /// searched from its start every time. That needs to know all changes, but a derived class
+        /// can change the list itself.
+        /// </remarks>
+        private int FindIndex(string value, int startIndex)
+        {
+            if (m_strings.Count >= kMinIndexedCount &&
+                (GetType() == typeof(NamespaceTable) || GetType() == typeof(StringTable)))
+            {
+                if (!m_storage.GetIndexes(m_strings).TryGetValue(value, out int index))
+                {
+                    return -1;
+                }
+                if (index >= startIndex)
+                {
+                    return index;
+                }
+            }
+            return m_strings.IndexOf(value, Math.Min(startIndex, m_strings.Count));
+        }
+
+        /// <summary>
+        /// The number of strings from which on it is faster to look one up than to compare all.
+        /// </summary>
+        private const int kMinIndexedCount = 32;
 
         /// <summary>
         /// Access the string table from sub classes
@@ -597,6 +628,34 @@ namespace Opc.Ua
 
             /// <summary>Reserves the captured namespace prefix during a decision.</summary>
             internal Publication? PublicationPending;
+
+            /// <summary>
+            /// The index of each string, or the first one of equal strings. Created when one is
+            /// looked up in a long table; <c>null</c> after a change that did not only append.
+            /// </summary>
+            internal Dictionary<string, int>? Indexes;
+
+            /// <summary>
+            /// Returns the index of each string, with those appended since the last call.
+            /// </summary>
+            internal Dictionary<string, int> GetIndexes(List<string> strings)
+            {
+                if (Indexes == null)
+                {
+                    Indexes = new Dictionary<string, int>(strings.Count, StringComparer.Ordinal);
+                    m_indexedCount = 0;
+                }
+                for (; m_indexedCount < strings.Count; m_indexedCount++)
+                {
+                    if (strings[m_indexedCount] is { } value && !Indexes.ContainsKey(value))
+                    {
+                        Indexes.Add(value, m_indexedCount);
+                    }
+                }
+                return Indexes;
+            }
+
+            private int m_indexedCount;
         }
 
         /// <summary>

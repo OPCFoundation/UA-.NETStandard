@@ -1017,6 +1017,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("never-issued-handle")]
         [TestCase("envelope-framing")]
         [TestCase("envelope-without-body")]
+        [TestCase("envelope-with-null-body")]
         public async Task UnattributableMalformedResponseClosesAllPendingRequestsAsync(string malformed)
         {
             var releaseServer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1034,6 +1035,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     bytes = "{\"ServiceId\":\"i=632\",\"LocaleIds\":["u8.ToArray();
                 }
                 else if (malformed == "envelope-without-body")
+                {
+                    bytes = "{\"ServiceId\":\"i=632\",\"LocaleIds\":[\"en\"]}"u8.ToArray();
+                }
+                else if (malformed == "envelope-with-null-body")
                 {
                     bytes = "{\"ServiceId\":\"i=632\",\"Body\":null}"u8.ToArray();
                 }

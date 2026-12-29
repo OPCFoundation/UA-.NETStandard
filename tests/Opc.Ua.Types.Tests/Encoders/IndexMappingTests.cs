@@ -392,6 +392,37 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// A URI that a JSON body appends to the tables defines an index for this body only. One
+        /// beyond the end of the tables stays unknown in the rest of the message. The namespace of
+        /// a DataType is no index of the message.
+        /// </summary>
+        [Test]
+        public void AnAppendedUriDefinesNoIndexOfTheRest()
+        {
+            const string newUri = "urn:indexmapping:new";
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            var value = new Triple
+            {
+                // it is only decoded if it has an index
+                First = new ExtensionObject(
+                    new InnerSample().TypeId, "{\"Node\":\"nsu=" + newUri + ";s=node\",\"Other\":\"ns=1;i=1\"}"),
+                Second = new ExtensionObject(new InnerSample { Node = new NodeId("node", 4), DataTypeUri = newUri }),
+                Third = new ExpandedNodeId(new NodeId("node", 4), null, 1)
+            };
+
+            string message = Encoding.UTF8.GetString(WriteFieldsAsJson(value, context));
+
+            Assert.That(context.NamespaceUris.GetIndex(newUri), Is.EqualTo(4));
+            Assert.That(
+                message,
+                Is.EqualTo(
+                    "{\"First\":{\"UaTypeId\":\"nsu=" + Uri + ";i=11\",\"Node\":\"nsu=" + newUri + ";s=node\"}," +
+                    "\"Second\":{\"UaTypeId\":\"nsu=" + newUri + ";i=11\",\"Node\":\"ns=65535;s=node\"}," +
+                    "\"Third\":\"svr=65535;ns=65535;s=node\"}"));
+        }
+
+        /// <summary>
         /// A JSON body needs a JSON message, whether the indexes are translated or not.
         /// </summary>
         [Test]
@@ -650,7 +681,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 #endif
 
-        private static byte[] WriteFieldsAsJson(Sample value, ServiceMessageContext context)
+        private static byte[] WriteFieldsAsJson<T>(T value, ServiceMessageContext context) where T : IEncodeable
         {
             using var stream = new MemoryStream();
             using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
@@ -904,7 +935,12 @@ namespace Opc.Ua.Types.Tests.Encoders
             /// </summary>
             public string OtherEncodingUri { get; set; } = Uri;
 
-            public ExpandedNodeId TypeId => new(11u, Uri);
+            /// <summary>
+            /// The namespace of the DataType.
+            /// </summary>
+            public string DataTypeUri { get; set; } = Uri;
+
+            public ExpandedNodeId TypeId => new(11u, DataTypeUri);
 
             public ExpandedNodeId BinaryEncodingId => new(12u, OtherEncodingUri);
 
@@ -933,7 +969,58 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             public object Clone()
             {
-                return new InnerSample { Node = Node, Data = Data, OtherEncodingUri = OtherEncodingUri };
+                return new InnerSample
+                {
+                    Node = Node,
+                    Data = Data,
+                    OtherEncodingUri = OtherEncodingUri,
+                    DataTypeUri = DataTypeUri
+                };
+            }
+        }
+
+        /// <summary>
+        /// A message with several values, which are written in their order.
+        /// </summary>
+        public sealed class Triple : IEncodeable
+        {
+            public ExtensionObject First { get; set; }
+
+            public ExtensionObject Second { get; set; }
+
+            public ExpandedNodeId Third { get; set; }
+
+            public ExpandedNodeId TypeId => new(21u, Uri);
+
+            public ExpandedNodeId BinaryEncodingId => new(22u, Uri);
+
+            public ExpandedNodeId XmlEncodingId => new(23u, Uri);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.WriteExtensionObject("First", First);
+                encoder.WriteExtensionObject("Second", Second);
+                encoder.WriteExpandedNodeId("Third", Third);
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                First = decoder.ReadExtensionObject("First");
+                Second = decoder.ReadExtensionObject("Second");
+                Third = decoder.ReadExpandedNodeId("Third");
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is Triple other &&
+                    other.First == First &&
+                    other.Second == Second &&
+                    other.Third == Third;
+            }
+
+            public object Clone()
+            {
+                return new Triple { First = First, Second = Second, Third = Third };
             }
         }
     }

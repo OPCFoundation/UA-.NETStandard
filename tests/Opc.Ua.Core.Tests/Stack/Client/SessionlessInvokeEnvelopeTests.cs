@@ -271,6 +271,20 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             Assert.That(((ReadResponse)response.Response).Results[0].WrappedValue, Is.EqualTo(new Variant(42)));
         }
 
+        /// <summary>
+        /// The body is what is left of the message, so its end has to be known. The decoder of
+        /// a response sees to that; another one is refused.
+        /// </summary>
+        [Test]
+        public void ABinaryBodyWithoutKnownEndIsRefused()
+        {
+            // no NamespaceUris, no ServerUris, ServiceId 0
+            using var stream = new ForwardOnlyStream(new byte[12]);
+            using var decoder = new BinaryDecoder(stream, m_context);
+
+            AssertThrows(() => new SessionlessInvokeResponse().Decode(decoder), StatusCodes.BadDecodingError);
+        }
+
         private SessionlessInvokeBody Body(IServiceRequest request)
         {
             return new SessionlessInvokeBody(request, m_context, null, null);

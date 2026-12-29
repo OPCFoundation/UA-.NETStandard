@@ -49,6 +49,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Creates a mapping that keeps the indexes of a table. Those beyond its end are
+        /// <see cref="Unknown"/>, also if the table grows meanwhile.
+        /// </summary>
+        /// <param name="count">The number of entries in the table.</param>
+        public static ushort[] CreateIdentity(int count)
+        {
+            ushort[] mapping = new ushort[count];
+            for (int ii = 0; ii < mapping.Length; ii++)
+            {
+                mapping[ii] = (ushort)ii;
+            }
+            return mapping;
+        }
+
+        /// <summary>
         /// Refuses the body of an ExtensionObject that stays encoded, if a mapping changes an
         /// index: the indexes in the body would be those of other namespaces and servers.
         /// </summary>

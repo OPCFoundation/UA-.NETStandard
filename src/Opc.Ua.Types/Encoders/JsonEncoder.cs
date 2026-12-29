@@ -254,6 +254,9 @@ namespace Opc.Ua
                 m_namespaceMappings = namespaceMappings,
                 m_serverMappings = serverMappings,
                 m_undefinedIndexesAreUnknown = true,
+                // a URI that is appended while the value is written defines no index in it
+                m_definedNamespaces = namespaceMappings?.Length ?? context.NamespaceUris.Count,
+                m_definedServers = serverMappings?.Length ?? context.ServerUris.Count,
                 // also a mapping that keeps its indexes changes those beyond its end
                 m_translatesBodies = namespaceMappings != null || serverMappings != null
             };
@@ -1413,7 +1416,10 @@ namespace Opc.Ua
                 return;
             }
 
-            if (m_namespaceMappings != null || m_serverMappings != null)
+            if (m_namespaceMappings != null ||
+                m_serverMappings != null ||
+                value.InnerNodeId.NamespaceIndex >= m_definedNamespaces ||
+                value.ServerIndex >= m_definedServers)
             {
                 m_writer.WriteStringValue(FormatMappedExpandedNodeId(value));
                 return;
@@ -1470,6 +1476,11 @@ namespace Opc.Ua
         private bool TryMapNamespaceIndex(ushort namespaceIndex, out ushort mappedIndex)
         {
             mappedIndex = namespaceIndex;
+            if (namespaceIndex != 0 && namespaceIndex >= m_definedNamespaces)
+            {
+                mappedIndex = IndexMapping.Unknown;
+                return true;
+            }
             if (m_namespaceMappings == null ||
                 namespaceIndex == 0 ||
                 (namespaceIndex >= m_namespaceMappings.Length && !m_undefinedIndexesAreUnknown) ||
@@ -1490,6 +1501,11 @@ namespace Opc.Ua
         private bool TryMapServerIndex(uint serverIndex, out uint mappedIndex)
         {
             mappedIndex = serverIndex;
+            if (serverIndex != 0 && serverIndex >= m_definedServers)
+            {
+                mappedIndex = IndexMapping.Unknown;
+                return true;
+            }
             if (m_serverMappings == null ||
                 serverIndex == 0 ||
                 (serverIndex >= m_serverMappings.Length && !m_undefinedIndexesAreUnknown) ||
@@ -1525,12 +1541,43 @@ namespace Opc.Ua
                 m_writer.WriteNullValue();
                 return;
             }
-            if (m_translatesBodies || value.HasOtherIndexesThan(Context))
+            if (!m_translatesBodies && !value.HasOtherIndexesThan(Context))
             {
-                // The indexes in an encoded body are not those to write. The context gets the URIs
-                // in a JSON body, so that they are written again.
-                value = value.WithDecodedBody(Context, appendUris: m_translatesBodies);
+                WriteExtensionObjectFields(value);
+                return;
             }
+
+            // The indexes in an encoded body are not those to write.
+            bool isEncoded = value.Encoding != ExtensionObjectEncoding.EncodeableObject;
+            if (m_translatesBodies && isEncoded)
+            {
+                // The context gets the URIs in a JSON body, so that they are written again. The
+                // indexes in the body are those of the tables before.
+                m_sameNamespaces ??= IndexMapping.CreateIdentity((int)m_definedNamespaces);
+                m_sameServers ??= IndexMapping.CreateIdentity((int)m_definedServers);
+                value = value.WithIndexMappings(m_sameNamespaces, m_sameServers, appendUris: true);
+            }
+            value = value.WithDecodedBody(Context);
+
+            long definedNamespaces = m_definedNamespaces;
+            long definedServers = m_definedServers;
+            if (isEncoded && value.Encoding == ExtensionObjectEncoding.EncodeableObject)
+            {
+                // only the decoded body has the indexes of the URIs in it
+                m_definedNamespaces = Context.NamespaceUris.Count;
+                m_definedServers = Context.ServerUris.Count;
+            }
+            WriteExtensionObjectFields(value);
+            m_definedNamespaces = definedNamespaces;
+            m_definedServers = definedServers;
+        }
+
+        /// <summary>
+        /// Writes an extension object whose body, if it is encoded, is written as it is.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void WriteExtensionObjectFields(ExtensionObject value)
+        {
             value.TryGetValue(out IEncodeable? encodeable);
 
             // UaTypeId is the DataType id also for an opaque Binary or XML body (5.4.2.16
@@ -1655,7 +1702,8 @@ namespace Opc.Ua
         private void WriteUaTypeId(in ExpandedNodeId typeId)
         {
             var localTypeId = ExpandedNodeId.ToNodeId(typeId, Context.NamespaceUris);
-            if (!localTypeId.IsNull)
+            if (!localTypeId.IsNull &&
+                (localTypeId.NamespaceIndex < m_definedNamespaces || string.IsNullOrEmpty(typeId.NamespaceUri)))
             {
                 WriteNodeId(JsonProperties.UaTypeId, localTypeId);
                 return;
@@ -3153,6 +3201,11 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
         private bool m_translatesBodies;
+        // the indexes from here on are unknown, unless a body that was decoded for this has them
+        private long m_definedNamespaces = long.MaxValue;
+        private long m_definedServers = long.MaxValue;
+        private ushort[]? m_sameNamespaces;
+        private ushort[]? m_sameServers;
         private bool m_disposed;
         private long m_messageStart = -1;
         private const int kMaxPooledJsonWriters = 32;
