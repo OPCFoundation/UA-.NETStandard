@@ -466,10 +466,17 @@ You enable mirroring by registering the seams below on the server builder; each 
   activations overlap the mirror keeps the newest `serverNonce` instead of
   whichever write happens to land last.
 - `UseDistributedSubscriptionMirroring(...)` registers `SharedKeyValueSubscriptionStore`
-  without replacing the server's monitored-item queue factory. Unpublished
-  notifications stay on the replica that queued them. Do not rely on this
+  without replacing the server's monitored-item queue factory. Samples not yet
+  batched into a message stay on the replica that queued them. Do not rely on this
   registration to restore ordinary subscriptions after promotion.
-- The same store also implements `ISubscriptionRetransmissionStore`. Retransmission state is mirrored asynchronously through a non-blocking background drain: `NextSequenceNumber`, sent `NotificationMessage` entries, acknowledgements, and deletes are coalesced and persisted so `Republish` can continue after failover without blocking the publishing path.
+- The store implements `ISubscriptionRetransmissionCommitStore`. A background
+  worker stages changed notification payloads under new keys. It then atomically
+  publishes a manifest identifying those payloads, the next sequence number,
+  the first unsent message and the optional payload positions. A replica reads
+  only committed versions. A crash before the commit leaves the previous
+  manifest in effect, so the latest asynchronous changes may not be visible.
+  See [store migration requirements](MigrationGuide.md#subscription-snapshots-and-retransmission-mirrors)
+  for version compatibility and the atomic compare-and-swap requirement.
 - `IContinuationPointStore` mirrors only the Browse continuation envelope.
 - `IHistoryContinuationPointStore` is the only store of HistoryRead continuation
   points. It persists versioned, protected

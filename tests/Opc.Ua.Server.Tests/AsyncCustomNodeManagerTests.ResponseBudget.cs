@@ -19,6 +19,47 @@ namespace Opc.Ua.Server.Tests
     public partial class AsyncCustomNodeManagerTests
     {
         /// <summary>
+        /// A large default translation must not displace the short value selected for this session.
+        /// </summary>
+        [TestCase("de-DE", false)]
+        [TestCase("en-US", true)]
+        public async Task ReadResponseBudgetUsesPreferredTranslationOnceAsync(string locale, bool omit)
+        {
+            (MasterNodeManager dispatcher, ArrayOf<ReadValueId> requests, Counter reads) =
+                await CreateReadDispatcherAsync(1, 1, optionalFirst: true).ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                var translator = new Mock<ResourceManager>(m_configuration) { CallBase = true };
+                using ResourceManager resources = translator.Object;
+                resources.Add("optional", "de-DE", "kurz");
+                m_mockServer.SetupGet(server => server.ResourceManager).Returns(resources);
+                m_mockSession.SetupGet(session => session.PreferredLocales).Returns([locale]);
+                (NodeHandle? handle, _) = await dispatcher.ResolveManagerHandleAsync(null, requests[0].NodeId)
+                    .ConfigureAwait(false);
+                var variable = (BaseVariableState)handle!.Node;
+                variable.DataType = DataTypeIds.LocalizedText;
+                variable.ValueRank = ValueRanks.Scalar;
+                variable.Value = new LocalizedText("optional", "en-US", new string('x', 4096));
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(128);
+                (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
+                    context, 0, TimestampsToReturn.Neither, requests).ConfigureAwait(false);
+
+                Assert.That(reads.Value, Is.EqualTo(1));
+                translator.Verify(r => r.TranslateValue(It.IsAny<ArrayOf<string>>(), It.IsAny<Variant>()), Times.Once);
+                Assert.That(values[0].StatusCode,
+                    Is.EqualTo(omit ? StatusCodes.BadEncodingLimitsExceeded : StatusCodes.Good));
+                Assert.That(values[0].WrappedValue.IsNull, Is.EqualTo(omit));
+                if (!omit)
+                {
+                    Assert.That(values[0].WrappedValue.TryGetValue(out LocalizedText text), Is.True);
+                    Assert.That(text.Locale, Is.EqualTo(locale));
+                    Assert.That(text.Text, Is.EqualTo("kurz"));
+                }
+            }
+        }
+
+        /// <summary>
         /// Both services must select the representation with the actual response override,
         /// not an empty header or a second invocation of the override.
         /// </summary>

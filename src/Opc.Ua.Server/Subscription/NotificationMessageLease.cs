@@ -3,6 +3,7 @@
 
 using System;
 using System.Threading;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Server
 {
@@ -78,40 +79,59 @@ namespace Opc.Ua.Server
         /// Chooses the representation once, while the queue is still the sole owner.
         /// Returns whether the retransmission mirror needs the reduced payload.
         /// </summary>
-        internal bool FitForFirstPublish(NotificationBudget budget, int sequenceCount)
+        internal bool FitForFirstPublish(NotificationBudget budget, int sequenceCount, ILogger logger)
         {
             if (OptionalIndices is not { Length: > 0 } indices)
             {
                 return false;
             }
-            long limit = budget.GetLimit(sequenceCount);
-            if (limit <= 0)
+            OptionalIndices = null;
+            try
             {
-                OptionalIndices = null;
+                long limit = budget.GetLimit(sequenceCount);
+                return limit > 0 && FitOptionalValues(budget, limit, indices, logger);
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingError ||
+                ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded || ex.StatusCode == StatusCodes.BadDecodingError)
+            {
+                // The transport handles an unencodable message. Do not pin it at the
+                // front of the unsent queue by repeating the same failed measurement.
+                logger.NotificationSizingFailed(Message.SequenceNumber, ex);
                 return false;
             }
+        }
 
+        private bool FitOptionalValues(NotificationBudget budget, long limit, int[] indices, ILogger logger)
+        {
             // A batch contains at most one DataChangeNotification. Restored messages
             // have no rented array; detach a writable copy before changing the values.
             DataChangeNotification? changes = null;
             foreach (ExtensionObject data in Message.NotificationData)
             {
-                if (data.TryGetValue(out changes))
+                if (data.TryGetValue(out DataChangeNotification? candidate))
                 {
-                    break;
+                    if (changes != null)
+                    {
+                        logger.InvalidOptionalIndices(Message.SequenceNumber);
+                        return false;
+                    }
+                    changes = candidate;
                 }
             }
             if (changes == null)
             {
-                throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing optional data changes.");
+                logger.InvalidOptionalIndices(Message.SequenceNumber);
+                return false;
             }
             int previous = -1;
             foreach (int index in indices)
             {
-                if (index <= previous || index >= changes.MonitoredItems.Count)
+                if (index <= previous || index >= changes.MonitoredItems.Count ||
+                    StatusCode.IsBad(changes.MonitoredItems[index].Value.StatusCode) ||
+                    changes.MonitoredItems[index].Value.WrappedValue.IsNull)
                 {
-                    throw new ServiceResultException(
-                        StatusCodes.BadDecodingError, "Invalid optional data change index.");
+                    logger.InvalidOptionalIndices(Message.SequenceNumber);
+                    return false;
                 }
                 previous = index;
             }
@@ -154,7 +174,6 @@ namespace Opc.Ua.Server
                         }
                     }
                 }
-                OptionalIndices = null;
                 return changed;
             }
             finally

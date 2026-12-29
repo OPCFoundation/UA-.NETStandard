@@ -437,7 +437,10 @@ namespace Opc.Ua
     /// A node manager calls <see cref="ReadAsync"/> once per Read request (and once per
     /// sampling pass of its shared sampler) and <see cref="WriteAsync"/> once per Write
     /// request with all operations of that request that target this value I/O, in request
-    /// order. Calls can run concurrently (other requests, the sampler, single attribute
+    /// order. For budgeted Reads, a variable with
+    /// <see cref="BaseVariableState.OmitValueOnResponseOverflow"/> after an intervening
+    /// provider may start a new batch so its payload is not retained across provider calls.
+    /// Calls can run concurrently (other requests, the sampler, single attribute
     /// accesses); an implementation that needs to order the accesses of a device
     /// serializes them itself. A value I/O that can report changes implements
     /// <see cref="IValueMonitor"/> as well.

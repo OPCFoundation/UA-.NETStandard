@@ -473,16 +473,26 @@ fit that limit. Republish must return the message the client received.
   with `SentMessages` and `LastSentMessage`. Each entry maps an unsent
   sequence number to the increasing, zero-based positions of optional
   values in `DataChangeNotification.MonitoredItems`.
-- **Live mirrors:** implement `ISubscriptionRetransmissionOmissionStore`.
-  `StoreSendState` replaces the unsent boundary and the complete index map
-  together. Return both in `SubscriptionRetransmissionState`. A null map
-  clears previous entries.
+- **Live mirrors:** implement `ISubscriptionRetransmissionCommitStore` to
+  receive the delta, next sequence number, first-unsent boundary and
+  complete index map in one `CommitRetransmissionState` call. Make them
+  recoverable together. Return the boundary and map in
+  `SubscriptionRetransmissionState`. A null map clears previous entries.
+  `ISubscriptionRetransmissionOmissionStore` alone still receives
+  `StoreSendState` separately, so a crash can split the two updates.
 
-Existing interfaces remain compatible. Without the map, restored values
-are required; a smaller Publish response may not fit. Upgrade all replicas
-before relying on omission after failover. `SharedKeyValueSubscriptionStore`
-appends the map to the send-state record only when needed. The Quickstarts
-durable store writes version 5 and still reads versions 1, 3 and 4.
+`SharedKeyValueSubscriptionStore` reads retransmission formats 1 and 2
+and upgrades each queue on its next write. **Upgrade all replicas before
+resuming writes.** Older replicas cannot read format 3. The backend must
+support atomic `CompareAndSwapAsync` on the state key. The store stages
+changed payloads under unique keys, then commits their exact versions
+with the sequence and send state. It reclaims superseded payloads after
+commit. A crash can leave unreferenced keys; restore ignores them. Only
+remove those keys while writers are stopped.
+
+Without the map, restored values are required; a smaller Publish response
+may not fit. The Quickstarts durable store writes version 5 and still reads
+versions 1, 3 and 4.
 
 ### Behaviour changes in 2.1
 

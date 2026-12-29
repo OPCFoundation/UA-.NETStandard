@@ -101,6 +101,11 @@ namespace Opc.Ua.Server
             {
                 m_batch.RetainRead(m_batch.Results!, m_index, cost, limit);
             }
+            else
+            {
+                // A non-saving value is final too: do not translate or size it twice.
+                m_batch.RecordInlineCost(m_index, -2);
+            }
         }
 
         /// <summary>

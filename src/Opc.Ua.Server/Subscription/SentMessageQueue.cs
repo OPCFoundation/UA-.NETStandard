@@ -156,8 +156,13 @@ namespace Opc.Ua.Server
         /// </summary>
         internal IReadOnlyDictionary<uint, ArrayOf<int>>? CreateOptionalIndicesSnapshot()
         {
+            return CreateOptionalIndicesSnapshot(m_lastSentMessage);
+        }
+
+        private Dictionary<uint, ArrayOf<int>>? CreateOptionalIndicesSnapshot(int firstUnsent)
+        {
             Dictionary<uint, ArrayOf<int>>? snapshot = null;
-            for (int ii = m_lastSentMessage; ii < m_sent.Count; ii++)
+            for (int ii = firstUnsent; ii < m_sent.Count; ii++)
             {
                 NotificationMessageLease lease = m_sent[ii];
                 if (lease.OptionalIndices is { Length: > 0 } indices)
@@ -236,9 +241,14 @@ namespace Opc.Ua.Server
                 moreNotifications = (m_lastSentMessage < m_sent.Count - 1) || hasItemsToPublish;
 
                 lease = m_sent[m_lastSentMessage];
-                if (lease.FitForFirstPublish(budget, availableSequenceNumbers.Count) && m_retransmissionStore != null)
+                if (lease.FitForFirstPublish(budget, availableSequenceNumbers.Count, m_logger) &&
+                    m_retransmissionStore != null)
                 {
                     StoreRetransmissionState([lease.Message], [lease.Message.SequenceNumber]);
+                }
+                else if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
+                {
+                    Commit(commitStore, [], [], m_lastSentMessage + 1);
                 }
                 m_lastSentMessage++;
                 lease.AddReference();
@@ -391,7 +401,7 @@ namespace Opc.Ua.Server
             }
 
             lease = m_sent[m_lastSentMessage];
-            lease.FitForFirstPublish(budget, availableSequenceNumbers.Count);
+            lease.FitForFirstPublish(budget, availableSequenceNumbers.Count, m_logger);
             StoreRetransmissionState(messages, removedSequenceNumbers);
             m_lastSentMessage++;
             lease.AddReference();
@@ -423,8 +433,15 @@ namespace Opc.Ua.Server
                     // the payload is recycled once the response that carries it was sent,
                     // which may happen after the client acknowledged it.
                     removed.Release();
-                    m_retransmissionStore?.AcknowledgeNotification(Id, sequenceNumber);
-                    StoreSendState();
+                    if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
+                    {
+                        Commit(commitStore, [], [sequenceNumber], m_lastSentMessage);
+                    }
+                    else
+                    {
+                        m_retransmissionStore?.AcknowledgeNotification(Id, sequenceNumber);
+                        StoreSendState();
+                    }
                     return true;
                 }
             }
@@ -612,6 +629,12 @@ namespace Opc.Ua.Server
                     m_retiredSequenceNumbers!.Add(removedSequenceNumbers[ii]);
                 }
             }
+            if (m_retransmissionStore is ISubscriptionRetransmissionCommitStore commitStore)
+            {
+                Commit(commitStore, [], removedSequenceNumbers, m_sent.Count);
+                Clear();
+                return;
+            }
             if (m_retransmissionStore is ISubscriptionRetransmissionDeltaStore deltaStore)
             {
                 deltaStore.StoreRetransmissionStateDelta(
@@ -639,15 +662,34 @@ namespace Opc.Ua.Server
 
             if (m_retransmissionStore is ISubscriptionRetransmissionDeltaStore deltaStore)
             {
-                deltaStore.StoreRetransmissionStateDelta(
-                    Id,
-                    m_sequenceNumber,
-                    addedMessages.Select(message => CoreUtils.Clone(message)!).ToArrayOf(),
-                    removedSequenceNumbers);
+                ArrayOf<NotificationMessage> copies = addedMessages.Select(message => CoreUtils.Clone(message)!)
+                    .ToArrayOf();
+                if (deltaStore is ISubscriptionRetransmissionCommitStore commitStore)
+                {
+                    // This message is selected but the local send point advances only after
+                    // the store accepts the payload and the matching boundary together.
+                    Commit(commitStore, copies, removedSequenceNumbers, m_lastSentMessage + 1);
+                }
+                else
+                {
+                    deltaStore.StoreRetransmissionStateDelta(Id, m_sequenceNumber, copies, removedSequenceNumbers);
+                }
                 return;
             }
 
             m_retransmissionStore.StoreRetransmissionState(Id, m_sequenceNumber, [.. CreateSnapshot()]);
+        }
+
+        private void Commit(
+            ISubscriptionRetransmissionCommitStore store,
+            ArrayOf<NotificationMessage> additions,
+            ArrayOf<uint> removals,
+            int firstUnsent)
+        {
+            uint boundary = firstUnsent < m_sent.Count ? m_sent[firstUnsent].Message.SequenceNumber : 0;
+            store.CommitRetransmissionState(
+                Id, m_sequenceNumber, additions, removals, boundary, CreateOptionalIndicesSnapshot(firstUnsent));
+            m_mirroredFirstUnsentSequenceNumber = boundary;
         }
 
         /// <summary>
@@ -756,5 +798,20 @@ namespace Opc.Ua.Server
             int count,
             uint subscriptionId,
             uint maxMessageCount);
+
+        /// <summary>
+        /// A restored eligibility map did not describe its notification message.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.SentMessageQueue + 1, Level = LogLevel.Warning,
+            Message = "Ignoring invalid optional data change positions for sequence {SequenceNumber}.")]
+        public static partial void InvalidOptionalIndices(this ILogger logger, uint sequenceNumber);
+
+        /// <summary>
+        /// A sizing error must not prevent first delivery of later messages.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.SentMessageQueue + 2, Level = LogLevel.Warning,
+            Message = "Could not size notification {SequenceNumber}; sending the original payload.")]
+        public static partial void NotificationSizingFailed(
+            this ILogger logger, uint sequenceNumber, Exception exception);
     }
 }
