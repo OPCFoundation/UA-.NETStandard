@@ -57,7 +57,8 @@ namespace Opc.Ua
             long order = state.GetNextOrder();
             DataValue read = await ReadForItemsAsync(context, cancellationToken).ConfigureAwait(false);
             DataValue observed = await RemoveAccessCheckAsync(context, read, cancellationToken).ConfigureAwait(false);
-            return new ValuePublication(this, context, read, observers, Capture(observers, observed, order));
+            return new ValuePublication(
+                this, context, read, observed, observers, Capture(observers, observed, order));
         }
 
         /// <summary>
@@ -75,7 +76,7 @@ namespace Opc.Ua
                 // The middleware runs once for the observers and the monitored items.
                 ApplyReadMiddleware(observers[0].Context, Attributes.Value, ref value);
                 publication = new ValuePublication(
-                    this, null, value, observers, Capture(observers, value, order));
+                    this, null, value, value, observers, Capture(observers, value, order));
 
                 // Is restored when this method returns.
                 ValuePublication.Current = publication;
@@ -190,12 +191,14 @@ namespace Opc.Ua
     /// <param name="variable">The variable.</param>
     /// <param name="context">The context the value was read with, or null if its source reported it.</param>
     /// <param name="value">The value for the monitored items.</param>
+    /// <param name="observed">The value the observers got, without the access check of a client.</param>
     /// <param name="observers">The observers.</param>
     /// <param name="publications">What each observer captured.</param>
     internal sealed class ValuePublication(
         BaseVariableState variable,
         ISystemContext? context,
         DataValue value,
+        DataValue observed,
         IPublishedValueObserver[] observers,
         object?[] publications)
     {
@@ -219,6 +222,30 @@ namespace Opc.Ua
             if (Current is { } current && current.IsFor(node, context))
             {
                 value = current.m_value;
+                return true;
+            }
+            value = default;
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the value the observers got, for a client that may read the variable although the publishing context
+        /// may not. The caller checks the access of the client.
+        /// </summary>
+        /// <param name="node">The variable.</param>
+        /// <param name="context">The context of the publication.</param>
+        /// <param name="value">The value.</param>
+        /// <returns>
+        /// <c>false</c> without a publication, or if the source or the middleware itself denied the value: then each
+        /// client has to read it.
+        /// </returns>
+        public static bool TryGetObservedValue(NodeState node, ISystemContext context, out DataValue value)
+        {
+            if (Current is { } current &&
+                current.IsFor(node, context) &&
+                current.m_observed.StatusCode != StatusCodes.BadUserAccessDenied)
+            {
+                value = current.m_observed;
                 return true;
             }
             value = default;
@@ -298,6 +325,7 @@ namespace Opc.Ua
 
         private static readonly AsyncLocal<ValuePublication?> s_current = new();
         private readonly DataValue m_value = value;
+        private readonly DataValue m_observed = observed;
         private bool m_ended;
         private bool m_failed;
 

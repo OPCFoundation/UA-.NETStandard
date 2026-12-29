@@ -235,7 +235,9 @@ the message and whether a state must be acknowledged:
   value with `MonitoredValue.ReportAsync`. An evaluation does not ask a source to
   report: one that only does it for monitored items has to do it for the alarm, too.
 - The alarm evaluates the value the monitored items get, after the value source and the
-  read middleware of the variable. The variable is read once for both. Access levels do
+  read middleware of the variable. The variable is read once for both, with the context
+  that publishes the value: a client whose access level allows it gets this value, even
+  if the source would return another one for its user. Access levels do
   not apply to the evaluation. `ClearChangeMasks` waits for a slow value source;
   `ClearChangeMasksAsync` does not block the thread.
 - If clients monitor the variable, the alarm is evaluated after their monitored items

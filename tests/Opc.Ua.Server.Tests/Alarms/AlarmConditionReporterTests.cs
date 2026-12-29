@@ -224,6 +224,54 @@ namespace Opc.Ua.Server.Tests.Alarms
             Assert.That(delivered, Is.EqualTo(3));
         }
 
+        /// <summary>
+        /// A sink of one alarm that ended does not count as the caller of a sink of another alarm that it started
+        /// and did not wait for.
+        /// </summary>
+        [Test]
+        [CancelAfter(30000)]
+        public async Task EndedSinkOfAnotherAlarmDoesNotSuppressTheWaitAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            ExclusiveLimitAlarmState other = manager.Builder.Node(manager.Root.NodeId)
+                .CreateExclusiveLimitAlarm(new QualifiedName("Other", 1))
+                .WithLimits(highHigh: 90, high: 70)
+                .Alarm;
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            await using var otherReporter = new AlarmConditionReporter(manager.SystemContext, other);
+            TaskCompletionSource<bool> outerEnded = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<Task> called = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task otherDelivery = Task.CompletedTask;
+            int delivered = 0;
+            alarm.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                if (delivered++ == 0)
+                {
+                    otherDelivery = otherReporter.ApplyAsync(High, CancellationToken.None).AsTask();
+                    return;
+                }
+                await release.Task.ConfigureAwait(false);
+            };
+            other.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                await outerEnded.Task.ConfigureAwait(false);
+                called.SetResult(reporter.ApplyAsync(High, CancellationToken.None).AsTask());
+            };
+
+            await reporter.ApplyAsync(High);
+            Task blocked = reporter.ApplyAsync(Normal).AsTask();
+            outerEnded.SetResult(true);
+            Task call = await called.Task;
+            await Task.Delay(100);
+            Assert.That(call.IsCompleted, Is.False, "its event is not delivered");
+
+            release.SetResult(true);
+            await Task.WhenAll(blocked, call, otherDelivery);
+            Assert.That(delivered, Is.EqualTo(3));
+        }
+
         [Test]
         [CancelAfter(30000)]
         public async Task CallWaitsForTheEventThatReplacedItsOwnAsync()

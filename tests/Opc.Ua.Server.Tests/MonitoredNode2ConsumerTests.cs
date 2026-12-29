@@ -286,6 +286,61 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A client that may read the variable gets the value of the alarm if the publishing context may not read
+        /// it: the source is not read again.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AuthorizedClientGetsTheObservedValueAsync(bool authorized)
+        {
+            BaseDataVariableState node = CreateNode();
+            int reads = 0;
+            node.ValueSource = VariableValueSource.Callback(
+                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    value = new Variant(++reads);
+                    return ServiceResult.Good;
+                }),
+                null);
+            var observer = new Observer();
+            node.OnReadUserAccessLevel = (ISystemContext context, NodeState _, ref byte value) =>
+            {
+                value = authorized && !ReferenceEquals(context, observer.Context)
+                    ? AccessLevels.CurrentRead
+                    : AccessLevels.None;
+                return ServiceResult.Good;
+            };
+            node.AddValueObserver(observer);
+            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
+            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            try
+            {
+                monitoredNode.Add(item.Object);
+                node.Value = 7;
+                await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
+                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                await monitoredNode.DisposeAsync().ConfigureAwait(false);
+            }
+
+            var queued = (DataValue)item.Invocations
+                .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
+            Assert.That(reads, Is.EqualTo(1));
+            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(1) }));
+            if (authorized)
+            {
+                Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(1)));
+            }
+            else
+            {
+                Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            }
+        }
+
+        /// <summary>
         /// Adds the number of its calls to the value.
         /// </summary>
         private sealed class CountingMiddleware : AttributeMiddleware

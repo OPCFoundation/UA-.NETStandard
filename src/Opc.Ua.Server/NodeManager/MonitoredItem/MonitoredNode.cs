@@ -818,6 +818,14 @@ namespace Opc.Ua.Server
                                 ? ApplyReportMiddleware(subscriberContext, variable, reported)
                                 : DataValue.FromStatusCode(subscriberDenied.StatusCode);
                         }
+                        else if (ValuePublication.TryGetObservedValue(variable, context, out DataValue observed))
+                        {
+                            // An alarm evaluates this value: another read could return a different one.
+                            ServiceResult? subscriberDenied = variable.CheckValueReadable(subscriberContext);
+                            subscriberValue = subscriberDenied == null
+                                ? SetServerTimestamp(observed)
+                                : DataValue.FromStatusCode(subscriberDenied.StatusCode);
+                        }
                         else
                         {
                             (_, subscriberValue) = await node.ReadAttributeAsync(
@@ -904,13 +912,7 @@ namespace Opc.Ua.Server
                 ValuePublication.TryGetValue(node, context, out DataValue published))
             {
                 // An alarm evaluates this value: another read could return a different one.
-                return new DataValue(
-                    published.WrappedValue,
-                    published.StatusCode,
-                    published.SourceTimestamp,
-                    m_timeProvider.GetUtcNow().UtcDateTime,
-                    published.SourcePicoseconds,
-                    published.ServerPicoseconds);
+                return SetServerTimestamp(published);
             }
             (_, DataValue value) = await node.ReadAttributeAsync(
                 context,
@@ -924,6 +926,17 @@ namespace Opc.Ua.Server
                     m_timeProvider.GetUtcNow().UtcDateTime),
                 cancellationToken).ConfigureAwait(false);
             return value;
+        }
+
+        private DataValue SetServerTimestamp(in DataValue value)
+        {
+            return new DataValue(
+                value.WrappedValue,
+                value.StatusCode,
+                value.SourceTimestamp,
+                m_timeProvider.GetUtcNow().UtcDateTime,
+                value.SourcePicoseconds,
+                value.ServerPicoseconds);
         }
 
         /// <summary>

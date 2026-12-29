@@ -1051,8 +1051,9 @@ namespace Opc.Ua
             get
             {
                 ConditionState root = GetRootCondition();
-                CallbackScope? callback = CurrentCallback;
-                while (callback != null && !ReferenceEquals(callback.Condition, root))
+                // An outer callback can end before an inner one it did not wait for.
+                CallbackScope? callback = s_callback.Value;
+                while (callback != null && (callback.IsEnded || !ReferenceEquals(callback.Condition, root)))
                 {
                     callback = callback.Outer;
                 }
