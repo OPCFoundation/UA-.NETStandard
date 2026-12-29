@@ -563,6 +563,62 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A status in place of a value that found no room in the queue, because the entry before it
+        /// is never discarded, follows as soon as there is some, and then once.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void DenialThatFoundNoRoomFollows(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 2, discardOldest);
+            if (!discardOldest)
+            {
+                source.Report(0.0);
+            }
+            source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+            if (discardOldest)
+            {
+                source.Report(0.0);
+            }
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            source.Report(2.0);
+
+            Assert.That(
+                source.Publish().Select(value => value.StatusCode.SetOverflow(false)),
+                Has.Member((StatusCode)StatusCodes.BadNoCommunication).And.No.Member(
+                    (StatusCode)StatusCodes.BadUserAccessDenied));
+            source.Report(3.0);
+            source.Report(4.0);
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_denied));
+            source.Report(5.0);
+            Assert.That(source.Publish(), Is.Empty);
+        }
+
+        /// <summary>
+        /// The first value of a subscriber who regained the access does not wait for the sampling
+        /// interval of the status before it. The values after it do.
+        /// </summary>
+        [Test]
+        public void FirstValueAfterADenialIsPublishedAtOnce()
+        {
+            using var source = new Source(samplingInterval: 5000);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_denied));
+
+            source.Denial = StatusCodes.Good;
+            source.Report(2.0);
+            Assert.That(source.Item.IsReadyToPublish, Is.True);
+            source.Publish();
+
+            source.Report(3.0);
+            Assert.That(source.Item.IsReadyToPublish, Is.False);
+            source.Advance(5000);
+            Assert.That(source.Item.IsReadyToPublish, Is.True);
+        }
+
+        /// <summary>
         /// The filter compares what the subscriber sees.
         /// </summary>
         [Test]

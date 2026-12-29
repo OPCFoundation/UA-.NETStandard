@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -60,6 +61,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ReadOnlyMemory<MonitoredItemCreateOperation> create = CreateItem(out _);
             ReadOnlyMemory<MonitoredItemOperation> items = Items(out _);
             SetupMetadata(provider, NodeClass.Variable);
+            provider.Setup(p => p.ReadAsync(
+                m_operationContext,
+                0,
+                It.Is<ReadOnlyMemory<ReadOperation>>(operations => AsksForTheSamplingInterval(operations)),
+                ct)).Throws<InvalidOperationException>();
             provider.Setup(p => p.CreateMonitoredItemsAsync(
                 m_operationContext,
                 It.Is<IProviderMonitoredItemFactory>(factory =>
@@ -85,6 +91,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             provider.VerifyAll();
             provider.VerifyNoOtherCalls();
+        }
+
+        private static bool AsksForTheSamplingInterval(ReadOnlyMemory<ReadOperation> operations)
+        {
+            return operations.Length == 1 &&
+                operations.Span[0].Request.AttributeId == Attributes.MinimumSamplingInterval;
         }
 
         /// <summary>
@@ -154,6 +166,97 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 item.Verify(refused => refused.Dispose(), Times.Once);
             }
+        }
+
+        /// <summary>
+        /// The items of a provider have the sampling interval the server revises for those of every
+        /// other node manager, also after a modification. A node that reports continuously has none.
+        /// </summary>
+        [TestCase(10.0, 100.0, null, Attributes.Value, 100.0)]
+        [TestCase(150.0, 100.0, null, Attributes.Value, 150.0)]
+        [TestCase(-1.0, 100.0, null, Attributes.Value, 250.0)]
+        [TestCase(10.0, 100.0, 120.0, Attributes.Value, 120.0)]
+        [TestCase(10.0, 0.0, 120.0, Attributes.Value, 120.0)]
+        [TestCase(10.0, 100.0, -1.0, Attributes.Value, 100.0)]
+        [TestCase(10.0, 100.0, 0.0, Attributes.Value, 10.0)]
+        [TestCase(10.0, 100.0, 0.0, Attributes.DisplayName, 100.0)]
+        public async Task ItemsHaveTheSamplingIntervalTheServerSupportsAsync(
+            double chosen, double supported, double? minimum, uint attributeId, double expected)
+        {
+            using var queues = new MonitoredItemQueueFactory(NUnitTelemetryContext.Create());
+            ISampledDataChangeMonitoredItem? item = null;
+            var seen = new List<double>();
+            (IAsyncNodeManager host, _) = CreateMonitoringHost(
+                queues,
+                (items, operations) =>
+                {
+                    item = items.Create(operations[0], chosen, 5);
+                    seen.Add(item.SamplingInterval);
+                },
+                (items, operations) =>
+                {
+                    items.Modify(operations[0], chosen, 5);
+                    seen.Add(item!.SamplingInterval);
+                },
+                new ApplicationConfiguration
+                {
+                    ServerConfiguration = new ServerConfiguration { MinSupportedSamplingInterval = supported }
+                },
+                minimum);
+            MonitoredItemCreateRequest[] requests = CreateRequests(1);
+            requests[0].ItemToMonitor = new ReadValueId { NodeId = s_nodeId, AttributeId = attributeId };
+
+            await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Both, CreateItems(requests, out _), false,
+                new MonitoredItemIdFactory()).ConfigureAwait(false);
+            using ISampledDataChangeMonitoredItem created = item!;
+            var subscription = new Mock<ISubscription>();
+            subscription.SetupGet(s => s.PublishingInterval).Returns(250);
+            created.SubscriptionCallback = subscription.Object;
+            MonitoredItemModifyOperation[] modify = NodeManagerOperations.CreateMonitoredItemModify(
+                [new MonitoredItemModifyRequest()], [created], out _, out ServiceResult[] errors);
+            await host.ModifyMonitoredItemsAsync(m_operationContext, TimestampsToReturn.Both, modify)
+                .ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+            Assert.That(seen, Is.EqualTo(new[] { expected, expected }));
+        }
+
+        /// <summary>
+        /// An item lives longer than the request that created it, so it does not hold on to it.
+        /// </summary>
+        [Test]
+        public async Task ItemsDoNotKeepTheRequestThatCreatedThemAsync()
+        {
+            using var queues = new MonitoredItemQueueFactory(NUnitTelemetryContext.Create());
+            (ISampledDataChangeMonitoredItem item, WeakReference request) = await CreateAsync(queues)
+                .ConfigureAwait(false);
+            using (item)
+            {
+                for (int ii = 0; ii < 10 && request.IsAlive; ii++)
+                {
+                    GC.Collect();
+                    GC.WaitForPendingFinalizers();
+                }
+                Assert.That(request.IsAlive, Is.False);
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private async Task<(ISampledDataChangeMonitoredItem Item, WeakReference Request)> CreateAsync(
+            MonitoredItemQueueFactory queues)
+        {
+            ISampledDataChangeMonitoredItem? item = null;
+            WeakReference? request = null;
+            (IAsyncNodeManager host, _) = CreateMonitoringHost(queues, (items, operations) =>
+            {
+                item = items.Create(operations[0], 100, 5);
+                request = new WeakReference(items);
+            });
+            await host.CreateMonitoredItemsAsync(
+                m_operationContext, 7, 250, TimestampsToReturn.Both, CreateItem(out _), false,
+                new MonitoredItemIdFactory()).ConfigureAwait(false);
+            return (item!, request!);
         }
 
         /// <summary>
@@ -878,7 +981,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static (IAsyncNodeManager Host, List<IMonitoredItem> Deleted) CreateMonitoringHost(
             IMonitoredItemQueueFactory queues,
             Action<IProviderMonitoredItemFactory, MonitoredItemCreateOperation[]> create,
-            Action<IProviderMonitoredItemModifier, MonitoredItemModifyOperation[]>? modify = null)
+            Action<IProviderMonitoredItemModifier, MonitoredItemModifyOperation[]>? modify = null,
+            ApplicationConfiguration? configuration = null,
+            double? minimumSamplingInterval = null)
         {
             var server = new Mock<IServerInternal>();
             server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
@@ -895,6 +1000,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     ReadOnlyMemory<MonitoredItemCreateOperation> operations, CancellationToken _) =>
                 {
                     create(items, operations.ToArray());
+                    // the mock keeps the arguments of its calls.
+                    provider.Invocations.Clear();
+                    return default;
+                });
+            provider.Setup(p => p.ReadAsync(
+                It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ReadOnlyMemory<ReadOperation>>(),
+                It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, double _, ReadOnlyMemory<ReadOperation> operations,
+                    CancellationToken _) =>
+                {
+                    foreach (ReadOperation operation in operations.Span)
+                    {
+                        Assert.That(
+                            operation.Request.AttributeId, Is.EqualTo(Attributes.MinimumSamplingInterval));
+                        if (minimumSamplingInterval is { } minimum)
+                        {
+                            operation.SetResult(new DataValue(Variant.From(minimum)));
+                        }
+                    }
                     return default;
                 });
             provider.Setup(p => p.ModifyMonitoredItemsAsync(
@@ -917,7 +1041,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                     return default;
                 });
-            return (NodeProviders.Host(server.Object.AsNodeProviderContext(), provider.Object), deleted);
+            return (
+                new NodeProviderNodeManager(server.Object.AsNodeProviderContext(), provider.Object, configuration),
+                deleted);
         }
 
         /// <summary>

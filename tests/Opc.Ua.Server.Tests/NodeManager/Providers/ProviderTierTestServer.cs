@@ -407,6 +407,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("ToolsType.Echo", NodeClass.Method, NodeId.Null, default);
             Link("ToolsType", ReferenceTypeIds.HasComponent, "ToolsType.Echo");
 
+            // types of the provider, which the type tree of the server does not know.
+            Add("SpecialToolsType", NodeClass.ObjectType, NodeId.Null, default);
+            Link("ToolsType", ReferenceTypeIds.HasSubtype, "SpecialToolsType");
+            Derive("ToolsType", ObjectTypeIds.FileType);
+            Add("Flows", NodeClass.ReferenceType, NodeId.Null, default);
+            Add("Feeds", NodeClass.ReferenceType, NodeId.Null, default);
+            Link("Flows", ReferenceTypeIds.HasSubtype, "Feeds");
+            Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
+            Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
+            Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
+
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
                 new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
@@ -641,6 +652,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             m_nodes[source].References.Add(new ProviderReference(referenceTypeId, false, Id(target)));
             m_nodes[target].References.Add(new ProviderReference(referenceTypeId, true, Id(source)));
+        }
+
+        private void Derive(string type, NodeId superTypeId)
+        {
+            m_nodes[type].References.Add(new ProviderReference(ReferenceTypeIds.HasSubtype, true, superTypeId));
         }
 
         private bool TryGet(NodeHandle? handle, out Node node)

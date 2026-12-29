@@ -671,6 +671,7 @@ namespace Opc.Ua.Server
 
             try
             {
+                await ChangePreparer.AdjustHistorianNodesAsync(state.Prepared.NodeManager).ConfigureAwait(false);
                 if (state.ReadinessPending)
                 {
                     ct.ThrowIfCancellationRequested();

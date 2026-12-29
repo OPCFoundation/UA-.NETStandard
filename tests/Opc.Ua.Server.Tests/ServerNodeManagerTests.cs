@@ -435,6 +435,17 @@ namespace Opc.Ua.Server.Tests
             await PublishAsync().ConfigureAwait(false);
             AssertPublished(data: false, replace: true, limit: 60);
 
+            // the server decides for what the historian adds already.
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+            capabilities.AccessHistoryDataCapability.Value = true;
+            capabilities.MaxReturnDataValues.Value = 50;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
             async Task PublishAsync()
             {
                 await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);

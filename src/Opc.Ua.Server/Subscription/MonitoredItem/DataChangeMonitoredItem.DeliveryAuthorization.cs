@@ -252,8 +252,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The first status in place of a value has to reach the client, whichever way the source
-        /// reported the value. After any status the sampling starts anew, so the value of a
-        /// subscriber who regains the access is neither delayed nor taken for the same sample.
+        /// reported the value. One that found no room in the queue follows as soon as there is some.
+        /// After any status the sampling starts anew, so the value of a subscriber who regains the
+        /// access is neither delayed nor taken for the same sample.
         /// </remarks>
         private ReportSelection SelectOutcome(ReportBatch batch, in DeliveryAccess access)
         {
@@ -271,7 +272,9 @@ namespace Opc.Ua.Server
             // the filter does not apply: neither how often the source reports nor whether it asks
             // to report every value may show while the subscriber has no access.
             DataValue status = ToReportedValue(default, access.Status);
-            if (!m_lastValue.WrappedValue.IsNull || m_lastValue.StatusCode != status.StatusCode)
+            if (!m_lastValue.WrappedValue.IsNull ||
+                m_lastValue.StatusCode != status.StatusCode ||
+                m_dataChangeQueueHandler is { HasDroppedLastValue: true, DropsIncomingValue: false })
             {
                 Report denial = first ??
                     CreateReportLocked(status, access.Status, ignoreFilters: false, initialValue: true);
@@ -441,9 +444,22 @@ namespace Opc.Ua.Server
                 // drops what another identity was to see, before the selection depends on it.
                 EnsureNotificationAuthorizationLocked();
 
-                ReportSelection selection = staged.ReadsValue || ServiceResult.IsBad(access.Status)
+                bool isDenied = ServiceResult.IsBad(access.Status);
+                ReportSelection selection = staged.ReadsValue || isDenied
                     ? SelectOutcome(batch, access)
                     : batch.Expected;
+                if (isDenied)
+                {
+                    staged.IsDenied = true;
+                }
+                else if (staged.IsDenied && selection.Reports.Count != 0)
+                {
+                    // the status in place of a value was no sample, so it does not hold back the
+                    // first value of a subscriber who regained the access.
+                    staged.IsDenied = false;
+                    m_nextSamplingTime = Math.Min(
+                        m_nextSamplingTime, m_timeProvider.GetTimestampMilliseconds());
+                }
                 foreach (Report report in selection.Reports)
                 {
                     m_overflowPending |= report.Overflow && QueueSize > 1;
@@ -741,6 +757,11 @@ namespace Opc.Ua.Server
             /// Whether anything was reported for the item.
             /// </summary>
             public bool HasReported { get; set; }
+
+            /// <summary>
+            /// Whether the subscriber had no access and got no value since then.
+            /// </summary>
+            public bool IsDenied { get; set; }
 
             /// <summary>
             /// Completes the reports the check covered.

@@ -317,7 +317,11 @@ namespace Opc.Ua.Server
         /// The item applies the filter the client requests, which the host validated before.
         /// </remarks>
         /// <param name="operation">The operation, which holds the parameters the client requests.</param>
-        /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
+        /// <param name="samplingInterval">
+        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
+        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
+        /// the node. Sample the source with the SamplingInterval of the returned item.
+        /// </param>
         /// <param name="queueSize">
         /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
         /// </param>
@@ -349,7 +353,11 @@ namespace Opc.Ua.Server
         /// Good without this call with <c>Bad_NotSupported</c>.
         /// </remarks>
         /// <param name="operation">The operation, which holds the item and the requested parameters.</param>
-        /// <param name="samplingInterval">The revised sampling interval in milliseconds.</param>
+        /// <param name="samplingInterval">
+        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
+        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
+        /// the node. Sample the source with the SamplingInterval the item has afterwards.
+        /// </param>
         /// <param name="queueSize">
         /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
         /// </param>

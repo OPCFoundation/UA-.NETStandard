@@ -433,42 +433,38 @@ namespace Opc.Ua.Server
 
             void Publish(PropertyState<bool> property, bool contribution)
             {
-                property.Value = m_historyFlags.Publish(
-                    property.BrowseName, property.Value, configured => configured || contribution);
+                m_historyFlags.Publish(property, configured => configured || contribution);
             }
 
             void PublishLimit(PropertyState<uint> property, uint contribution)
             {
-                property.Value = m_historyLimits.Publish(
-                    property.BrowseName, property.Value, configured => MergeHistorianLimit(configured, contribution));
+                m_historyLimits.Publish(property, configured => MergeHistorianLimit(configured, contribution));
             }
         }
 
         /// <summary>
         /// Tells the values the server configures itself from those the historians add to them.
-        /// The node has no other place for the former, so one that is set to what is published
-        /// already is not noticed.
+        /// Both are set on the node, so every assignment since the last publication is one of the
+        /// server, also one of the value that is published already.
         /// </summary>
         /// <typeparam name="T">The type of the values.</typeparam>
         private sealed class ConfiguredValues<T>
-            where T : struct, IEquatable<T>
+            where T : struct
         {
             /// <summary>
-            /// Returns the value to publish. A current value that is not the one published last was
-            /// configured since then.
+            /// Publishes the configured value together with what the historians add.
             /// </summary>
-            public T Publish(QualifiedName name, T current, Func<T, T> addHistorians)
+            public void Publish(PropertyState<T> property, Func<T, T> addHistorians)
             {
-                T configured = m_values.TryGetValue(name, out (T Configured, T Published) last) &&
-                    last.Published.Equals(current)
+                T configured = m_values.TryGetValue(property.BrowseName, out (T Configured, long Version) last) &&
+                    last.Version == property.ValueVersion
                         ? last.Configured
-                        : current;
-                T published = addHistorians(configured);
-                m_values[name] = (configured, published);
-                return published;
+                        : property.Value;
+                property.Value = addHistorians(configured);
+                m_values[property.BrowseName] = (configured, property.ValueVersion);
             }
 
-            private readonly Dictionary<QualifiedName, (T Configured, T Published)> m_values = [];
+            private readonly Dictionary<QualifiedName, (T Configured, long Version)> m_values = [];
         }
 
         /// <summary>
