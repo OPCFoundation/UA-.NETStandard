@@ -585,7 +585,9 @@ time.
   `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
   `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`. A write
   that sets a StatusCode or SourceTimestamp without the `StatusWrite` or
-  `TimestampWrite` bit answers `Bad_WriteNotSupported`.
+  `TimestampWrite` bit answers `Bad_WriteNotSupported`. So does a write of any
+  attribute other than the Value whose StatusCode is not exactly `Good` or that has a
+  timestamp.
 - `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
@@ -633,7 +635,8 @@ time.
   `QueueValue`. The host checks the permissions and the `AccessLevel` for the
   current user of the subscription before every value, and reports
   `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
-  denied. When the check takes long, the reported values wait for it in their
+  denied. The last answer of `GetMetadataAsync` counts, so an access that ends during
+  the check hides the value. When the check takes long, the reported values wait for it in their
   order: the filter, the sampling interval and the discard policy of the item apply
   as if there were no wait, so no more values wait than its queue holds. The filter
   compares a value with the last one the subscriber was allowed to see. The client

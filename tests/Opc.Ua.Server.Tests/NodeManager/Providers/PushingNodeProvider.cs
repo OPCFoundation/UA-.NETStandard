@@ -59,6 +59,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Holds back the metadata while it is set.</summary>
         public Task? MetadataGate { get; set; }
 
+        /// <summary>Runs before the provider answers for the metadata of the variable.</summary>
+        public Action? BeforeMetadata { get; set; }
+
         /// <summary>The value the provider reports while it creates an item.</summary>
         public double FirstValue { get; set; }
 
@@ -125,6 +128,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 await gate.ConfigureAwait(false);
             }
+            BeforeMetadata?.Invoke();
             var metadata = new NodeMetadata(handle, handle.NodeId)
             {
                 NodeClass = NodeClass.Variable,
