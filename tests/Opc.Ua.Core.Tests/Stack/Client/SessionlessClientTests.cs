@@ -581,6 +581,32 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// The caller can replace the namespaces of the client. A response has the new indexes then,
+        /// although the tables of the server are not read again.
+        /// </summary>
+        [Test]
+        public async Task AResponseHasTheIndexesOfReplacedNamespacesAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            server.Handler = _ => FakeServer.Response(new Variant(new NodeId("node", server.NamespaceIndex(UriA))));
+            ReadResponse response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+            int before = client.NamespaceUris.GetIndex(UriA);
+            Assert.That(response.Results[0].WrappedValue, Is.EqualTo(new Variant(new NodeId("node", (ushort)before))));
+            server.Requests.Clear();
+
+            string[] uris = client.NamespaceUris.ToArray();
+            client.NamespaceUris.Update([uris[0], "urn:sessionless:inserted", .. uris.Skip(1)]);
+            response = await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.That(server.Requests.Select(r => r.UrisVersion), Is.EqualTo(new[] { server.Version }));
+            Assert.That(client.NamespaceUris.GetIndex(UriA), Is.EqualTo(before + 1));
+            Assert.That(
+                response.Results[0].WrappedValue,
+                Is.EqualTo(new Variant(new NodeId("node", (ushort)(before + 1)))));
+        }
+
+        /// <summary>
         /// When the server refuses the version, the client reads the tables again and repeats the
         /// call once.
         /// </summary>

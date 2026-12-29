@@ -700,14 +700,22 @@ namespace Opc.Ua
 
             /// <summary>
             /// Returns the index of the channel for each index of the Server. The channel gets the
-            /// URIs it does not have. Its indexes stay the same then, whatever else it gets.
+            /// URIs it does not have. Its indexes stay the same then, whatever URI it gets later,
+            /// unless the caller replaces a table.
             /// </summary>
             /// <param name="context">The context of the channel.</param>
             public IndexMappings GetResponseMappings(IServiceMessageContext context)
             {
-                return m_responseMappings ??= new IndexMappings(
+                (long, long) epochs = (context.NamespaceUris.MappingEpoch, context.ServerUris.MappingEpoch);
+                if (m_responseMappings is { } current && current.Versions == epochs)
+                {
+                    return current.Mappings;
+                }
+                var mappings = new IndexMappings(
                     context.NamespaceUris.CreateIndexMapping(WithoutIndexZero(m_namespaces), append: true),
                     context.ServerUris.CreateIndexMapping(WithoutIndexZero(m_servers), append: true));
+                m_responseMappings = new VersionedMappings(epochs, mappings);
+                return mappings;
             }
 
             /// <summary>
@@ -739,7 +747,7 @@ namespace Opc.Ua
             }
 
             /// <summary>
-            /// Mappings for the tables of the channel with these versions.
+            /// Mappings for the tables of the channel with these versions, or mapping epochs.
             /// </summary>
             private sealed record VersionedMappings(
                 (long Namespaces, long Servers) Versions,
@@ -748,7 +756,7 @@ namespace Opc.Ua
             private readonly StringTable m_namespaces;
             private readonly StringTable m_servers;
             private volatile VersionedMappings? m_requestMappings;
-            private volatile IndexMappings? m_responseMappings;
+            private volatile VersionedMappings? m_responseMappings;
         }
 
         /// <summary>
