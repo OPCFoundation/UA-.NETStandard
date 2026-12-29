@@ -1995,7 +1995,7 @@ namespace Opc.Ua.Server
                                 if ((inlineCosts == null || inlineCosts[i] == 0) &&
                                     partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
                                     (nodes[i] ?? handles[i]?.Node) is BaseVariableState
-                                        { OmitValueOnResponseOverflow: true } &&
+                                    { OmitValueOnResponseOverflow: true } &&
                                     ServiceResult.IsGoodOrUncertain(errors[i]) &&
                                     StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
                                 {
