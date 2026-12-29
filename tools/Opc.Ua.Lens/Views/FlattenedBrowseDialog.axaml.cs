@@ -13,227 +13,228 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Opc.Ua;
 using Opc.Ua.Client;
 
-namespace UaLens.Views;
-
-/// <summary>
-/// One row in <see cref="FlattenedBrowseDialog"/>: a NodeId rendered
-/// by its full browse-path (e.g. <c>/Objects/Server/.../NodeName</c>).
-/// </summary>
-internal sealed partial class FlattenedNode : ObservableObject
+namespace UaLens.Views
 {
-    public NodeId NodeId { get; init; } = NodeId.Null;
-    public NodeClass NodeClass { get; init; }
-    public string DisplayName { get; init; } = string.Empty;
-    public string BrowsePath { get; init; } = string.Empty;
-}
-
-/// <summary>
-/// Recursive flat browser.  Walks the address space from
-/// <see cref="BrowsePickerDialog.Options.Root"/> via the configured
-/// reference type and appends every node that satisfies
-/// <see cref="BrowsePickerDialog.Options.AcceptPredicate"/> to a flat
-/// scrollable list, growing live as the worker runs.  Closing the
-/// dialog mid-walk cancels the worker via a <see cref="CancellationTokenSource"/>.
-/// </summary>
-// CA1001: m_cts is disposed in the Closed handler — the dialog is
-// not held beyond its modal lifetime, so adding IDisposable to a
-// Window-derived class would be overkill.
-#pragma warning disable CA1001
-internal sealed partial class FlattenedBrowseDialog : Window
-#pragma warning restore CA1001
-{
-    /// <summary>Hop-depth cap to keep runaway browses bounded.</summary>
-    private const int MaxDepth = 16;
-
-    private readonly BrowsePickerDialog.Options m_options;
-    private readonly ObservableCollection<FlattenedNode> m_results = new();
-    private readonly CancellationTokenSource m_cts = new();
-
-    public NodeId? PickedNodeId { get; private set; }
-    public FlattenedNode? PickedItem { get; private set; }
-
-    public FlattenedBrowseDialog(BrowsePickerDialog.Options options)
+    /// <summary>
+    /// One row in <see cref="FlattenedBrowseDialog"/>: a NodeId rendered
+    /// by its full browse-path (e.g. <c>/Objects/Server/.../NodeName</c>).
+    /// </summary>
+    internal sealed partial class FlattenedNode : ObservableObject
     {
-        m_options = options ?? throw new ArgumentNullException(nameof(options));
-        InitializeComponent();
-        Title = "Flatten: " + options.Title;
-
-        ListBox list = this.RequiredControl<ListBox>("ResultsList");
-        TextBlock header = this.RequiredControl<TextBlock>("HeaderLabel");
-        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
-        ProgressBar progress = this.RequiredControl<ProgressBar>("Progress");
-        Button ok = this.RequiredControl<Button>("OkButton");
-        Button cancel = this.RequiredControl<Button>("CancelButton");
-
-        header.Text = options.Header ?? $"Live flat browse under {options.Root}.";
-        list.ItemsSource = m_results;
-        ok.IsEnabled = false;
-        list.SelectionChanged += (_, _) =>
-        {
-            ok.IsEnabled = list.SelectedItem is FlattenedNode;
-        };
-
-        ok.Click += (_, _) =>
-        {
-            if (list.SelectedItem is FlattenedNode node)
-            {
-                PickedItem = node;
-                PickedNodeId = node.NodeId;
-                Close(node.NodeId);
-                return;
-            }
-            Close(null);
-        };
-        cancel.Click += (_, _) => Close(null);
-        Closed += (_, _) =>
-        {
-            try
-            {
-                m_cts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            m_cts.Dispose();
-        };
-
-        Opened += async (_, _) => await RunDiscoveryAsync(status, progress).ConfigureAwait(true);
+        public NodeId NodeId { get; init; } = NodeId.Null;
+        public NodeClass NodeClass { get; init; }
+        public string DisplayName { get; init; } = string.Empty;
+        public string BrowsePath { get; init; } = string.Empty;
     }
 
-    private async Task RunDiscoveryAsync(TextBlock status, ProgressBar progress)
+    /// <summary>
+    /// Recursive flat browser.  Walks the address space from
+    /// <see cref="BrowsePickerDialog.Options.Root"/> via the configured
+    /// reference type and appends every node that satisfies
+    /// <see cref="BrowsePickerDialog.Options.AcceptPredicate"/> to a flat
+    /// scrollable list, growing live as the worker runs.  Closing the
+    /// dialog mid-walk cancels the worker via a <see cref="CancellationTokenSource"/>.
+    /// </summary>
+    // CA1001: m_cts is disposed in the Closed handler — the dialog is
+    // not held beyond its modal lifetime, so adding IDisposable to a
+    // Window-derived class would be overkill.
+#pragma warning disable CA1001
+    internal sealed partial class FlattenedBrowseDialog : Window
+#pragma warning restore CA1001
     {
-        int visited = 0;
-        int matched = 0;
-        try
+        /// <summary>Hop-depth cap to keep runaway browses bounded.</summary>
+        private const int MaxDepth = 16;
+
+        private readonly BrowsePickerDialog.Options m_options;
+        private readonly ObservableCollection<FlattenedNode> m_results = new();
+        private readonly CancellationTokenSource m_cts = new();
+
+        public NodeId? PickedNodeId { get; private set; }
+        public FlattenedNode? PickedItem { get; private set; }
+
+        public FlattenedBrowseDialog(BrowsePickerDialog.Options options)
         {
-            // BFS queue of (NodeId, ParentBrowsePath, Depth).  Visited
-            // tracks NodeIds we've already enqueued to prevent cycles.
-            var queue = new Queue<(NodeId Node, string Path, int Depth)>();
-            var seen = new HashSet<NodeId>();
-            queue.Enqueue((m_options.Root, string.Empty, 0));
-            seen.Add(m_options.Root);
+            m_options = options ?? throw new ArgumentNullException(nameof(options));
+            InitializeComponent();
+            Title = "Flatten: " + options.Title;
 
-            while (queue.Count > 0)
+            ListBox list = this.RequiredControl<ListBox>("ResultsList");
+            TextBlock header = this.RequiredControl<TextBlock>("HeaderLabel");
+            TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+            ProgressBar progress = this.RequiredControl<ProgressBar>("Progress");
+            Button ok = this.RequiredControl<Button>("OkButton");
+            Button cancel = this.RequiredControl<Button>("CancelButton");
+
+            header.Text = options.Header ?? $"Live flat browse under {options.Root}.";
+            list.ItemsSource = m_results;
+            ok.IsEnabled = false;
+            list.SelectionChanged += (_, _) =>
             {
-                m_cts.Token.ThrowIfCancellationRequested();
-                (NodeId node, string parentPath, int depth) = queue.Dequeue();
-                visited++;
-                if (visited % 25 == 0)
-                {
-                    UpdateStatus(status, visited, matched, queue.Count);
-                }
-                if (depth > MaxDepth)
-                {
-                    continue;
-                }
+                ok.IsEnabled = list.SelectedItem is FlattenedNode;
+            };
 
-                ArrayOf<BrowseDescription> browse = new BrowseDescription[]
+            ok.Click += (_, _) =>
+            {
+                if (list.SelectedItem is FlattenedNode node)
                 {
-                    new() {
-                        NodeId = node,
-                        BrowseDirection = BrowseDirection.Forward,
-                        ReferenceTypeId = m_options.ReferenceTypeId ?? ReferenceTypeIds.HierarchicalReferences,
-                        IncludeSubtypes = true,
-                        NodeClassMask = 0,
-                        ResultMask = (uint)BrowseResultMask.All
-                    }
-                };
-                BrowseResponse br;
+                    PickedItem = node;
+                    PickedNodeId = node.NodeId;
+                    Close(node.NodeId);
+                    return;
+                }
+                Close(null);
+            };
+            cancel.Click += (_, _) => Close(null);
+            Closed += (_, _) =>
+            {
                 try
                 {
-                    br = await m_options.Session
-                        .BrowseAsync(null, null, 0, browse, m_cts.Token)
-                        .ConfigureAwait(true);
+                    m_cts.Cancel();
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (ObjectDisposedException)
                 {
-                    continue;
                 }
-                if (br.Results.Count == 0 || StatusCode.IsBad(br.Results[0].StatusCode))
-                {
-                    continue;
-                }
-                // Snapshot references to a local list — the ReadOnlySpan
-                // enumerator can't span awaits.
-                var refs = new List<ReferenceDescription>();
-                foreach (ReferenceDescription r in br.Results[0].References)
-                {
-                    refs.Add(r);
-                }
-                foreach (ReferenceDescription r in refs)
+                m_cts.Dispose();
+            };
+
+            Opened += async (_, _) => await RunDiscoveryAsync(status, progress).ConfigureAwait(true);
+        }
+
+        private async Task RunDiscoveryAsync(TextBlock status, ProgressBar progress)
+        {
+            int visited = 0;
+            int matched = 0;
+            try
+            {
+                // BFS queue of (NodeId, ParentBrowsePath, Depth).  Visited
+                // tracks NodeIds we've already enqueued to prevent cycles.
+                var queue = new Queue<(NodeId Node, string Path, int Depth)>();
+                var seen = new HashSet<NodeId>();
+                queue.Enqueue((m_options.Root, string.Empty, 0));
+                seen.Add(m_options.Root);
+
+                while (queue.Count > 0)
                 {
                     m_cts.Token.ThrowIfCancellationRequested();
-                    var childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
-                    if (childId.IsNull || !seen.Add(childId))
+                    (NodeId node, string parentPath, int depth) = queue.Dequeue();
+                    visited++;
+                    if (visited % 25 == 0)
+                    {
+                        UpdateStatus(status, visited, matched, queue.Count);
+                    }
+                    if (depth > MaxDepth)
                     {
                         continue;
                     }
-                    string display = r.DisplayName.IsNull
-                        ? r.BrowseName.Name ?? childId.ToString()
-                        : r.DisplayName.Text ?? childId.ToString();
-                    string path = parentPath + "/" + display;
 
-                    queue.Enqueue((childId, path, depth + 1));
-
-                    bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified ||
-                        (m_options.AcceptedClasses & r.NodeClass) != 0;
-                    if (!classMatches)
+                    ArrayOf<BrowseDescription> browse = new BrowseDescription[]
                     {
-                        continue;
-                    }
-                    bool accepted = true;
-                    if (m_options.AcceptPredicate is { } pred)
-                    {
-                        try
-                        {
-                            accepted = await pred(childId, r.NodeClass).ConfigureAwait(true);
+                        new() {
+                            NodeId = node,
+                            BrowseDirection = BrowseDirection.Forward,
+                            ReferenceTypeId = m_options.ReferenceTypeId ?? ReferenceTypeIds.HierarchicalReferences,
+                            IncludeSubtypes = true,
+                            NodeClassMask = 0,
+                            ResultMask = (uint)BrowseResultMask.All
                         }
-                        catch
-                        {
-                            accepted = false;
-                        }
-                    }
-                    if (!accepted)
-                    {
-                        continue;
-                    }
-
-                    var found = new FlattenedNode
-                    {
-                        NodeId = childId,
-                        NodeClass = r.NodeClass,
-                        DisplayName = display,
-                        BrowsePath = path
                     };
-                    Dispatcher.UIThread.Post(() => m_results.Add(found));
-                    matched++;
+                    BrowseResponse br;
+                    try
+                    {
+                        br = await m_options.Session
+                            .BrowseAsync(null, null, 0, browse, m_cts.Token)
+                            .ConfigureAwait(true);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        continue;
+                    }
+                    if (br.Results.Count == 0 || StatusCode.IsBad(br.Results[0].StatusCode))
+                    {
+                        continue;
+                    }
+                    // Snapshot references to a local list — the ReadOnlySpan
+                    // enumerator can't span awaits.
+                    var refs = new List<ReferenceDescription>();
+                    foreach (ReferenceDescription r in br.Results[0].References)
+                    {
+                        refs.Add(r);
+                    }
+                    foreach (ReferenceDescription r in refs)
+                    {
+                        m_cts.Token.ThrowIfCancellationRequested();
+                        var childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
+                        if (childId.IsNull || !seen.Add(childId))
+                        {
+                            continue;
+                        }
+                        string display = r.DisplayName.IsNull
+                            ? r.BrowseName.Name ?? childId.ToString()
+                            : r.DisplayName.Text ?? childId.ToString();
+                        string path = parentPath + "/" + display;
+
+                        queue.Enqueue((childId, path, depth + 1));
+
+                        bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified ||
+                            (m_options.AcceptedClasses & r.NodeClass) != 0;
+                        if (!classMatches)
+                        {
+                            continue;
+                        }
+                        bool accepted = true;
+                        if (m_options.AcceptPredicate is { } pred)
+                        {
+                            try
+                            {
+                                accepted = await pred(childId, r.NodeClass).ConfigureAwait(true);
+                            }
+                            catch
+                            {
+                                accepted = false;
+                            }
+                        }
+                        if (!accepted)
+                        {
+                            continue;
+                        }
+
+                        var found = new FlattenedNode
+                        {
+                            NodeId = childId,
+                            NodeClass = r.NodeClass,
+                            DisplayName = display,
+                            BrowsePath = path
+                        };
+                        Dispatcher.UIThread.Post(() => m_results.Add(found));
+                        matched++;
+                    }
                 }
+                UpdateStatus(status, visited, matched, 0);
+                progress.IsIndeterminate = false;
+                progress.Value = 100;
             }
-            UpdateStatus(status, visited, matched, 0);
-            progress.IsIndeterminate = false;
-            progress.Value = 100;
+            catch (OperationCanceledException)
+            {
+                // dialog closed mid-walk; ignore
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus(status, visited, matched, 0, $"Discovery error: {ex.Message}");
+                progress.IsIndeterminate = false;
+            }
         }
-        catch (OperationCanceledException)
-        {
-            // dialog closed mid-walk; ignore
-        }
-        catch (Exception ex)
-        {
-            UpdateStatus(status, visited, matched, 0, $"Discovery error: {ex.Message}");
-            progress.IsIndeterminate = false;
-        }
-    }
 
-    private static void UpdateStatus(TextBlock status, int visited, int matched, int pending, string? extra = null)
-    {
-        string text = extra is null
-            ? $"Visited {visited} · matched {matched} · pending {pending}"
-            : $"Visited {visited} · matched {matched} · {extra}";
-        Dispatcher.UIThread.Post(() => status.Text = text);
-    }
+        private static void UpdateStatus(TextBlock status, int visited, int matched, int pending, string? extra = null)
+        {
+            string text = extra is null
+                ? $"Visited {visited} · matched {matched} · pending {pending}"
+                : $"Visited {visited} · matched {matched} · {extra}";
+            Dispatcher.UIThread.Post(() => status.Text = text);
+        }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

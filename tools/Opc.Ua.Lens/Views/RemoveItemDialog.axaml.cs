@@ -8,113 +8,114 @@ using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using UaLens.Subscriptions;
 
-namespace UaLens.Views;
-
-/// <summary>
-/// Multi-select removal dialog — the user picks one or more
-/// <see cref="MonitoredItemConfig"/>s (or ticks <c>All</c>) and clicks
-/// Remove.  Returns the chosen list; the caller loops over it to remove
-/// each item from the active subscription.
-/// </summary>
-internal sealed partial class RemoveItemDialog : Window
+namespace UaLens.Views
 {
-    private readonly IReadOnlyList<MonitoredItemConfig> m_items;
-
-    /// <summary>Suppresses the SelectAll ↔ List feedback loop.</summary>
-    private bool m_syncing;
-
-    public IReadOnlyList<MonitoredItemConfig>? Result { get; private set; }
-
-    public RemoveItemDialog(IReadOnlyList<MonitoredItemConfig> items)
+    /// <summary>
+    /// Multi-select removal dialog — the user picks one or more
+    /// <see cref="MonitoredItemConfig"/>s (or ticks <c>All</c>) and clicks
+    /// Remove.  Returns the chosen list; the caller loops over it to remove
+    /// each item from the active subscription.
+    /// </summary>
+    internal sealed partial class RemoveItemDialog : Window
     {
-        m_items = items;
-        InitializeComponent();
+        private readonly IReadOnlyList<MonitoredItemConfig> m_items;
 
-        ListBox list = this.RequiredControl<ListBox>("List");
-        Button ok = this.RequiredControl<Button>("OkButton");
-        Button cancel = this.RequiredControl<Button>("CancelButton");
-        CheckBox selectAll = this.RequiredControl<CheckBox>("SelectAll");
+        /// <summary>Suppresses the SelectAll ↔ List feedback loop.</summary>
+        private bool m_syncing;
 
-        // Display strings keep the same column-aligned layout as before.
-        list.ItemsSource = items.Select(c => string.Format(CultureInfo.InvariantCulture,
-            " {0,4}  {1,-5}  smp={2,5:0}ms  Q={3}  {4}",
-            c.Id, c.IsEvent ? "Event" : "Value",
-            c.SamplingInterval.TotalMilliseconds, c.QueueSize, c.NodeId)).ToList();
+        public IReadOnlyList<MonitoredItemConfig>? Result { get; private set; }
 
-        if (items.Count > 0)
+        public RemoveItemDialog(IReadOnlyList<MonitoredItemConfig> items)
         {
-            list.SelectedIndex = 0;
-        }
+            m_items = items;
+            InitializeComponent();
 
-        selectAll.IsCheckedChanged += (_, _) =>
-        {
-            if (m_syncing)
+            ListBox list = this.RequiredControl<ListBox>("List");
+            Button ok = this.RequiredControl<Button>("OkButton");
+            Button cancel = this.RequiredControl<Button>("CancelButton");
+            CheckBox selectAll = this.RequiredControl<CheckBox>("SelectAll");
+
+            // Display strings keep the same column-aligned layout as before.
+            list.ItemsSource = items.Select(c => string.Format(CultureInfo.InvariantCulture,
+                " {0,4}  {1,-5}  smp={2,5:0}ms  Q={3}  {4}",
+                c.Id, c.IsEvent ? "Event" : "Value",
+                c.SamplingInterval.TotalMilliseconds, c.QueueSize, c.NodeId)).ToList();
+
+            if (items.Count > 0)
             {
-                return;
+                list.SelectedIndex = 0;
             }
-            m_syncing = true;
-            try
+
+            selectAll.IsCheckedChanged += (_, _) =>
             {
-                if (selectAll.IsChecked == true)
+                if (m_syncing)
                 {
-                    list.SelectAll();
+                    return;
                 }
-                else
+                m_syncing = true;
+                try
                 {
-                    list.UnselectAll();
-                }
-            }
-            finally
-            {
-                m_syncing = false;
-            }
-        };
-
-        list.SelectionChanged += (_, _) =>
-        {
-            if (m_syncing)
-            {
-                return;
-            }
-            m_syncing = true;
-            try
-            {
-                selectAll.IsChecked = list.SelectedItems is { Count: var n } && n == items.Count;
-            }
-            finally
-            {
-                m_syncing = false;
-            }
-        };
-
-        ok.Click += (_, _) =>
-        {
-            // Map selected indices back to the underlying configs (the list
-            // shows formatted strings, so we look at SelectedItems' indices).
-            var picked = new List<MonitoredItemConfig>();
-            if (list.SelectedItems is { } sel)
-            {
-                foreach (object? item in sel)
-                {
-                    int idx = list.Items.IndexOf(item);
-                    if (idx >= 0 && idx < m_items.Count)
+                    if (selectAll.IsChecked == true)
                     {
-                        picked.Add(m_items[idx]);
+                        list.SelectAll();
+                    }
+                    else
+                    {
+                        list.UnselectAll();
                     }
                 }
-            }
-            if (picked.Count == 0)
-            {
-                return;
-            }
-            Result = picked;
-            Close(Result);
-        };
-        cancel.Click += (_, _) => Close(null);
-    }
+                finally
+                {
+                    m_syncing = false;
+                }
+            };
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+            list.SelectionChanged += (_, _) =>
+            {
+                if (m_syncing)
+                {
+                    return;
+                }
+                m_syncing = true;
+                try
+                {
+                    selectAll.IsChecked = list.SelectedItems is { Count: var n } && n == items.Count;
+                }
+                finally
+                {
+                    m_syncing = false;
+                }
+            };
+
+            ok.Click += (_, _) =>
+            {
+                // Map selected indices back to the underlying configs (the list
+                // shows formatted strings, so we look at SelectedItems' indices).
+                var picked = new List<MonitoredItemConfig>();
+                if (list.SelectedItems is { } sel)
+                {
+                    foreach (object? item in sel)
+                    {
+                        int idx = list.Items.IndexOf(item);
+                        if (idx >= 0 && idx < m_items.Count)
+                        {
+                            picked.Add(m_items[idx]);
+                        }
+                    }
+                }
+                if (picked.Count == 0)
+                {
+                    return;
+                }
+                Result = picked;
+                Close(Result);
+            };
+            cancel.Click += (_, _) => Close(null);
+        }
+
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

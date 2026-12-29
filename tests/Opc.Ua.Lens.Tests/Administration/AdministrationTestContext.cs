@@ -13,67 +13,68 @@ using UaLens.Telemetry;
 using UaLens.ViewModels;
 using UaLens.Workspace;
 
-namespace UaLens.Tests.Administration;
-
-/// <summary>
-/// Builds a disconnected <see cref="PluginHost"/> for the administration tools so
-/// their offline configuration, persistence and lifetime seams can be exercised
-/// without a server, a window or any UI-testing dependency.
-/// </summary>
-internal sealed class AdministrationTestContext : IAsyncDisposable
+namespace UaLens.Tests.Administration
 {
-    public AdministrationTestContext()
-    {
-        var telemetry = new AppTelemetryContext(new LogRingBuffer(capacity: 32));
-        Connection = new ConnectionService(telemetry);
-        Workspace = new TestPluginWorkspace();
-        Host = new PluginHost(Workspace, Connection, new BrowserViewModel(telemetry, Connection), telemetry);
-    }
-
-    public ConnectionService Connection { get; }
-
-    public TestPluginWorkspace Workspace { get; }
-
-    public PluginHost Host { get; }
-
     /// <summary>
-    /// Creates an administration document offline. The workspace is disconnected,
-    /// so no session-dependent work runs until a connection notification is delivered.
+    /// Builds a disconnected <see cref="PluginHost"/> for the administration tools so
+    /// their offline configuration, persistence and lifetime seams can be exercised
+    /// without a server, a window or any UI-testing dependency.
     /// </summary>
-    public IPlugin Create(PluginKind kind)
+    internal sealed class AdministrationTestContext : IAsyncDisposable
     {
-        return PluginRegistry.For(kind).Factory(Host);
-    }
-
-    public ValueTask DisposeAsync()
-    {
-        return Connection.DisposeAsync();
-    }
-
-    /// <summary>
-    /// Minimal cooperating-tools context: it never opens documents, mutates the
-    /// session or exposes a resource monitor.
-    /// </summary>
-    internal sealed class TestPluginWorkspace : ObservableObject, IPluginWorkspace
-    {
-        public IPlugin? ActiveDocument => null;
-
-        public string EndpointUrl { get; set; } = string.Empty;
-
-        public RegisteredApplicationContext? CurrentRegisteredApp { get; set; }
-
-        public NodeViewModel? SelectedNode => null;
-
-        public bool IsAddressSpaceVisible => false;
-
-        public ResourceMonitorHost? ResourceMonitor => null;
-
-        public Task<IPlugin> OpenToolAsync(
-            PluginKind kind,
-            EndpointDescription? discoveryEndpoint = null,
-            CancellationToken cancellationToken = default)
+        public AdministrationTestContext()
         {
-            throw new NotSupportedException("The administration tests do not open cooperating tools.");
+            var telemetry = new AppTelemetryContext(new LogRingBuffer(capacity: 32));
+            Connection = new ConnectionService(telemetry);
+            Workspace = new TestPluginWorkspace();
+            Host = new PluginHost(Workspace, Connection, new BrowserViewModel(telemetry, Connection), telemetry);
+        }
+
+        public ConnectionService Connection { get; }
+
+        public TestPluginWorkspace Workspace { get; }
+
+        public PluginHost Host { get; }
+
+        /// <summary>
+        /// Creates an administration document offline. The workspace is disconnected,
+        /// so no session-dependent work runs until a connection notification is delivered.
+        /// </summary>
+        public IPlugin Create(PluginKind kind)
+        {
+            return PluginRegistry.For(kind).Factory(Host);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return Connection.DisposeAsync();
+        }
+
+        /// <summary>
+        /// Minimal cooperating-tools context: it never opens documents, mutates the
+        /// session or exposes a resource monitor.
+        /// </summary>
+        internal sealed class TestPluginWorkspace : ObservableObject, IPluginWorkspace
+        {
+            public IPlugin? ActiveDocument => null;
+
+            public string EndpointUrl { get; set; } = string.Empty;
+
+            public RegisteredApplicationContext? CurrentRegisteredApp { get; set; }
+
+            public NodeViewModel? SelectedNode => null;
+
+            public bool IsAddressSpaceVisible => false;
+
+            public ResourceMonitorHost? ResourceMonitor => null;
+
+            public Task<IPlugin> OpenToolAsync(
+                PluginKind kind,
+                EndpointDescription? discoveryEndpoint = null,
+                CancellationToken cancellationToken = default)
+            {
+                throw new NotSupportedException("The administration tests do not open cooperating tools.");
+            }
         }
     }
 }

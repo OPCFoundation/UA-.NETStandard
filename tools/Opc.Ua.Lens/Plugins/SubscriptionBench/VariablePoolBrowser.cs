@@ -10,86 +10,87 @@ using Opc.Ua.Client;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
 
-namespace UaLens.Plugins.SubscriptionBench;
-
-/// <summary>
-/// Discovers a unique variable pool with bounded traversal and owned browse cursors.
-/// </summary>
-internal sealed class VariablePoolBrowser
+namespace UaLens.Plugins.SubscriptionBench
 {
-    public VariablePoolBrowser(ITelemetryContext telemetry, int maxNodes = 2048, int maxDepth = 16)
+    /// <summary>
+    /// Discovers a unique variable pool with bounded traversal and owned browse cursors.
+    /// </summary>
+    internal sealed class VariablePoolBrowser
     {
-        m_telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
-        ArgumentOutOfRangeException.ThrowIfLessThan(maxNodes, 1);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxDepth);
-        m_maxNodes = maxNodes;
-        m_maxDepth = maxDepth;
-    }
-
-    public async Task<VariablePoolDiscovery> BrowseAsync(
-        ISession session, NodeId root, CancellationToken cancellationToken)
-    {
-        var context = new CompanionContext(session, m_telemetry);
-        var budget = new IndustrialBrowseBudget(context);
-        var variables = new List<(NodeId NodeId, string DisplayName)>();
-        var queue = new Queue<(NodeId Node, string Path, int Depth)>();
-        var seen = new HashSet<NodeId> { root };
-        queue.Enqueue((root, string.Empty, 0));
-        string? incomplete = null;
-        try
+        public VariablePoolBrowser(ITelemetryContext telemetry, int maxNodes = 2048, int maxDepth = 16)
         {
-            while (queue.TryDequeue(out (NodeId Node, string Path, int Depth) parent))
+            m_telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
+            ArgumentOutOfRangeException.ThrowIfLessThan(maxNodes, 1);
+            ArgumentOutOfRangeException.ThrowIfNegative(maxDepth);
+            m_maxNodes = maxNodes;
+            m_maxDepth = maxDepth;
+        }
+
+        public async Task<VariablePoolDiscovery> BrowseAsync(
+            ISession session, NodeId root, CancellationToken cancellationToken)
+        {
+            var context = new CompanionContext(session, m_telemetry);
+            var budget = new IndustrialBrowseBudget(context);
+            var variables = new List<(NodeId NodeId, string DisplayName)>();
+            var queue = new Queue<(NodeId Node, string Path, int Depth)>();
+            var seen = new HashSet<NodeId> { root };
+            queue.Enqueue((root, string.Empty, 0));
+            string? incomplete = null;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                await foreach (ReferenceDescription reference in IndustrialCompanionAccess.BrowseAsync(
-                    context, parent.Node, BrowseDirection.Forward, ReferenceTypeIds.HierarchicalReferences,
-                    NodeClass.Object | NodeClass.Variable, budget, cancellationToken).ConfigureAwait(false))
+                while (queue.TryDequeue(out (NodeId Node, string Path, int Depth) parent))
                 {
-                    var child = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
-                    if (child.IsNull || seen.Contains(child))
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await foreach (ReferenceDescription reference in IndustrialCompanionAccess.BrowseAsync(
+                        context, parent.Node, BrowseDirection.Forward, ReferenceTypeIds.HierarchicalReferences,
+                        NodeClass.Object | NodeClass.Variable, budget, cancellationToken).ConfigureAwait(false))
                     {
-                        continue;
+                        var child = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                        if (child.IsNull || seen.Contains(child))
+                        {
+                            continue;
+                        }
+                        if (parent.Depth >= m_maxDepth)
+                        {
+                            incomplete = "The subtree depth limit was reached.";
+                            continue;
+                        }
+                        if (seen.Count >= m_maxNodes)
+                        {
+                            return new VariablePoolDiscovery([.. variables], "The subtree node budget was exhausted.");
+                        }
+                        seen.Add(child);
+                        string label = reference.DisplayName.Text ?? reference.BrowseName.Name ?? child.ToString();
+                        string path = parent.Path + "/" + label;
+                        if (reference.NodeClass == NodeClass.Variable)
+                        {
+                            variables.Add((child, path));
+                        }
+                        queue.Enqueue((child, path, parent.Depth + 1));
                     }
-                    if (parent.Depth >= m_maxDepth)
-                    {
-                        incomplete = "The subtree depth limit was reached.";
-                        continue;
-                    }
-                    if (seen.Count >= m_maxNodes)
-                    {
-                        return new VariablePoolDiscovery([.. variables], "The subtree node budget was exhausted.");
-                    }
-                    seen.Add(child);
-                    string label = reference.DisplayName.Text ?? reference.BrowseName.Name ?? child.ToString();
-                    string path = parent.Path + "/" + label;
-                    if (reference.NodeClass == NodeClass.Variable)
-                    {
-                        variables.Add((child, path));
-                    }
-                    queue.Enqueue((child, path, parent.Depth + 1));
                 }
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception failure)
+            {
+                incomplete = $"Browse failed: {failure.Message}";
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return new VariablePoolDiscovery([.. variables], incomplete);
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception failure)
-        {
-            incomplete = $"Browse failed: {failure.Message}";
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        return new VariablePoolDiscovery([.. variables], incomplete);
+
+        private readonly ITelemetryContext m_telemetry;
+        private readonly int m_maxNodes;
+        private readonly int m_maxDepth;
     }
 
-    private readonly ITelemetryContext m_telemetry;
-    private readonly int m_maxNodes;
-    private readonly int m_maxDepth;
+    /// <summary>
+    /// A partial pool is usable but must never be presented as a complete subtree scan.
+    /// </summary>
+    internal sealed record VariablePoolDiscovery(
+        ArrayOf<(NodeId NodeId, string DisplayName)> Variables,
+        string? IncompleteReason);
 }
-
-/// <summary>
-/// A partial pool is usable but must never be presented as a complete subtree scan.
-/// </summary>
-internal sealed record VariablePoolDiscovery(
-    ArrayOf<(NodeId NodeId, string DisplayName)> Variables,
-    string? IncompleteReason);

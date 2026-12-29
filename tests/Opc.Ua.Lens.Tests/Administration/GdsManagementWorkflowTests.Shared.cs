@@ -12,21 +12,22 @@ using UaLens.Plugins.Gds;
 using UaLens.Plugins.GdsManagement;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests.Administration;
-
-public sealed partial class GdsManagementWorkflowTests
+namespace UaLens.Tests.Administration
 {
-    private static RegisteredApp Press()
+    public sealed partial class GdsManagementWorkflowTests
     {
-        return RegisteredApp.FromRecord(new ApplicationRecordDataType
+        private static RegisteredApp Press()
         {
-            ApplicationId = new NodeId(7601),
-            ApplicationNames = [new LocalizedText("Press Alpha")],
-            ApplicationUri = "urn:cell:A",
-            ProductUri = "urn:press:sku",
-            ApplicationType = ApplicationType.Server,
-            DiscoveryUrls = ["opc.tcp://endpoint-only.test:4840"],
-            ServerCapabilities = ["DA", "HA"]
-        });
+            return RegisteredApp.FromRecord(new ApplicationRecordDataType
+            {
+                ApplicationId = new NodeId(7601),
+                ApplicationNames = [new LocalizedText("Press Alpha")],
+                ApplicationUri = "urn:cell:A",
+                ProductUri = "urn:press:sku",
+                ApplicationType = ApplicationType.Server,
+                DiscoveryUrls = ["opc.tcp://endpoint-only.test:4840"],
+                ServerCapabilities = ["DA", "HA"]
+            });
+        }
     }
 }

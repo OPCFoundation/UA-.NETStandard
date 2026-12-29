@@ -17,20 +17,21 @@ using UaLens.ViewModels;
 using UaLens.Views;
 using UaLens.Workspace;
 
-namespace UaLens.Tests.Workspace;
-
-public sealed partial class PluginDocumentLifecycleTests
+namespace UaLens.Tests.Workspace
 {
-    private static MonitoredItemConfig Item(int id, string name)
+    public sealed partial class PluginDocumentLifecycleTests
     {
-        return new MonitoredItemConfig
+        private static MonitoredItemConfig Item(int id, string name)
         {
-            Id = id,
-            NodeId = new NodeId(name, 2),
-            DisplayName = name,
-            QueueSize = 13,
-            SamplingInterval = TimeSpan.FromMilliseconds(25),
-            DiscardOldest = false
-        };
+            return new MonitoredItemConfig
+            {
+                Id = id,
+                NodeId = new NodeId(name, 2),
+                DisplayName = name,
+                QueueSize = 13,
+                SamplingInterval = TimeSpan.FromMilliseconds(25),
+                DiscardOldest = false
+            };
+        }
     }
 }

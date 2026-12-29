@@ -13,14 +13,15 @@ using Opc.Ua.Client.Roles;
 using UaLens.Plugins.RoleManagement;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests.Administration;
-
-public sealed partial class RoleDialogWorkflowTests
+namespace UaLens.Tests.Administration
 {
-    public static IEnumerable<IdentityCriteriaType> CriteriaKinds => Enum.GetValues<IdentityCriteriaType>();
-
-    private static void Click(Window dialog, string name)
+    public sealed partial class RoleDialogWorkflowTests
     {
-        DesktopInteraction.Click(DesktopInteraction.Control<Button>(dialog, name));
+        public static IEnumerable<IdentityCriteriaType> CriteriaKinds => Enum.GetValues<IdentityCriteriaType>();
+
+        private static void Click(Window dialog, string name)
+        {
+            DesktopInteraction.Click(DesktopInteraction.Control<Button>(dialog, name));
+        }
     }
 }

@@ -18,29 +18,30 @@ using UaLens.Tests.Desktop;
 using UaLens.ViewModels;
 using UaLens.Views;
 
-namespace UaLens.Tests.ViewModels;
-
-public sealed partial class SubscriptionViewModelLifecycleTests
+namespace UaLens.Tests.ViewModels
 {
-    private static MonitoredItemConfig Item(int id, string name)
+    public sealed partial class SubscriptionViewModelLifecycleTests
     {
-        return new MonitoredItemConfig
+        private static MonitoredItemConfig Item(int id, string name)
         {
-            Id = id,
-            DisplayName = name,
-            NodeId = new NodeId(name, 2),
-            SamplingInterval = TimeSpan.FromMilliseconds(100),
-            QueueSize = 3
-        };
-    }
+            return new MonitoredItemConfig
+            {
+                Id = id,
+                DisplayName = name,
+                NodeId = new NodeId(name, 2),
+                SamplingInterval = TimeSpan.FromMilliseconds(100),
+                QueueSize = 3
+            };
+        }
 
-    private static Task<NotificationEvent> ReadAsync(ChannelReader<NotificationEvent> reader)
-    {
-        return reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
-    }
+        private static Task<NotificationEvent> ReadAsync(ChannelReader<NotificationEvent> reader)
+        {
+            return reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+        }
 
-    private static async Task FlushAsync()
-    {
-        await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        private static async Task FlushAsync()
+        {
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
     }
 }

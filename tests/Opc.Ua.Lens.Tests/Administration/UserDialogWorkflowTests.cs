@@ -11,63 +11,64 @@ using Opc.Ua.Client.UserManagement;
 using UaLens.Plugins.UserManagement;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests.Administration;
-
-[TestFixture]
-[NonParallelizable]
-public sealed partial class UserDialogWorkflowTests
+namespace UaLens.Tests.Administration
 {
-    [TestCase(UserConfigurationMask.None, "active", "", false, false, false)]
-    [TestCase(UserConfigurationMask.Disabled, "disabled", "", false, false, false)]
-    [TestCase(UserConfigurationMask.MustChangePassword, "active", "MustChangePassword", true, false, false)]
-    [TestCase(UserConfigurationMask.NoDelete, "active", "NoDelete", false, true, false)]
-    [TestCase(UserConfigurationMask.NoChangeByUser, "active", "NoChangeByUser", false, false, true)]
-    [TestCase(UserConfigurationMask.Disabled |
-        UserConfigurationMask.MustChangePassword |
-        UserConfigurationMask.NoDelete |
-        UserConfigurationMask.NoChangeByUser,
-        "disabled", "MustChangePassword, NoDelete, NoChangeByUser", true, true, true)]
-    [TestCase((UserConfigurationMask)0x40000000, "active", "", false, false, false)]
-    public void UserProjectionPreservesUnknownBitsAndFormatsKnownFlagsInTheDocumentedOrder(
-        UserConfigurationMask mask, string state, string flags, bool mustChange, bool noDelete, bool noChange)
+    [TestFixture]
+    [NonParallelizable]
+    public sealed partial class UserDialogWorkflowTests
     {
-        var row = new UserVm(new UserManagementUser("operator", mask, null));
-        Assert.That(row.UserName, Is.EqualTo("operator"));
-        Assert.That(row.Description, Is.Empty);
-        Assert.That(row.UserConfiguration, Is.EqualTo(mask));
-        Assert.That(row.StateText, Is.EqualTo(state));
-        Assert.That(row.IsActive, Is.EqualTo(state == "active"));
-        Assert.That(row.FlagsText, Is.EqualTo(flags));
-        Assert.That(row.MustChangePassword, Is.EqualTo(mustChange));
-        Assert.That(row.NoDelete, Is.EqualTo(noDelete));
-        Assert.That(row.NoChangeByUser, Is.EqualTo(noChange));
-    }
+        [TestCase(UserConfigurationMask.None, "active", "", false, false, false)]
+        [TestCase(UserConfigurationMask.Disabled, "disabled", "", false, false, false)]
+        [TestCase(UserConfigurationMask.MustChangePassword, "active", "MustChangePassword", true, false, false)]
+        [TestCase(UserConfigurationMask.NoDelete, "active", "NoDelete", false, true, false)]
+        [TestCase(UserConfigurationMask.NoChangeByUser, "active", "NoChangeByUser", false, false, true)]
+        [TestCase(UserConfigurationMask.Disabled |
+            UserConfigurationMask.MustChangePassword |
+            UserConfigurationMask.NoDelete |
+            UserConfigurationMask.NoChangeByUser,
+            "disabled", "MustChangePassword, NoDelete, NoChangeByUser", true, true, true)]
+        [TestCase((UserConfigurationMask)0x40000000, "active", "", false, false, false)]
+        public void UserProjectionPreservesUnknownBitsAndFormatsKnownFlagsInTheDocumentedOrder(
+            UserConfigurationMask mask, string state, string flags, bool mustChange, bool noDelete, bool noChange)
+        {
+            var row = new UserVm(new UserManagementUser("operator", mask, null));
+            Assert.That(row.UserName, Is.EqualTo("operator"));
+            Assert.That(row.Description, Is.Empty);
+            Assert.That(row.UserConfiguration, Is.EqualTo(mask));
+            Assert.That(row.StateText, Is.EqualTo(state));
+            Assert.That(row.IsActive, Is.EqualTo(state == "active"));
+            Assert.That(row.FlagsText, Is.EqualTo(flags));
+            Assert.That(row.MustChangePassword, Is.EqualTo(mustChange));
+            Assert.That(row.NoDelete, Is.EqualTo(noDelete));
+            Assert.That(row.NoChangeByUser, Is.EqualTo(noChange));
+        }
 
-    [Test]
-    public async Task DisconnectClearsUsersSelectionAndPasswordRestrictionsWithoutModifyingBorrowedRows()
-    {
-        await using var context = new AdministrationWorkflowContext();
-        await using var plugin = new UserManagementPlugin(context.Host);
-        var observer = new UserVm(new UserManagementUser("observer", 0, "Observer account"));
-        var operatorUser = new UserVm(
-            new UserManagementUser("operator", UserConfigurationMask.NoDelete, "Operator account"));
-        plugin.Users.Add(observer);
-        plugin.Users.Add(operatorUser);
-        plugin.SelectedUser = operatorUser;
-        plugin.PasswordRestrictionsText = "Server policy from the previous connection";
+        [Test]
+        public async Task DisconnectClearsUsersSelectionAndPasswordRestrictionsWithoutModifyingBorrowedRows()
+        {
+            await using var context = new AdministrationWorkflowContext();
+            await using var plugin = new UserManagementPlugin(context.Host);
+            var observer = new UserVm(new UserManagementUser("observer", 0, "Observer account"));
+            var operatorUser = new UserVm(
+                new UserManagementUser("operator", UserConfigurationMask.NoDelete, "Operator account"));
+            plugin.Users.Add(observer);
+            plugin.Users.Add(operatorUser);
+            plugin.SelectedUser = operatorUser;
+            plugin.PasswordRestrictionsText = "Server policy from the previous connection";
 
-        await plugin.OnConnectionStateChangedAsync(CancellationToken.None).ConfigureAwait(false);
+            await plugin.OnConnectionStateChangedAsync(CancellationToken.None).ConfigureAwait(false);
 
-        Assert.That(plugin.Users, Is.Empty);
-        Assert.That(plugin.SelectedUser, Is.Null);
-        Assert.That(plugin.PasswordRestrictionsText, Is.EqualTo("(unknown — connect and refresh)"));
-        Assert.That(plugin.Status, Is.EqualTo("● Not connected"));
-        Assert.That(operatorUser.UserName, Is.EqualTo("operator"));
-        Assert.That(operatorUser.Description, Is.EqualTo("Operator account"));
-        Assert.That(operatorUser.NoDelete, Is.True);
-        await plugin.ModifyUserAsync(null).ConfigureAwait(false);
-        Assert.That(plugin.Status, Is.EqualTo("● Pick a user first."));
-        Assert.That(context.ConnectionContext.ConfigurationsCreated, Is.Zero);
-        Assert.That(context.ConnectionContext.Discoveries, Is.Empty);
+            Assert.That(plugin.Users, Is.Empty);
+            Assert.That(plugin.SelectedUser, Is.Null);
+            Assert.That(plugin.PasswordRestrictionsText, Is.EqualTo("(unknown — connect and refresh)"));
+            Assert.That(plugin.Status, Is.EqualTo("● Not connected"));
+            Assert.That(operatorUser.UserName, Is.EqualTo("operator"));
+            Assert.That(operatorUser.Description, Is.EqualTo("Operator account"));
+            Assert.That(operatorUser.NoDelete, Is.True);
+            await plugin.ModifyUserAsync(null).ConfigureAwait(false);
+            Assert.That(plugin.Status, Is.EqualTo("● Pick a user first."));
+            Assert.That(context.ConnectionContext.ConfigurationsCreated, Is.Zero);
+            Assert.That(context.ConnectionContext.Discoveries, Is.Empty);
+        }
     }
 }

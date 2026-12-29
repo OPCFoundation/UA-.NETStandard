@@ -4,12 +4,13 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.Continuity;
-
-internal sealed partial class ContinuityView : UserControl
+namespace UaLens.Plugins.Continuity
 {
-    public ContinuityView()
+    internal sealed partial class ContinuityView : UserControl
     {
-        AvaloniaXamlLoader.Load(this);
+        public ContinuityView()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

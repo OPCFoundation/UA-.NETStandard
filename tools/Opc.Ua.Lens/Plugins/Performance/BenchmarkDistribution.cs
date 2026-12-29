@@ -4,97 +4,98 @@
 using System;
 using Opc.Ua;
 
-namespace UaLens.Plugins.Performance;
-
-/// <summary>
-/// Immutable, bounded distribution of actual completed-operation measurements.
-/// Schema 1 uses the fixed edges defined by <see cref="LatencyHistogram"/>.
-/// </summary>
-internal sealed class BenchmarkDistribution
+namespace UaLens.Plugins.Performance
 {
-    public BenchmarkDistribution(ArrayOf<long> bucketCounts, double meanMs, double maximumMs)
+    /// <summary>
+    /// Immutable, bounded distribution of actual completed-operation measurements.
+    /// Schema 1 uses the fixed edges defined by <see cref="LatencyHistogram"/>.
+    /// </summary>
+    internal sealed class BenchmarkDistribution
     {
-        if (bucketCounts.Count != LatencyHistogram.BucketCount)
+        public BenchmarkDistribution(ArrayOf<long> bucketCounts, double meanMs, double maximumMs)
         {
-            throw new ArgumentException("The latency bucket count does not match schema 1.", nameof(bucketCounts));
-        }
-        if (!double.IsFinite(meanMs) ||
-            meanMs < 0 ||
-            !double.IsFinite(maximumMs) ||
-            maximumMs < meanMs)
-        {
-            throw new ArgumentException("The measured mean and maximum must be finite and consistent.");
-        }
-
-        long total = 0;
-        int lastOccupied = -1;
-        for (int i = 0; i < bucketCounts.Count; i++)
-        {
-            long count = bucketCounts[i];
-            if (count < 0 || count > long.MaxValue - total)
+            if (bucketCounts.Count != LatencyHistogram.BucketCount)
             {
-                throw new ArgumentException("Latency bucket counts must be nonnegative and bounded.");
+                throw new ArgumentException("The latency bucket count does not match schema 1.", nameof(bucketCounts));
             }
-            total += count;
-            if (count > 0)
+            if (!double.IsFinite(meanMs) ||
+                meanMs < 0 ||
+                !double.IsFinite(maximumMs) ||
+                maximumMs < meanMs)
             {
-                lastOccupied = i;
+                throw new ArgumentException("The measured mean and maximum must be finite and consistent.");
             }
-        }
-        if (total == 0 ? meanMs != 0 || maximumMs != 0 :
-            LatencyHistogram.BucketIndex(maximumMs) != lastOccupied)
-        {
-            throw new ArgumentException("The measured maximum does not match the observed buckets.");
+
+            long total = 0;
+            int lastOccupied = -1;
+            for (int i = 0; i < bucketCounts.Count; i++)
+            {
+                long count = bucketCounts[i];
+                if (count < 0 || count > long.MaxValue - total)
+                {
+                    throw new ArgumentException("Latency bucket counts must be nonnegative and bounded.");
+                }
+                total += count;
+                if (count > 0)
+                {
+                    lastOccupied = i;
+                }
+            }
+            if (total == 0 ? meanMs != 0 || maximumMs != 0 :
+                LatencyHistogram.BucketIndex(maximumMs) != lastOccupied)
+            {
+                throw new ArgumentException("The measured maximum does not match the observed buckets.");
+            }
+
+            BucketCounts = new ArrayOf<long>(bucketCounts.Span.ToArray());
+            SampleCount = total;
+            MeanMs = meanMs;
+            MaximumMs = maximumMs;
         }
 
-        BucketCounts = new ArrayOf<long>(bucketCounts.Span.ToArray());
-        SampleCount = total;
-        MeanMs = meanMs;
-        MaximumMs = maximumMs;
-    }
+        public ArrayOf<long> BucketCounts { get; }
+        public long SampleCount { get; }
+        public long OverflowCount => BucketCounts[^1];
+        public double MeanMs { get; }
+        public double MaximumMs { get; }
 
-    public ArrayOf<long> BucketCounts { get; }
-    public long SampleCount { get; }
-    public long OverflowCount => BucketCounts[^1];
-    public double MeanMs { get; }
-    public double MaximumMs { get; }
-
-    public double GetPercentile(double percentile)
-    {
-        return GetPercentile(BucketCounts.Span, SampleCount, MaximumMs, percentile);
-    }
-
-    internal static double GetPercentile(
-        ReadOnlySpan<long> counts,
-        long total,
-        double maximumMs,
-        double percentile)
-    {
-        if (!double.IsFinite(percentile) || percentile < 0 || percentile > 1)
+        public double GetPercentile(double percentile)
         {
-            throw new ArgumentOutOfRangeException(nameof(percentile));
+            return GetPercentile(BucketCounts.Span, SampleCount, MaximumMs, percentile);
         }
-        if (total == 0 || percentile == 0)
+
+        internal static double GetPercentile(
+            ReadOnlySpan<long> counts,
+            long total,
+            double maximumMs,
+            double percentile)
         {
-            return 0;
-        }
-        if (percentile == 1)
-        {
+            if (!double.IsFinite(percentile) || percentile < 0 || percentile > 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(percentile));
+            }
+            if (total == 0 || percentile == 0)
+            {
+                return 0;
+            }
+            if (percentile == 1)
+            {
+                return maximumMs;
+            }
+
+            double target = Math.Ceiling(percentile * total);
+            long cumulative = 0;
+            for (int i = 0; i < counts.Length; i++)
+            {
+                cumulative += counts[i];
+                if (cumulative >= target)
+                {
+                    return Math.Min(LatencyHistogram.BucketUpperMs(i), maximumMs);
+                }
+            }
             return maximumMs;
         }
 
-        double target = Math.Ceiling(percentile * total);
-        long cumulative = 0;
-        for (int i = 0; i < counts.Length; i++)
-        {
-            cumulative += counts[i];
-            if (cumulative >= target)
-            {
-                return Math.Min(LatencyHistogram.BucketUpperMs(i), maximumMs);
-            }
-        }
-        return maximumMs;
+        public const int SchemaVersion = 1;
     }
-
-    public const int SchemaVersion = 1;
 }

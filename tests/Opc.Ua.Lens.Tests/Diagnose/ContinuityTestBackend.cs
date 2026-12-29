@@ -11,63 +11,64 @@ using Opc.Ua;
 using UaLens.Diagnostics;
 using UaLens.Plugins.Continuity;
 
-namespace UaLens.Tests.Diagnose;
-
-internal sealed class ContinuityTestBackend : IContinuityBackend, IContinuityBackendFactory
+namespace UaLens.Tests.Diagnose
 {
-    public ContinuitySetup Setup { get; set; } = new(ContinuityAvailability.Supported, "Test setup.");
-
-    public Func<CancellationToken, Task> Start { get; set; } = _ => Task.CompletedTask;
-
-    public Func<CancellationToken, Task<ContinuityStepResult>> Step { get; set; } =
-        _ => Task.FromResult(new ContinuityStepResult(false, "Owned step completed."));
-
-    public Func<CancellationToken, Task> Stop { get; set; } = _ => Task.CompletedTask;
-
-    public int Starts { get; private set; }
-
-    public int Steps { get; private set; }
-
-    public int Stops { get; private set; }
-
-    public int Disposals { get; private set; }
-
-    public IContinuityBackend Create(ContinuityTimeline timeline)
+    internal sealed class ContinuityTestBackend : IContinuityBackend, IContinuityBackendFactory
     {
-        return this;
-    }
+        public ContinuitySetup Setup { get; set; } = new(ContinuityAvailability.Supported, "Test setup.");
 
-    public ContinuitySetup CheckSetup(ContinuityConfiguration configuration)
-    {
-        return Setup;
-    }
+        public Func<CancellationToken, Task> Start { get; set; } = _ => Task.CompletedTask;
 
-    public Task StartAsync(ContinuityConfiguration configuration, CancellationToken ct)
-    {
-        Starts++;
-        return Start(ct);
-    }
+        public Func<CancellationToken, Task<ContinuityStepResult>> Step { get; set; } =
+            _ => Task.FromResult(new ContinuityStepResult(false, "Owned step completed."));
 
-    public Task<ContinuityStepResult> StepAsync(CancellationToken ct)
-    {
-        Steps++;
-        return Step(ct);
-    }
+        public Func<CancellationToken, Task> Stop { get; set; } = _ => Task.CompletedTask;
 
-    public Task StopAsync(CancellationToken ct)
-    {
-        Stops++;
-        return Stop(ct);
-    }
+        public int Starts { get; private set; }
 
-    public ArrayOf<DiagnosticMetric> CaptureDiagnostics()
-    {
-        return default;
-    }
+        public int Steps { get; private set; }
 
-    public ValueTask DisposeAsync()
-    {
-        Disposals++;
-        return ValueTask.CompletedTask;
+        public int Stops { get; private set; }
+
+        public int Disposals { get; private set; }
+
+        public IContinuityBackend Create(ContinuityTimeline timeline)
+        {
+            return this;
+        }
+
+        public ContinuitySetup CheckSetup(ContinuityConfiguration configuration)
+        {
+            return Setup;
+        }
+
+        public Task StartAsync(ContinuityConfiguration configuration, CancellationToken ct)
+        {
+            Starts++;
+            return Start(ct);
+        }
+
+        public Task<ContinuityStepResult> StepAsync(CancellationToken ct)
+        {
+            Steps++;
+            return Step(ct);
+        }
+
+        public Task StopAsync(CancellationToken ct)
+        {
+            Stops++;
+            return Stop(ct);
+        }
+
+        public ArrayOf<DiagnosticMetric> CaptureDiagnostics()
+        {
+            return default;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Disposals++;
+            return ValueTask.CompletedTask;
+        }
     }
 }

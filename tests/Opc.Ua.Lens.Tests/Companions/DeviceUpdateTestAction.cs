@@ -18,7 +18,8 @@ using UaLens.Plugins.Companions.Providers;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
 using Di = Opc.Ua.Di;
 
-namespace UaLens.Tests.Companions;
-
-internal sealed record DeviceUpdateTestAction(
-    string DisplayName, DeviceUpdateTestFacet Facet, string MethodName, NodeId PermissionNode, NodeId MethodId);
+namespace UaLens.Tests.Companions
+{
+    internal sealed record DeviceUpdateTestAction(
+        string DisplayName, DeviceUpdateTestFacet Facet, string MethodName, NodeId PermissionNode, NodeId MethodId);
+}

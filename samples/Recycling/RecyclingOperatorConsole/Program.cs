@@ -3,20 +3,21 @@
 
 using System.Runtime.CompilerServices;
 
-namespace Opc.Ua.Recycling.OperatorConsole;
-
-/// <summary>
-/// Starts the independently owned local workstation host.
-/// </summary>
-internal static class Program
+namespace Opc.Ua.Recycling.OperatorConsole
 {
     /// <summary>
-    /// Runs without joining or renewing process membership.
+    /// Starts the independently owned local workstation host.
     /// </summary>
-    private static async Task Main(string[] args)
+    internal static class Program
     {
-        WebApplication application = OperatorConsoleHost.Build(args);
-        await using ConfiguredAsyncDisposable applicationScope = application.ConfigureAwait(false);
-        await application.RunAsync().ConfigureAwait(false);
+        /// <summary>
+        /// Runs without joining or renewing process membership.
+        /// </summary>
+        private static async Task Main(string[] args)
+        {
+            WebApplication application = OperatorConsoleHost.Build(args);
+            await using ConfiguredAsyncDisposable applicationScope = application.ConfigureAwait(false);
+            await application.RunAsync().ConfigureAwait(false);
+        }
     }
 }

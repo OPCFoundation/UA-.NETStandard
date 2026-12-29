@@ -25,8 +25,9 @@ using V2ItemOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.MonitoredItemOp
 using V2SubscriptionOptions = Opc.Ua.Client.Subscriptions.SubscriptionOptions;
 using V2SubscriptionState = Opc.Ua.Client.Subscriptions.SubscriptionState;
 
-namespace UaLens.Tests.Diagnose;
-
-public sealed partial class SubscriptionBenchWorkflowTests
+namespace UaLens.Tests.Diagnose
 {
+    public sealed partial class SubscriptionBenchWorkflowTests
+    {
+    }
 }

@@ -18,7 +18,8 @@ using UaLens.Plugins.Companions.Providers;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
 using Di = Opc.Ua.Di;
 
-namespace UaLens.Tests.Companions;
-
-internal sealed record DeviceUpdateTestFacet(
-    string Name, NodeId Machine, NodeId Current, NodeId CurrentId, NodeId InitialState);
+namespace UaLens.Tests.Companions
+{
+    internal sealed record DeviceUpdateTestFacet(
+        string Name, NodeId Machine, NodeId Current, NodeId CurrentId, NodeId InitialState);
+}

@@ -7,89 +7,90 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using UaLens.Subscriptions;
 
-namespace UaLens;
-
-/// <summary>
-/// Headless validator for the bounded-channel DropOldest semantics used
-/// by <c>ChannelV2EngineAdapter</c> and <c>ClassicEngineAdapter</c>.
-/// The adapters use an eviction callback so each dropped message is counted:
-/// <list type="number">
-///   <item><see cref="ChannelReader{T}.CanCount"/> + <see cref="ChannelReader{T}.Count"/>
-///         returning a usable count on the SDK's bounded channels.</item>
-///   <item>Each over-capacity write evicting exactly one (the OLDEST) event
-///         so the surviving N items are always the most-recent N.</item>
-/// </list>
-/// This command checks the channel contract independently of a server.
-/// Adapter regression tests exercise the same configuration through actual callbacks.
-/// </summary>
-internal static class ChannelDropProbe
+namespace UaLens
 {
-    public static int Run()
+    /// <summary>
+    /// Headless validator for the bounded-channel DropOldest semantics used
+    /// by <c>ChannelV2EngineAdapter</c> and <c>ClassicEngineAdapter</c>.
+    /// The adapters use an eviction callback so each dropped message is counted:
+    /// <list type="number">
+    ///   <item><see cref="ChannelReader{T}.CanCount"/> + <see cref="ChannelReader{T}.Count"/>
+    ///         returning a usable count on the SDK's bounded channels.</item>
+    ///   <item>Each over-capacity write evicting exactly one (the OLDEST) event
+    ///         so the surviving N items are always the most-recent N.</item>
+    /// </list>
+    /// This command checks the channel contract independently of a server.
+    /// Adapter regression tests exercise the same configuration through actual callbacks.
+    /// </summary>
+    internal static class ChannelDropProbe
     {
-        Console.WriteLine("== Channel drop probe ==");
-        int rc = 0;
-        const int kCapacity = 8192;
-
-        long dropped = 0;
-        var channel = Channel.CreateBounded<NotificationEvent>(new BoundedChannelOptions(kCapacity)
+        public static int Run()
         {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = true
-        }, _ => Interlocked.Increment(ref dropped));
+            Console.WriteLine("== Channel drop probe ==");
+            int rc = 0;
+            const int kCapacity = 8192;
 
-        // CanCount must be supported on this channel.
-        rc |= AssertEqual("Reader.CanCount", true, channel.Reader.CanCount);
-
-        // Write kCapacity + extra; expect `extra` drops.
-        const int extra = 137;
-        for (int i = 1; i <= kCapacity + extra; i++)
-        {
-            bool ok = channel.Writer.TryWrite(new NotificationEvent(
-                NotificationKind.DataChange,
-                ItemId: 1,
-                ValueCount: 1,
-                SequenceNumber: (uint)i,
-                ReceivedAtUtc: DateTime.UtcNow,
-                Value: i));
-            if (!ok)
+            long dropped = 0;
+            var channel = Channel.CreateBounded<NotificationEvent>(new BoundedChannelOptions(kCapacity)
             {
-                Console.WriteLine($"  FAIL  TryWrite returned false at seq={i}");
-                rc = 1;
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = true
+            }, _ => Interlocked.Increment(ref dropped));
+
+            // CanCount must be supported on this channel.
+            rc |= AssertEqual("Reader.CanCount", true, channel.Reader.CanCount);
+
+            // Write kCapacity + extra; expect `extra` drops.
+            const int extra = 137;
+            for (int i = 1; i <= kCapacity + extra; i++)
+            {
+                bool ok = channel.Writer.TryWrite(new NotificationEvent(
+                    NotificationKind.DataChange,
+                    ItemId: 1,
+                    ValueCount: 1,
+                    SequenceNumber: (uint)i,
+                    ReceivedAtUtc: DateTime.UtcNow,
+                    Value: i));
+                if (!ok)
+                {
+                    Console.WriteLine($"  FAIL  TryWrite returned false at seq={i}");
+                    rc = 1;
+                }
             }
+
+            rc |= AssertEqual("Buffer size at capacity", kCapacity, channel.Reader.Count);
+            rc |= AssertEqual("Dropped count == extra", (long)extra, dropped);
+
+            // Drain and verify the surviving range is [extra+1 .. capacity+extra].
+            // (Since BoundedChannelFullMode.DropOldest evicts the front when a new
+            // item arrives, the oldest `extra` items should be gone.)
+            int firstSeq = -1;
+            int lastSeq = -1;
+            int count = 0;
+            while (channel.Reader.TryRead(out NotificationEvent ne))
+            {
+                if (firstSeq < 0)
+                {
+                    firstSeq = (int)ne.SequenceNumber;
+                }
+
+                lastSeq = (int)ne.SequenceNumber;
+                count++;
+            }
+            rc |= AssertEqual("Drained count == capacity", kCapacity, count);
+            rc |= AssertEqual("First surviving seq", extra + 1, firstSeq);
+            rc |= AssertEqual("Last surviving seq", kCapacity + extra, lastSeq);
+
+            Console.WriteLine(rc == 0 ? "CHANNEL DROP PROBE PASS" : "CHANNEL DROP PROBE FAIL");
+            return rc;
         }
 
-        rc |= AssertEqual("Buffer size at capacity", kCapacity, channel.Reader.Count);
-        rc |= AssertEqual("Dropped count == extra", (long)extra, dropped);
-
-        // Drain and verify the surviving range is [extra+1 .. capacity+extra].
-        // (Since BoundedChannelFullMode.DropOldest evicts the front when a new
-        // item arrives, the oldest `extra` items should be gone.)
-        int firstSeq = -1;
-        int lastSeq = -1;
-        int count = 0;
-        while (channel.Reader.TryRead(out NotificationEvent ne))
+        private static int AssertEqual<T>(string what, T expected, T actual)
         {
-            if (firstSeq < 0)
-            {
-                firstSeq = (int)ne.SequenceNumber;
-            }
-
-            lastSeq = (int)ne.SequenceNumber;
-            count++;
+            bool ok = System.Collections.Generic.EqualityComparer<T>.Default.Equals(expected, actual);
+            Console.WriteLine(ok ? $"  PASS  {what}" : $"  FAIL  {what}: expected={expected}, actual={actual}");
+            return ok ? 0 : 1;
         }
-        rc |= AssertEqual("Drained count == capacity", kCapacity, count);
-        rc |= AssertEqual("First surviving seq", extra + 1, firstSeq);
-        rc |= AssertEqual("Last surviving seq", kCapacity + extra, lastSeq);
-
-        Console.WriteLine(rc == 0 ? "CHANNEL DROP PROBE PASS" : "CHANNEL DROP PROBE FAIL");
-        return rc;
-    }
-
-    private static int AssertEqual<T>(string what, T expected, T actual)
-    {
-        bool ok = System.Collections.Generic.EqualityComparer<T>.Default.Equals(expected, actual);
-        Console.WriteLine(ok ? $"  PASS  {what}" : $"  FAIL  {what}: expected={expected}, actual={actual}");
-        return ok ? 0 : 1;
     }
 }
