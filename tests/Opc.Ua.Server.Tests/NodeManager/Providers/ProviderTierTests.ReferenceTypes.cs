@@ -135,13 +135,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// Every reference type the host asks the provider about counts towards the work of a
-        /// translation, also when no reference matches.
+        /// translation, in addition to the references, also when no reference matches.
         /// </summary>
         [Test]
         public async Task TranslateOfTooManyReferenceTypesIsTooComplexAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
-            for (int ii = 0; ii <= NodeManagerServiceDispatcher.MaxTranslateBrowsePathWork; ii++)
+            for (int ii = 0; ii < NodeManagerServiceDispatcher.MaxTranslateBrowsePathWork * 3 / 4; ii++)
             {
                 raw.Refer("Tools", raw.Id("Unknown" + ii), raw.Id("Plant.Line.Station"));
             }

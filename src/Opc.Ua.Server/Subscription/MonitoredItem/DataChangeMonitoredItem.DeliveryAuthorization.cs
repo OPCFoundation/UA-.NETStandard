@@ -24,7 +24,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="session">
         /// The session that creates the item. The item does not know it before it is part of its
-        /// subscription.
+        /// subscription, and does not keep it afterwards.
         /// </param>
         /// <param name="maxQueueSize">The largest queue the source can give the item.</param>
         /// <param name="check">
@@ -347,7 +347,7 @@ namespace Opc.Ua.Server
                         DropCovered(staged, scope);
                         continue;
                     }
-                    ISession? session = Volatile.Read(ref m_subscription) == null ? staged.Session : Session;
+                    ISession? session = GetSubscriberSession(staged);
                     _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, session);
                     // the shared context is owned by the session's entry and never disposed by callers.
 #pragma warning disable CA2000
@@ -371,6 +371,22 @@ namespace Opc.Ua.Server
                     DropCovered(staged, scope);
                 }
             }
+        }
+
+        /// <summary>
+        /// The session whose access counts: the one that creates the item until the item is part of its
+        /// subscription, then the one the subscription currently has.
+        /// </summary>
+        private ISession? GetSubscriberSession(StagedDeliveries staged)
+        {
+            lock (m_lock)
+            {
+                if (m_subscription == null)
+                {
+                    return staged.CreatingSession;
+                }
+            }
+            return Session;
         }
 
         private void DropCovered(StagedDeliveries staged, DeliveryScope scope)
@@ -797,15 +813,16 @@ namespace Opc.Ua.Server
         /// item.
         /// </summary>
         private sealed class StagedDeliveries(
-            ISession? session,
+            ISession? creatingSession,
             uint maxQueueSize,
             bool readsValue,
             Func<OperationContext, CancellationToken, ValueTask<DeliveryAccess>> check)
         {
             /// <summary>
-            /// The session that created the item.
+            /// The session that creates the item. Null once the item is part of its subscription, which
+            /// can outlive the session or get another one.
             /// </summary>
-            public ISession? Session { get; } = session;
+            public ISession? CreatingSession { get; private set; } = creatingSession;
 
             /// <summary>
             /// The largest queue the source can give the item.
@@ -858,6 +875,14 @@ namespace Opc.Ua.Server
             /// Whether the subscriber had no access and got no value since then.
             /// </summary>
             public bool IsDenied { get; set; }
+
+            /// <summary>
+            /// The session of the subscription counts from now on.
+            /// </summary>
+            public void ReleaseCreatingSession()
+            {
+                CreatingSession = null;
+            }
 
             /// <summary>
             /// Completes the reports the check covered.

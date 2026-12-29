@@ -112,35 +112,63 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The references a provider returns count towards the work of a translation, also when no
-        /// target has the name.
+        /// The references a provider returns count towards the work of a translation, also when their
+        /// type or direction does not match or no target has the name.
         /// </summary>
         [Test]
         public async Task TranslateOfTooManyReferencesIsTooComplexAsync()
         {
+            const int limit = NodeManagerServiceDispatcher.MaxTranslateBrowsePathWork;
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId tools = raw.Id("Tools");
-            for (int ii = 0; ii <= NodeManagerServiceDispatcher.MaxTranslateBrowsePathWork; ii++)
-            {
-                raw.Refer("Tools", ReferenceTypeIds.HasEffect, raw.Id("Plant.Line.Station"));
-            }
+            Refer(limit - 100);
             try
             {
                 int reads = raw.MetadataReads;
-                BrowsePathResult result = await TranslateAsync(
-                    tools, Element(ReferenceTypeIds.HasEffect, "Unknown", raw.NamespaceIndex)).ConfigureAwait(false);
+                Assert.That(
+                    await StatusAsync(ReferenceTypeIds.HasComponent, "Echo").ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                // the reference type is matched before a target is looked up.
+                Assert.That(raw.MetadataReads - reads, Is.LessThan(100));
+
+                Refer(101);
+                reads = raw.MetadataReads;
+                foreach ((NodeId typeId, string name) in new[]
+                {
+                    (ReferenceTypeIds.HasEffect, "Unknown"),
+                    (ReferenceTypeIds.HasEffect, "Station"),
+                    (ReferenceTypeIds.HasComponent, "Echo")
+                })
+                {
+                    Assert.That(
+                        await StatusAsync(typeId, name).ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadQueryTooComplex));
+                }
+                RelativePathElement inverse = Element(ReferenceTypeIds.HasEffect, "Unknown", raw.NamespaceIndex);
+                inverse.IsInverse = true;
+                BrowsePathResult result = await TranslateAsync(tools, inverse).ConfigureAwait(false);
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadQueryTooComplex));
                 Assert.That(result.Targets.Count, Is.Zero);
-                Assert.That(raw.MetadataReads - reads, Is.GreaterThan(0));
-
-                // the reference type is matched before a target is looked up.
-                BrowsePathResult other = await TranslateAsync(
-                    tools, Element(ReferenceTypeIds.HasComponent, "Echo", raw.NamespaceIndex)).ConfigureAwait(false);
-                Assert.That(other.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(raw.MetadataReads - reads, Is.LessThan(100));
             }
             finally
             {
                 raw.ForgetReferences("Tools", ReferenceTypeIds.HasEffect);
+            }
+
+            void Refer(int count)
+            {
+                for (int ii = 0; ii < count; ii++)
+                {
+                    raw.Refer("Tools", ReferenceTypeIds.HasEffect, raw.Id("Plant.Line.Station"));
+                }
+            }
+
+            async Task<StatusCode> StatusAsync(NodeId typeId, string name)
+            {
+                BrowsePathResult result = await TranslateAsync(tools, Element(typeId, name, raw.NamespaceIndex))
+                    .ConfigureAwait(false);
+                return result.StatusCode;
             }
         }
 
@@ -594,7 +622,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// Everything that asks the server for its historians knows the one of a definition too:
-        /// the capabilities, the conformance units and the continuation points.
+        /// the capabilities, whose changes a client can monitor, the conformance units and the
+        /// continuation points.
         /// </summary>
         [Test]
         public async Task HistorianOfADefinitionIsAHistorianOfTheServerAsync()
@@ -608,6 +637,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             HistoryServerCapabilitiesState capabilities = await server.Capabilities
                 .GetDefaultHistoryCapabilitiesAsync(timeout.Token).ConfigureAwait(false);
             uint before = capabilities.MaxReturnEventValues!.Value;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            Assert.That(
+                await client.MonitorAsync(VariableIds.HistoryServerCapabilities_MaxReturnEventValues).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(await PublishedLimitAsync().ConfigureAwait(false), Is.EqualTo(before));
             LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
                 [
                     LifecycleChange.Add(new FluentNodeManagerFactory(
@@ -621,6 +655,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 Assert.That(before, Is.Not.EqualTo(kMaxReturnEventValues));
                 Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(kMaxReturnEventValues));
+                Assert.That(await PublishedLimitAsync().ConfigureAwait(false), Is.EqualTo(kMaxReturnEventValues));
                 Assert.That(ServerHistorians.GetAll(server).ToList(), Does.Contain(historian));
 
                 var contributor = new HistorianConformanceContributor(server);
@@ -645,6 +680,15 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             Assert.That(ServerHistorians.GetAll(server).ToList(), Does.Not.Contain(historian));
             Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(before));
+            Assert.That(await PublishedLimitAsync().ConfigureAwait(false), Is.EqualTo(before));
+
+            async Task<uint> PublishedLimitAsync()
+            {
+                List<DataValue> values = await client.PublishAsync(1).ConfigureAwait(false);
+                Assert.That(values, Has.Count.EqualTo(1));
+                Assert.That(values[0].WrappedValue.TryGetValue(out uint limit), Is.True);
+                return limit;
+            }
         }
 
         /// <summary>
