@@ -347,7 +347,7 @@ When a client rotates a server's application certificate through the standard `S
 The stack implements this contract in two pieces:
 
 1. **`ApplyChanges`** (served by the `ServerConfigurationService` that the server node manager hosts for namespace 0) captures the old certificate per group at staging time, then schedules a deferred apply that (a) waits ~250 ms for the method response to flush, (b) re-syncs the registry from disk via `CertificateManager.UpdateAsync`, and (c) calls the new channel-cut hook on every transport listener.
-2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`) when its TLS certificate changed.
+2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels, not those whose certificate is current again (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`) when its TLS certificate changed.
 
 Tests and hosts that need deterministic timing can await the deferred work via `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`, reached through `server.ServerConfiguration` (`IServerInternal`).
 
@@ -381,7 +381,9 @@ public sealed class MyTransportListener : ITransportListener, ITransportListener
         CancellationToken ct = default)
     {
         // Close every channel whose negotiated ServerCertificate.Thumbprint
-        // matches oldCertificate.Thumbprint. Keep the listener socket bound.
+        // matches oldCertificate.Thumbprint, unless the server presents the same
+        // certificate for the security policy of the channel now: it may be
+        // current again. Keep the listener socket bound.
         // Return the global channel ids that were closed (for diagnostics).
         return new ValueTask<IReadOnlyList<string>>([]);
     }
