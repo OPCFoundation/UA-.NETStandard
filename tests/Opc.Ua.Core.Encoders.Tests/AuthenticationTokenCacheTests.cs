@@ -304,6 +304,33 @@ namespace Opc.Ua.Core.Encoders.Tests
         }
 
         [Test]
+        public void SessionlessInvokeEnvelopeIsDecodedWithoutTheCache()
+        {
+            ServiceMessageContext context = CreateContext();
+            var cache = new AuthenticationTokenCache();
+            NodeId token = CreateToken(1, 32);
+            NodeId other = CreateToken(2, 32);
+            NodeId cached = Decode(Encode(context, token), context, cache);
+
+            foreach (NodeId sent in new[] { token, other })
+            {
+                IServiceRequest envelope = BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceRequest>(
+                    new ArraySegment<byte>(EncodeEnvelope(context, sent)),
+                    context,
+                    SessionlessInvokeRequest.Create,
+                    cache);
+
+                Assert.That(envelope, Is.TypeOf<SessionlessInvokeRequest>());
+                NodeId decoded = envelope.RequestHeader.AuthenticationToken;
+                Assert.That(decoded, Is.EqualTo(sent));
+                Assert.That(GetArray(decoded), Is.Not.SameAs(GetArray(cached)));
+            }
+            Assert.That(
+                GetArray(Decode(Encode(context, token), context, cache)),
+                Is.SameAs(GetArray(cached)));
+        }
+
+        [Test]
         public void DecoderDoesNotKeepTheCacheForTheNextMessage()
         {
             ServiceMessageContext context = CreateContext();
@@ -423,6 +450,26 @@ namespace Opc.Ua.Core.Encoders.Tests
             using (var encoder = new BinaryEncoder(stream, context, true))
             {
                 encoder.EncodeMessage(request, request.TypeId);
+            }
+            return stream.ToArray();
+        }
+
+        private static byte[] EncodeEnvelope(ServiceMessageContext context, NodeId token)
+        {
+            var request = new ReadRequest
+            {
+                RequestHeader = new RequestHeader { AuthenticationToken = token }
+            };
+            using var stream = new MemoryStream();
+            using (var encoder = new BinaryEncoder(stream, context, true))
+            {
+                encoder.WriteNodeId(null, new NodeId(Objects.SessionlessInvokeRequestType_Encoding_DefaultBinary));
+                encoder.WriteUInt32(null, 1);
+                encoder.WriteStringArray(null, []);
+                encoder.WriteStringArray(null, []);
+                encoder.WriteStringArray(null, []);
+                encoder.WriteUInt32(null, DataTypes.ReadRequest);
+                request.Encode(encoder);
             }
             return stream.ToArray();
         }

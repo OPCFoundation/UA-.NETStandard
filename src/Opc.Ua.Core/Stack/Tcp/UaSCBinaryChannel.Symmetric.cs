@@ -970,11 +970,10 @@ namespace Opc.Ua.Bindings
         /// <typeparam name="T">The type of the message.</typeparam>
         private protected static T DecodeMessage<T>(
             IReadOnlyList<ArraySegment<byte>> chunks,
-            IServiceMessageContext context,
-            AuthenticationTokenCache? tokenCache = null)
+            IServiceMessageContext context)
             where T : IEncodeable
         {
-            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(chunks, context, tokenCache: tokenCache);
+            return BinaryDecoder.DecodeMessageWithThreadDecoder<T>(chunks, context);
         }
 
         /// <summary>
