@@ -663,7 +663,7 @@ namespace Opc.Ua.Bindings
                     new ReverseConnectChannelOwner(this),
                     m_bufferManager,
                     m_quotas,
-                    m_serverCertProvider,
+                    CurrentCertificateRegistry.Create(() => m_serverCertProvider),
                     m_descriptions,
                     m_telemetry);
 
@@ -679,7 +679,6 @@ namespace Opc.Ua.Bindings
                 uint channelId = (uint)Interlocked.Increment(ref m_nextChannelId);
                 channel.StatusChanged += OnReverseConnectChannelStatusChanged;
                 m_reverseConnectChannels.TryAdd(channel, 0);
-                channel.UseServerCertificates(m_serverCertProvider);
                 channel.BeginReverseConnect(
                     channelId,
                     url,
@@ -1354,10 +1353,23 @@ namespace Opc.Ua.Bindings
                 return [];
             }
 
+            string? currentThumbprint = GetCurrentTlsThumbprint();
+            bool pinnedIsCurrent = currentThumbprint != null && string.Equals(
+                currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
+            bool shared = m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null;
+            SharedHostKey hostKey = shared ? new SharedHostKey(EndpointUrl!.Host, EndpointUrl.Port) : default;
+            // The certificate a shared host serves can differ from the pinned one:
+            // another listener rotated the host, or a rotation failed.
+            bool hostIsCurrent = shared
+                ? currentThumbprint != null &&
+                    await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
+                        hostKey, this, currentThumbprint, ct).ConfigureAwait(false)
+                : pinnedIsCurrent;
+
             // The TLS certificate did not change: another certificate slot was
             // rotated, or the certificate was restored before this cut ran.
             // Only the SecureChannels that use the old certificate are affected.
-            if (IsTlsCertificateCurrent())
+            if (hostIsCurrent && pinnedIsCurrent)
             {
                 return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
             }
@@ -1374,25 +1386,17 @@ namespace Opc.Ua.Bindings
             // its (host, port): rotate it at host level. A stop / start of
             // only this listener would leave the host on the old certificate
             // for the other listeners and could not rebind the port.
-            if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
+            if (shared)
             {
-                var hostKey = new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port);
-                using (CertificateEntry? current = m_serverCertProvider
-                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Https))
+                if (hostIsCurrent)
                 {
-                    if (current != null &&
-                        await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
-                            hostKey, this, current.Certificate.Thumbprint, ct).ConfigureAwait(false))
-                    {
-                        // Another listener rotated the host already, and clients may
-                        // have connected to it since. Only follow with the pinned
-                        // certificate. The outbound connections still present the
-                        // previous one and are closed before it is released.
-                        CloseReverseConnections();
-                        PrepareTlsCertificate();
-                        m_tlsRotationIncomplete = false;
-                        return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
-                    }
+                    // Another listener rotated the host already, and clients may
+                    // have connected to it since. Only follow with the pinned
+                    // certificate. The outbound connections still present the
+                    // previous one and are closed before it is released.
+                    CloseReverseConnections();
+                    PrepareTlsCertificate();
+                    return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
                 }
 
                 // Closed before PrepareTlsCertificate releases the pinned
@@ -1401,8 +1405,7 @@ namespace Opc.Ua.Bindings
 
                 // Keep the previous TLS certificate so the registry can restart
                 // the shared host with it when the new host fails to start.
-                using Certificate previousCertificate = m_pinnedServerCert.AddRef();
-                m_tlsRotationIncomplete = true;
+                using Certificate previousCertificate = m_pinnedServerCert!.AddRef();
                 PrepareTlsCertificate();
                 bool rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
                     hostKey,
@@ -1410,14 +1413,15 @@ namespace Opc.Ua.Bindings
                     BuildSharedHostInstance,
                     m_pinnedServerCertX509!.Thumbprint,
                     accessor => BuildSharedHostInstance(accessor, previousCertificate),
+                    previousCertificate.Thumbprint,
                     ct).ConfigureAwait(false);
-                m_tlsRotationIncomplete = false;
                 if (rotated)
                 {
                     return [];
                 }
             }
 
+            // A failed start releases the pinned certificate, so the next cut restarts again.
             await StopAsync(ct).ConfigureAwait(false);
             await StartAsync(ct).ConfigureAwait(false);
 
@@ -1429,20 +1433,13 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Whether the TLS certificate the host serves is the one a restart would use.
+        /// The thumbprint of the TLS certificate a restart of the host would use.
         /// </summary>
-        private bool IsTlsCertificateCurrent()
+        private string? GetCurrentTlsThumbprint()
         {
-            if (m_pinnedServerCert == null || m_tlsRotationIncomplete)
-            {
-                return false;
-            }
             using CertificateEntry? current = m_serverCertProvider
                 .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Https);
-            return string.Equals(
-                current?.Certificate.Thumbprint,
-                m_pinnedServerCert.Thumbprint,
-                StringComparison.OrdinalIgnoreCase);
+            return current?.Certificate.Thumbprint;
         }
 
         /// <summary>
@@ -2705,7 +2702,7 @@ namespace Opc.Ua.Bindings
                             perWsListener,
                             m_bufferManager,
                             m_quotas,
-                            m_serverCertProvider,
+                            CurrentCertificateRegistry.Create(() => m_serverCertProvider),
                             m_descriptions,
                             m_telemetry,
                             TimeProvider);
@@ -2723,8 +2720,6 @@ namespace Opc.Ua.Bindings
                     }
 
                     perWsListener.AttachChannel(channelId, channel);
-                    // The registry may have been replaced before the channel was registered.
-                    channel.UseServerCertificates(m_serverCertProvider);
                     channel.Attach(channelId, lease);
 
                     await WaitForCloseOrInactivityAsync(lease, channel, context.RequestAborted)
@@ -4787,13 +4782,8 @@ namespace Opc.Ua.Bindings
         private IWebHost? m_host;
 #endif
         private SharedHostLease? m_sharedHostLease;
-        private ICertificateRegistry m_serverCertProvider = null!;
+        private volatile ICertificateRegistry m_serverCertProvider = null!;
         private Certificate? m_pinnedServerCert;
-
-        /// <summary>
-        /// A failed shared-host rotation left the host on the previous TLS certificate.
-        /// </summary>
-        private bool m_tlsRotationIncomplete;
         private X509Certificate2? m_pinnedServerCertX509;
         private bool m_mutualTlsEnabled;
         private string m_sharedHostSettings = string.Empty;

@@ -290,6 +290,10 @@ namespace Opc.Ua.Bindings
         /// certificate. When the new host fails to start, a host is restarted
         /// with it for the same listeners before the error is rethrown.
         /// </param>
+        /// <param name="rollbackCertificateThumbprint">
+        /// Thumbprint of the certificate <paramref name="rollbackFactory"/> serves, when it
+        /// can differ from the one the host serves now.
+        /// </param>
         /// <param name="ct">Cancellation token.</param>
         /// <returns>
         /// <c>false</c> when <paramref name="listener"/> is not registered on a
@@ -302,6 +306,7 @@ namespace Opc.Ua.Bindings
             Func<SharedHostAccessor, IHost> hostFactory,
             string serverCertificateThumbprint,
             Func<SharedHostAccessor, IHost>? rollbackFactory = null,
+            string? rollbackCertificateThumbprint = null,
             CancellationToken ct = default)
         {
             if (hostFactory == null)
@@ -355,7 +360,7 @@ namespace Opc.Ua.Bindings
                     var restoredAccessor = new SharedHostAccessor();
                     var restoredHost = new SharedKestrelHost(
                         key,
-                        oldHost.ServerCertificateThumbprint,
+                        rollbackCertificateThumbprint ?? oldHost.ServerCertificateThumbprint,
                         oldHost.HostSettings);
                     restoredAccessor.Instance = restoredHost;
                     foreach (KeyValuePair<string, HttpsTransportListener> entry in listeners)

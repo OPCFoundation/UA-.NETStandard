@@ -89,18 +89,6 @@ namespace Opc.Ua.Bindings
         internal byte[]? ServerCertificateRawData => GetCachedRawData(ServerCertificate, ref m_serverCertificateRawData);
 
         /// <summary>
-        /// Takes the server certificates from <paramref name="serverCertificates"/> from now on.
-        /// Does nothing on a channel that was created without a registry.
-        /// </summary>
-        internal void UseServerCertificates(ICertificateRegistry? serverCertificates)
-        {
-            if (m_serverCertificates != null && serverCertificates != null)
-            {
-                m_serverCertificates = serverCertificates;
-            }
-        }
-
-        /// <summary>
         /// The client certificate chain.
         /// </summary>
         internal CertificateCollection? ClientCertificateChain { get; set; }
@@ -2530,7 +2518,7 @@ namespace Opc.Ua.Bindings
 
         private readonly List<EndpointDescription> m_endpoints;
         private EndpointDescription? m_selectedEndpoint;
-        private volatile ICertificateRegistry? m_serverCertificates;
+        private readonly ICertificateRegistry? m_serverCertificates;
         private bool m_uninitialized;
         private readonly Lock m_nonceLock = new();
         private bool m_noncesDisposed;

@@ -656,7 +656,7 @@ namespace Opc.Ua.Bindings
                     this,
                     m_bufferManager,
                     m_quotas,
-                    m_serverCertificates,
+                    CurrentCertificateRegistry.Create(() => m_serverCertificates),
                     m_descriptions,
                     m_telemetry);
 
@@ -732,8 +732,6 @@ namespace Opc.Ua.Bindings
                 {
                     throw new ServiceResultException(StatusCodes.BadInternalError);
                 }
-                // The registry may have been replaced during the handshake.
-                channel.UseServerCertificates(m_serverCertificates);
 
                 if (m_callback != null)
                 {
@@ -1388,7 +1386,8 @@ namespace Opc.Ua.Bindings
                     ? new TcpReverseConnectChannel(
                         ListenerId, this, m_bufferManager, m_quotas, m_descriptions, m_telemetry, m_timeProvider)
                     : new TcpServerChannel(
-                        ListenerId, this, m_bufferManager, m_quotas, m_serverCertificates,
+                        ListenerId, this, m_bufferManager, m_quotas,
+                        CurrentCertificateRegistry.Create(() => m_serverCertificates),
                         m_descriptions, m_telemetry, m_timeProvider);
                 if (m_callback != null)
                 {
@@ -1414,8 +1413,6 @@ namespace Opc.Ua.Bindings
                         m_pendingAccepts--;
                         reserved = false;
                     }
-                    // The registry may have been replaced before the channel was registered.
-                    channel.UseServerCertificates(m_serverCertificates);
                     channel.AttachCore(channelId, socket, lease);
                     ownedSocket = null;
                     lease = null;
@@ -2235,7 +2232,7 @@ namespace Opc.Ua.Bindings
         private List<EndpointDescription> m_descriptions = null!;
         private BufferManager m_bufferManager = null!;
         private ChannelQuotas m_quotas = null!;
-        private ICertificateRegistry m_serverCertificates = null!;
+        private volatile ICertificateRegistry m_serverCertificates = null!;
         private int m_lastChannelId;
         private bool m_deferAccept;
         private bool m_accepting;

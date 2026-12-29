@@ -676,6 +676,72 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             body.VerifyNoOtherCalls();
         }
 
+        /// <summary>
+        /// The registry of the listener is replaced while a channel is still being set
+        /// up, accepted and waiting for Hello or outbound and connecting: the channel
+        /// opens with the new registry, whether or not a cut sees it.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PendingChannelOpensWithTheReplacedRegistryAsync(bool outbound)
+        {
+            const string endpointUrl = "opc.wss://localhost:4843/pending";
+            using Certificate replaced = CertificateBuilder.Create("CN=WssPendingReplaced").CreateForRSA();
+            using Certificate current = CertificateBuilder.Create("CN=WssPendingCurrent").CreateForRSA();
+            await using HttpsTransportListener listener = CreateListener();
+            var descriptions = new List<EndpointDescription>
+            {
+                new()
+                {
+                    EndpointUrl = endpointUrl,
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                    SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+                }
+            };
+            SetField(listener, "m_descriptions", descriptions);
+            SetField(listener, "m_serverCertProvider", CreateRegistry(() => replaced));
+            using var request = new UpgradeRequest();
+            var peer = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            peer.Start();
+            Task handler = Task.CompletedTask;
+            try
+            {
+                TcpListenerChannel channel;
+                if (outbound)
+                {
+                    // The peer accepts the connection and never answers the upgrade.
+                    listener.CreateReverseConnection(
+                        new Uri($"opc.wss://127.0.0.1:{((IPEndPoint)peer.LocalEndpoint).Port}/"), 60_000);
+                    channel = GetField<ConcurrentDictionary<TcpServerChannel, byte>>(
+                        listener, "m_reverseConnectChannels").Keys.Single();
+                }
+                else
+                {
+                    handler = listener.AcceptWebSocketAsync(request.Context);
+                    await request.ReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    channel = GetField<ConcurrentDictionary<uint, TcpListenerChannel>>(
+                        listener, "m_wssChannels").Values.Single();
+                }
+
+                SetField(listener, "m_serverCertProvider", CreateRegistry(() => current));
+
+                // Selects the endpoint as the Hello message does.
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                Assert.That(
+                    typeof(UaSCUaBinaryChannel).GetMethod("SetEndpointUrl", flags)!.Invoke(channel, [endpointUrl]),
+                    Is.True);
+                var certificate = (Certificate?)typeof(UaSCUaBinaryChannel)
+                    .GetProperty("ServerCertificate", flags)!.GetValue(channel);
+                Assert.That(certificate?.Thumbprint, Is.EqualTo(current.Thumbprint));
+            }
+            finally
+            {
+                peer.Stop();
+                request.Context.Abort();
+                await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        }
+
 #if HAS_KESTREL_TCP_LISTENER
         /// <summary>
         /// A shared host may already serve a certificate that this listener has not
@@ -826,7 +892,123 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             request.Context.Abort();
             await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
         }
+
+        /// <summary>
+        /// Another listener moved the shared host to a certificate and was removed. When
+        /// the previous certificate is current again, it matches the pinned one of this
+        /// listener, but the host still has to be moved back to it.
+        /// </summary>
+        [Test]
+        public async Task SharedHostServingAnotherCertificateIsRotatedToThePinnedOneAsync()
+        {
+            using Certificate pinned = CertificateBuilder.Create("CN=WssPinnedTls").CreateForRSA();
+            using Certificate served = CertificateBuilder.Create("CN=WssServedTls").CreateForRSA();
+            await using HttpsTransportListener listener = CreateListener();
+            SetField(listener, "m_serverCertProvider", CreateRegistry(() => pinned));
+            SharedHostKey key = await JoinSharedHostAsync(listener, pinned, served.Thumbprint).ConfigureAwait(false);
+
+            await listener.CloseChannelsForCertificateAsync(served).ConfigureAwait(false);
+
+            Assert.That(
+                await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
+                    key, listener, pinned.Thumbprint).ConfigureAwait(false),
+                Is.True);
+        }
+
+        /// <summary>
+        /// A failed rotation leaves the shared host on the previous certificate, while the
+        /// listener has pinned the new one already. The next cut rotates the host again.
+        /// </summary>
+        [Test]
+        public async Task FailedSharedHostRotationIsRetriedByTheNextCutAsync()
+        {
+            using Certificate previous = CertificateBuilder.Create("CN=WssRetryPrevious").CreateForRSA();
+            using Certificate current = CertificateBuilder.Create("CN=WssRetryCurrent").CreateForRSA();
+            await using HttpsTransportListener listener = CreateListener();
+            SetField(listener, "m_serverCertProvider", CreateRegistry(() => current));
+            listener.StartupContributors = [new FailFirstBuildContributor()];
+            SharedHostKey key = await JoinSharedHostAsync(
+                listener, previous, previous.Thumbprint).ConfigureAwait(false);
+
+
+            Assert.That(
+                async () => await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false),
+                Throws.InvalidOperationException.With.Message.EqualTo(FailFirstBuildContributor.Error));
+            Assert.That(
+                await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
+                    key, listener, previous.Thumbprint).ConfigureAwait(false),
+                Is.True,
+                "The host was restored.");
+
+            await listener.CloseChannelsForCertificateAsync(previous).ConfigureAwait(false);
+
+            Assert.That(
+                await SharedKestrelHostRegistry.Instance.IsServingCertificateAsync(
+                    key, listener, current.Thumbprint).ConfigureAwait(false),
+                Is.True);
+        }
+
+        /// <summary>
+        /// Registers the listener on a stub shared host. A rotation then starts a real one.
+        /// </summary>
+        private static async Task<SharedHostKey> JoinSharedHostAsync(
+            HttpsTransportListener listener,
+            Certificate pinned,
+            string servedThumbprint)
+        {
+            var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            probe.Start();
+            var key = new SharedHostKey("127.0.0.1", ((IPEndPoint)probe.LocalEndpoint).Port);
+            probe.Stop();
+            typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
+                .SetValue(listener, new Uri($"opc.wss://{key.Host}:{key.Port}/a"));
+            SharedHostLease hostLease = await SharedKestrelHostRegistry.Instance.AcquireAsync(
+                key, listener, "/a", _ => new HostBuilder().Build(), servedThumbprint)
+                .ConfigureAwait(false);
+            SetField(listener, "m_sharedHostLease", hostLease);
+            SetField(listener, "m_pinnedServerCert", pinned.AddRef());
+            return key;
+        }
+
+        /// <summary>
+        /// Fails the first host that is built and accepts the following ones.
+        /// </summary>
+        private sealed class FailFirstBuildContributor :
+            IHttpsListenerStartupContributor, IHttpsListenerServiceContributor
+        {
+            public const string Error = "The new host does not start.";
+
+            public void Configure(
+                Microsoft.AspNetCore.Builder.IApplicationBuilder appBuilder, HttpsTransportListener listener)
+            {
+            }
+
+            public void ConfigureServices(
+                Microsoft.Extensions.DependencyInjection.IServiceCollection services,
+                HttpsTransportListener listener)
+            {
+                if (m_builds++ == 0)
+                {
+                    throw new InvalidOperationException(Error);
+                }
+            }
+
+            private int m_builds;
+        }
 #endif
+
+        private static ICertificateRegistry CreateRegistry(Func<Certificate> certificate)
+        {
+            var registry = new Mock<ICertificateRegistry>();
+            registry.Setup(value => value.AcquireApplicationCertificateBySecurityPolicy(It.IsAny<string>()))
+                .Returns(() =>
+                {
+                    using var issuers = new CertificateCollection();
+                    return new CertificateEntry(
+                        certificate(), issuers, ObjectTypeIds.RsaSha256ApplicationCertificateType);
+                });
+            return registry.Object;
+        }
 
         private static async Task AssertHealthyUpgradeAsync(HttpsTransportListener listener)
         {
@@ -874,6 +1056,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             SetField(listener, "m_serverCertProvider", Mock.Of<ICertificateRegistry>());
             SetField(listener, "m_reverseConnectListener", reverse);
             return listener;
+        }
+
+        private static T GetField<T>(HttpsTransportListener listener, string name)
+        {
+            return (T)typeof(HttpsTransportListener)
+                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(listener)!;
         }
 
         private static void SetField<T>(HttpsTransportListener listener, string name, T value)

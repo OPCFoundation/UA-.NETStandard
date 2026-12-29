@@ -357,7 +357,7 @@ to a new certificate and back within the grace period, or when the same
 certificate is configured for several certificate types and only another one is
 rotated. `HttpsTransportListener` restarts its host only when the TLS certificate
 changed; otherwise it closes only the WSS SecureChannels that use the old
-certificate.
+certificate. When a restart fails, the next cut repeats it.
 
 While a later `ApplyChanges` is running or waits for its grace period, the pending
 channel cuts are left to it. They run after its grace period, also when it fails
