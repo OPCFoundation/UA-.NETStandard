@@ -367,7 +367,8 @@ namespace Opc.Ua.Vision.Server
                         {
                             inline = clipResult.InlineImage.Copy();
                         }
-                        PublishLatestClip(context.SystemContext, clipEndpoint, image, inline, oversize);
+                        PublishLatestClip(context.SystemContext, clipEndpoint, image, inline, oversize,
+                            requestProviderBytes);
                     }
                     return new GetClipMethodStateResult
                     {
@@ -900,7 +901,8 @@ namespace Opc.Ua.Vision.Server
             ClipEndpointState clip,
             VisionImageReferenceDataType image,
             ByteString inline,
-            bool oversize)
+            bool oversize,
+            bool requestedBytes)
         {
             bool enabled = clip.InlineDeliveryEnabled?.Value == true;
             StatusCode inlineStatus = !enabled ? StatusCodes.BadNotSupported
@@ -928,7 +930,9 @@ namespace Opc.Ua.Vision.Server
             {
                 if (clip.LatestClipMetadata is { } current &&
                     StatusCode.IsGood(current.StatusCode) &&
-                    current.Value is { } currentImage && currentImage.Timestamp > image.Timestamp)
+                    current.Value is { } currentImage &&
+                    (currentImage.Timestamp > image.Timestamp ||
+                        (!requestedBytes && enabled && !oversize && inline.IsEmpty && currentImage.IsEqual(image))))
                 {
                     return;
                 }

@@ -1056,6 +1056,8 @@ omits the inline values that save the most bytes first, keeping earlier values o
 Each omitted value reports `Bad_EncodingLimitsExceeded`. This does not change the stored clip.
 Republish returns the original delivery, and an envelope is never returned with bytes that
 do not match its digest.
+Fetching only the reference for an already published acquisition does not
+clear the image bytes or envelope for other subscribers.
 Disabling inline publication does not prevent an otherwise eligible method response from
 including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same
