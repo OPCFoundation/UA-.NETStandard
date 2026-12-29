@@ -362,6 +362,10 @@ while it encodes the request, but that defines no index in it.
 Undecoded bodies are only equal if their indexes mean the same as well. So a body from
 the server differs from one the caller created, and from the same body in a response from
 before the server got another namespace. Decode bodies to compare their values.
+A body that a Session retains in the mode `Explicit` (see
+[Client Complex Types](ComplexTypes.md)) has the indexes of that Session. It can only be
+sent as it is if the tables of the client and the encoding match. Otherwise the call fails
+with `Bad_EncodingError`: resolve the body and use the indexes of the client in it.
 A server built with this stack refuses a structure of a type that it does not know with
 `Bad_DataTypeIdUnknown` if the request lists the URIs, because it cannot translate the
 indexes in it. Write such a structure with `UseUrisVersion`: the client translates the

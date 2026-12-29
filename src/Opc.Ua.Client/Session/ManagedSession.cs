@@ -131,6 +131,11 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
+        /// </summary>
+        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
+
+        /// <summary>
         /// Creates a new <see cref="ManagedSession"/> that is connected
         /// to the specified endpoint.
         /// </summary>
@@ -293,7 +298,7 @@ namespace Opc.Ua.Client
         /// <exception cref="ArgumentOutOfRangeException">The channel recovery timeout is invalid.</exception>
         /// <exception cref="ArgumentException"><paramref name="reverseConnectManager"/> is passed together with
         /// <see cref="ManagedSessionOptions.ReverseConnectionSource"/>.</exception>
-        public static async Task<ManagedSession> CreateAsync(
+        public static Task<ManagedSession> CreateAsync(
             ManagedSessionOptions options,
             ApplicationConfiguration configuration,
             ISessionFactory sessionFactory,
@@ -354,7 +359,7 @@ namespace Opc.Ua.Client
                     options.TimeProvider,
                     options.ServerRedundancy);
             }
-            ManagedSession session = await CreateCoreAsync(
+            return CreateCoreAsync(
                 configuration,
                 endpoint,
                 sessionFactory,
@@ -388,22 +393,7 @@ namespace Opc.Ua.Client
                 options.Takeover,
                 ct,
                 options.ModelChangeTracking,
-                options.LoadComplexTypes).ConfigureAwait(false);
-            try
-            {
-                await InitializeAfterConnectAsync(
-                    session,
-                    options.ModelChangeTracking,
-                    options.LoadComplexTypes,
-                    telemetry,
-                    ct).ConfigureAwait(false);
-                return session;
-            }
-            catch
-            {
-                await session.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
-                throw;
-            }
+                options.ComplexTypes);
         }
 
         private static async Task<ManagedSession> CreateCoreAsync(
@@ -440,13 +430,14 @@ namespace Opc.Ua.Client
             SessionTakeoverOptions? takeoverOptions,
             CancellationToken ct,
             bool modelChangeTracking = false,
-            bool loadComplexTypes = false)
+            ClientComplexTypeOptions? complexTypes = null)
         {
             if (sessionFactory == null)
             {
                 throw new ArgumentNullException(nameof(sessionFactory));
             }
             telemetry ??= sessionFactory.Telemetry;
+            complexTypes = ClientComplexTypeOptions.Resolve(complexTypes, sessionFactory);
             ILogger<ManagedSession> logger = telemetry.CreateLogger<ManagedSession>();
 
             if (redundancyHandler != null || enableTokenReuseFailover)
@@ -492,6 +483,7 @@ namespace Opc.Ua.Client
                 connectGate)
             {
                 m_deferNotificationDecoding = deferNotificationDecoding,
+                m_complexTypeOptions = complexTypes,
                 m_engineFactory = engineFactory,
                 m_securityPolicies = ResolveSecurityPolicies(sessionFactory),
                 m_reverseConnectManager = reverseConnectManager,
@@ -511,7 +503,7 @@ namespace Opc.Ua.Client
                     ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
                     : null
             };
-            managed.m_takeoverFactory = async (handoff, options, requireIndependentPeerIdentity, token) =>
+            managed.m_takeoverFactory = (handoff, options, requireIndependentPeerIdentity, token) =>
             {
                 ServerRedundancyOptions? successorRedundancy = serverRedundancy;
                 if (requireIndependentPeerIdentity || managed.m_requireRedundancyPeerIdentity)
@@ -525,7 +517,7 @@ namespace Opc.Ua.Client
                         ExpectedServerApplicationUri = expectedPeerUri
                     };
                 }
-                ManagedSession successor = await CreateCoreAsync(
+                return CreateCoreAsync(
                     configuration,
                     CoreUtils.Clone(handoff.Session.ConfiguredEndpoint)!,
                     sessionFactory,
@@ -559,22 +551,7 @@ namespace Opc.Ua.Client
                     options,
                     token,
                     modelChangeTracking,
-                    loadComplexTypes).ConfigureAwait(false);
-                try
-                {
-                    await InitializeAfterConnectAsync(
-                        successor,
-                        modelChangeTracking,
-                        loadComplexTypes,
-                        telemetry,
-                        token).ConfigureAwait(false);
-                    return successor;
-                }
-                catch
-                {
-                    await successor.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
-                    throw;
-                }
+                    managed.m_complexTypeOptions);
             };
 
             managed.StateMachine.Start();
@@ -596,12 +573,28 @@ namespace Opc.Ua.Client
                     await takeoverFailed.Task.ConfigureAwait(false);
                 }
                 await connected.ConfigureAwait(false);
+                // A forwarding factory can reveal its policy only after connecting. A settings
+                // conflict is a local initialization failure, not a reason to reconnect.
+                if (complexTypes != null &&
+                    !complexTypes.ForChannel(managed.InnerSession.TransportChannel)
+                        .Matches(managed.m_complexTypeOptions))
+                {
+                    throw new ArgumentException(
+                        "The session and its factory specify different complex type settings.",
+                        nameof(complexTypes));
+                }
+                if (modelChangeTracking)
+                {
+                    await managed.EnableModelChangeTrackingAsync(ct).ConfigureAwait(false);
+                }
+                await managed.InnerSession.InitializeComplexTypesAsync(managed, ct).ConfigureAwait(false);
+                managed.m_initialConnectionComplete = true;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 try
                 {
-                    await managed.DisposeAsync().ConfigureAwait(false);
+                    await managed.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
                 }
                 catch (Exception disposeException) when (
                     disposeException is not OutOfMemoryException)
@@ -614,33 +607,10 @@ namespace Opc.Ua.Client
             return managed;
         }
 
-        private static async Task InitializeAfterConnectAsync(
-            ManagedSession session,
-            bool modelChangeTracking,
-            bool loadComplexTypes,
-            ITelemetryContext telemetry,
-            CancellationToken ct)
-        {
-            if (modelChangeTracking)
-            {
-                await session.EnableModelChangeTrackingAsync(ct).ConfigureAwait(false);
-            }
-            if (loadComplexTypes)
-            {
-                using ComplexTypeSystem complexTypes =
-                    ComplexTypes.ComplexTypeSystemClientExtensions.Create(session, telemetry);
-                await complexTypes.LoadAsync(ct: ct).ConfigureAwait(false);
-            }
-        }
-
-        private async ValueTask DisposeAfterInitializationFailureAsync()
-        {
-            if (Volatile.Read(ref m_serverSessionWasTakenOver) != 0)
-            {
-                InnerSession.AbandonServerSession();
-            }
-            await DisposeAsync().ConfigureAwait(false);
-        }
+        /// <summary>
+        /// Gets the effective complex type policy retained across session replacement.
+        /// </summary>
+        public ClientComplexTypeOptions ComplexTypes => m_complexTypeOptions ?? ClientComplexTypeOptions.Manual;
 
         /// <summary>
         /// Gets the inner unmanaged session.
@@ -1479,7 +1449,8 @@ namespace Opc.Ua.Client
         {
             try
             {
-                await InnerSession.CompleteSessionRecoveryAsync(ct).ConfigureAwait(false);
+                await InnerSession.CompleteSessionRecoveryAsync(ct, initialConnect: !m_initialConnectionComplete)
+                    .ConfigureAwait(false);
                 if (StateMachine.State == ConnectionState.Reconnecting &&
                     m_redundancyInfo?.Mode == RedundancySupport.Transparent)
                 {
@@ -1592,7 +1563,7 @@ namespace Opc.Ua.Client
                 IDisposable? connectLease = null;
                 // A connection the session owns but no channel has adopted yet.
                 ITransportWaitingConnection? unadopted = null;
-                Session session;
+                Session? session = null;
                 SessionHandoff? takenHandoff = null;
                 try
                 {
@@ -1856,6 +1827,17 @@ namespace Opc.Ua.Client
                         }
                     }
 
+                    // A forwarding factory may expose its policy only on the session it returns.
+                    ClientComplexTypeOptions? policy = m_initialServerEndpoint == null
+                        ? session.ConfiguredComplexTypes ?? m_complexTypeOptions
+                        : m_complexTypeOptions;
+                    if (session.ConfiguredComplexTypes != null && !session.ConfiguredComplexTypes.Matches(policy))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                            "The replacement session changed the complex type policy.");
+                    }
+                    session.ConfigureComplexTypes(policy, this);
+                    m_complexTypeOptions = session.ConfiguredComplexTypes;
                     session.ConfigureChannelReconnectTimeout(m_channelReconnectTimeout, m_sessionTimeout);
                     WireSessionEvents(session);
                     m_publicationTarget = source;
@@ -1874,6 +1856,14 @@ namespace Opc.Ua.Client
                         m_initialServerUri = session.RedundantPeerUri;
                     }
                     m_initialServerEndpoint ??= DetachEndpoint(session.ConfiguredEndpoint);
+                }
+                catch
+                {
+                    if (session != null)
+                    {
+                        await DiscardIncompleteSessionAsync(session, takenHandoff).ConfigureAwait(false);
+                    }
+                    throw;
                 }
                 finally
                 {
@@ -1954,24 +1944,7 @@ namespace Opc.Ua.Client
                 }
                 catch
                 {
-                    if (takenHandoff != null)
-                    {
-                        // A taken-over server session is never closed: abandon it and let the
-                        // retry take it over again with the server nonce of this activation.
-                        Interlocked.CompareExchange(
-                            ref m_pendingHandoff,
-                            RefreshHandoff(takenHandoff, session),
-                            null);
-                        session.AbandonServerSession();
-                    }
-
-                    // The inner session is already published but not fully set
-                    // up (no identity, no refresh loop, no redundancy info).
-                    // Retract it so the retry runs a complete connect instead
-                    // of merely reactivating a half-configured anonymous
-                    // session and reporting Good.
-                    await DiscardIncompleteSessionAsync(session)
-                        .ConfigureAwait(false);
+                    await DiscardIncompleteSessionAsync(session, takenHandoff).ConfigureAwait(false);
                     throw;
                 }
 
@@ -2239,7 +2212,11 @@ namespace Opc.Ua.Client
                 SessionFactory.ReturnDiagnostics,
                 m_timeProvider,
                 m_engineFactory,
-                m_securityPolicies);
+                m_securityPolicies)
+            {
+                // Full discovery belongs to managed initialization after connection, not the retry loop.
+                ComplexTypes = ComplexTypes.Discovery == ComplexTypeDiscovery.OnDemand ? m_complexTypeOptions : null
+            };
         }
 
         private ConfiguredEndpoint? SelectNextNetworkEndpoint(
@@ -3003,32 +2980,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Retracts an inner session that was published before its setup
-        /// completed, so the connect retry does not mistake it for a usable
-        /// session.
-        /// </summary>
-        private async Task DiscardIncompleteSessionAsync(Session session)
-        {
-            await StopIdentityRefreshLoopAsync().ConfigureAwait(false);
-
-            if (ReferenceEquals(m_session, session))
-            {
-                m_session = null;
-            }
-
-            UnwireSessionEvents(session);
-
-            try
-            {
-                await session.DisposeAsync().ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                m_logger.ManagedSessionSessionCloseFailed(ex);
-            }
-        }
-
-        /// <summary>
         /// Recreates the session in place, against a copy of
         /// <paramref name="endpoint"/> when set, which must keep the security
         /// mode and policy of the endpoint the session works on. With
@@ -3364,6 +3315,7 @@ namespace Opc.Ua.Client
             session.KeepAlive += OnInnerKeepAlive;
             session.Notification += OnInnerNotification;
             session.PublishError += OnInnerPublishError;
+            session.ComplexTypeDeliveryFailed += OnComplexTypeDeliveryFailed;
             session.SessionGenerationChanged += OnInnerSessionGenerationChanged;
             session.SubscriptionsChanged +=
                 OnInnerSubscriptionsChanged;
@@ -3382,6 +3334,7 @@ namespace Opc.Ua.Client
             session.KeepAlive -= OnInnerKeepAlive;
             session.Notification -= OnInnerNotification;
             session.PublishError -= OnInnerPublishError;
+            session.ComplexTypeDeliveryFailed -= OnComplexTypeDeliveryFailed;
             session.SessionGenerationChanged -= OnInnerSessionGenerationChanged;
             session.SubscriptionsChanged -=
                 OnInnerSubscriptionsChanged;
@@ -3438,6 +3391,10 @@ namespace Opc.Ua.Client
             {
                 return;
             }
+            if (change.NewState != ChannelState.Ready)
+            {
+                m_session?.RetireComplexTypes();
+            }
             RaiseChannelStateChanged(change);
 
             // Track whether the manager is in the middle of a
@@ -3459,6 +3416,7 @@ namespace Opc.Ua.Client
                     if (change.PreviousState == ChannelState.TransportConnectedSessionReactivating)
                     {
                         Interlocked.Increment(ref m_channelSessionReactivations);
+                        m_session?.ResumeNotificationRecovery();
                     }
                     Interlocked.Exchange(ref m_channelReconnectInProgress, 0);
                     if (m_session?.ChannelRecoveryInProgress != true)
@@ -3578,6 +3536,14 @@ namespace Opc.Ua.Client
 
         private void OnStateChanged(object? sender, ConnectionStateChangedEventArgs e)
         {
+            if (e.NewState != ConnectionState.Connected)
+            {
+                m_session?.RetireComplexTypes();
+            }
+            else
+            {
+                m_session?.ResumeNotificationRecovery();
+            }
             ConnectionStateChanged?.Invoke(this, e);
         }
 
@@ -3987,6 +3953,53 @@ namespace Opc.Ua.Client
             return DisposeCoreAsync(retainServerSession: true);
         }
 
+        /// <summary>
+        /// Releases a failed client without closing a server session borrowed through takeover.
+        /// </summary>
+        internal async ValueTask DisposeAfterInitializationFailureAsync()
+        {
+            if (Volatile.Read(ref m_serverSessionWasTakenOver) != 0)
+            {
+                m_session?.AbandonServerSession();
+            }
+            await DisposeAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Releases a newly opened session if configuration fails before or after publication.
+        /// </summary>
+        private async Task DiscardIncompleteSessionAsync(Session session, SessionHandoff? handoff = null)
+        {
+            if (handoff != null)
+            {
+                // Preserve a taken-over server session and its new nonce for the next attempt.
+                Interlocked.CompareExchange(ref m_pendingHandoff, RefreshHandoff(handoff, session), null);
+                session.AbandonServerSession();
+            }
+            await StopIdentityRefreshLoopAsync().ConfigureAwait(false);
+
+            if (ReferenceEquals(m_session, session))
+            {
+                m_session = null;
+            }
+
+            UnwireSessionEvents(session);
+
+            try
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                m_logger.ManagedSessionSessionCloseFailed(ex);
+            }
+        }
+
+        private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)
+        {
+            ComplexTypeDeliveryFailed?.Invoke(this, e);
+        }
+
         private sealed class DelayState : IDisposable
         {
             public Task Task => m_completion.Task;
@@ -4028,6 +4041,8 @@ namespace Opc.Ua.Client
         private int m_serverSessionFate;
         private IDisposable? m_ownedTransportResources;
         private readonly AsyncReaderWriterLock m_serviceLock = new();
+        private ClientComplexTypeOptions? m_complexTypeOptions;
+        private volatile bool m_initialConnectionComplete;
         private readonly ApplicationConfiguration m_configuration;
         private readonly ConfiguredEndpoint m_configuredEndpoint;
         private readonly string? m_configuredRedundancyPeerUri;

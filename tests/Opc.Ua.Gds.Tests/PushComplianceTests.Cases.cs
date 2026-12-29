@@ -303,6 +303,11 @@ namespace Opc.Ua.Gds.Tests
         /// </summary>
         private async Task WaitForServerCertificateAsync(Certificate expected)
         {
+            // The endpoint can advertise the new certificate before the server closes old channels.
+            // Finish that work before restoring the original certificate or starting another test.
+            using var drain = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await m_server.Server.CurrentInstance.ServerConfiguration!
+                .DrainPendingApplyChangesAsync(drain.Token).ConfigureAwait(false);
             var timeout = Stopwatch.StartNew();
             string? last = null;
             while (timeout.Elapsed < TimeSpan.FromSeconds(60))

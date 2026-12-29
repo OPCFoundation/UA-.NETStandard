@@ -10,7 +10,10 @@ namespace Opc.Ua
     /// <summary>
     /// Keeps a participant attached to a shared channel and routes its requests through the ready gate.
     /// </summary>
-    internal sealed class ManagedTransportChannelLease : IManagedTransportChannel, ITransportChannelBindingProvider
+    internal sealed class ManagedTransportChannelLease :
+        IManagedTransportChannel,
+        ITransportChannelBindingProvider,
+        IResponsePolicyChannel
     {
         internal ManagedTransportChannelLease(
             ChannelEntry entry, IReconnectParticipant participant)
@@ -226,24 +229,18 @@ namespace Opc.Ua
             return ReconnectAsync(connection, budget: null, ct);
         }
 
-        internal async ValueTask ReconnectAsync(
-            ITransportWaitingConnection? connection,
-            IRetryBudget? budget,
-            CancellationToken ct)
+        /// <inheritdoc/>
+        public ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request, CancellationToken ct = default)
         {
-            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
-            if (!reconnected)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadSecureChannelClosed,
-                    "Channel reconnect did not complete successfully.");
-            }
+            return SendRequestAsync(request, null, ct);
         }
 
         /// <inheritdoc/>
-        /// <inheritdoc/>
         public async ValueTask<IServiceResponse> SendRequestAsync(
-            IServiceRequest request, CancellationToken ct = default)
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
         {
             int attempt = 0;
             while (true)
@@ -258,7 +255,8 @@ namespace Opc.Ua
                         "Channel has no underlying transport.");
                 try
                 {
-                    return await SendTransportRequestAsync(underlying, request, ct).ConfigureAwait(false);
+                    return await SendTransportRequestAsync(underlying, request, responseContextFactory, ct)
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre) when (
                     IsActive &&
@@ -281,107 +279,38 @@ namespace Opc.Ua
                     // reconnect policy / budget; if the channel terminally
                     // faults the original transport error is surfaced.
                     attempt++;
-                    ChannelState state = entry.State;
-                    if (entry.IsClosing)
+                    if (!await TryRecoverSendAsync(entry, generation, ct).ConfigureAwait(false))
                     {
-                        // The entry is already terminal (e.g. the reconnect
-                        // policy / budget was exhausted by a concurrent cycle).
-                        // Surface the ORIGINAL transport error rather than
-                        // looping back into WaitForReadyAsync, which would throw
-                        // a generic BadSecureChannelClosed and mask the real
-                        // failure signal.
                         throw;
-                    }
-                    if (entry.ReconnectGeneration == generation &&
-                        state == ChannelState.Ready)
-                    {
-                        bool recovered;
-                        try
-                        {
-                            recovered = await entry.RequestReconnectAsync(ct).ConfigureAwait(false);
-                        }
-                        catch (ServiceResultException)
-                        {
-                            throw sre;
-                        }
-
-                        if (!recovered)
-                        {
-                            throw;
-                        }
                     }
                 }
             }
         }
 
-        private static async ValueTask<IServiceResponse> SendTransportRequestAsync(
-            ITransportChannel transport,
-            IServiceRequest request,
-            CancellationToken ct)
+        /// <summary>
+        /// Coalesces recovery after an interrupted send. A policy-bound caller must prepare
+        /// its request again after recovery instead of resending the old decoder context.
+        /// </summary>
+        internal async ValueTask<bool> TryRecoverSendAsync(ChannelEntry entry, long generation, CancellationToken ct)
         {
-            ct.ThrowIfCancellationRequested();
-            if (!ct.CanBeCanceled)
+            ChannelState state = entry.State;
+            if (!IsActive || entry.IsClosing)
             {
-                return await transport.SendRequestAsync(request, ct).ConfigureAwait(false);
+                return false;
             }
-            Task<IServiceResponse> work = transport.SendRequestAsync(request, ct).AsTask();
-            ChannelEntry.ObserveRecoveryTask(work);
-            IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            return response;
-        }
-
-        /// <summary>
-        /// Whether a request can be sent again although the server may have processed it.
-        /// </summary>
-        internal static bool IsIdempotentRequest(IServiceRequest request)
-        {
-            // Only requests with no server-side side effects are safe to
-            // transparently re-send after a transport drop: the request may
-            // already have been processed on the server before the
-            // connection died, so re-sending a non-idempotent request
-            // (Create*, Write, Call, AddNodes, HistoryUpdate, Publish,
-            // RegisterNodes, BrowseNext, Query*, ...) could double-apply it
-            // or corrupt continuation state. Non-idempotent requests surface
-            // the transport error instead, letting the caller or a
-            // higher-level recovery loop (for example the subscription
-            // engine's own re-create) decide how to retry. A request in a
-            // SessionlessInvoke envelope is judged by the request it carries.
-            // One with a urisVersion is not re-sent over another connection:
-            // it refuses to be encoded, and its channel builds a new one.
-            return SessionlessInvokeBody.Unwrap(request) is ReadRequest
-                or BrowseRequest
-                or TranslateBrowsePathsToNodeIdsRequest
-                or GetEndpointsRequest
-                or FindServersRequest
-                or FindServersOnNetworkRequest;
-        }
-
-        /// <summary>
-        /// Whether the server cannot have received a request, so that it can be sent again
-        /// whatever it does. Only known for a request in a SessionlessInvoke envelope: its body
-        /// notices when a transport encodes it. Without a Session nobody else recovers a
-        /// connection, and a client that only writes would never get a new one.
-        /// </summary>
-        private static bool IsUnsentRequest(IServiceRequest request)
-        {
-            return request is SessionlessInvokeRequest { Request: SessionlessInvokeBody { IsEncoded: false } };
-        }
-
-        private static bool IsTransientChannelError(StatusCode statusCode)
-        {
-            uint code = statusCode.CodeBits;
-            return code == StatusCodes.BadConnectionClosed ||
-                code == StatusCodes.BadSecureChannelClosed ||
-                code == StatusCodes.BadSecureChannelIdInvalid ||
-                code == StatusCodes.BadNotConnected ||
-                code == StatusCodes.BadConnectionRejected ||
-                code == StatusCodes.BadServerNotConnected ||
-                code == StatusCodes.BadServerHalted ||
-                code == StatusCodes.BadNoCommunication ||
-                code == StatusCodes.BadCommunicationError ||
-                code == StatusCodes.BadTcpInternalError ||
-                code == StatusCodes.BadRequestInterrupted;
+            if (entry.ReconnectGeneration != generation || state != ChannelState.Ready)
+            {
+                return true;
+            }
+            try
+            {
+                return await entry.RequestReconnectAsync(ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException)
+            {
+                // Surface the original transport failure, not the secondary failure to reconnect.
+                return false;
+            }
         }
 
         /// <inheritdoc/>
@@ -424,6 +353,105 @@ namespace Opc.Ua
             Entry.ReleaseLease(this);
         }
 
+        internal async ValueTask ReconnectAsync(
+            ITransportWaitingConnection? connection,
+            IRetryBudget? budget,
+            CancellationToken ct)
+        {
+            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
+            if (!reconnected)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecureChannelClosed,
+                    "Channel reconnect did not complete successfully.");
+            }
+        }
+
+        private static ValueTask<IServiceResponse> SendTransportRequestAsync(
+            ITransportChannel transport,
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            ValueTask<IServiceResponse> pending = responseContextFactory == null
+                ? transport.SendRequestAsync(request, ct)
+                : ResponsePolicyChannel.SendAsync(transport, request, responseContextFactory, ct);
+            if (responseContextFactory != null && !IsIdempotentRequest(request))
+            {
+                // The transport already owns cancellation. A second race here can discard an
+                // accepted mutation before the delivery layer sees its result or issued handles.
+                return pending;
+            }
+            return ct.CanBeCanceled ? AwaitCancellableAsync(pending.AsTask(), ct) : pending;
+
+            static async ValueTask<IServiceResponse> AwaitCancellableAsync(
+                Task<IServiceResponse> work, CancellationToken ct)
+            {
+                ChannelEntry.ObserveRecoveryTask(work);
+                IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return response;
+            }
+        }
+
+        /// <summary>
+        /// Whether a request is safe to repeat if its transport failed without a response,
+        /// although the server may have processed it.
+        /// </summary>
+        internal static bool IsIdempotentRequest(IServiceRequest request)
+        {
+            // Only requests with no server-side side effects are safe to
+            // transparently re-send after a transport drop: the request may
+            // already have been processed on the server before the
+            // connection died, so re-sending a non-idempotent request
+            // (Create*, Write, Call, AddNodes, HistoryUpdate, Publish,
+            // RegisterNodes, BrowseNext, Query*, ...) could double-apply it
+            // or corrupt continuation state. Non-idempotent requests surface
+            // the transport error instead, letting the caller or a
+            // higher-level recovery loop (for example the subscription
+            // engine's own re-create) decide how to retry. A request in a
+            // SessionlessInvoke envelope is judged by the request it carries.
+            // One with a urisVersion is not re-sent over another connection:
+            // it refuses to be encoded, and its channel builds a new one.
+            return SessionlessInvokeBody.Unwrap(request) is ReadRequest
+                or BrowseRequest
+                or TranslateBrowsePathsToNodeIdsRequest
+                or GetEndpointsRequest
+                or FindServersRequest
+                or FindServersOnNetworkRequest;
+        }
+
+        /// <summary>
+        /// Whether a transport error can be recovered by reopening the channel.
+        /// </summary>
+        internal static bool IsTransientChannelError(StatusCode statusCode)
+        {
+            uint code = statusCode.CodeBits;
+            return code == StatusCodes.BadConnectionClosed ||
+                code == StatusCodes.BadSecureChannelClosed ||
+                code == StatusCodes.BadSecureChannelIdInvalid ||
+                code == StatusCodes.BadNotConnected ||
+                code == StatusCodes.BadConnectionRejected ||
+                code == StatusCodes.BadServerNotConnected ||
+                code == StatusCodes.BadServerHalted ||
+                code == StatusCodes.BadNoCommunication ||
+                code == StatusCodes.BadCommunicationError ||
+                code == StatusCodes.BadTcpInternalError ||
+                code == StatusCodes.BadRequestInterrupted;
+        }
+
+        /// <summary>
+        /// Whether the server cannot have received a request, so that it can be sent again
+        /// whatever it does. Only known for a request in a SessionlessInvoke envelope: its body
+        /// notices when a transport encodes it. Without a Session nobody else recovers a
+        /// connection, and a client that only writes would never get a new one.
+        /// </summary>
+        private static bool IsUnsentRequest(IServiceRequest request)
+        {
+            return request is SessionlessInvokeRequest { Request: SessionlessInvokeBody { IsEncoded: false } };
+        }
+
         private async ValueTask DisposeAsyncCore()
         {
             if (Interlocked.Exchange(ref m_active, 0) == 0)
@@ -438,7 +466,7 @@ namespace Opc.Ua
             ChannelEntry entry,
             ITransportChannel transport,
             long generation,
-            CancellationToken scopeToken) : IManagedTransportChannel
+            CancellationToken scopeToken) : IManagedTransportChannel, IResponsePolicyChannel
         {
             public ManagedChannelKey Key => owner.Key;
             public ChannelState State => entry.State;
@@ -472,9 +500,18 @@ namespace Opc.Ua
             }
 
             /// <inheritdoc/>
-            public async ValueTask<IServiceResponse> SendRequestAsync(
+            public ValueTask<IServiceResponse> SendRequestAsync(
                 IServiceRequest request,
                 CancellationToken ct = default)
+            {
+                return SendRequestAsync(request, null, ct);
+            }
+
+            /// <inheritdoc/>
+            public async ValueTask<IServiceResponse> SendRequestAsync(
+                IServiceRequest request,
+                IResponseContextFactory? responseContextFactory,
+                CancellationToken ct)
             {
                 if (Volatile.Read(ref m_disposed) != 0 ||
                     !owner.IsActive ||
@@ -485,7 +522,8 @@ namespace Opc.Ua
                         StatusCodes.BadInvalidState, "The recovery send channel has expired.");
                 }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(scopeToken, ct);
-                return await SendTransportRequestAsync(transport, request, linked.Token).ConfigureAwait(false);
+                return await SendTransportRequestAsync(transport, request, responseContextFactory, linked.Token)
+                    .ConfigureAwait(false);
             }
 
             public ValueTask CloseAsync(CancellationToken ct = default)
@@ -502,10 +540,12 @@ namespace Opc.Ua
             private int m_disposed;
         }
 
+        /// <summary>Maximum retries for a single interrupted idempotent operation.</summary>
+        internal const int kMaxTransientSendRetries = 3;
+
         private ChannelEntry m_entry;
         private int m_active;
         private int m_swapCount;
-        private const int kMaxTransientSendRetries = 3;
         private readonly Lock m_participantLock = new();
         private IReconnectParticipant m_participant;
     }

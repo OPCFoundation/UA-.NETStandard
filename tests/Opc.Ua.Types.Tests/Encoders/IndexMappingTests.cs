@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Numerics;
 using System.Text;
@@ -304,6 +305,57 @@ namespace Opc.Ua.Types.Tests.Encoders
                 }
                 return WriteFieldsAsJson(value, context);
             }
+        }
+
+        /// <summary>
+        /// A body that a policy retains has the indexes of its origin. It is refused if they would
+        /// have to change, and never written with indexes that mean something else.
+        /// </summary>
+        [Test]
+        public void ARetainedBodyIsOnlyWrittenWithItsOwnIndexes([Values] bool sameIndexes)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            var value = new Sample
+            {
+                Node = s_node,
+                Inner = Encoded(ExtensionObjectEncoding.Binary, s_node, context)
+                    .WithCapturePolicy(new RetainingPolicy())
+            };
+            using var encoder = new BinaryEncoder(context);
+
+            if (!sameIndexes)
+            {
+                ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                    () => encoder.WriteFields(value, context, s_namespaces, s_noServers))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+                return;
+            }
+
+            encoder.WriteFields(value, context, s_sameNamespaces, s_noServers);
+            Sample received = Decode(encoder.CloseAndReturnBuffer()!, EncodingType.Binary, context);
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// A message whose indexes are translated is not retained, whatever the context asks for.
+        /// </summary>
+        [Test]
+        public void ABodyWithMappingsIsNotRetained(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ExtensionObjectCapturePolicy = new RetainingPolicy();
+            var value = new Sample { Node = s_peerNode, Inner = Encoded(body, s_peerNode, CreatePeerContext()) };
+
+            Sample received = Transfer(value, message, context, keep: true);
+
+            Assert.That(received.Inner.CapturePolicy, Is.Null);
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
+            Assert.That(inner!.Node, Is.EqualTo(s_node));
         }
 
         /// <summary>
@@ -1044,6 +1096,30 @@ namespace Opc.Ua.Types.Tests.Encoders
                     OtherEncodingUri = OtherEncodingUri,
                     DataTypeUri = DataTypeUri
                 };
+            }
+        }
+
+        /// <summary>
+        /// Retains every body and lets it be written wherever the encoder can write it.
+        /// </summary>
+        private sealed class RetainingPolicy : IExtensionObjectCapturePolicy
+        {
+            public bool TrySelect(
+                IServiceMessageContext context,
+                ExpandedNodeId typeId,
+                string? fieldName,
+                bool inVariant,
+                [NotNullWhen(true)] out IExtensionObjectCapturePolicy? selected)
+            {
+                selected = this;
+                return true;
+            }
+
+            public void ValidateForwarding(
+                ExpandedNodeId typeId,
+                ExtensionObjectEncoding bodyEncoding,
+                IEncoder encoder)
+            {
             }
         }
 

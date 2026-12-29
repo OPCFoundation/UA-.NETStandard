@@ -155,6 +155,11 @@ namespace Opc.Ua.Client
         public NamespaceTable NamespaceUris => m_context.NamespaceUris;
 
         /// <summary>
+        /// Gets the source for session-owned metadata when only this cache was supplied to a tracker.
+        /// </summary>
+        internal ISessionClient? Session => (m_context as NodeCacheContext)?.Session;
+
+        /// <summary>
         /// Allows tests to complete a competing fetch between a cache miss and the ownership claim.
         /// </summary>
         internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }
@@ -271,9 +276,10 @@ namespace Opc.Ua.Client
             {
                 ct.ThrowIfCancellationRequested();
                 INodeCacheContext context = m_context;
+                CancellationToken lifetime = ValueFetchLifetime;
                 return new ValueTask<DataValue>(m_values.GetOrAddAsync(
                     nodeId,
-                    async key => await context.FetchValueAsync(null, key, CancellationToken.None)
+                    async key => await context.FetchValueAsync(null, key, lifetime)
                         .ConfigureAwait(false)).AsTask().WaitAsync(ct));
             }
         }
@@ -682,6 +688,11 @@ namespace Opc.Ua.Client
         /// callers that expect <see cref="ITypeTable"/>.
         /// </summary>
         public ITypeTable TypeTree => this.AsTypeTable();
+
+        /// <summary>
+        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
+        /// </summary>
+        internal CancellationToken ValueFetchLifetime { get; init; }
 
         /// <inheritdoc/>
         public async ValueTask<bool> ExistsAsync(ExpandedNodeId nodeId, CancellationToken ct)
@@ -1193,6 +1204,46 @@ namespace Opc.Ua.Client
                 return ToNodeId(dataTypes[0].NodeId);
             }
             return NodeId.Null;
+        }
+
+        /// <summary>
+        /// Selects reference targets and enforces the caller's limit before fetching target attributes.
+        /// </summary>
+        internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
+            ArrayOf<NodeId> sources, NodeId referenceType, bool isInverse, int maximum,
+            Func<ReferenceDescription, bool>? include, CancellationToken ct)
+        {
+            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
+                .ConfigureAwait(false);
+            var targets = new List<NodeId>();
+            foreach (NodeId source in sources)
+            {
+                // GetReferenceSetsAsync omits sources whose namespace URI has no local mapping.
+                if (source.IsNull)
+                {
+                    continue;
+                }
+                foreach (ReferenceDescription reference in bySource[source])
+                {
+                    if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
+                        (include != null && !include(reference)))
+                    {
+                        continue;
+                    }
+                    NodeId target = ToNodeId(reference.NodeId);
+                    if (target.IsNull)
+                    {
+                        continue;
+                    }
+                    if (targets.Count == maximum)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                            "Too many reference targets for the configured discovery limit.");
+                    }
+                    targets.Add(target);
+                }
+            }
+            return await GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
         }
 
         /// <summary>

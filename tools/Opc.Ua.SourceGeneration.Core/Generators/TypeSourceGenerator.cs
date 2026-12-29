@@ -104,11 +104,8 @@ namespace Opc.Ua.SourceGeneration
             }
             else
             {
-                template.AddReplacement(
-                    Tokens.ListOfTypes,
-                    [model with { Fields = validFields }],
-                    LoadTemplate_ListOfPartialClasses,
-                    WriteTemplate_ListOfPartialClasses);
+                TypeSourceModel type = model with { Fields = validFields };
+                AddSourceTypes(template, [type], IndexVisitorTypes([type]));
 
                 template.AddReplacement(
                     Tokens.ListOfTypeActivators,
@@ -142,7 +139,8 @@ namespace Opc.Ua.SourceGeneration
             string nsUri,
             bool publicExtensions,
             IReadOnlyList<TypeSourceModel> allTypes,
-            IReadOnlyList<TypeSourceModel> allActivators)
+            IReadOnlyList<TypeSourceModel> allActivators,
+            IReadOnlyDictionary<string, string>? visitorTypes = null)
         {
             using var stringWriter = new StringWriter();
             using var templateWriter = new TemplateWriter(stringWriter);
@@ -157,11 +155,7 @@ namespace Opc.Ua.SourceGeneration
             template.AddReplacement(Tokens.DataTypeDefinitionsClass,
                 DataTypeDefinitionsClassName(nsSymbol));
 
-            template.AddReplacement(
-                Tokens.ListOfTypes,
-                allTypes,
-                LoadTemplate_ListOfPartialClasses,
-                WriteTemplate_ListOfPartialClasses);
+            AddSourceTypes(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
             template.AddReplacement(
                 Tokens.ListOfTypeActivators,
                 allActivators,
@@ -180,6 +174,53 @@ namespace Opc.Ua.SourceGeneration
 
             template.Render();
             return stringWriter.ToString();
+        }
+
+        /// <summary>
+        /// Maps fully qualified type references, including nested types, to the name used
+        /// by the declaring class's visitor.
+        /// </summary>
+        internal static IReadOnlyDictionary<string, string> IndexVisitorTypes(IEnumerable<TypeSourceModel> types)
+        {
+            var index = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (TypeSourceModel type in types)
+            {
+                if (!type.IsEnum)
+                {
+                    index[VisitorTypeReference(type)] = type.EncodeableValueVisitorName ??
+                        DataTypeGenerator.GetEncodeableValueVisitorName(
+                            type.ClassName!, name => type.Fields.Any(field => field.PropertyName == name));
+                }
+            }
+            return index;
+        }
+
+        private static string VisitorTypeReference(TypeSourceModel model)
+        {
+            return model.TypeReference ?? $"global::{model.Namespace}.{model.ClassName}";
+        }
+
+        private static void AddSourceTypes(
+            Template template,
+            IReadOnlyList<TypeSourceModel> types,
+            IReadOnlyDictionary<string, string> visitorTypes)
+        {
+            // Resolve the base helper once for both Decode and VisitFields, including bases generated
+            // in a different namespace of this compilation that Roslyn cannot see yet.
+            TypeSourceModel[] resolved = [.. types.Select(type =>
+            {
+                string? reference = type.BaseTypeReference ??
+                    (type.BaseClassName == null ? null : $"global::{type.Namespace}.{type.BaseClassName}");
+                return type.IsDerived && reference != null && visitorTypes.TryGetValue(reference, out string? name)
+                    ? type with { BaseEncodeableValueVisitorName = name }
+                    : type;
+            })];
+            template.AddReplacement(
+                Tokens.ListOfTypes,
+                resolved,
+                LoadTemplate_ListOfPartialClasses,
+                WriteTemplate_ListOfPartialClasses);
+            AddEncodeableValueContainers(template, resolved, visitorTypes);
         }
 
         private static TemplateString? LoadTemplate_ListOfPartialClasses(ILoadContext context)
@@ -261,6 +302,17 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(Tokens.AccessModifier,
                 model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
 
+            if (model.IsDerived)
+            {
+                if (model.BaseEncodeableValueVisitorName == null)
+                {
+                    context.Template.AddReplacement(Tokens.DecodeBase, TypeSourceTemplates.GuardedBaseDecode, [model]);
+                }
+                else
+                {
+                    context.Template.AddReplacement(Tokens.DecodeBase, "base.Decode(decoder);");
+                }
+            }
             context.Template.AddReplacement(
                 Tokens.ListOfEncodedFields,
                 model.Fields,
@@ -471,7 +523,7 @@ namespace Opc.Ua.SourceGeneration
                     decodeLine = CoreUtils.Format(
                         "{0} = decoder.ReadVariantValue(\"{1}\", global::Opc.Ua.TypeInfo.Create(" +
                         "global::Opc.Ua.BuiltInType.ExtensionObject, global::Opc.Ua.ValueRanks.TwoDimensions))" +
-                        ".GetStructureMatrix<{2}>();",
+                        ".GetStructureMatrix<{2}>(context: decoder.Context);",
                         target,
                         field.FieldName.Escape(),
                         field.ElementTypeName);
@@ -1071,6 +1123,87 @@ namespace Opc.Ua.SourceGeneration
             }
 
             return (null, null);
+        }
+
+        private static void AddEncodeableValueContainers(
+            Template template,
+            IReadOnlyList<TypeSourceModel> types,
+            IReadOnlyDictionary<string, string> visitorTypes)
+        {
+            template.AddReplacement(
+                Tokens.EncodeableValueContainers,
+                types,
+                LoadContainer,
+                WriteContainer);
+
+            static TemplateString? LoadContainer(ILoadContext context)
+            {
+                var model = (TypeSourceModel)context.Target;
+                if (model.IsEnum)
+                {
+                    return null;
+                }
+                return model.ContainingTypeDeclarations.Count > 0
+                    ? TypeSourceTemplates.ContainingType
+                    : DataTypeTemplates.EncodeableValueContainer;
+            }
+
+            bool WriteContainer(IWriteContext context)
+            {
+                var model = (TypeSourceModel)context.Target;
+                if (model.ContainingTypeDeclarations.Count > 0)
+                {
+                    context.Template.AddReplacement(Tokens.TypeName, model.ContainingTypeDeclarations[0]);
+                    context.Template.AddReplacement(
+                        Tokens.ListOfTypes,
+                        [model with
+                        {
+                            ContainingTypeDeclarations = [.. model.ContainingTypeDeclarations.Skip(1)]
+                        }],
+                        LoadContainer,
+                        WriteContainer);
+                    return context.Template.Render();
+                }
+
+                context.Template.AddReplacement(
+                    Tokens.BaseClassName,
+                    model.IsDerived && model.BaseEncodeableValueVisitorName is string name
+                        ? $"base.{name}(visitor);"
+                        : null);
+                context.Template.AddReplacement(
+                    Tokens.EncodeableValueVisitor, visitorTypes[VisitorTypeReference(model)]);
+                context.Template.AddReplacement(Tokens.NodeClass, model.IsRecord ? "record class" : "class");
+                context.Template.AddReplacement(Tokens.ClassName, model.ClassName);
+                context.Template.AddReplacement(
+                    Tokens.AccessorSymbol,
+                    model.IsSealed ? "private" : "protected");
+                context.Template.AddReplacement(
+                    Tokens.AccessModifier,
+                    model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
+                context.Template.AddReplacement(
+                    Tokens.EncodeableValueFields,
+                    model.Fields,
+                    WriteEncodeableValueField);
+                return context.Template.Render();
+            }
+        }
+
+        private static TemplateString? WriteEncodeableValueField(ILoadContext context)
+        {
+            var field = (TypeFieldModel)context.Target;
+            string? kind = field.IsEncodeable ? "Encodeable" :
+                field.IsArray || field.IsMatrix ? field.ElementShortTypeName : field.ShortTypeName;
+            if (!field.IsEnum && kind is "Variant" or "DataValue" or "ExtensionObject" or "Encodeable")
+            {
+                DataTypeGenerator.WriteEncodeableValue(
+                    context.Out,
+                    kind,
+                    field.FieldName.AsStringLiteral(),
+                    field.BackingFieldName ?? field.PropertyName!,
+                    field.IsArray,
+                    field.IsMatrix);
+            }
+            return null;
         }
 
         /// <summary>

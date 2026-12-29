@@ -64,8 +64,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers client services, reconnect defaults, and complex-type
-        /// loading in one call.
+        /// Registers client services and reconnect defaults. Without a configured policy,
+        /// uses on-demand discovery on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -84,13 +84,14 @@ namespace Microsoft.Extensions.DependencyInjection
             IOpcUaClientBuilder clientBuilder = builder.AddClient(options =>
             {
                 configure(options);
-                options.Session = options.Session with { LoadComplexTypes = true };
+                ApplyComplexTypeDefault(options);
             });
             return clientBuilder.AddComplexTypes();
         }
 
         /// <summary>
-        /// Registers a managed client from the default configuration section and enables complex-type loading.
+        /// Registers a managed client from the default section. Defaults to on-demand discovery
+        /// on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -111,7 +112,8 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
-        /// Registers a managed client from configuration and enables complex-type loading.
+        /// Registers a managed client from configuration. Defaults to on-demand discovery
+        /// on supported transports and manual discovery on others.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaClientBuilder AddManagedClient(
@@ -127,10 +129,19 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(section));
             }
 
-            IOpcUaClientBuilder clientBuilder = builder.AddClient(
-                section,
-                options => options.Session = options.Session with { LoadComplexTypes = true });
+            IOpcUaClientBuilder clientBuilder = builder.AddClient(section, ApplyComplexTypeDefault);
             return clientBuilder.AddComplexTypes();
+        }
+
+        private static void ApplyComplexTypeDefault(OpcUaClientOptions options)
+        {
+            if (options.Session.ComplexTypes == null)
+            {
+                options.Session = options.Session with
+                {
+                    ComplexTypes = ClientComplexTypeOptions.ManagedDefault
+                };
+            }
         }
 
         private sealed class BuilderAdapter : IOpcUaBuilder

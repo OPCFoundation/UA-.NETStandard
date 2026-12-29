@@ -1248,6 +1248,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObject(string? fieldName, ExtensionObject value)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             // check for null.
             if (value.IsNull)
             {
@@ -1280,6 +1281,10 @@ namespace Opc.Ua
 
             if ((localTypeId.IsNull && !typeId.IsNull) || isTypeUndefined)
             {
+                if (value.CapturePolicy != null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingError, "Unmapped retained TypeId.");
+                }
                 if ((encodeable != null || isTypeUndefined) && m_usedNamespaces == null)
                 {
                     throw ServiceResultException.Create(

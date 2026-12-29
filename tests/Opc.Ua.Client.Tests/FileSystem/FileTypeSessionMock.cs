@@ -23,6 +23,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
             IServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
 
             m_sessionMock = new Mock<ISessionClient>(MockBehavior.Strict);
+            m_sessionMock.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_sessionMock.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_sessionMock.SetupGet(s => s.MessageContext).Returns(messageContext);
             m_sessionMock
                 .Setup(s => s.CallAsync(
