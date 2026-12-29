@@ -13,10 +13,11 @@ namespace Opc.Ua.Server.Alarms
     /// Evaluates the published values of a variable for a condition.
     /// </summary>
     /// <remarks>
-    /// Each publication of a variable is captured before anybody is notified of it, and evaluated after its
-    /// monitored items were: a client never gets an event before the value that caused it, and a later write,
-    /// also one of a change handler, does not hide the captured one. Later publications and expired timers wait
-    /// for the notification of the earlier publications, so the samples are evaluated in their order. A timer
+    /// Each publication of a variable is captured when its monitored items read it, and evaluated after they were
+    /// notified: a client never gets an event before the value that caused it, and a later write does not hide the
+    /// captured one. A value that a synchronous change handler replaces before that is not evaluated, because no
+    /// client gets it. Later publications and expired timers wait for the notification of the earlier
+    /// publications, so the samples are evaluated in their order. A timer
     /// evaluates the last published values, not one that a writer set but did not publish yet. A value whose
     /// publication failed is not evaluated, because the clients may not have it: it and the later samples that
     /// contain it are discarded once the variable was published again. One thread at a time evaluates.
@@ -197,6 +198,40 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <inheritdoc/>
+        void INodeStateChangeObserver.OnStatePublishing(object change)
+        {
+            var sample = (Sample)change;
+            lock (SyncRoot)
+            {
+                // The later samples up to the next publication of the variable have its value, too.
+                var variable = (BaseVariableState)sample.Published!; // set for a published change
+                DataValue value = Read(variable);
+                bool isInput = ReferenceEquals(variable, m_input);
+                bool isReference = ReferenceEquals(variable, m_reference);
+                bool found = false;
+                foreach (Sample captured in m_captured)
+                {
+                    if (ReferenceEquals(captured, sample))
+                    {
+                        found = true;
+                    }
+                    else if (!found)
+                    {
+                        continue;
+                    }
+                    else if (ReferenceEquals(captured.Published, variable))
+                    {
+                        return;
+                    }
+                    captured.Input = isInput ? value : captured.Input;
+                    captured.Reference = isReference ? value : captured.Reference;
+                }
+                m_publishedInput = isInput ? value : m_publishedInput;
+                m_publishedReference = isReference ? value : m_publishedReference;
+            }
+        }
+
+        /// <inheritdoc/>
         void INodeStateChangeObserver.OnStateChanged(object change, bool failed)
         {
             SetState((Sample)change, failed ? SampleState.Failed : SampleState.Completed);
@@ -300,7 +335,7 @@ namespace Opc.Ua.Server.Alarms
                             referenceFailed = failed;
                         }
                     }
-                    captured.IsDiscarded = inputFailed || referenceFailed;
+                    captured.IsDiscarded |= inputFailed || referenceFailed;
                     if (captured.IsDiscarded)
                     {
                         discarded = captured.Kind > discarded ? captured.Kind : discarded;
@@ -360,6 +395,16 @@ namespace Opc.Ua.Server.Alarms
             {
                 // The rule has not seen the values of the replaced sample or the end of its delay.
                 sample.Kind = newest.Value.Kind;
+            }
+            if (newest.Value.State == SampleState.Failed)
+            {
+                // The samples that contain its value stay behind the failure.
+                for (LinkedListNode<Sample>? dependent = newest.Next;
+                    dependent != null && !ReferenceEquals(dependent.Value.Published, newest.Value.Published);
+                    dependent = dependent.Next)
+                {
+                    dependent.Value.IsDiscarded = true;
+                }
             }
             samples.Remove(newest);
             return true;
@@ -459,6 +504,12 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         protected sealed record class Sample(DataValue Input, DataValue Reference, long Timestamp)
         {
+            /// <summary>The input. Protected by the lock of the monitor while the sample waits.</summary>
+            public DataValue Input { get; set; } = Input;
+
+            /// <summary>The reference. Protected by the lock of the monitor while the sample waits.</summary>
+            public DataValue Reference { get; set; } = Reference;
+
             /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
             public SampleKind Kind { get; set; }
 

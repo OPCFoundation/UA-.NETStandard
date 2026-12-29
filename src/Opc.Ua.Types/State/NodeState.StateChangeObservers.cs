@@ -62,6 +62,20 @@ namespace Opc.Ua
         private readonly struct ObservedStateChange(INodeStateChangeObserver[] observers, object?[] changes)
         {
             /// <summary>
+            /// Tells the observers that the asynchronous handlers are notified next.
+            /// </summary>
+            public void Publish()
+            {
+                for (int i = 0; i < (changes?.Length ?? 0); i++)
+                {
+                    if (changes![i] is { } change)
+                    {
+                        observers[i].OnStatePublishing(change);
+                    }
+                }
+            }
+
+            /// <summary>
             /// Tells the observers that the handlers were notified or that one failed.
             /// </summary>
             public void End(bool failed)

@@ -831,9 +831,15 @@ namespace Opc.Ua.Server.Tests.Fluent
 
         [TestCase(true)]
         [TestCase(false)]
-        public async Task HandlerThatReplacesAValueDoesNotHideItAsync(bool single)
+        public async Task ValueReplacedByAHandlerIsNotEvaluatedAsync(bool single)
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var delivered = new List<Variant>();
+            manager.Input.OnStateChangedAsync = (_, _, _, _) =>
+            {
+                delivered.Add(manager.Input.WrappedValue);
+                return default;
+            };
             if (single)
             {
                 manager.Input.OnStateChanged = Replace;
@@ -848,7 +854,12 @@ namespace Opc.Ua.Server.Tests.Fluent
             manager.Write(manager.Input, new Variant(75.0));
 
             Assert.That(manager.Input.WrappedValue, Is.EqualTo(new Variant(0.0)));
-            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            Assert.That(delivered, Has.All.EqualTo(new Variant(0.0)), "no client gets the high value");
+            Assert.That(manager.Events, Is.Empty);
+
+            manager.Write(manager.Input, new Variant(80.0));
+            Assert.That(delivered[^1], Is.EqualTo(new Variant(80.0)));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
             await manager.DeleteAddressSpaceAsync();
 
             void Replace(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
@@ -858,6 +869,100 @@ namespace Opc.Ua.Server.Tests.Fluent
                     manager.Write(manager.Input, new Variant(0.0));
                 }
             }
+        }
+
+        [Test]
+        public async Task ReferenceWrittenByAHandlerIsComparedWithTheDeliveredInputAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Reference, new Variant(50.0));
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
+            await manager.StartAsync();
+            manager.Input.StateChanged += (_, _, _) =>
+            {
+                if (manager.Input.WrappedValue == new Variant(150.0))
+                {
+                    manager.Write(manager.Reference, new Variant(49.0));
+                    manager.Input.WrappedValue = new Variant(50.0);
+                }
+            };
+
+            manager.Write(manager.Input, new Variant(150.0));
+
+            Assert.That(manager.Events, Is.Empty, "no client gets the high input");
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [TestCase(9007199254740993L, 0L, 9007199254740992.0, true)]
+        [TestCase(9007199254740993L, 0.0, 9007199254740992.0, true)]
+        [TestCase(0.0, 9007199254740993L, 9007199254740992.0, true)]
+        [TestCase(9007199254740993L, 1L, 9007199254740992.0, false)]
+        [TestCase(9007199254740993L, 0.5, 9007199254740992.0, true)]
+        [TestCase(-3L, 1.5, 4.5, false)]
+        [TestCase(-3L, 1.5, 4.25, true)]
+        [TestCase(5L, double.PositiveInfinity, 1.0, true)]
+        [TestCase(5L, 0.0, 0.0, true)]
+        public async Task DiscrepancyComparesExactIntegersAsync(
+            object input, object target, double tolerance, bool active)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            DiscrepancyAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscrepancyAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateDiscrepancy(manager.Reference, TimeSpan.Zero, tolerance)
+                .Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Reference, ToVariant(target));
+            manager.Write(manager.Input, ToVariant(input));
+
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.EqualTo(active));
+            await manager.DeleteAddressSpaceAsync();
+
+            static Variant ToVariant(object value)
+            {
+                return value is long integer ? new Variant(integer) : new Variant((double)value);
+            }
+        }
+
+        [Test]
+        public void SeverityOfAnImportedAlarmIsChecked()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateLimitAlarm(manager);
+            builder.Alarm.AddSeverityHigh(manager.SystemContext).AddSeverityLow(manager.SystemContext);
+            builder.Alarm.SeverityHigh!.Value = 1001;
+
+            AssertFails(() => builder.EvaluateLimits(), StatusCodes.BadConfigurationError);
+
+            builder.Alarm.SeverityHigh.Value = 1000;
+            Assert.That(() => builder.EvaluateLimits(), Throws.Nothing);
+        }
+
+        [Test]
+        public async Task FullQueueDoesNotReleaseTheSamplesOfAFailedValueAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Reference, new Variant(50.0));
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
+            await manager.StartAsync();
+            manager.Input.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("rejected");
+            Assert.That(
+                () => manager.Write(manager.Input, new Variant(150.0)), Throws.InvalidOperationException);
+            manager.Input.OnStateChangedAsync = null;
+            for (int i = 0; i < 150; i++)
+            {
+                manager.Write(manager.Reference, new Variant(50.0 - (i % 2)));
+            }
+
+            manager.Write(manager.Input, new Variant(50.0));
+
+            Assert.That(manager.Events, Is.Empty, "the clients never got the high input");
+            manager.Write(manager.Input, new Variant(150.0));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
         }
 
         [Test]

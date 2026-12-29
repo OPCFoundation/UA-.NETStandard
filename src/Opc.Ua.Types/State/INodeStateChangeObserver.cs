@@ -4,8 +4,8 @@
 namespace Opc.Ua
 {
     /// <summary>
-    /// Captures each published change of a node before any handler is notified of it, and learns when all handlers
-    /// were. A handler that changes the node again, or another thread, cannot hide the captured change.
+    /// Follows each published change of a node: it learns of it before any handler is notified, when the monitored
+    /// items are, and when all handlers were.
     /// </summary>
     internal interface INodeStateChangeObserver
     {
@@ -16,6 +16,13 @@ namespace Opc.Ua
         /// <param name="changes">The changes the handlers will be notified of.</param>
         /// <returns>The captured change for <see cref="OnStateChanged"/>, or null to skip that call.</returns>
         object? OnStateChanging(NodeState node, NodeStateChangeMasks changes);
+
+        /// <summary>
+        /// Called after the synchronous handlers and before the asynchronous ones, to which the monitored items
+        /// belong. They read the node now: a handler can have changed it again. It must not throw.
+        /// </summary>
+        /// <param name="change">The result of <see cref="OnStateChanging"/>.</param>
+        void OnStatePublishing(object change);
 
         /// <summary>
         /// Called after the handlers. It must not throw.

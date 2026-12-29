@@ -206,36 +206,48 @@ namespace Opc.Ua.Server.Alarms
             {
                 return true;
             }
-            // A double does not hold every 64 bit integer.
             bool isInteger = AlarmInput.TryGetInteger(value, out decimal integer);
             bool isNormalInteger = AlarmInput.TryGetInteger(normalValue, out decimal normalInteger);
-            if (isInteger && isNormalInteger)
-            {
-                return (double)Math.Abs(integer - normalInteger) <= m_tolerance;
-            }
             if (!AlarmInput.TryGetNumber(value, out double number) ||
                 !AlarmInput.TryGetNumber(normalValue, out double normalNumber))
             {
                 return false;
             }
-            double difference = isInteger ? GetDifference(integer, normalNumber)
-                : isNormalInteger ? GetDifference(normalInteger, number)
-                : number - normalNumber;
-            return Math.Abs(difference) <= m_tolerance;
+            if (!isInteger && !isNormalInteger)
+            {
+                return Math.Abs(number - normalNumber) <= m_tolerance;
+            }
+            if (!IsFinite(number) || !IsFinite(normalNumber) || !IsFinite(m_tolerance))
+            {
+                return IsFinite(number) && IsFinite(normalNumber) && m_tolerance > 0;
+            }
+
+            // A double does not hold every 64 bit integer, nor their difference: calculates with exact values.
+            BigInteger difference =
+                (isInteger ? new BigInteger(integer) << kScale : Scale(number)) -
+                (isNormalInteger ? new BigInteger(normalInteger) << kScale : Scale(normalNumber));
+            return BigInteger.Abs(difference) <= Scale(m_tolerance);
+        }
+
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
         }
 
         /// <summary>
-        /// Subtracts a floating point value from an integer without rounding the integer first.
+        /// Multiplies a finite value with 2^<see cref="kScale"/>, which gives an integer without rounding.
         /// </summary>
-        private static double GetDifference(decimal integer, double number)
+        private static BigInteger Scale(double value)
         {
-            if (double.IsNaN(number) || double.IsInfinity(number))
-            {
-                return double.NaN;
-            }
-            double whole = Math.Truncate(number);
-            return (double)(new BigInteger(integer) - new BigInteger(whole)) - (number - whole);
+            long bits = BitConverter.DoubleToInt64Bits(value);
+            int exponent = (int)(bits >> 52) & 0x7FF;
+            BigInteger mantissa = bits & 0xFFFFFFFFFFFFF;
+            BigInteger scaled = exponent == 0 ? mantissa : (mantissa + (1L << 52)) << (exponent - 1);
+            return bits < 0 ? -scaled : scaled;
         }
+
+        /// <summary>The smallest positive double is 2^-1074.</summary>
+        private const int kScale = 1074;
 
         private readonly Variant m_normalValue;
         private readonly double m_tolerance;

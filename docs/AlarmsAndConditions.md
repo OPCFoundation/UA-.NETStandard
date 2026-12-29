@@ -223,7 +223,8 @@ the message and whether a state must be acknowledged:
   default.
 - The severity of an active alarm is the one the alarm publishes for its state
   (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
-- Severities are between 1 and 1000. The builder rejects other values.
+- Severities are between 1 and 1000. The builder rejects other values, also those of an
+  imported alarm. A severity property without a value is ignored.
 - Call `MonitorVariable` before the `Evaluate` method. After it, another variable is
   rejected, because the evaluation would keep the first one.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
@@ -239,7 +240,9 @@ the message and whether a state must be acknowledged:
 - Each published value of the input is evaluated, after the monitored items got it. A
   delay or sampling interval that ends in the meantime waits for them, too. If a sink
   of the variable fails, the value is not evaluated, because the clients may not have
-  it. The evaluation continues when the variable is published again.
+  it. The evaluation continues when the variable is published again. If a synchronous
+  change handler replaces the value, the monitored items and the alarm only get the
+  new one.
   The alarm does not wait for the event sinks: its state always follows the input. If a
   sink is much slower than the input, up to 100 events wait for it. Then a new one
   replaces the newest of them: the last state is always reported, but not each change

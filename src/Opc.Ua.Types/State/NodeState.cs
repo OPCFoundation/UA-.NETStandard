@@ -3314,7 +3314,7 @@ namespace Opc.Ua
                 ObservedStateChange change = BeginStateChange(changeMasks);
                 try
                 {
-                    RaiseStateChanged(context, changeMasks);
+                    RaiseStateChanged(context, changeMasks, change);
                 }
                 catch
                 {
@@ -3366,10 +3366,12 @@ namespace Opc.Ua
         /// Invokes the synchronous and asynchronous state-changed sinks for
         /// <see cref="ClearChangeMasks"/>.
         /// </summary>
-        private void RaiseStateChanged(ISystemContext context, NodeStateChangeMasks changeMasks)
+        private void RaiseStateChanged(
+            ISystemContext context, NodeStateChangeMasks changeMasks, in ObservedStateChange change)
         {
             OnStateChanged?.Invoke(context, this, changeMasks);
             StateChanged?.Invoke(context, this, changeMasks);
+            change.Publish();
 
             // Drive any asynchronous sinks too, so a node whose only state-changed sink is
             // asynchronous (for example a monitored-item manager) is still notified when the
@@ -3568,6 +3570,7 @@ namespace Opc.Ua
                 {
                     OnStateChanged?.Invoke(context, this, changeMasks);
                     StateChanged?.Invoke(context, this, changeMasks);
+                    change.Publish();
                     await RaiseStateChangedAsync(context, changeMasks, cancellationToken)
                         .ConfigureAwait(false);
                 }

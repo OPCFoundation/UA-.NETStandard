@@ -425,6 +425,13 @@ namespace Opc.Ua.Server.Fluent
             AlarmOptionBuilderExtensions.CheckSeverity(builder.Alarm, options.NormalSeverity);
 
             AlarmConditionState alarm = builder.Alarm;
+            if (alarm is LimitAlarmState published)
+            {
+                CheckPublishedSeverity(published.SeverityHighHigh);
+                CheckPublishedSeverity(published.SeverityHigh);
+                CheckPublishedSeverity(published.SeverityLow);
+                CheckPublishedSeverity(published.SeverityLowLow);
+            }
             LimitAlarmState? limits = comparesLimits ? alarm as LimitAlarmState : null;
             if (limits != null)
             {
@@ -451,6 +458,15 @@ namespace Opc.Ua.Server.Fluent
             if (limits != null && options.Deadband > 0)
             {
                 builder.SetDeadbands(limits, options.Deadband);
+            }
+
+            void CheckPublishedSeverity(PropertyState<ushort>? severity)
+            {
+                // A property of an imported alarm can have no value. Then the options have the severity.
+                if (severity is { Value: > 0 })
+                {
+                    AlarmOptionBuilderExtensions.CheckSeverity(alarm, (EventSeverity)severity.Value);
+                }
             }
         }
 
