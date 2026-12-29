@@ -119,13 +119,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
             raw.BeforeRead = async () =>
             {
-                entered.TrySetResult(true);
-                await release.Task.ConfigureAwait(false);
+                // holds up the host only and not the change, which has to come first.
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    entered.SetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
             };
             var items = new IMonitoredItem[1];
-            Task change;
             try
             {
                 // the restore does not wait for the provider.
@@ -134,14 +138,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .WaitAsync(TimeSpan.FromSeconds(30))
                     .ConfigureAwait(false);
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-                change = isDeleted ? DeleteRestoredAsync(host, items[0]) : ModifyAsync();
+                Task change = isDeleted ? DeleteRestoredAsync(host, items[0]) : ModifyAsync();
+                await change.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
             }
             finally
             {
                 release.SetResult(true);
                 raw.BeforeRead = null;
             }
-            await change.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
 
             if (isDeleted)
             {
