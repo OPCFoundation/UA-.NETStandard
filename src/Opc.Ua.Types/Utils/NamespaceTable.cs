@@ -375,6 +375,49 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Maps the indexes of a list of URIs to the indexes in this table. Reads the table once,
+        /// however many URIs there are.
+        /// </summary>
+        /// <param name="uris">The URIs of the indexes 1, 2, …; index 0 is not listed.</param>
+        /// <returns>The index in this table for index 0, which stays 0, and for each URI;
+        /// <see cref="IndexMapping.Unknown"/> for a URI this table does not have.</returns>
+        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris)
+        {
+            ushort[] mapping = new ushort[uris.Count + 1];
+            if (uris.Count == 0)
+            {
+                return mapping;
+            }
+
+            var indexes = new Dictionary<string, ushort>(uris.Count, StringComparer.Ordinal);
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                if (uris[ii] is { Length: > 0 } uri)
+                {
+                    indexes[uri] = IndexMapping.Unknown;
+                }
+            }
+
+            string?[] table = ToArray();
+            for (int ii = 0, missing = indexes.Count; ii < table.Length && missing > 0; ii++)
+            {
+                if (table[ii] is { } uri &&
+                    indexes.TryGetValue(uri, out ushort index) &&
+                    index == IndexMapping.Unknown)
+                {
+                    indexes[uri] = (ushort)ii;
+                    missing--;
+                }
+            }
+
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                mapping[ii + 1] = uris[ii] is { Length: > 0 } uri ? indexes[uri] : IndexMapping.Unknown;
+            }
+            return mapping;
+        }
+
+        /// <summary>
         /// Throws if another entry would not fit a UInt16 index. The indexes of the table
         /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
         /// so an entry past index 0xFFFE would silently wrap onto an existing index.

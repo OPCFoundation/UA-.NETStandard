@@ -240,6 +240,35 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Encodes a message with the envelope of the OpenAPI mapping (Part 6 G.3): the
+        /// ServiceId, the LocaleIds of a request and the message in the Body. Like
+        /// <see cref="EncodeMessage{T}(T, ExpandedNodeId)"/> it must fit into MaxMessageSize.
+        /// </summary>
+        /// <typeparam name="T">The type of the message.</typeparam>
+        /// <param name="message">The message.</param>
+        /// <param name="localeIds">The locales, not written if null.</param>
+        /// <exception cref="ServiceResultException">The message exceeds a limit.</exception>
+        internal void EncodeMessageWithServiceId<T>(T message, ArrayOf<string?> localeIds)
+            where T : IEncodeable
+        {
+            m_messageStart = m_writer.BytesCommitted + m_writer.BytesPending;
+            try
+            {
+                WriteNodeId("ServiceId", ExpandedNodeId.ToNodeId(message.TypeId, Context.NamespaceUris));
+                if (!localeIds.IsNull)
+                {
+                    WriteStringArray("LocaleIds", localeIds!);
+                }
+                WriteEncodeable("Body", message, message.TypeId);
+                CheckMessageSize();
+            }
+            finally
+            {
+                m_messageStart = -1;
+            }
+        }
+
+        /// <summary>
         /// Messages are encoded as ExtensionObjects (Part 6 5.4.9): the UaTypeId
         /// followed by the fields of the JSON encoded body inline, without the
         /// UaEncoding and UaBody fields that only exist for Binary and XML

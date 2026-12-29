@@ -343,6 +343,7 @@ namespace Opc.Ua
             }
 
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -356,14 +357,25 @@ namespace Opc.Ua
         /// is decoded from inside another decoder - the nested body is part of
         /// the same message and must share both.
         /// </summary>
+        /// <param name="namespaceMappings">The outer namespace mappings.</param>
+        /// <param name="serverMappings">The outer server mappings.</param>
+        /// <param name="nestingLevel">The outer nesting level.</param>
+        /// <param name="recoveries">What the bodies of the message share. The binary bodies in
+        /// this one count their encodeables there.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
+        /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
-            uint nestingLevel)
+            uint nestingLevel,
+            DecoderRecoveries? recoveries,
+            bool undefinedIndexesAreUnknown = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_nestingLevel = nestingLevel;
+            m_recoveries = recoveries;
         }
 
         /// <inheritdoc/>
@@ -924,10 +936,10 @@ namespace Opc.Ua
                 EndField(fieldName);
 
                 ValidateNamespaceMapping(value.NamespaceIndex);
-                if (m_namespaceMappings != null &&
-                    m_namespaceMappings.Length > value.NamespaceIndex)
+                if (m_namespaceMappings != null)
                 {
-                    return value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                    return value.WithNamespaceIndex(IndexMapping.Map(
+                        m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
                 }
 
                 return value;
@@ -977,17 +989,16 @@ namespace Opc.Ua
                 // NamespaceIndex to map, and WithNamespaceIndex would drop the uri.
                 if (m_namespaceMappings != null &&
                     string.IsNullOrEmpty(value.NamespaceUri) &&
-                    m_namespaceMappings.Length > value.NamespaceIndex &&
                     !value.IsNull)
                 {
-                    value = value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                    value = value.WithNamespaceIndex(IndexMapping.Map(
+                        m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
                 }
 
-                if (m_serverMappings != null &&
-                    m_serverMappings.Length > value.ServerIndex &&
-                    !value.IsNull)
+                if (m_serverMappings != null && !value.IsNull)
                 {
-                    value = value.WithServerIndex(m_serverMappings[value.ServerIndex]);
+                    value = value.WithServerIndex(IndexMapping.Map(
+                        m_serverMappings, value.ServerIndex, m_undefinedIndexesAreUnknown));
                 }
 
                 return value;
@@ -1055,10 +1066,8 @@ namespace Opc.Ua
                 EndField(fieldName);
 
                 ValidateNamespaceMapping(namespaceIndex);
-                if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
-                {
-                    namespaceIndex = m_namespaceMappings[namespaceIndex];
-                }
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
 
                 return new QualifiedName(name ?? string.Empty, namespaceIndex);
             }
@@ -3420,16 +3429,35 @@ namespace Opc.Ua
         {
             m_reader.MoveToContent();
             bool binary = m_reader.LocalName == "ByteString" && m_reader.NamespaceURI == Namespaces.OpcUaXsd;
-            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
                 this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 return ExtensionObjectCapture.Create(
                     typeId, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings),
-                    binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody());
+                    binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody(), m_recoveries);
             }
             if (binary)
             {
-                return new ExtensionObject(typeId, ReadBinaryBody());
+                ByteString bytes = ReadBinaryBody();
+                if (m_undefinedIndexesAreUnknown && !bytes.IsEmpty)
+                {
+                    if (Context.Factory.TryGetEncodeableType(typeId, out _))
+                    {
+                        return new ExtensionObject(
+                            typeId,
+                            BinaryDecoder.DecodeBody<IEncodeable>(
+                                bytes,
+                                typeId,
+                                Context,
+                                m_namespaceMappings,
+                                m_serverMappings,
+                                m_nestingLevel,
+                                m_recoveries,
+                                m_undefinedIndexesAreUnknown));
+                    }
+                    IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                }
+                return new ExtensionObject(typeId, bytes);
             }
 
             // lookup type.
@@ -3468,7 +3496,12 @@ namespace Opc.Ua
                 }
             }
 
-            return new ExtensionObject(typeId, ReadXmlBody());
+            XmlElement xml = ReadXmlBody();
+            if (m_undefinedIndexesAreUnknown)
+            {
+                IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+            }
+            return new ExtensionObject(typeId, xml);
 
             ByteString ReadBinaryBody()
             {
@@ -3659,7 +3692,11 @@ namespace Opc.Ua
         private readonly Stack<string> m_namespaces = [];
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         private uint m_nestingLevel;
+
+        // What the bodies of the message share, if this decoder reads one of them.
+        private DecoderRecoveries? m_recoveries;
 
         /// <summary>
         /// Retains an XML body from either XML reader or an enclosing binary or JSON decoder.
@@ -3671,11 +3708,12 @@ namespace Opc.Ua
             /// </summary>
             internal ExtensionObjectCapture(
                 ExpandedNodeId typeId, XmlElement xml, IExtensionObjectCapturePolicy policy,
-                ExtensionObjectCaptureState state = default)
+                ExtensionObjectCaptureState state = default, DecoderRecoveries? recoveries = null)
                 : base(new ExtensionObject(typeId, xml), Encoding.UTF8.GetByteCount(xml.OuterXml ?? string.Empty),
                     policy, state)
             {
                 m_options = (state.Decoder as XmlDecoder)?.Options ?? XmlDecoderOptions.Default;
+                m_recoveries = recoveries;
             }
 
             /// <inheritdoc/>
@@ -3690,11 +3728,11 @@ namespace Opc.Ua
             /// </summary>
             internal static ExtensionObject Create(
                 ExpandedNodeId typeId, IExtensionObjectCapturePolicy policy, ExtensionObjectCaptureState state,
-                ByteString bytes, XmlElement xml)
+                ByteString bytes, XmlElement xml, DecoderRecoveries? recoveries = null)
             {
                 return ExtensionObject.FromCapture(!xml.IsNull
-                    ? new ExtensionObjectCapture(typeId, xml, policy, state)
-                    : new BinaryDecoder.ExtensionObjectCapture(typeId, bytes, policy, state));
+                    ? new ExtensionObjectCapture(typeId, xml, policy, state, recoveries)
+                    : new BinaryDecoder.ExtensionObjectCapture(typeId, bytes, policy, state, recoveries));
             }
 
             /// <summary>
@@ -3715,7 +3753,8 @@ namespace Opc.Ua
                 if (capture != null)
                 {
                     decoder.InheritDecodingState(
-                        capture.NamespaceMappings, capture.ServerMappings, capture.NestingLevel);
+                        capture.NamespaceMappings, capture.ServerMappings, capture.NestingLevel,
+                        capture.m_recoveries?.ForDecode(capture.IsReplay));
                 }
                 decoder.PushNamespace(element.NamespaceURI);
                 try
@@ -3729,6 +3768,7 @@ namespace Opc.Ua
             }
 
             private readonly XmlDecoderOptions m_options;
+            private readonly DecoderRecoveries? m_recoveries;
         }
     }
 }

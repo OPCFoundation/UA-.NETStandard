@@ -767,8 +767,7 @@ namespace Opc.Ua.Client.WebApi
 
             private PendingRequest? MatchResponse(byte[] bytes)
             {
-                uint wireHandle = RequestHandleReader.FromJsonResponse(
-                    bytes, Quotas.MessageContext.MaxEncodingNestingLevels);
+                uint wireHandle = RequestHandleReader.FromJsonResponse(bytes, Quotas.MessageContext);
                 lock (m_lock)
                 {
                     if (m_pending.TryGetValue(wireHandle, out PendingRequest? pending))

@@ -259,11 +259,76 @@ namespace Opc.Ua
             }
 
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
                 m_serverMappings = Context.ServerUris.CreateMapping(serverUris, false);
             }
+        }
+
+        /// <summary>
+        /// Sets already resolved mappings of the namespace and server indexes. An index
+        /// beyond the end of its mapping becomes <see cref="IndexMapping.Unknown"/>.
+        /// </summary>
+        /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
+        /// <param name="serverMappings">The server index for each index in the data.</param>
+        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
+        {
+            m_namespaceMappings = namespaceMappings;
+            m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = true;
+        }
+
+        /// <summary>
+        /// The number of bytes left to decode, or -1 if unknown.
+        /// </summary>
+        internal long RemainingLength => GetRemainingLength();
+
+        /// <summary>
+        /// Decodes the binary body of an ExtensionObject in a message of another encoding.
+        /// </summary>
+        /// <typeparam name="T">The type to decode the body as.</typeparam>
+        /// <param name="bytes">The body, which has to be used up.</param>
+        /// <param name="typeId">The type id of the ExtensionObject.</param>
+        /// <param name="context">The context of the message.</param>
+        /// <param name="namespaceMappings">The namespace mappings of the message.</param>
+        /// <param name="serverMappings">The server mappings of the message.</param>
+        /// <param name="nestingLevel">The nesting level of the ExtensionObject.</param>
+        /// <param name="recoveries">What the bodies of the message share, if anything.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the indexes beyond the mappings
+        /// become <see cref="IndexMapping.Unknown"/>.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        internal static T DecodeBody<T>(
+            ByteString bytes,
+            ExpandedNodeId typeId,
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
+            uint nestingLevel,
+            DecoderRecoveries? recoveries,
+            bool undefinedIndexesAreUnknown)
+            where T : IEncodeable
+        {
+            byte[] body = bytes.ToArray();
+            using var decoder = new BinaryDecoder(body, context);
+            decoder.InheritDecodingState(
+                namespaceMappings,
+                serverMappings,
+                nestingLevel,
+                body.Length,
+                recoveries,
+                undefinedIndexesAreUnknown);
+            T value = decoder.ReadEncodeable<T>(null, typeId);
+            if (decoder.Position != body.Length)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "Binary UaBody of type {0} has {1} unused byte(s).",
+                    typeId,
+                    body.Length - decoder.Position);
+            }
+            return value;
         }
 
         /// <summary>
@@ -280,15 +345,19 @@ namespace Opc.Ua
         /// decoder is such a body, -1 when unknown.
         /// </param>
         /// <param name="recoveries">The recoveries of the response, if shared.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
+        /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
             int bodyEnd = -1,
-            DecoderRecoveries? recoveries = null)
+            DecoderRecoveries? recoveries = null,
+            bool undefinedIndexesAreUnknown = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
+            m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_nestingLevel = nestingLevel;
             m_bodyEnd = bodyEnd;
             m_recoveries = recoveries;
@@ -529,6 +598,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message from a sequence of buffers that may be one of the
+        /// messages <paramref name="createMessage"/> creates.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        internal static T DecodeMessage<T>(
+            ReadOnlySequence<byte> buffers,
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?> createMessage) where T : IEncodeable
+        {
+            using var decoder = new BinaryDecoder(buffers, context);
+            return decoder.DecodeMessage<T>(createMessage);
+        }
+
+        /// <summary>
         /// Checks the length of a message in a sequence of buffers.
         /// </summary>
         /// <exception cref="ServiceResultException">with
@@ -564,9 +647,11 @@ namespace Opc.Ua
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="buffer">The buffer that holds the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="createMessage">See <see cref="DecodeMessage{T}(Func{NodeId, IEncodeable})"/>.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             ArraySegment<byte> buffer,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
             BinaryDecoder? decoder = t_messageDecoder;
@@ -580,25 +665,27 @@ namespace Opc.Ua
                 decoder.BeginMessage(buffer, context);
             }
 
-            return DecodeLentMessage<T>(decoder);
+            return DecodeLentMessage<T>(decoder, createMessage);
         }
 
         /// <summary>
         /// Decodes a message from the chunks it was received in with the decoder
         /// of the thread, see
-        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext)"/>.
+        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext, Func{NodeId, IEncodeable})"/>.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="chunks">The chunks that hold the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="createMessage">See <see cref="DecodeMessage{T}(Func{NodeId, IEncodeable})"/>.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             IReadOnlyList<ArraySegment<byte>> chunks,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
             if (chunks.Count == 1)
             {
-                return DecodeMessageWithThreadDecoder<T>(chunks[0], context);
+                return DecodeMessageWithThreadDecoder<T>(chunks[0], context, createMessage);
             }
 
             BinaryDecoder? decoder = t_messageDecoder;
@@ -612,7 +699,7 @@ namespace Opc.Ua
                 decoder.BeginMessage(chunks, context);
             }
 
-            return DecodeLentMessage<T>(decoder);
+            return DecodeLentMessage<T>(decoder, createMessage);
         }
 
         /// <summary>
@@ -620,12 +707,14 @@ namespace Opc.Ua
         /// to the thread.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
-        private static T DecodeLentMessage<T>(BinaryDecoder decoder) where T : IEncodeable
+        private static T DecodeLentMessage<T>(
+            BinaryDecoder decoder,
+            Func<NodeId, IEncodeable?>? createMessage) where T : IEncodeable
         {
             T message;
             try
             {
-                message = decoder.DecodeMessage<T>();
+                message = decoder.DecodeMessage<T>(createMessage);
             }
             catch
             {
@@ -763,6 +852,7 @@ namespace Opc.Ua
             m_logger = null;
             m_namespaceMappings = null;
             m_serverMappings = null;
+            m_undefinedIndexesAreUnknown = false;
             m_bufferPosition = 0;
             m_synchronizedStreamPosition = 0;
             m_nestingLevel = 0;
@@ -848,16 +938,49 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public T DecodeMessage<T>() where T : IEncodeable
         {
+            return DecodeMessage<T>(null);
+        }
+
+        /// <summary>
+        /// Decodes a message that may be one of the messages
+        /// <paramref name="createMessage"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Such a type is accepted as the message only. Were it registered with the
+        /// factory, it could also be decoded from an ExtensionObject inside a message.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        /// <param name="createMessage">Returns the instance to decode a message with the
+        /// encoding id into, or <c>null</c> to use the type the factory knows.</param>
+        internal T DecodeMessage<T>(Func<NodeId, IEncodeable?>? createMessage) where T : IEncodeable
+        {
             int start = Position;
 
             // read the node id.
             NodeId typeId = ReadNodeId(null);
 
-            // convert to absolute node id.
-            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
-
             // read the message.
-            T message = ReadEncodeable<T>(null, absoluteId);
+            T message;
+            if (createMessage?.Invoke(typeId) is T created)
+            {
+                CountEncodeable();
+                CheckAndIncrementNestingLevel();
+                try
+                {
+                    created.Decode(this);
+                }
+                finally
+                {
+                    m_nestingLevel--;
+                }
+                message = created;
+            }
+            else
+            {
+                // convert to absolute node id.
+                message = ReadEncodeable<T>(
+                    null, NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris));
+            }
 
             // check that the max message size was not exceeded.
             int messageLength = Position - start;
@@ -1283,9 +1406,10 @@ namespace Opc.Ua
 
             ReadNodeIdBody(encodingByte, out NodeId value);
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > value.NamespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                return value.WithNamespaceIndex(m_namespaceMappings[value.NamespaceIndex]);
+                return value.WithNamespaceIndex(IndexMapping.Map(
+                    m_namespaceMappings, value.NamespaceIndex, m_undefinedIndexesAreUnknown));
             }
 
             return value;
@@ -1317,18 +1441,16 @@ namespace Opc.Ua
             // NamespaceIndex is 0 and carries no meaning, so there is no index
             // to map. WithNamespaceIndex would also discard the decoded uri.
             if (m_namespaceMappings != null &&
-                string.IsNullOrEmpty(expandedNodeId.NamespaceUri) &&
-                m_namespaceMappings.Length > expandedNodeId.NamespaceIndex)
+                string.IsNullOrEmpty(expandedNodeId.NamespaceUri))
             {
-                expandedNodeId = expandedNodeId.WithNamespaceIndex(
-                    m_namespaceMappings[expandedNodeId.NamespaceIndex]);
+                expandedNodeId = expandedNodeId.WithNamespaceIndex(IndexMapping.Map(
+                    m_namespaceMappings, expandedNodeId.NamespaceIndex, m_undefinedIndexesAreUnknown));
             }
 
-            if (m_serverMappings != null &&
-                m_serverMappings.Length > expandedNodeId.ServerIndex)
+            if (m_serverMappings != null)
             {
-                expandedNodeId = expandedNodeId.WithServerIndex(
-                    m_serverMappings[expandedNodeId.ServerIndex]);
+                expandedNodeId = expandedNodeId.WithServerIndex(IndexMapping.Map(
+                    m_serverMappings, expandedNodeId.ServerIndex, m_undefinedIndexesAreUnknown));
             }
 
             return expandedNodeId;
@@ -1352,9 +1474,10 @@ namespace Opc.Ua
             ushort namespaceIndex = ReadUInt16(null);
             string? name = ReadString(null);
 
-            if (m_namespaceMappings != null && m_namespaceMappings.Length > namespaceIndex)
+            if (m_namespaceMappings != null)
             {
-                namespaceIndex = m_namespaceMappings[namespaceIndex];
+                namespaceIndex = IndexMapping.Map(
+                    m_namespaceMappings, namespaceIndex, m_undefinedIndexesAreUnknown);
             }
 
             return new QualifiedName(name, namespaceIndex);
@@ -1695,6 +1818,12 @@ namespace Opc.Ua
                         "MaxByteStringLength exceeded in ExtensionObject: {0} < {1}",
                         Context.MaxByteStringLength,
                         length);
+                }
+
+                if (m_undefinedIndexesAreUnknown && length > 0)
+                {
+                    IndexMapping.CheckEncodedBody(
+                        extension.TypeId, Context, m_namespaceMappings, m_serverMappings);
                 }
 
                 // read the bytes of the body.
@@ -4053,7 +4182,8 @@ namespace Opc.Ua
                     encoding);
             }
 
-            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+            // A sessionless request must translate its indexes before the service sees the body.
+            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
                 this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 CheckNestingLevel(m_nestingLevel);
@@ -4079,7 +4209,8 @@ namespace Opc.Ua
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
                 }
                 return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
-                    extension.TypeId, xml, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings)));
+                    extension.TypeId, xml, policy,
+                    new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings), ShareEncodeableCount()));
             }
 
             // check for known type.
@@ -4106,7 +4237,9 @@ namespace Opc.Ua
                     xmlDecoder.InheritDecodingState(
                         m_namespaceMappings,
                         m_serverMappings,
-                        m_nestingLevel);
+                        m_nestingLevel,
+                        ShareEncodeableCount(),
+                        m_undefinedIndexesAreUnknown);
                     try
                     {
                         // A body that does not parse as an element is malformed input.
@@ -4158,6 +4291,11 @@ namespace Opc.Ua
                     }
                 }
 
+                if (m_undefinedIndexesAreUnknown && extension.Encoding == ExtensionObjectEncoding.Xml)
+                {
+                    IndexMapping.CheckEncodedBody(
+                        extension.TypeId, Context, m_namespaceMappings, m_serverMappings);
+                }
                 return extension;
             }
 
@@ -4213,7 +4351,8 @@ namespace Opc.Ua
                     m_serverMappings,
                     m_nestingLevel,
                     body.Length,
-                    ShareEncodeableCount());
+                    ShareEncodeableCount(),
+                    m_undefinedIndexesAreUnknown);
                 return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
             }
 
@@ -4331,6 +4470,7 @@ namespace Opc.Ua
         private BinaryReader m_reader;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private bool m_undefinedIndexesAreUnknown;
         // The buffer being read, one of m_segments when the input is a sequence
         // of buffers, and the position in it. m_segmentStart is the position of
         // the buffer in the input.

@@ -58,5 +58,61 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 Is.True);
             Assert.That(first.ClientChannelCertificate, Is.EqualTo(second.ClientChannelCertificate));
         }
+
+        /// <summary>
+        /// The context of a request keeps everything the transport said about the channel,
+        /// also what a derived context adds, and leaves the context of the channel as it is.
+        /// </summary>
+        [Test]
+        public void ForRequestKeepsTheChannelAndAddsTheRequest()
+        {
+            var credentials = new UserNameIdentityTokenHandler("user", "password"u8);
+            var channel = new DerivedContext
+            {
+                LocaleIds = ["de"],
+                BasicCredentials = credentials,
+                UpstreamIdentity = new UserIdentity(),
+                Extra = "extra"
+            };
+
+            SecureChannelContext request = channel.ForRequest(["fr", "en"], sessionlessInvokeUrisVersion: 7);
+
+            Assert.That(request, Is.TypeOf<DerivedContext>());
+            Assert.That(((DerivedContext)request).Extra, Is.EqualTo("extra"));
+            Assert.That(request.SecureChannelId, Is.SameAs(channel.SecureChannelId));
+            Assert.That(request.EndpointDescription, Is.SameAs(channel.EndpointDescription));
+            Assert.That(request.ClientChannelCertificate, Is.EqualTo(channel.ClientChannelCertificate));
+            Assert.That(request.BasicCredentials, Is.SameAs(credentials));
+            Assert.That(request.UpstreamIdentity, Is.SameAs(channel.UpstreamIdentity));
+            Assert.That(string.Join(",", request.LocaleIds.ToArray()!), Is.EqualTo("fr,en"));
+            Assert.That(request.SessionlessInvokeUrisVersion, Is.EqualTo(7u));
+
+            Assert.That(string.Join(",", channel.LocaleIds.ToArray()!), Is.EqualTo("de"));
+            Assert.That(channel.SessionlessInvokeUrisVersion, Is.Null);
+        }
+
+        /// <summary>
+        /// A request that names no locales keeps those of the transport.
+        /// </summary>
+        [Test]
+        public void ForRequestWithoutLocalesKeepsThoseOfTheTransport()
+        {
+            var channel = new DerivedContext { LocaleIds = ["de"] };
+
+            SecureChannelContext request = channel.ForRequest(default, sessionlessInvokeUrisVersion: 0);
+
+            Assert.That(string.Join(",", request.LocaleIds.ToArray()!), Is.EqualTo("de"));
+            Assert.That(request.SessionlessInvokeUrisVersion, Is.Zero);
+        }
+
+        private sealed class DerivedContext : SecureChannelContext
+        {
+            public DerivedContext()
+                : base("1", new EndpointDescription(), RequestEncoding.Json, [1, 2, 3, 4])
+            {
+            }
+
+            public string? Extra { get; init; }
+        }
     }
 }

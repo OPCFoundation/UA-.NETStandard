@@ -54,6 +54,11 @@ namespace Opc.Ua.Bindings
         /// it as the upstream identity for the OPC UA service pipeline.
         /// </summary>
         public IUserIdentity? Identity { get; init; }
+
+        /// <summary>
+        /// The locales of the Accept-Language header, most preferred first.
+        /// </summary>
+        internal ArrayOf<string?> LocaleIds { get; init; }
     }
 
     /// <summary>

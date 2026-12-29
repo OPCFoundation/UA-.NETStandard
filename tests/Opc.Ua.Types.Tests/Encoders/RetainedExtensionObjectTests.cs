@@ -646,6 +646,40 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// Sessionless request mappings must translate embedded indexes even if the context also selects capture.
+        /// </summary>
+        [Test]
+        public void SessionlessMappingsTakePrecedenceOverCapture([Values] bool json, [Values] bool xml)
+        {
+            ServiceMessageContext context = CreateContext();
+            ushort wire = context.NamespaceUris.GetIndexOrAppend("urn:wire");
+            ushort local = context.NamespaceUris.GetIndexOrAppend("urn:local");
+            Argument argument = CreateArgument();
+            argument.DataType = new NodeId(42u, wire);
+            ExtensionObject body = xml
+                ? new ExtensionObject(argument.XmlEncodingId, EncodeableObject.EncodeXml(argument, context))
+                : new ExtensionObject(argument.BinaryEncodingId,
+                    ByteString.From(Encode(EncodingType.Binary, context, argument.Encode)));
+            EncodingType encoding = json ? EncodingType.Json : EncodingType.Binary;
+            byte[] message = Encode(encoding, context, e => e.WriteExtensionObject("F", body));
+            context.ExtensionObjectCapturePolicy = new Policy();
+            using IDecoder decoder = Open(encoding, context, message, false);
+            ushort[] mapping = new ushort[wire + 1];
+            mapping[wire] = local;
+            if (decoder is JsonDecoder jsonDecoder)
+            {
+                jsonDecoder.SetIndexMappings(mapping, [0]);
+            }
+            else
+            {
+                ((BinaryDecoder)decoder).SetIndexMappings(mapping, [0]);
+            }
+            ExtensionObject result = decoder.ReadExtensionObject("F");
+            Assert.That(result.TryGetValue(out Argument? decoded), Is.True);
+            Assert.That(decoded!.DataType, Is.EqualTo(new NodeId(42u, local)));
+        }
+
+        /// <summary>
         /// A captured slice owns its bytes and cannot be decoded or forwarded with a different type ID.
         /// </summary>
         [Test]

@@ -45,7 +45,7 @@ namespace Opc.Ua
 
             try
             {
-                return SkipNodeId(message) && // encoding id of the request
+                return SkipEncodingId(message) &&
                     SkipNodeId(message) && // RequestHeader.AuthenticationToken
                     Skip(message, 8) && // RequestHeader.Timestamp
                     TryReadUInt32(message, out uint requestHandle)
@@ -79,38 +79,68 @@ namespace Opc.Ua
         /// <summary>
         /// Reads the RequestHandle from a JSON encoded request message, the
         /// <c>RequestHeader.RequestHandle</c> member of the body, which follows
-        /// the UaTypeId inline (OPC 10000-6 §5.4.9, §5.4.2.16).
+        /// the UaTypeId inline (OPC 10000-6 §5.4.9, §5.4.2.16). In a SessionlessInvoke
+        /// request it is in the Body field (OPC 10000-4 §6.3.2).
         /// Reading stops at the first malformed token.
         /// </summary>
         /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
         /// <returns>The RequestHandle, or 0 if it cannot be read.</returns>
-        public static uint FromJson(ReadOnlySpan<byte> message)
+        public static uint FromJson(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
-            return FromJson(message, "RequestHeader");
+            return FromJson(message, context, "RequestHeader", SessionlessInvokeRequest.IsEnvelope);
+        }
+
+        /// <summary>
+        /// Reads the RequestHandle from a JSON encoded request in the envelope of the OpenAPI
+        /// mapping, which has the request in its Body field (OPC 10000-6 G.3).
+        /// </summary>
+        /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
+        /// <returns>The RequestHandle, or 0 if it cannot be read.</returns>
+        public static uint FromOpenApiEnvelope(ReadOnlySpan<byte> message, IServiceMessageContext context)
+        {
+            return FromJson(message, context, "RequestHeader", _ => true, isEnvelope: true);
         }
 
         /// <summary>
         /// Reads the RequestHandle from the ResponseHeader of a JSON response.
         /// </summary>
-        public static uint FromJsonResponse(ReadOnlySpan<byte> message, int maxDepth = 0)
+        /// <param name="message">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context, whose nesting limit the decoder
+        /// applies as well.</param>
+        public static uint FromJsonResponse(ReadOnlySpan<byte> message, IServiceMessageContext context)
         {
-            return FromJson(message, "ResponseHeader", maxDepth);
+            return FromJson(message, context, "ResponseHeader", SessionlessInvokeResponse.IsEnvelope);
         }
 
-        private static uint FromJson(ReadOnlySpan<byte> message, string headerName, int maxDepth = 0)
+        private static uint FromJson(
+            ReadOnlySpan<byte> message,
+            IServiceMessageContext context,
+            string headerName,
+            Func<NodeId, bool> isEnvelopeType,
+            bool? isEnvelope = null)
         {
+            // The fields are in any order: the handles are kept until the type is known. A
+            // message whose type cannot be read is not taken for an envelope.
+            uint? handle = null;
+            uint? bodyHandle = null;
+
             try
             {
                 var reader = new Utf8JsonReader(message, new JsonReaderOptions
                 {
-                    MaxDepth = maxDepth,
                     AllowTrailingCommas = true,
-                    CommentHandling = JsonCommentHandling.Skip
+                    CommentHandling = JsonCommentHandling.Skip,
+                    MaxDepth = context.MaxEncodingNestingLevels
                 });
 
-                // The object at each of the first two nesting levels:
-                // kMessage, kRequestHeader or kOther.
-                Span<int> scopes = stackalloc int[2];
+                // The object at each of the first nesting levels: kMessage,
+                // kHeader or kOther. The Body of a SessionlessInvoke envelope
+                // is the message and starts one level deeper.
+                Span<int> scopes = stackalloc int[3];
                 int depth = -1;
                 int nextScope = kOther;
 
@@ -142,30 +172,136 @@ namespace Opc.Ua
                             }
                             if (scopes[depth] == kMessage && reader.ValueTextEquals(headerName))
                             {
-                                nextScope = kRequestHeader;
+                                nextScope = kHeader;
                             }
-                            else if (scopes[depth] == kRequestHeader &&
-                                reader.ValueTextEquals("RequestHandle"))
+                            else if (depth == 0 && scopes[depth] == kMessage && reader.ValueTextEquals("Body"))
                             {
-                                return reader.Read() &&
-                                    reader.TokenType == JsonTokenType.Number &&
-                                    reader.TryGetUInt32(out uint handle)
-                                    ? handle
-                                    : 0;
+                                nextScope = kMessage;
+                            }
+                            else if (depth == 0 && scopes[depth] == kMessage && reader.ValueTextEquals("UaTypeId"))
+                            {
+                                nextScope = kTypeId;
+                            }
+                            else if (scopes[depth] == kHeader && reader.ValueTextEquals("RequestHandle"))
+                            {
+                                nextScope = kHandle;
                             }
                             break;
                         default:
+                            if (nextScope == kTypeId)
+                            {
+                                isEnvelope = isEnvelopeType(ReadTypeId(ref reader));
+                            }
+                            else if (nextScope == kHandle)
+                            {
+                                uint value = 0;
+                                if (reader.TokenType == JsonTokenType.Number)
+                                {
+                                    _ = reader.TryGetUInt32(out value);
+                                }
+                                if (depth == 1)
+                                {
+                                    handle = value;
+                                }
+                                else
+                                {
+                                    bodyHandle = value;
+                                }
+                            }
                             nextScope = kOther;
+                            if (isEnvelope != null && (isEnvelope.Value ? bodyHandle : handle) is { } found)
+                            {
+                                return found;
+                            }
                             break;
                     }
                 }
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
-                return 0;
+                // malformed: what was read before may be enough
             }
 
-            return 0;
+            return (isEnvelope == true ? bodyHandle : handle) ?? 0;
+        }
+
+        /// <summary>
+        /// Reads the UaTypeId of a message; null if it is none of the OPC UA namespace.
+        /// </summary>
+        private static NodeId ReadTypeId(ref Utf8JsonReader reader)
+        {
+            if (reader.TokenType == JsonTokenType.Number)
+            {
+                return reader.TryGetUInt32(out uint identifier) ? new NodeId(identifier) : NodeId.Null;
+            }
+            return reader.TokenType == JsonTokenType.String &&
+                reader.ValueSpan.Length <= kMaxTypeIdLength &&
+                ExpandedNodeId.TryParse(reader.GetString()!, out ExpandedNodeId typeId) &&
+                (string.IsNullOrEmpty(typeId.NamespaceUri) || typeId.NamespaceUri == Namespaces.OpcUa)
+                ? typeId.InnerNodeId
+                : NodeId.Null;
+        }
+
+        /// <summary>
+        /// Skips what precedes the RequestHeader: the encoding id of the request and, for
+        /// a SessionlessInvoke request, the fields of the envelope (OPC 10000-4 §6.3.2).
+        /// </summary>
+        private static bool SkipEncodingId(Stream stream)
+        {
+            int encoding = stream.ReadByte();
+            uint identifier;
+            switch (encoding)
+            {
+                case 0x01: // four byte: namespace (byte), identifier (UInt16)
+                    int namespaceIndex = stream.ReadByte();
+                    int low = stream.ReadByte();
+                    int high = stream.ReadByte();
+                    if (high < 0)
+                    {
+                        return false;
+                    }
+                    identifier = namespaceIndex == 0 ? (uint)(low | (high << 8)) : 0;
+                    break;
+                case 0x02: // numeric: namespace (UInt16), identifier (UInt32)
+                    int namespaceLow = stream.ReadByte();
+                    int namespaceHigh = stream.ReadByte();
+                    if (!TryReadUInt32(stream, out identifier))
+                    {
+                        return false;
+                    }
+                    if ((namespaceLow | namespaceHigh) != 0)
+                    {
+                        identifier = 0;
+                    }
+                    break;
+                default:
+                    return SkipNodeIdBody(stream, encoding);
+            }
+
+            return !SessionlessInvokeRequest.IsEnvelope(identifier) ||
+                (Skip(stream, 4) && // urisVersion
+                    SkipStringArray(stream) && // namespaceUris
+                    SkipStringArray(stream) && // serverUris
+                    SkipStringArray(stream) && // localeIds
+                    Skip(stream, 4)); // serviceId
+        }
+
+        private static bool SkipStringArray(Stream stream)
+        {
+            if (!TryReadUInt32(stream, out uint count))
+            {
+                return false;
+            }
+            // a negative length is a null array or string
+            for (int ii = 0; ii < (int)count; ii++)
+            {
+                if (!TryReadUInt32(stream, out uint length) ||
+                    ((int)length > 0 && !Skip(stream, (int)length)))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -174,7 +310,12 @@ namespace Opc.Ua
         /// </summary>
         private static bool SkipNodeId(Stream stream)
         {
-            switch (stream.ReadByte())
+            return SkipNodeIdBody(stream, stream.ReadByte());
+        }
+
+        private static bool SkipNodeIdBody(Stream stream, int encoding)
+        {
+            switch (encoding)
             {
                 case 0x00: // two byte: identifier
                     return Skip(stream, 1);
@@ -240,6 +381,13 @@ namespace Opc.Ua
 
         private const int kOther = 0;
         private const int kMessage = 1;
-        private const int kRequestHeader = 2;
+        private const int kHeader = 2;
+        private const int kTypeId = 3;
+        private const int kHandle = 4;
+
+        /// <summary>
+        /// Longer than the UaTypeId of a message of the OPC UA namespace.
+        /// </summary>
+        private const int kMaxTypeIdLength = 128;
     }
 }
