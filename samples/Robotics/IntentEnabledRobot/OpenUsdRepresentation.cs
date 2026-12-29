@@ -3,18 +3,37 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Robotics.IntentEnabledRobot
 {
+    /// <summary>
+    /// Registers the hosted stage for the intent sample.
+    /// </summary>
+    public static class IntentOpenUsdHosting
+    {
+        /// <summary>
+        /// The workbench, arm and gripper.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("intent-robots", "BenchStage",
+            [("Bench.usda", ["arm.usda", "gripper.usda"]), ("arm.usda", []), ("gripper.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddIntentOpenUsd(this IOpcUaServerBuilder builder) =>
+            Stage.Register(builder);
+    }
+
     /// <summary>
     /// Publishes the OpenUSD representation for the minimal Robot Intent sample.
     /// </summary>
@@ -22,18 +41,11 @@ namespace Robotics.IntentEnabledRobot
     {
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
+            if (m_openUsdMounts is not null)
             {
-                (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
-                    m_openUsdMounts, "intent-robots", RootLayerIdentifier, LoadServedAssets(),
-                    [(RootLayerIdentifier, ["arm.usda", "gripper.usda"])], cancellationToken).ConfigureAwait(false);
+                (m_openUsdRoot, m_cellStage) = await IntentOpenUsdHosting.Stage
+                    .PublishAsync(m_openUsdMounts, cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
-            }
-            catch (Exception ex)
-            {
-                m_cellStage = null;
-                m_openUsdRoot = null;
-                m_logger.OpenUsdFacilityFailed(ex);
             }
         }
 
@@ -123,28 +135,6 @@ namespace Robotics.IntentEnabledRobot
             return null;
         }
 
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new("Bench.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Bench.usda")),
-                new("arm.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("arm.usda")),
-                new("gripper.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("gripper.usda"))
-            ];
-        }
-
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? stream = typeof(IntentRobotCell).Assembly.GetManifestResourceStream(resourceName);
-            if (stream == null)
-            {
-                return [];
-            }
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            return memory.ToArray();
-        }
-
         private OpenUsdRepresentationState AttachRepresentation(NodeState owner, string primPath, ushort ns)
         {
             return AttachRepresentation(SystemContext, m_cellStage!, owner, primPath, ns);
@@ -196,7 +186,6 @@ namespace Robotics.IntentEnabledRobot
             SystemContext.AssignInstanceChildNodeIds(node, previousNodeId, referenceRoot);
         }
 
-        private const string RootLayerIdentifier = "Bench.usda";
         private static readonly string[] s_payloadSlotPrimPaths =
         [
             "/World/Payloads/FixtureStack/Slot01",
@@ -219,11 +208,6 @@ namespace Robotics.IntentEnabledRobot
             Level = LogLevel.Information,
             Message = "Materialised OpenUSD facility (root {RootId}, stage {StageId}).")]
         public static partial void MaterialisedOpenUsdFacility(this ILogger logger, NodeId rootId, NodeId stageId);
-
-        [LoggerMessage(EventId = IntentEnabledRobotEventIds.OpenUsdRepresentation + 2,
-            Level = LogLevel.Error,
-            Message = "Failed to materialise the OpenUSD facility.")]
-        public static partial void OpenUsdFacilityFailed(this ILogger logger, Exception exception);
 
         [LoggerMessage(EventId = IntentEnabledRobotEventIds.OpenUsdRepresentation + 3,
             Level = LogLevel.Information,

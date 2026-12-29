@@ -95,6 +95,7 @@ builder.Services
                     }
                 }
             }))
+    .AddIntentOpenUsd()
     .AddRobotIntent()
     .AddRobotIntentExecutor<SafetyAwareArmExecutor>()
     .ConfigureRobotIntent(

@@ -52,6 +52,7 @@ builder.Services
         o.MinCertificateKeySize = 2048;
         o.EndpointUrls.Add($"opc.tcp://{host}:{port}/SiteCompositionServer");
     })
+    .AddSiteOpenUsd()
     .AddNodeManager<SiteNodeManagerFactory>();
 
 Console.WriteLine($"Site composition server on opc.tcp://{host}:{port}/SiteCompositionServer");

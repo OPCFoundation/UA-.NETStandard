@@ -58,7 +58,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(files[0].Kind, Is.EqualTo(OpenUsdAssetKind.RootLayer));
             Assert.That(files[0].Length, Is.EqualTo(asset.Bytes.Length));
             Assert.That(files[0].DigestVerified, Is.True);
-            Assert.That(File.ReadAllBytes(files[0].LocalPath), Is.EqualTo(asset.Bytes));
+            Assert.That(File.ReadAllBytes(files[0].LocalPath), Is.EqualTo(asset.Bytes.ToArray()));
             Assert.That(count(), Is.EqualTo(1));
         }
 
@@ -92,7 +92,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 List<OpenUsdConnector.FetchedAsset> files =
                     await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None);
                 Assert.That(files, Has.Count.EqualTo(1));
-                Assert.That(File.ReadAllBytes(files[0].LocalPath), Is.EqualTo(left.Bytes));
+                Assert.That(File.ReadAllBytes(files[0].LocalPath), Is.EqualTo(left.Bytes.ToArray()));
             }
             Assert.That(leftCloses(), Is.EqualTo(1));
             Assert.That(rightCloses(), Is.EqualTo(1));
@@ -139,6 +139,19 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             ServedAsset asset = Layer("robot.usda");
             await using var host = await PublishOneAsync(asset);
             OpenUsdAssetState file = await host.FindAssetAsync(0, asset);
+            CorruptDelivery(file);
+            await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
+            InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
+            Assert.That(error!.Message, Does.Contain("failed digest verification"));
+            Assert.That(Directory.Exists(m_cacheDir), Is.False);
+        }
+
+        /// <summary>
+        /// Returns different bytes over the wire while leaving the served file's metadata intact.
+        /// </summary>
+        internal static void CorruptDelivery(OpenUsdAssetState file)
+        {
             var read = (MethodState)file.Read!;
             var original = read.OnCall!;
             read.OnCall = async (context, call) =>
@@ -151,11 +164,6 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 }
                 return status;
             };
-            await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
-            InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-                await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
-            Assert.That(error!.Message, Does.Contain("failed digest verification"));
-            Assert.That(Directory.Exists(m_cacheDir), Is.False);
         }
 
         /// <summary>
@@ -240,7 +248,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             OpenUsdConnector.RepresentationInfo rep =
                 (await connector.DiscoverRepresentationAsync(CancellationToken.None))!;
             Assert.That(await connector.TryReadRootLayerBytesAsync(rep, CancellationToken.None),
-                Is.EqualTo(asset.Bytes));
+                Is.EqualTo(asset.Bytes.ToArray()));
         }
 
         /// <summary>
@@ -291,7 +299,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
         private static ServedAsset Layer(
             string identifier, string comment = "", OpenUsdAssetKindEnum kind = OpenUsdAssetKindEnum.RootLayer) =>
-            new(identifier, kind, Encoding.UTF8.GetBytes("#usda 1.0\n" + comment + "\ndef Xform \"Robot\" {}\n"));
+            new(identifier, kind, ByteString.From(
+                Encoding.UTF8.GetBytes("#usda 1.0\n" + comment + "\ndef Xform \"Robot\" {}\n")));
 
         private static async Task<StagedOpenUsdHost> PublishOneAsync(ServedAsset asset)
         {

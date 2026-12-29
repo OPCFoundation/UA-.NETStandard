@@ -12,7 +12,11 @@ namespace Opc.Ua.OpenUsd.Server
         /// <summary>
         /// Creates a layer for publication as part of a stage closure.
         /// </summary>
-        public ServedAsset(string identifier, OpenUsdAssetKindEnum kind, byte[] bytes, string mediaType = "model/vnd.usda")
+        public ServedAsset(
+            string identifier,
+            OpenUsdAssetKindEnum kind,
+            ByteString bytes,
+            string mediaType = "model/vnd.usda")
         {
             Identifier = identifier;
             Kind = kind;
@@ -33,7 +37,7 @@ namespace Opc.Ua.OpenUsd.Server
         /// <summary>
         /// Gets the layer bytes supplied by the host.
         /// </summary>
-        public byte[] Bytes { get; }
+        public ByteString Bytes { get; }
 
         /// <summary>
         /// Gets the media type of the layer.

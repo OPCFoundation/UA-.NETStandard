@@ -127,7 +127,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 Assert.That(bytes, Is.EqualTo((ulong)expected.Bytes.Length));
                 size += bytes;
                 byte[] content = await ReadFileAsync(session, exact);
-                Assert.That(content, Is.EqualTo(expected.Bytes));
+                Assert.That(content, Is.EqualTo(expected.Bytes.ToArray()));
                 Assert.That(digest, Is.EqualTo(Variant.From(Sha256Of(content))));
                 if (root)
                 {
@@ -240,7 +240,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 {
                     OpenUsdAssetState file = await host.FindAssetAsync(0, asset, logical);
                     byte[] before = await ReadFileAsync(session, file.NodeId);
-                    Assert.That(before, Is.EqualTo(asset.Bytes));
+                    Assert.That(before, Is.EqualTo(asset.Bytes.ToArray()));
                     var client = new FileTypeClient(session, file.NodeId, session.MessageContext.Telemetry);
                     ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(
                         async () => await client.OpenAsync((byte)UaFileMode.Write, default));

@@ -66,25 +66,16 @@ development scenarios such as the UaLens Aspire AppHost; it defaults to `false`.
 On Windows, drive-relative paths such as `C:pki` and current-drive-rooted paths
 such as `\pki` are rejected.
 
-Sample console output:
+Sample console output (selected messages; discover the actual NodeIds by browsing):
 
 ```
-info: Opc.Ua.Server.MasterNodeManager
-      MasterNodeManager.Startup - NodeManagers=3
-info: Opc.Ua.Di.Server.DiNodeManager
-      Materialised OpenUSD facility (root ns=4;s=OpenUSD, PlantStage ns=1;s=OpenUSD_Stages_PlantStage).
-info: Opc.Ua.Di.Server.DiNodeManager
-      Materialised 'Pump_1' (PumpType) under DeviceSet, NodeId=ns=1;s=5001_Pump_1.
-info: Opc.Ua.Di.Server.DiNodeManager
-      Materialised 'Pump_2' (PumpType) under DeviceSet, NodeId=ns=1;s=5001_Pump_2.
-info: Opc.Ua.Di.Server.DiNodeManager
-      Materialised ProductionLine (aggregates 1..n pumps).
-info: Pumps.PumpNodeManager
-      Configuring PumpNodeManager fluent wiring...
-info: Opc.Ua.Di.Server.DiNodeManager
-      PumpNodeManager: address space ready (10997 predefined nodes).
-info: Opc.Ua.Server.Hosting.OpcUaServerHostedService
-      OPC UA server listening at opc.tcp://localhost:62542/PumpDeviceIntegrationServer.
+Materialised OpenUSD facility (root ns=2;s=OpenUSD, PlantStage ns=2;i=133910615).
+Materialised 'Pump_1' (PumpType) under DeviceSet, NodeId=ns=1;i=3764731297.
+Materialised 'Pump_2' (PumpType) under DeviceSet, NodeId=ns=1;i=3729129812.
+Plant aggregation composes 2 configured pump(s) from pump.usda.
+Materialised ProductionLine (aggregates 1..n pumps).
+PumpNodeManager: address space ready (10988 predefined nodes).
+Server - Started.
 ```
 
 ## Software-update simulator
@@ -294,7 +285,10 @@ The server also publishes an OpenUSD representation of the pump line
 (the draft OPC UA — OpenUSD Bindings companion model, see
 [`docs/OpenUsd.md`](../../../docs/OpenUsd.md)) and serves its USD layers as
 embedded assets, so a connector can render the twin with no external
-asset resolver.
+asset resolver. `AddPumpOpenUsd()` registers the
+[shared sample stage provider](../../OpenUsd/README.md#host-an-embedded-stage)
+before `PumpNodeManagerFactory`. It grants publication only for the embedded
+`Plant.usda` and `pump.usda` layers.
 
 **Every configured pump is a twin in its own right.** The `OpenUsdPlant`
 object carries a representation anchored on `/Plant`. Its `Many` binding

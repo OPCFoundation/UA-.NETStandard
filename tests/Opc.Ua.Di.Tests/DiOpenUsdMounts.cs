@@ -82,7 +82,7 @@ namespace Opc.Ua.Di.Tests
                 throw new InvalidOperationException($"The embedded sample layer '{name}' is missing.");
             using var bytes = new MemoryStream();
             source.CopyTo(bytes);
-            return new ServedAsset(name, kind, bytes.ToArray());
+            return new ServedAsset(name, kind, ByteString.From(bytes.ToArray()));
         }
     }
 }
