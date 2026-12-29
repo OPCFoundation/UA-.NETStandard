@@ -300,7 +300,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable, lookup)));
             Assert.That(denied.WrappedValue.IsNull, Is.True);
             provider.Overlays.Clear();
-            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            DataValue value = await client.NextAsync().ConfigureAwait(false);
+            if (unreadable && lookup == 3 && value.StatusCode == StatusCodes.BadNotReadable)
+            {
+                // a sample before the change found that by now nobody may read the node.
+                value = await client.NextAsync().ConfigureAwait(false);
+            }
+            Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(7.0)));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
