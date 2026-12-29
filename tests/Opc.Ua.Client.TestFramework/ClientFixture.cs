@@ -217,6 +217,19 @@ namespace Opc.Ua.Client.TestFramework
                     CertificateStoreType.Directory,
                     pkiRoot);
 
+            // The default application certificates have no ML-DSA certificate.
+            if (SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_AesGcm) != null)
+            {
+                applicationCerts = applicationCerts.AddItem(
+                    new CertificateIdentifier
+                    {
+                        StoreType = CertificateStoreType.Directory,
+                        StorePath = pkiRoot,
+                        SubjectName = "CN=" + clientName + ", O=OPC Foundation, DC=localhost",
+                        CertificateType = ObjectTypeIds.PqcMlDsaApplicationCertificateType
+                    });
+            }
+
             // build the application configuration.
             Config = await application
                 .Build(

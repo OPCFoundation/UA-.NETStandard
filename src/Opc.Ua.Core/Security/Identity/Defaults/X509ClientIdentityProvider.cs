@@ -98,7 +98,9 @@ namespace Opc.Ua.Identity
                 return CanSatisfyResult.Yes;
             }
 
-            if (policyAlgorithm != certInfo.Algorithm)
+            // a ML-DSA policy names its minimum parameter set, a stronger one is accepted.
+            if (policyAlgorithm != certInfo.Algorithm &&
+                !CryptoUtils.IsMLDsaKeyAllowed(policyAlgorithm, certInfo.Algorithm))
             {
                 return CanSatisfyResult.No(
                     $"CertificateAlgorithmMismatch (cert algorithm {certInfo.Algorithm}, policy '{effectivePolicyUri}' expects {policyAlgorithm}).");

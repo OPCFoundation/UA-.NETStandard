@@ -339,6 +339,28 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <summary>
+        /// Create the CRL with a pure ML-DSA signature (FIPS 204, RFC 9881).
+        /// </summary>
+        /// <returns>The signed CRL.</returns>
+        /// <exception cref="CryptographicException"></exception>
+        /// <exception cref="NotSupportedException">The platform has no ML-DSA.</exception>
+        public IX509CRL CreateForMLDsa(Certificate issuerCertificate)
+        {
+#if NET10_0_OR_GREATER
+            using MLDsa mldsa = issuerCertificate.GetMLDsaPrivateKey()
+                ?? throw new CryptographicException("ML-DSA private key not found.");
+            // SYSLIB5006: the ML-DSA signature generator is marked as experimental
+            // in .NET 10. It is the only platform API to sign X.509 data with ML-DSA.
+#pragma warning disable SYSLIB5006
+            var generator = X509SignatureGenerator.CreateForMLDsa(mldsa);
+#pragma warning restore SYSLIB5006
+            return CreateSignature(generator);
+#else
+            throw new NotSupportedException("ML-DSA is not supported on this platform.");
+#endif
+        }
+
+        /// <summary>
         /// Constructs Certificate Revocation List raw data in X509 ASN format.
         /// </summary>
         /// <param name="signatureAlgorithmIdentifier">

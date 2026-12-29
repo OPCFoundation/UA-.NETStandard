@@ -44,6 +44,15 @@ namespace Opc.Ua
                 return builder.SetRSAKeySize(keySize).CreateForRSA();
             }
 
+            // The certificate type does not name a ML-DSA parameter set. ML-DSA-65 is
+            // the minimum of the security policy that uses these certificates.
+            if (certificateType == ObjectTypeIds.PqcMlDsaApplicationCertificateType)
+            {
+                return builder
+                    .SetMLDsaParameterSet(Security.Certificates.MLDsaParameterSet.MLDsa65)
+                    .CreateForMLDsa();
+            }
+
             ECCurve curve =
                 CryptoUtils.GetCurveFromCertificateTypeId(certificateType)
                 ?? throw ServiceResultException.ConfigurationError(

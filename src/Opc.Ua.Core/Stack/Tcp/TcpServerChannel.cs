@@ -365,7 +365,7 @@ namespace Opc.Ua.Bindings
 
                     if (transport is IUaSCByteTransportLimits transportLimits)
                     {
-                        transportLimits.SetReceiveBufferSize(ReceiveBufferSize);
+                        transportLimits.SetReceiveBufferSize(Math.Max(ReceiveBufferSize, ConnectionChunkSize));
                     }
 
                     if (Volatile.Read(ref m_disposed) != 0)
@@ -449,6 +449,12 @@ namespace Opc.Ua.Bindings
                     {
                         m_logger.TcpServerLog1(ChannelId);
                         ownsBuffer = ProcessHelloMessage(messageChunk);
+                    }
+                    // check for hello2.
+                    else if (messageType == TcpMessageType.Hello2)
+                    {
+                        m_logger.TcpServerLog1(ChannelId);
+                        ownsBuffer = ProcessHello2Message(messageChunk);
                     }
                     // OPC 10000-6 §6.7.2.2: OpenSecureChannel and CloseSecureChannel
                     // messages are always a single final chunk. Rejected before any
@@ -739,6 +745,219 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Processes a Hello2 message from the client and answers it with an
+        /// Acknowledge2 message (OPC 10000-6, Hello2 Message and Acknowledge2
+        /// Message). The connection gets one chunk size for the
+        /// OpenSecureChannel messages and one for all other messages, each
+        /// used in both directions.
+        /// </summary>
+        private bool ProcessHello2Message(ArraySegment<byte> messageChunk)
+        {
+            const int kResponseBufferSize = 127;
+
+            // Communication is active on the channel
+            UpdateLastActiveTime();
+
+            // validate the channel state.
+            if (State != TcpChannelState.Connecting)
+            {
+                ForceChannelFaultCore(
+                    StatusCodes.BadTcpMessageTypeInvalid,
+                    "Client sent an unexpected Hello2 message.");
+                return false;
+            }
+
+            try
+            {
+                uint minConnectionChunkSize;
+                uint maxConnectionChunkSize;
+                uint minDataChunkSize;
+                uint maxDataChunkSize;
+                uint maxMessageSize;
+                uint maxChunkCount;
+                bool actingAsServer;
+
+                using (var decoder = new BinaryDecoder(messageChunk, Quotas.MessageContext))
+                {
+                    ReadAndVerifyMessageTypeAndSize(
+                        decoder,
+                        TcpMessageType.Hello2,
+                        messageChunk.Count);
+
+                    minConnectionChunkSize = decoder.ReadUInt32(null);
+                    maxConnectionChunkSize = decoder.ReadUInt32(null);
+                    minDataChunkSize = decoder.ReadUInt32(null);
+                    maxDataChunkSize = decoder.ReadUInt32(null);
+                    maxMessageSize = decoder.ReadUInt32(null);
+                    maxChunkCount = decoder.ReadUInt32(null);
+
+                    // read the endpoint url.
+                    int length = decoder.ReadInt32(null);
+
+                    if (length > 0)
+                    {
+                        if (length > TcpMessageLimits.MaxEndpointUrlLength)
+                        {
+                            ForceChannelFaultCore(StatusCodes.BadTcpEndpointUrlInvalid);
+                            return false;
+                        }
+
+                        byte[] endpointUrl = new byte[length];
+
+                        for (int ii = 0; ii < endpointUrl.Length; ii++)
+                        {
+                            endpointUrl[ii] = decoder.ReadByte(null);
+                        }
+
+                        if (!SetEndpointUrl(
+                            Encoding.UTF8.GetString(endpointUrl, 0, endpointUrl.Length)))
+                        {
+                            ForceChannelFaultCore(StatusCodes.BadTcpEndpointUrlInvalid);
+                            return false;
+                        }
+                    }
+
+                    actingAsServer = decoder.ReadBoolean(null);
+
+                    // the capabilities of the client: this server sends no
+                    // PubSub messages, so there is nothing to check.
+                    _ = decoder.ReadUInt32(null);
+                }
+
+                // the sender wants this side to open the SecureChannel, which a
+                // server does not do.
+                if (actingAsServer)
+                {
+                    ForceChannelFaultCore(
+                        StatusCodes.BadServiceUnsupported,
+                        "A server does not send OpenSecureChannel requests.");
+                    return false;
+                }
+
+                // the ranges the client requested have to be valid ranges.
+                if (maxConnectionChunkSize < minConnectionChunkSize ||
+                    maxDataChunkSize < minDataChunkSize ||
+                    minDataChunkSize < TcpMessageLimits.MinDataChunkSize ||
+                    minConnectionChunkSize < TcpMessageLimits.MinDataChunkSize)
+                {
+                    ForceChannelFaultCore(
+                        StatusCodes.BadTcpInternalError,
+                        "The chunk sizes of the Hello2 message are not valid (connection {0} to {1}, " +
+                        "data {2} to {3} bytes).",
+                        minConnectionChunkSize,
+                        maxConnectionChunkSize,
+                        minDataChunkSize,
+                        maxDataChunkSize);
+                    return false;
+                }
+
+                // the chunk size for the OpenSecureChannel messages: as large as
+                // both sides allow. This server takes the larger of its buffer
+                // size and the MinimumChunkSize of the SecurityPolicies of its
+                // endpoints, so that a small buffer for the other messages does
+                // not exclude a SecurityPolicy with large certificates.
+                int ownMaxConnectionChunkSize = Math.Max(ReceiveBufferSize, GetEndpointMinimumChunkSize());
+                uint revisedConnectionChunkSize = Math.Min(maxConnectionChunkSize, (uint)ownMaxConnectionChunkSize);
+
+                // the chunk size for all other messages.
+                uint revisedDataChunkSize = Math.Min(
+                    maxDataChunkSize,
+                    (uint)Math.Min(ReceiveBufferSize, SendBufferSize));
+
+                if (revisedConnectionChunkSize < minConnectionChunkSize ||
+                    revisedDataChunkSize < minDataChunkSize)
+                {
+                    ForceChannelFaultCore(
+                        StatusCodes.BadRequestTooLarge,
+                        "The server does not support the chunk sizes of the Hello2 message (connection {0} " +
+                        "to {1}, data {2} to {3} bytes).",
+                        minConnectionChunkSize,
+                        maxConnectionChunkSize,
+                        minDataChunkSize,
+                        maxDataChunkSize);
+                    return false;
+                }
+
+                ConnectionChunkSize = (int)revisedConnectionChunkSize;
+                ReceiveBufferSize = (int)revisedDataChunkSize;
+                SendBufferSize = (int)revisedDataChunkSize;
+
+                if (Transport is IUaSCByteTransportLimits transportLimits)
+                {
+                    transportLimits.SetReceiveBufferSize(Math.Max(ReceiveBufferSize, ConnectionChunkSize));
+                }
+
+                // one maximum message size for both directions: not more than
+                // either side allows and not less than a chunk.
+                int revisedMaxMessageSize = Math.Min(MaxRequestMessageSize, MaxResponseMessageSize);
+                if (maxMessageSize > 0 && maxMessageSize < revisedMaxMessageSize)
+                {
+                    revisedMaxMessageSize = (int)maxMessageSize;
+                }
+                revisedMaxMessageSize = Math.Max(
+                    revisedMaxMessageSize,
+                    Math.Max(ConnectionChunkSize, SendBufferSize));
+                MaxRequestMessageSize = revisedMaxMessageSize;
+                MaxResponseMessageSize = revisedMaxMessageSize;
+
+                // one maximum chunk count for both directions: greater than 0
+                // and not more than RevisedMaxMessageSize / RevisedDataChunkSize.
+                int revisedMaxChunkCount = Math.Max(1, revisedMaxMessageSize / SendBufferSize);
+                if (maxChunkCount > 0 && maxChunkCount < revisedMaxChunkCount)
+                {
+                    revisedMaxChunkCount = (int)maxChunkCount;
+                }
+                MaxRequestChunkCount = revisedMaxChunkCount;
+                MaxResponseChunkCount = revisedMaxChunkCount;
+
+                // send acknowledge2.
+                byte[]? buffer = BufferManager.TakeBuffer(
+                    kResponseBufferSize,
+                    nameof(ProcessHello2Message));
+
+                try
+                {
+                    using (var ostrm = new MemoryStream(buffer, 0, kResponseBufferSize))
+                    using (var encoder = new BinaryEncoder(ostrm, Quotas.MessageContext, false))
+                    {
+                        encoder.WriteUInt32(null, TcpMessageType.Acknowledge2);
+                        encoder.WriteUInt32(null, 0);
+                        encoder.WriteUInt32(null, (uint)ConnectionChunkSize);
+                        encoder.WriteUInt32(null, (uint)SendBufferSize);
+                        encoder.WriteUInt32(null, (uint)revisedMaxMessageSize);
+                        encoder.WriteUInt32(null, (uint)revisedMaxChunkCount);
+                        encoder.WriteUInt32(null, TcpSenderCapabilities.SupportsSession);
+
+                        int size = encoder.Close();
+                        UpdateMessageSize(buffer, 0, size);
+
+                        // now ready for the open or bind request.
+                        State = TcpChannelState.Opening;
+
+                        BeginWriteMessage(new ArraySegment<byte>(buffer, 0, size), null);
+                    }
+                    buffer = null;
+                }
+                finally
+                {
+                    if (buffer != null)
+                    {
+                        BufferManager.ReturnBuffer(buffer, nameof(ProcessHello2Message));
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                ForceChannelFaultCore(
+                    e,
+                    StatusCodes.BadTcpInternalError,
+                    "Unexpected error while processing a Hello2 message.");
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// Returns the smallest buffer size the Acknowledge may return for a
         /// size the client requested (OPC 10000-6 §7.1.2.4): 8192 bytes when the
         /// client requested at least that much, 1024 bytes otherwise.
@@ -921,10 +1140,13 @@ namespace Opc.Ua.Bindings
                     ReviseSecurityMode(firstCall, request.SecurityMode);
                 }
 
+                // the client requested buffers that are too small for the
+                // SecurityPolicy it uses.
+                ValidateMinimumChunkSize();
+
                 // create a new token.
                 token = CreateToken();
                 token.TokenId = GetNewTokenId();
-                token.ServerNonce = CreateNonce(ServerCertificate);
                 // chain from the most recently issued keys: the client uses a renewed
                 // token as soon as it has the response, before the server sees it.
                 token.PreviousSecret = (RenewedToken ?? CurrentToken)?.Secret;
@@ -937,6 +1159,11 @@ namespace Opc.Ua.Bindings
                         StatusCodes.BadNonceInvalid,
                         "Client nonce is not the correct length or not random enough.");
                 }
+
+                // the server nonce is created after the client nonce is accepted
+                // because a key encapsulation policy encapsulates to the client's
+                // EphemeralKey to produce it.
+                token.ServerNonce = CreateNonce(ServerCertificate, responder: true);
 
                 // choose the lifetime.
                 int lifetime = (int)request.RequestedLifetime;
@@ -1709,7 +1936,8 @@ namespace Opc.Ua.Bindings
 
                 // ensure that only discovery requests come through unsecured.
                 if (DiscoveryOnly &&
-                    request is not (GetEndpointsRequest or FindServersRequest or FindServersOnNetworkRequest))
+                    request is not (GetEndpointsRequest or GetEndpoints2Request or
+                        FindServersRequest or FindServersOnNetworkRequest))
                 {
                     SendServiceFault(
                         token,
@@ -2090,6 +2318,7 @@ namespace Opc.Ua.Bindings
             }
 
             if (typeId != ObjectIds.GetEndpointsRequest_Encoding_DefaultBinary &&
+                typeId != ObjectIds.GetEndpoints2Request_Encoding_DefaultBinary &&
                 typeId != ObjectIds.FindServersRequest_Encoding_DefaultBinary &&
                 typeId != ObjectIds.FindServersOnNetworkRequest_Encoding_DefaultBinary)
             {

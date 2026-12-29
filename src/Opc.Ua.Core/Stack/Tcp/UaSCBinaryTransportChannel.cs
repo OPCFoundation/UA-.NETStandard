@@ -545,7 +545,10 @@ namespace Opc.Ua.Bindings
             m_bufferManager = new BufferManager(
                 m_bufferManagerFactory.Create(
                     "Client",
-                    configuration.MaxBufferSize,
+                    TcpMessageLimits.GetMaxBufferSize(
+                        configuration.MaxBufferSize,
+                        [settings.Description?.SecurityPolicyUri],
+                        settings.SecurityPolicyRegistry),
                     m_telemetry));
 
             // notify derived classes - e.g. WSS - that settings have been

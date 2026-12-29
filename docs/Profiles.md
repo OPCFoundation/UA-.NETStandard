@@ -102,6 +102,7 @@ conformance units. Do not derive a profile URI from a package or feature name.
 - [Security Profiles](#security-profiles)
   - [RSA-based security policies](#rsa-based-security-policies)
   - [ECC-based security policies](#ecc-based-security-policies)
+  - [Post-quantum security policies (provisional)](#post-quantum-security-policies-provisional)
     - [Traditional ECC curves](#traditional-ecc-curves)
     - [Modern ECC curves (v2.0)](#modern-ecc-curves-v20)
     - [AES-GCM and ChaCha20-Poly1305 variants (v2.0)](#aes-gcm-and-chacha20-poly1305-variants-v20)
@@ -112,6 +113,7 @@ conformance units. Do not derive a profile URI from a package or feature name.
 - [Certificate Types](#certificate-types)
   - [RSA certificates](#rsa-certificates)
   - [ECC certificates](#ecc-certificates)
+  - [ML-DSA certificates (provisional)](#ml-dsa-certificates-provisional)
 - [Global Discovery Server (GDS)](#global-discovery-server-gds)
 - [Message Encoding](#message-encoding)
 - [Specification Compliance](#specification-compliance)
@@ -588,6 +590,115 @@ the OS and, on .NET 10+, the runtime probes
 and channel-policy boundaries. PubSub has its own
 [transport security limits](PubSub.md#security).
 
+### Post-quantum security policies (provisional)
+
+Two security policies use the post-quantum algorithms of FIPS 203 (ML-KEM) and
+FIPS 204 (ML-DSA):
+
+- **ECC_ML_KEM_nistP384_ChaChaPoly** (hybrid)
+  - ECC nistP384 application certificates and ECDSA with SHA-384 signatures,
+    the same certificates as ECC_nistP384_ChaChaPoly
+  - Key negotiation with ML-KEM-768 and ECDH on nistP384 together: the
+    ClientNonce is the ML-KEM encapsulation key followed by the ECC
+    EphemeralKey (1280 bytes), the ServerNonce is the ML-KEM ciphertext
+    followed by the ECC EphemeralKey (1184 bytes), and both shared secrets
+    are the input of the key derivation (HKDF with SHA-384)
+  - ChaCha20-Poly1305 for the messages
+- **ML_DSA_ML_KEM_AesGcm** (pure post-quantum)
+  - ML-DSA application certificates with at least a ML-DSA-65 key and pure
+    ML-DSA signatures with an empty context (FIPS 204, RFC 9881) on the
+    OpenSecureChannel messages, on the session signatures and on X.509 user
+    identity tokens
+  - Key negotiation with ML-KEM-768 on its own: the ClientNonce is the
+    encapsulation key (1184 bytes), the ServerNonce is the ciphertext
+    (1088 bytes), and the 32 byte ML-KEM shared secret is the input of the key
+    derivation (HKDF with SHA-384)
+  - AES-256-GCM for the messages
+  - SHA-384 certificate thumbprints in the session signatures
+
+`SecurityPolicyInfo` carries the SecurityPolicy parameters OPC 10000-6 added
+for these policies, for every policy:
+
+| Property | Meaning | Not specified |
+| --- | --- | --- |
+| `ServerNonceLength` | Length of the ServerNonce of OpenSecureChannel if it differs from `SecureChannelNonceLength` (ML-KEM ciphertext instead of encapsulation key). | `0`; `ResponderNonceLength` returns the length to use. |
+| `CreateSessionNonceLength` | Length of the Nonces of CreateSession and ActivateSession. The client and the server create at least this many bytes, at most 128. | `SecureChannelNonceLength` |
+| `MinimumChunkSize` | Smallest chunk size for the OpenSecureChannel messages of a connection with the policy. A server rejects an OpenSecureChannel request on a connection with a smaller size with `BadSecurityPolicyRejected`. | 8192 bytes |
+| `IsPqc` | `true` if the keys are negotiated with ML-KEM, on its own or as a hybrid. `IsPqcAuthenticated` is `true` only if the certificates are ML-DSA certificates too. | |
+
+The values are 32 bytes for `CreateSessionNonceLength` of every policy that
+negotiates keys (ECC, RSA-DH, ML-KEM), a `MinimumChunkSize` of 1024 bytes for
+the ECC policies, 8192 bytes for ECC_ML_KEM_nistP384_ChaChaPoly and 15360 bytes
+for ML_DSA_ML_KEM_AesGcm.
+
+**Hello2 and Acknowledge2.** A connection for a post-quantum policy is
+negotiated with the Hello2 and Acknowledge2 messages of the OPC UA Connection
+Protocol (OPC 10000-6) instead of Hello and Acknowledge. They negotiate two
+chunk sizes, each used in both directions: one for the OpenSecureChannel
+messages (`RevisedConnectionChunkSize`) and one for all other messages
+(`RevisedDataChunkSize`). The large `MinimumChunkSize` of a post-quantum policy
+therefore only applies to the OpenSecureChannel messages, and
+`TransportQuotas.MaxBufferSize` keeps its meaning for all other messages.
+
+- A client sends Hello2 if the SecurityPolicy of the endpoint is a post-quantum
+  policy (`SecurityPolicyInfo.IsPqc`) and Hello otherwise. It requests
+  `MinConnectionChunkSize` = `MinimumChunkSize` of the policy,
+  `MaxConnectionChunkSize` = the larger of that and `MaxBufferSize`, and 1024 to
+  `MaxBufferSize` bytes for the data chunks. It does not fall back to Hello.
+- A server answers Hello2 for every SecurityPolicy. It accepts connection
+  chunks up to the larger of its `MaxBufferSize` and the largest
+  `MinimumChunkSize` of the policies of its endpoints, returns
+  `Bad_RequestTooLarge` if the ranges of the client do not overlap with its own
+  and `Bad_ServiceUnsupported` if the sender sets `ActingAsServer`.
+- A server rejects an OpenSecureChannel request for a post-quantum policy on a
+  connection negotiated with Hello (`BadSecurityPolicyRejected`).
+- Not implemented: Hello2 for server initiated (reverse) connections, the
+  fallback to Hello after `Bad_TcpMessageTypeInvalid`, PubSub messages over the
+  connection (`SenderCapabilities` of a client is 0, of a server
+  `SupportsSession`), and Hello2 for WebSocket connections with classic policies.
+
+**The parameters of both policies are provisional.** OPC UA has not published
+the profiles; the URIs, the algorithms and the Nonce layouts can change, and an
+application of another vendor may not interoperate. They are defined in
+`src/Opc.Ua.Core/Security/SecurityPolicyInfo.cs` and are not part of the default
+policy lists: a server offers them only if its configuration names them.
+
+**Certificate type and parameter set.** The application certificates of
+ML_DSA_ML_KEM_AesGcm have the certificate type
+`PqcMlDsaApplicationCertificateType` (i=26255), a subtype of the abstract
+`PqcApplicationCertificateType` (i=26254). It is one type for all ML-DSA
+parameter sets: unlike an ECC certificate type, which names the curve, it does
+not tell which parameter set the key has. ML-DSA-65 is the minimum of the
+policy. A certificate with a ML-DSA-65 or a ML-DSA-87 key is accepted and signs
+with its own parameter set, so a signature has 3309 or 4627 bytes; a
+certificate with a ML-DSA-44 key has the same certificate type but is rejected
+with `Bad_CertificatePolicyCheckFailed` when the SecureChannel is opened.
+
+**Platform requirements.** ML_DSA_ML_KEM_AesGcm needs .NET 10.0 or later on an
+operating system whose cryptographic library has ML-DSA and ML-KEM
+(`MLDsa.IsSupported`, `MLKem.IsSupported`). The policy is not offered anywhere
+else, including .NET Framework. The hybrid policy also runs on .NET Framework,
+where ML-KEM is the managed BouncyCastle implementation. The chain of a ML-DSA
+certificate is built and its signatures are verified by the platform
+(`X509Chain`); CRLs are verified by the stack with the ML-DSA key of the issuer.
+
+**Message size.** An OpenSecureChannel message is a single chunk. With
+ML_DSA_ML_KEM_AesGcm it carries the ML-DSA-65 certificate of the sender (about
+5.7 kB, and as much again for every CA certificate if the chain is sent), a
+3309 byte signature and the Nonce (the numbers are for ML-DSA-65 keys): about 10.4 kB with a self-signed
+certificate, 16 kB with a root CA and 22 kB with a root and an intermediate CA.
+This fits into the default buffer size of 65535 bytes. It does not fit into the
+minimum buffer size of 8192 bytes; the channel then fails to open. CA
+certificates that do not fit into the buffer are left out of the message.
+An application certificate may have 7500 bytes at most
+(`TcpMessageLimits.MaxCertificateSize`). A certificate with a ML-DSA-87 key and
+signature is larger, about 7.7 kB, so the limit for a certificate with a ML-DSA
+key is 12000 bytes (`TcpMessageLimits.MaxMLDsaCertificateSize`); this value is
+provisional as well.
+
+The [PQC samples](../samples/PQC/README.md) connect a server and a client with
+both policies.
+
 ### Deprecated security policies
 
 The following security policies are deprecated but still supported for
@@ -638,6 +749,20 @@ authentication:
 - **EccNistP384ApplicationCertificateType**
 - **EccBrainpoolP256r1ApplicationCertificateType**
 - **EccBrainpoolP384r1ApplicationCertificateType**
+
+### ML-DSA certificates (provisional)
+
+- **PqcMlDsaApplicationCertificateType** — ML-DSA key of any parameter set
+  (ML-DSA-44, ML-DSA-65, ML-DSA-87), for the provisional policy
+  ML_DSA_ML_KEM_AesGcm, which requires at least ML-DSA-65; see
+  [Post-quantum security policies](#post-quantum-security-policies-provisional).
+  The `CertificateTypeString` of a `CertificateIdentifier` in an application
+  configuration is `MlDsa`. The certificate builder creates such certificates
+  and CRLs with `SetMLDsaParameterSet(MLDsaParameterSet.MLDsa65).CreateForMLDsa()`
+  and `CrlBuilder.CreateForMLDsa`. An application gets one only if its
+  configuration has a `CertificateIdentifier` of this type; it is not one of
+  the default application certificates. A certificate the stack creates for
+  such an identifier has a ML-DSA-65 key.
 
 The `RejectSHA1SignedCertificates` configuration option (on by default)
 prevents SHA-1 signed certificates from being accepted. See

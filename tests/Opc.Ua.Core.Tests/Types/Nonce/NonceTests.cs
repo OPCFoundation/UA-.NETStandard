@@ -235,7 +235,9 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
 
                 byte[] randomValue = Ua.Nonce.CreateRandomNonceData(nonceLength);
 
-                if (info.CertificateKeyFamily == CertificateKeyFamily.ECC)
+                // random bytes are neither an ECC public key nor a ML-KEM
+                // encapsulation key (FIPS 203 7.2 modulus check).
+                if (info.CertificateKeyFamily == CertificateKeyFamily.ECC || info.IsPqc)
                 {
                     if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX) &&
                         (

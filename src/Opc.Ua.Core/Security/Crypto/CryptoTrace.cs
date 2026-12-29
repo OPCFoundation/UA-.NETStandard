@@ -1,0 +1,684 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+#if OPCUA_CRYPTOTRACE && !DEBUG
+#error OPCUA_CRYPTOTRACE prints secret key material and must never be defined in a Release build.
+#endif
+
+using System;
+using System.Diagnostics;
+using Opc.Ua.Bindings;
+#if OPCUA_CRYPTOTRACE
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+#endif
+
+namespace Opc.Ua
+{
+    /// <summary>
+    /// Prints the intermediate values of the secure channel key negotiation and
+    /// of the first messages secured with each token, so that two implementations
+    /// can be compared value by value during interoperability testing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// ⚠️ The output contains secret key material. Every method is
+    /// <see cref="ConditionalAttribute"/> on <c>OPCUA_CRYPTOTRACE</c>, so in a
+    /// normal build the compiler removes the calls together with the evaluation
+    /// of their arguments, and the method bodies are empty. The symbol is defined
+    /// by building with <c>-p:OpcUaCryptoTrace=true</c>, which the build rejects
+    /// outside the Debug configuration and when packing.
+    /// </para>
+    /// <para>
+    /// The labels are the names used by OPC 10000-6 and are the same on the client
+    /// and on the server (<c>ClientSalt</c>, <c>ServerEncryptingKey</c>, never
+    /// local/remote), so both sides print the same lines for the same channel and
+    /// token. A value longer than 16 bytes is shortened to its first and last four
+    /// bytes followed by the first four bytes of its SHA-256 hash, which changes
+    /// when any byte of the value changes.
+    /// </para>
+    /// <para>
+    /// Environment variables read once at start: <c>OPCUA_CRYPTOTRACE=0</c>
+    /// starts with the trace paused, <c>OPCUA_CRYPTOTRACE_MESSAGES</c> sets how
+    /// many messages are printed per token and direction (default 2; a message
+    /// that fails to decrypt or verify is always printed),
+    /// <c>OPCUA_CRYPTOTRACE_FULL=1</c> prints every value in full and
+    /// <c>OPCUA_CRYPTOTRACE_FILE</c> names a file that receives a copy of the
+    /// console output.
+    /// </para>
+    /// </remarks>
+    internal static class CryptoTrace
+    {
+        /// <summary>
+        /// The compilation symbol that turns the trace on.
+        /// </summary>
+        public const string Symbol = "OPCUA_CRYPTOTRACE";
+
+        /// <summary>
+        /// Whether the trace is compiled into this build.
+        /// </summary>
+#if OPCUA_CRYPTOTRACE
+        public const bool IsCompiledIn = true;
+#else
+        public const bool IsCompiledIn = false;
+#endif
+
+        /// <summary>
+        /// Starts a block of values. A block is written in one piece when it is
+        /// finished, so other console output cannot land in the middle of it.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void Begin(string title)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (!Enabled)
+            {
+                return;
+            }
+
+            FlushIncompleteBlock();
+            t_block = new StringBuilder();
+            t_title = title;
+            t_color = ConsoleColor.Yellow;
+            AppendHeader(t_block, title);
+#endif
+        }
+
+        /// <summary>
+        /// Adds a value to the block started on this thread. Ignored when no block
+        /// is open, which keeps the helpers that are shared with other features
+        /// (identity token secrets, for example) quiet outside a channel trace.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void Value(string label, ReadOnlySpan<byte> value)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (t_block != null)
+            {
+                AppendValue(t_block, label, value);
+            }
+#endif
+        }
+
+        /// <summary>
+        /// Adds a line of text to the block started on this thread.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void Note(string text)
+        {
+#if OPCUA_CRYPTOTRACE
+            t_block?.Append("  ").AppendLine(text);
+#endif
+        }
+
+        /// <summary>
+        /// Finishes the block started on this thread and writes it.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void End()
+        {
+#if OPCUA_CRYPTOTRACE
+            StringBuilder? block = t_block;
+            if (block == null)
+            {
+                return;
+            }
+
+            AppendFooter(block, t_title!);
+            t_block = null;
+            t_title = null;
+            Write(t_color, block.ToString());
+#endif
+        }
+
+        /// <summary>
+        /// Finishes the block started on this thread with the error that stopped
+        /// the operation it describes, and writes it.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void Fail(Exception exception)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (!Enabled)
+            {
+                return;
+            }
+
+            StringBuilder block = t_block ?? new StringBuilder();
+            block.Append("!!!!!!!!!!!! ")
+                .Append(t_title ?? "Operation")
+                .Append(" FAILED: ")
+                .Append(exception.GetType().Name)
+                .Append(": ")
+                .Append(exception.Message)
+                .AppendLine(" !!!!!!!!!!!!");
+            t_block = null;
+            t_title = null;
+            Write(ConsoleColor.Red, block.ToString());
+#endif
+        }
+
+        /// <summary>
+        /// Traces the ECDHPolicyUri a request header carries in its additional
+        /// parameters (OPC 10000-6 6.8.2), on the side that sends it and on the
+        /// side that receives it.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void EcdhPolicyUri(string? policyUri)
+        {
+#if OPCUA_CRYPTOTRACE
+            Begin("RequestHeader ECDHPolicyUri");
+            Note(policyUri ?? "(null)");
+            End();
+#endif
+        }
+
+        /// <summary>
+        /// Traces the ECDHKey a response header carries in its additional
+        /// parameters (OPC 10000-6 6.8.2), on the side that sends it and on the
+        /// side that receives it.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void EcdhKey(EphemeralKeyType? key)
+        {
+#if OPCUA_CRYPTOTRACE
+            Begin("ResponseHeader ECDHKey");
+            if (key == null)
+            {
+                Note("(null)");
+            }
+            else
+            {
+                Value("PublicKey", key.PublicKey.Span);
+                Value("Signature", key.Signature.Span);
+            }
+            End();
+#endif
+        }
+
+        /// <summary>
+        /// Traces the status code a response header carries in place of an
+        /// ECDHKey when the requested policy was rejected.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void EcdhKeyRejected(StatusCode statusCode)
+        {
+#if OPCUA_CRYPTOTRACE
+            Begin("ResponseHeader ECDHKey");
+            Note("StatusCode=" + statusCode);
+            End();
+#endif
+        }
+
+        /// <summary>
+        /// Traces a symmetric message after it was secured.
+        /// </summary>
+        /// <param name="channelId">The secure channel id.</param>
+        /// <param name="token">The token the message was secured with.</param>
+        /// <param name="useClientKeys">Whether the client keys were used (a request).</param>
+        /// <param name="securityMode">The security mode of the channel.</param>
+        /// <param name="lastSequenceNumber">The sequence number that masks the AEAD IV.</param>
+        /// <param name="body">The part of the chunk that was handed to the cipher.</param>
+        /// <param name="secured">The whole chunk after it was secured.</param>
+        [Conditional(Symbol)]
+        public static void SymmetricSent(
+            uint channelId,
+            ChannelToken token,
+            bool useClientKeys,
+            MessageSecurityMode securityMode,
+            uint lastSequenceNumber,
+            ArraySegment<byte> body,
+            ArraySegment<byte> secured)
+        {
+#if OPCUA_CRYPTOTRACE
+            if (!Enabled || body.Array == null || !TakeMessage(channelId, token.TokenId, true))
+            {
+                return;
+            }
+
+            FlushIncompleteBlock();
+            string text = FormatMessage(
+                "Encrypt",
+                channelId,
+                token,
+                useClientKeys,
+                securityMode,
+                lastSequenceNumber,
+                body.Array,
+                body.Offset,
+                secured.Offset + secured.Count);
+            Write(ConsoleColor.Cyan, text);
+#endif
+        }
+
+        /// <summary>
+        /// Traces a symmetric message before it is decrypted and verified. The
+        /// values are taken now because decrypting overwrites the chunk; when the
+        /// message is not among the first of its token they are held back and only
+        /// written by <see cref="SymmetricFailed"/>.
+        /// </summary>
+        /// <param name="channelId">The secure channel id.</param>
+        /// <param name="token">The token the message is secured with.</param>
+        /// <param name="useClientKeys">Whether the client keys are used (a request).</param>
+        /// <param name="securityMode">The security mode of the channel.</param>
+        /// <param name="lastSequenceNumber">The sequence number that masks the AEAD IV.</param>
+        /// <param name="body">The part of the chunk that is handed to the cipher.</param>
+        [Conditional(Symbol)]
+        public static void SymmetricReceived(
+            uint channelId,
+            ChannelToken token,
+            bool useClientKeys,
+            MessageSecurityMode securityMode,
+            uint lastSequenceNumber,
+            ArraySegment<byte> body)
+        {
+#if OPCUA_CRYPTOTRACE
+            t_pending = null;
+
+            if (!Enabled || body.Array == null)
+            {
+                return;
+            }
+
+            FlushIncompleteBlock();
+            string text = FormatMessage(
+                "Decrypt",
+                channelId,
+                token,
+                useClientKeys,
+                securityMode,
+                lastSequenceNumber,
+                body.Array,
+                body.Offset,
+                body.Offset + body.Count);
+
+            if (TakeMessage(channelId, token.TokenId, false))
+            {
+                Write(ConsoleColor.Green, text);
+            }
+            else
+            {
+                t_pending = text;
+            }
+#endif
+        }
+
+        /// <summary>
+        /// Reports that the message traced by <see cref="SymmetricReceived"/> on
+        /// this thread was decrypted and verified.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void SymmetricVerified()
+        {
+#if OPCUA_CRYPTOTRACE
+            t_pending = null;
+#endif
+        }
+
+        /// <summary>
+        /// Reports that the message traced by <see cref="SymmetricReceived"/> on
+        /// this thread could not be decrypted or verified.
+        /// </summary>
+        [Conditional(Symbol)]
+        public static void SymmetricFailed(Exception exception)
+        {
+#if OPCUA_CRYPTOTRACE
+            string? pending = t_pending;
+            t_pending = null;
+
+            if (!Enabled)
+            {
+                return;
+            }
+
+            var text = new StringBuilder(pending);
+            text.Append("!!!!!!!!!!!! Decrypt FAILED: ")
+                .Append(exception.GetType().Name)
+                .Append(": ")
+                .Append(exception.Message)
+                .AppendLine(" !!!!!!!!!!!!");
+            Write(ConsoleColor.Red, text.ToString());
+#endif
+        }
+
+#if OPCUA_CRYPTOTRACE
+        /// <summary>
+        /// Pauses and resumes the trace.
+        /// </summary>
+        public static bool Enabled { get; set; } = !IsOff("OPCUA_CRYPTOTRACE");
+
+        /// <summary>
+        /// Prints every value in full instead of the shortened form.
+        /// </summary>
+        public static bool FullValues { get; set; } = IsOn("OPCUA_CRYPTOTRACE_FULL");
+
+        /// <summary>
+        /// How many messages are printed per token and direction. A message that
+        /// fails to decrypt or verify is printed regardless.
+        /// </summary>
+        public static int MessagesPerToken { get; set; } = ReadInt("OPCUA_CRYPTOTRACE_MESSAGES", 2);
+
+        /// <summary>
+        /// Whether the blocks are written to the console.
+        /// </summary>
+        public static bool WriteToConsole { get; set; } = true;
+
+        /// <summary>
+        /// A writer that receives a copy of every block, or <c>null</c>.
+        /// </summary>
+        public static TextWriter? Writer { get; set; } = OpenFile("OPCUA_CRYPTOTRACE_FILE");
+
+        /// <summary>
+        /// Forgets which messages were already printed.
+        /// </summary>
+        public static void Reset()
+        {
+            lock (s_lock)
+            {
+                s_messageCounts.Clear();
+            }
+
+            t_block = null;
+            t_title = null;
+            t_pending = null;
+        }
+
+        /// <summary>
+        /// Formats a value the way the trace prints it.
+        /// </summary>
+        public static string Format(ReadOnlySpan<byte> value)
+        {
+            var text = new StringBuilder();
+            AppendBytes(text, value);
+            return text.ToString();
+        }
+
+        private static string FormatMessage(
+            string operation,
+            uint channelId,
+            ChannelToken token,
+            bool useClientKeys,
+            MessageSecurityMode securityMode,
+            uint lastSequenceNumber,
+            byte[] chunk,
+            int bodyStart,
+            int securedEnd)
+        {
+            SecurityPolicyInfo? policy = token.SecurityPolicy;
+            string side = useClientKeys ? "Client" : "Server";
+            string title = string.Format(
+                CultureInfo.InvariantCulture,
+                "Channel {0} Token {1} {2} {3} LastSequenceNumber={4}",
+                channelId,
+                token.TokenId,
+                operation,
+                useClientKeys ? "Request" : "Response",
+                lastSequenceNumber);
+
+            var text = new StringBuilder();
+            AppendHeader(text, title);
+
+            bool signOnly = securityMode == MessageSecurityMode.Sign;
+            byte[]? encryptingKey = useClientKeys ? token.ClientEncryptingKey : token.ServerEncryptingKey;
+            byte[]? iv = useClientKeys ? token.ClientInitializationVector : token.ServerInitializationVector;
+            byte[]? signingKey = useClientKeys ? token.ClientSigningKey : token.ServerSigningKey;
+
+            // the trace must never be the reason a message fails.
+            if (policy == null || bodyStart < 0 || bodyStart > securedEnd || securedEnd > chunk.Length)
+            {
+                text.Append("  (no security policy or unexpected chunk layout: start=")
+                    .Append(bodyStart)
+                    .Append(" end=")
+                    .Append(securedEnd)
+                    .AppendLine(")");
+                AppendFooter(text, title);
+                return text.ToString();
+            }
+
+            int tagLength = policy.SymmetricSignatureLength;
+            bool aead = policy.SymmetricEncryptionAlgorithm is
+                SymmetricEncryptionAlgorithm.Aes128Gcm or
+                SymmetricEncryptionAlgorithm.Aes256Gcm or
+                SymmetricEncryptionAlgorithm.ChaCha20Poly1305;
+
+            if (aead && securedEnd - bodyStart >= tagLength)
+            {
+                // OPC 10000-6 6.7.2.6: the IV is masked with the token id and the
+                // last sequence number; the bytes before the body are the AAD. A
+                // Sign only message is all AAD with an empty ciphertext.
+                int tagStart = securedEnd - tagLength;
+                int aadEnd = signOnly ? tagStart : bodyStart;
+
+                AppendValue(text, side + "EncryptingKey", encryptingKey);
+                AppendValue(text, side + "InitializationVector", iv);
+                AppendValue(text, "MaskedIV", MaskIv(iv, token.TokenId, lastSequenceNumber));
+                AppendValue(text, "AdditionalData", chunk.AsSpan(0, aadEnd));
+                AppendValue(text, "Ciphertext", chunk.AsSpan(aadEnd, tagStart - aadEnd));
+                AppendValue(text, "Tag", chunk.AsSpan(tagStart, tagLength));
+            }
+            else if (signOnly && securedEnd >= tagLength)
+            {
+                int signatureStart = securedEnd - tagLength;
+                AppendValue(text, side + "SigningKey", signingKey);
+                AppendValue(text, "SignedData", chunk.AsSpan(0, signatureStart));
+                AppendValue(text, "Signature", chunk.AsSpan(signatureStart, tagLength));
+            }
+            else
+            {
+                // the signature is inside the ciphertext.
+                AppendValue(text, side + "SigningKey", signingKey);
+                AppendValue(text, side + "EncryptingKey", encryptingKey);
+                AppendValue(text, side + "InitializationVector", iv);
+                AppendValue(text, "PlainHeader", chunk.AsSpan(0, bodyStart));
+                AppendValue(text, "Ciphertext", chunk.AsSpan(bodyStart, securedEnd - bodyStart));
+            }
+
+            AppendFooter(text, title);
+            return text.ToString();
+        }
+
+        private static byte[]? MaskIv(byte[]? iv, uint tokenId, uint lastSequenceNumber)
+        {
+            if (iv == null || iv.Length < 8)
+            {
+                return iv;
+            }
+
+            byte[] masked = (byte[])iv.Clone();
+            for (int ii = 0; ii < 4; ii++)
+            {
+                masked[ii] ^= (byte)(tokenId >> (8 * ii));
+                masked[ii + 4] ^= (byte)(lastSequenceNumber >> (8 * ii));
+            }
+
+            return masked;
+        }
+
+        private static bool TakeMessage(uint channelId, uint tokenId, bool sent)
+        {
+            lock (s_lock)
+            {
+                (uint, uint, bool) key = (channelId, tokenId, sent);
+                s_messageCounts.TryGetValue(key, out int count);
+
+                if (count >= MessagesPerToken)
+                {
+                    return false;
+                }
+
+                // a long running process opens many channels; the counts only
+                // matter for the channels that are being looked at now.
+                if (s_messageCounts.Count > kMaxTrackedTokens)
+                {
+                    s_messageCounts.Clear();
+                }
+
+                s_messageCounts[key] = count + 1;
+                return true;
+            }
+        }
+
+        private static void FlushIncompleteBlock()
+        {
+            StringBuilder? block = t_block;
+            if (block == null)
+            {
+                return;
+            }
+
+            // the code between Begin and End threw.
+            block.Append("============ ").Append(t_title).AppendLine(" INCOMPLETE ============");
+            t_block = null;
+            t_title = null;
+            Write(ConsoleColor.Red, block.ToString());
+        }
+
+        private static void AppendHeader(StringBuilder text, string title)
+        {
+            text.Append("============ ").Append(title).AppendLine(" ============");
+        }
+
+        private static void AppendFooter(StringBuilder text, string title)
+        {
+            text.Append("============ ").Append(title).AppendLine(" Finished ============");
+        }
+
+        private static void AppendValue(StringBuilder text, string label, ReadOnlySpan<byte> value)
+        {
+            text.Append("  ").Append(label);
+            text.Append(' ', Math.Max(1, kLabelWidth - label.Length));
+            AppendBytes(text, value);
+            text.AppendLine();
+        }
+
+        private static void AppendBytes(StringBuilder text, ReadOnlySpan<byte> value)
+        {
+            text.Append("Len=").Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':');
+
+            if (value.IsEmpty)
+            {
+                text.Append("---");
+                return;
+            }
+
+            if (FullValues || value.Length <= kShortLength)
+            {
+                AppendHex(text, value, "X2");
+            }
+            else
+            {
+                AppendHex(text, value[..kEdgeLength], "X2");
+                text.Append("...");
+                AppendHex(text, value[^kEdgeLength..], "X2");
+            }
+
+#if NET6_0_OR_GREATER
+            Span<byte> hash = stackalloc byte[32];
+            SHA256.HashData(value, hash);
+#else
+            using var sha256 = SHA256.Create();
+            ReadOnlySpan<byte> hash = sha256.ComputeHash(value.ToArray());
+#endif
+            text.Append(" #");
+            AppendHex(text, hash[..kEdgeLength], "x2");
+        }
+
+        private static void AppendHex(StringBuilder text, ReadOnlySpan<byte> value, string format)
+        {
+            foreach (byte item in value)
+            {
+                text.Append(item.ToString(format, CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static void Write(ConsoleColor color, string text)
+        {
+            lock (s_lock)
+            {
+                if (WriteToConsole)
+                {
+                    Console.ForegroundColor = color;
+                    Console.Out.Write(text);
+                    Console.ResetColor();
+                }
+
+                TextWriter? writer = Writer;
+                if (writer != null)
+                {
+                    writer.Write(text);
+                    writer.Flush();
+                }
+            }
+        }
+
+        private static bool IsOn(string variable)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable);
+            return value is "1" ||
+                string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsOff(string variable)
+        {
+            string? value = Environment.GetEnvironmentVariable(variable);
+            return value is "0" ||
+                string.Equals(value, "false", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int ReadInt(string variable, int defaultValue)
+        {
+            return int.TryParse(
+                Environment.GetEnvironmentVariable(variable),
+                NumberStyles.Integer,
+                CultureInfo.InvariantCulture,
+                out int value) && value >= 0
+                ? value
+                : defaultValue;
+        }
+
+        private static StreamWriter? OpenFile(string variable)
+        {
+            string? path = Environment.GetEnvironmentVariable(variable);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            try
+            {
+                return new StreamWriter(
+                    new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or
+                ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                Console.Error.WriteLine("CryptoTrace: cannot open '" + path + "': " + e.Message);
+                return null;
+            }
+        }
+
+        private const int kLabelWidth = 28;
+        private const int kShortLength = 16;
+        private const int kEdgeLength = 4;
+        private const int kMaxTrackedTokens = 4096;
+
+        private static readonly object s_lock = new();
+        private static readonly Dictionary<(uint ChannelId, uint TokenId, bool Sent), int> s_messageCounts = [];
+
+        [ThreadStatic]
+        private static StringBuilder? t_block;
+
+        [ThreadStatic]
+        private static string? t_title;
+
+        [ThreadStatic]
+        private static ConsoleColor t_color;
+
+        [ThreadStatic]
+        private static string? t_pending;
+#endif
+    }
+}

@@ -1,0 +1,18 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Solution>
+  <Folder Name="/samples/">
+    <File Path="README.md" />
+    <File Path="New-PqcCertificates.ps1" />
+    <Project Path="PqcCertificateTool/PqcCertificateTool.csproj" />
+    <Project Path="PqcClient/PqcClient.csproj" />
+    <Project Path="PqcServer/PqcServer.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="../../src/Opc.Ua.Client/Opc.Ua.Client.csproj" />
+    <Project Path="../../src/Opc.Ua.Configuration/Opc.Ua.Configuration.csproj" />
+    <Project Path="../../src/Opc.Ua.Core/Opc.Ua.Core.csproj" />
+    <Project Path="../../src/Opc.Ua.Security.Certificates/Opc.Ua.Security.Certificates.csproj" />
+    <Project Path="../../src/Opc.Ua.Server/Opc.Ua.Server.csproj" />
+  </Folder>
+</Solution>

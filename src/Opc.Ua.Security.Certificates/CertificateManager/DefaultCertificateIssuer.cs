@@ -30,6 +30,12 @@ namespace Opc.Ua.Security.Certificates
         {
             ICertificateBuilderIssuer issuerBuilder = builder.SetIssuer(issuerCertificate);
 
+            if (MLDsaUtils.IsMLDsaPublicKey(issuerCertificate))
+            {
+                return ((ICertificateBuilderCreateForMLDsa)issuerBuilder)
+                    .CreateForMLDsa();
+            }
+
             if (X509PfxUtils.IsECDsaSignature(issuerCertificate))
             {
                 return ((ICertificateBuilderCreateForECDsa)issuerBuilder)
@@ -103,6 +109,11 @@ namespace Opc.Ua.Security.Certificates
                 .SetNextUpdate(effectiveNextUpdate)
                 .AddCRLExtension(issuerCertificate.BuildAuthorityKeyIdentifier())
                 .AddCRLExtension(X509Extensions.BuildCRLNumber(crlSerialNumber + 1));
+
+            if (MLDsaUtils.IsMLDsaPublicKey(issuerCertificate))
+            {
+                return new X509CRL(crlBuilder.CreateForMLDsa(issuerCertificate));
+            }
 
             if (X509PfxUtils.IsECDsaSignature(issuerCertificate))
             {

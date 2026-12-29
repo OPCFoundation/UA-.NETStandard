@@ -1562,7 +1562,16 @@ namespace Opc.Ua.Client
             }
 
             // create a nonce.
+            // at least the CreateSessionNonceLength of the SecurityPolicy
+            // (OPC 10000-6, SecurityPolicy), at most the 128 bytes
+            // OPC 10000-4 5.7.2.2 allows.
             int length = m_configuration.SecurityConfiguration.NonceLength;
+            string? channelPolicyUri = m_endpoint.Description.SecurityPolicyUri;
+            if (!string.IsNullOrEmpty(channelPolicyUri) && channelPolicyUri != SecurityPolicies.None)
+            {
+                int required = m_securityPolicies.GetInfo(channelPolicyUri!)?.CreateSessionNonceLength ?? 0;
+                length = Math.Max(length, Math.Min(required, 128));
+            }
             m_clientNonce = Nonce.CreateRandomNonceData(length);
             var clientNonce = ByteString.From(m_clientNonce);
 
@@ -7685,6 +7694,7 @@ namespace Opc.Ua.Client
                 requestHeader.AdditionalHeader = new ExtensionObject(parameters);
 
                 m_logger.RequestEphemeralKeyPolicy(userTokenSecurityPolicyUri);
+                CryptoTrace.EcdhPolicyUri(userTokenSecurityPolicyUri);
             }
 
             return requestHeader;
@@ -7706,6 +7716,7 @@ namespace Opc.Ua.Client
             }
 
             m_logger.RequestingNewEphmeralKeyUsingSecurityPolicyUri(userTokenSecurityPolicyUri);
+            CryptoTrace.EcdhPolicyUri(userTokenSecurityPolicyUri);
 
             var parameters = new AdditionalParametersType
             {
@@ -7771,6 +7782,7 @@ namespace Opc.Ua.Client
                     {
                         if (ii.Value.TypeInfo == TypeInfo.Scalars.StatusCode)
                         {
+                            CryptoTrace.EcdhKeyRejected(ii.Value.GetStatusCode(StatusCodes.Bad));
                             throw new ServiceResultException(
                                 ii.Value.GetStatusCode(StatusCodes.Bad),
                                 "Server could not provide an ECDHKey. User authentication not possible.");
@@ -7782,6 +7794,8 @@ namespace Opc.Ua.Client
                                 StatusCodes.BadDecodingError,
                                 "Server did not provide a valid ECDHKey. User authentication not possible.");
                         }
+
+                        CryptoTrace.EcdhKey(key);
 
                         if (key.PublicKey.IsEmpty || key.Signature.IsEmpty)
                         {

@@ -82,6 +82,18 @@ namespace Opc.Ua.Bindings
         public const uint Error = 0x46525245;
 
         /// <summary>
+        /// A hello2 message (HE2F): the Hello of a connection that negotiates
+        /// separate chunk sizes for OpenSecureChannel messages and for all
+        /// other messages (OPC 10000-6, Hello2 Message).
+        /// </summary>
+        public const uint Hello2 = 0x46324548;
+
+        /// <summary>
+        /// An acknowledge2 message (AK2F), the answer to a hello2 message.
+        /// </summary>
+        public const uint Acknowledge2 = 0x46324B41;
+
+        /// <summary>
         /// Returns true if the message type is equal to the expected type.
         /// </summary>
         public static bool IsType(uint actualType, uint expectedType)
@@ -116,6 +128,8 @@ namespace Opc.Ua.Bindings
                 case ReverseHello:
                 case Acknowledge:
                 case Error:
+                case Hello2:
+                case Acknowledge2:
                     return true;
                 default:
                     uint chunkTypeMask = messageType & ChunkTypeMask;
@@ -155,6 +169,34 @@ namespace Opc.Ua.Bindings
     }
 
     /// <summary>
+    /// The bits of the SenderCapabilities field of the Hello2 and Acknowledge2
+    /// messages (OPC 10000-6, Hello2/Acknowledge2 Message SenderCapabilities).
+    /// The bits are numbered from 0.
+    /// </summary>
+    public static class TcpSenderCapabilities
+    {
+        /// <summary>
+        /// The sender has no capabilities to announce.
+        /// </summary>
+        public const uint None = 0;
+
+        /// <summary>
+        /// Bit 0: the sender accepts PubSub messages.
+        /// </summary>
+        public const uint IsSubscriber = 1 << 0;
+
+        /// <summary>
+        /// Bit 1: the sender is a server that accepts CreateSession messages.
+        /// </summary>
+        public const uint SupportsSession = 1 << 1;
+
+        /// <summary>
+        /// Bit 2: the sender is a server that accepts session-less service requests.
+        /// </summary>
+        public const uint SupportsSessionless = 1 << 2;
+    }
+
+    /// <summary>
     /// Defines constants for the UA TCP message identifiers.
     /// </summary>
     public static class TcpMessageLimits
@@ -173,6 +215,47 @@ namespace Opc.Ua.Bindings
         /// The minimum send or receive buffer size.
         /// </summary>
         public const int MinBufferSize = 8192;
+
+        /// <summary>
+        /// The smallest chunk size for messages other than OpenSecureChannel
+        /// messages a Hello2 message may request (MinDataChunkSize).
+        /// </summary>
+        public const int MinDataChunkSize = 1024;
+
+        /// <summary>
+        /// Returns the size of the largest buffer an application needs for a
+        /// set of SecurityPolicies: its configured buffer size, raised to the
+        /// largest MinimumChunkSize of the policies, which is the smallest
+        /// chunk size for their OpenSecureChannel messages (OPC 10000-6,
+        /// SecurityPolicy and Hello2 Message).
+        /// </summary>
+        /// <param name="maxBufferSize">The configured buffer size.</param>
+        /// <param name="securityPolicyUris">The SecurityPolicies in use.</param>
+        /// <param name="securityPolicies">The registry of the policies; the default registry if null.</param>
+        public static int GetMaxBufferSize(
+            int maxBufferSize,
+            System.Collections.Generic.IEnumerable<string?> securityPolicyUris,
+            ISecurityPolicyRegistry? securityPolicies = null)
+        {
+            securityPolicies ??= SecurityPolicies.Default;
+            int result = maxBufferSize;
+            if (securityPolicyUris != null)
+            {
+                foreach (string? securityPolicyUri in securityPolicyUris)
+                {
+                    if (string.IsNullOrEmpty(securityPolicyUri) || securityPolicyUri == SecurityPolicies.None)
+                    {
+                        continue;
+                    }
+                    SecurityPolicyInfo? policy = securityPolicies.GetInfo(securityPolicyUri!);
+                    if (policy != null)
+                    {
+                        result = Math.Max(result, Math.Min(policy.MinimumChunkSize, MaxBufferSize));
+                    }
+                }
+            }
+            return result;
+        }
 
         /// <summary>
         /// Minimum message body size
@@ -198,6 +281,29 @@ namespace Opc.Ua.Bindings
         /// The maximum length for an x509 certificate.
         /// </summary>
         public const int MaxCertificateSize = 7500;
+
+        /// <summary>
+        /// The maximum length for an x509 certificate with a ML-DSA (FIPS 204) key.
+        /// </summary>
+        /// <remarks>
+        /// A certificate with a ML-DSA-87 key that a ML-DSA-87 key signed has a
+        /// 2592 byte public key and a 4627 byte signature, which is more than
+        /// <see cref="MaxCertificateSize"/> on its own. The value is provisional
+        /// until OPC UA defines the limit for such certificates.
+        /// </remarks>
+        public const int MaxMLDsaCertificateSize = 12000;
+
+        /// <summary>
+        /// Returns the maximum length for an application certificate, which
+        /// depends on the algorithm of its key.
+        /// </summary>
+        /// <param name="certificate">The application certificate.</param>
+        internal static int GetMaxCertificateSize(Opc.Ua.Security.Certificates.Certificate certificate)
+        {
+            return Opc.Ua.Security.Certificates.MLDsaUtils.IsMLDsaPublicKey(certificate)
+                ? MaxMLDsaCertificateSize
+                : MaxCertificateSize;
+        }
 
         /// <summary>
         /// The maximum length, in bytes, of a security policy uri

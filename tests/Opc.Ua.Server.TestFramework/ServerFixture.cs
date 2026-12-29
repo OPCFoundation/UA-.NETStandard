@@ -222,6 +222,22 @@ namespace Opc.Ua.Server.TestFramework
                 AddPolicyIfSupported(
                     serverConfig,
                     MessageSecurityMode.Sign,
+                    SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly);
+                AddPolicyIfSupported(
+                    serverConfig,
+                    MessageSecurityMode.SignAndEncrypt,
+                    SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly);
+                AddPolicyIfSupported(
+                    serverConfig,
+                    MessageSecurityMode.Sign,
+                    SecurityPolicies.ML_DSA_ML_KEM_AesGcm);
+                AddPolicyIfSupported(
+                    serverConfig,
+                    MessageSecurityMode.SignAndEncrypt,
+                    SecurityPolicies.ML_DSA_ML_KEM_AesGcm);
+                AddPolicyIfSupported(
+                    serverConfig,
+                    MessageSecurityMode.Sign,
                     SecurityPolicies.ECC_brainpoolP256r1_AesGcm);
                 AddPolicyIfSupported(
                     serverConfig,
@@ -302,6 +318,19 @@ namespace Opc.Ua.Server.TestFramework
                     "CN=" + typeof(T).Name + ", C=US, S=Arizona, O=OPC Foundation, DC=localhost",
                     CertificateStoreType.Directory,
                     pkiRoot);
+
+            // The default application certificates have no ML-DSA certificate.
+            if (SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_AesGcm) != null)
+            {
+                applicationCerts = applicationCerts.AddItem(
+                    new CertificateIdentifier
+                    {
+                        StoreType = CertificateStoreType.Directory,
+                        StorePath = pkiRoot,
+                        SubjectName = "CN=" + typeof(T).Name + ", C=US, S=Arizona, O=OPC Foundation, DC=localhost",
+                        CertificateType = ObjectTypeIds.PqcMlDsaApplicationCertificateType
+                    });
+            }
 
             if (DurableSubscriptionsEnabled)
             {

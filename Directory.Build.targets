@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <Project>
   <Import Project="version.targets" />
 
@@ -156,6 +160,22 @@
           Condition="'$(IsPackable)' != 'false' AND ('$(PackageLicenseExpression)' != 'MIT' OR '$(PackageLicenseFile)' != '')">
     <Error Code="OPCUA0001"
            Text="$(MSBuildProjectName) sets PackageLicenseExpression='$(PackageLicenseExpression)' and PackageLicenseFile='$(PackageLicenseFile)'. Every package must declare the SPDX license expression MIT that common.props sets as PackageLicenseExpression, and must not ship a license file (NU5033). Remove the PackageLicenseExpression and PackageLicenseFile properties from the project." />
+  </Target>
+  <!--
+    OpcUaCryptoTrace=true defines OPCUA_CRYPTOTRACE (Directory.Build.props), which makes
+    the stack print secure channel secrets and keys to the console. That is a plugfest
+    debugging aid for a locally built Debug stack and must never reach a Release
+    assembly or a NuGet package, including the `.Debug` packages.
+  -->
+  <Target Name="_RejectCryptoTraceOutsideDebug" BeforeTargets="BeforeBuild;CoreCompile"
+          Condition="'$(OpcUaCryptoTrace)' == 'true' AND '$(Configuration)' != 'Debug'">
+    <Error Code="OPCUA0002"
+           Text="OpcUaCryptoTrace=true prints secret key material and is only allowed with Configuration=Debug (was '$(Configuration)')." />
+  </Target>
+  <Target Name="_RejectCryptoTraceInPackage" BeforeTargets="GenerateNuspec"
+          Condition="'$(OpcUaCryptoTrace)' == 'true'">
+    <Error Code="OPCUA0002"
+           Text="OpcUaCryptoTrace=true prints secret key material; a build with it must not be packed." />
   </Target>
   <!--
     On netstandard target frameworks two [LoggerMessage] source generators can be active at once:

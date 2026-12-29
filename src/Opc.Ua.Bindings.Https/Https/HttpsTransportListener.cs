@@ -948,6 +948,7 @@ namespace Opc.Ua.Bindings
                 {
                     ServiceResultException? serviceResultException = null;
                     if (input.TypeId != DataTypeIds.GetEndpointsRequest &&
+                        input.TypeId != DataTypeIds.GetEndpoints2Request &&
                         input.TypeId != DataTypeIds.FindServersRequest &&
                         input.TypeId != DataTypeIds.FindServersOnNetworkRequest)
                     {
@@ -4132,6 +4133,7 @@ namespace Opc.Ua.Bindings
         private static bool IsDiscoveryRequest(ExpandedNodeId typeId)
         {
             return typeId == DataTypeIds.GetEndpointsRequest ||
+                typeId == DataTypeIds.GetEndpoints2Request ||
                 typeId == DataTypeIds.FindServersRequest ||
                 typeId == DataTypeIds.FindServersOnNetworkRequest;
         }

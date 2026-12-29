@@ -1,9 +1,21 @@
-﻿<Project>
+﻿<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+<Project>
   <Import Project="targets.props" />
   <Import Project="common.props" />
   <Import Project="version.props" />
   <Import Project="preview-version.props" />
   <PropertyGroup Condition="'$(FuzzCoverage)' == 'true'">
     <DefineConstants>$(DefineConstants);OPCUA_FUZZING_COVERAGE</DefineConstants>
+  </PropertyGroup>
+  <!-- Optional machine-local settings; *.user is git-ignored. -->
+  <Import Project="Directory.Build.props.user" Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.props.user')" />
+  <!-- Prints secure channel key material to the console for interoperability testing.
+       Opt in with -p:OpcUaCryptoTrace=true; Directory.Build.targets rejects it outside
+       Debug and when packing. See docs/Diagnostics.md. -->
+  <PropertyGroup Condition="'$(OpcUaCryptoTrace)' == 'true'">
+    <DefineConstants>$(DefineConstants);OPCUA_CRYPTOTRACE</DefineConstants>
   </PropertyGroup>
 </Project>

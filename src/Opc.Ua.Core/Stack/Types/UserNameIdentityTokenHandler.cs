@@ -181,7 +181,8 @@ namespace Opc.Ua
                         senderIssuerCertificates = trimmedIssuers;
                     }
 
-                    using var senderNonce = Nonce.CreateNonce(securityPolicy);
+                    // a key encapsulation policy encapsulates to the receiver's EphemeralKey.
+                    using var senderNonce = Nonce.CreateResponderNonce(securityPolicy, receiverEphemeralKey);
                     using var secret = EncryptedSecret.CreateForEcc(
                         context: context,
                         securityPolicyUri: securityPolicyUri,

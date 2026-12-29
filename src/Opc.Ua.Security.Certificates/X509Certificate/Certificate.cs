@@ -499,6 +499,49 @@ namespace Opc.Ua.Security.Certificates
             return new Certificate(X509.CopyWithPrivateKey(privateKey));
         }
 
+#if NET10_0_OR_GREATER
+        // SYSLIB5006: the ML-DSA members of X509Certificate2 are marked as
+        // experimental in .NET 10. They are the only platform API to read the
+        // ML-DSA key of a certificate.
+#pragma warning disable SYSLIB5006
+        /// <summary>
+        /// Gets the ML-DSA private key from the certificate, if available.
+        /// </summary>
+        /// <returns>
+        /// The ML-DSA private key, or <c>null</c> if none is present.
+        /// </returns>
+        public MLDsa? GetMLDsaPrivateKey()
+        {
+            return X509.GetMLDsaPrivateKey();
+        }
+
+        /// <summary>
+        /// Gets the ML-DSA public key from the certificate.
+        /// </summary>
+        /// <returns>
+        /// The ML-DSA public key, or <c>null</c> if the certificate does
+        /// not use a ML-DSA key.
+        /// </returns>
+        public MLDsa? GetMLDsaPublicKey()
+        {
+            return X509.GetMLDsaPublicKey();
+        }
+
+        /// <summary>
+        /// Creates a new <see cref="Certificate"/> by combining this
+        /// certificate with a ML-DSA private key.
+        /// </summary>
+        /// <param name="privateKey">The ML-DSA private key to attach.</param>
+        /// <returns>
+        /// A new <see cref="Certificate"/> with the private key attached.
+        /// </returns>
+        public Certificate CopyWithPrivateKey(MLDsa privateKey)
+        {
+            return new Certificate(X509.CopyWithPrivateKey(privateKey));
+        }
+#pragma warning restore SYSLIB5006
+#endif
+
         /// <summary>
         /// Creates a new <see cref="Certificate"/> that holds an RSA private key
         /// alongside this certificate without attaching it to the certificate.

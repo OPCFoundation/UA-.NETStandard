@@ -16,7 +16,8 @@ namespace Opc.Ua.Security.Certificates
         ICertificateBuilderIssuer,
         ICertificateBuilderCreateForRSAAny,
         ICertificateBuilderCreateForECDsa,
-        ICertificateBuilderCreateForECDsaAny
+        ICertificateBuilderCreateForECDsaAny,
+        ICertificateBuilderCreateForMLDsaAny
     {
         /// <summary>
         /// Initialize a Certificate builder.
@@ -86,6 +87,24 @@ namespace Opc.Ua.Security.Certificates
 
         /// <inheritdoc/>
         public abstract Certificate CreateForECDsa(X509SignatureGenerator generator);
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The base implementation does not support ML-DSA.
+        /// </remarks>
+        public virtual Certificate CreateForMLDsa()
+        {
+            throw new NotSupportedException("The certificate builder does not support ML-DSA.");
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The base implementation does not support ML-DSA.
+        /// </remarks>
+        public virtual Certificate CreateForMLDsa(X509SignatureGenerator generator)
+        {
+            throw new NotSupportedException("The certificate builder does not support ML-DSA.");
+        }
 
         /// <inheritdoc/>
         public ICertificateBuilder SetSerialNumberLength(int length)
@@ -228,6 +247,24 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <inheritdoc/>
+        public virtual ICertificateBuilderCreateForMLDsaAny SetMLDsaParameterSet(MLDsaParameterSet parameterSet)
+        {
+            // validates the parameter set.
+            _ = MLDsaUtils.GetOid(parameterSet);
+            m_mldsaParameterSet = parameterSet;
+            return this;
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// The base implementation does not support ML-DSA.
+        /// </remarks>
+        public virtual ICertificateBuilderCreateForMLDsaAny SetMLDsaPublicKey(byte[] publicKey)
+        {
+            throw new NotSupportedException("The certificate builder does not support ML-DSA.");
+        }
+
+        /// <inheritdoc/>
         public abstract ICertificateBuilderCreateForRSAAny SetRSAPublicKey(byte[] publicKey);
 
         /// <inheritdoc/>
@@ -360,5 +397,15 @@ namespace Opc.Ua.Security.Certificates
         /// The ECCurve to use.
         /// </summary>
         private protected ECCurve? m_curve;
+
+        /// <summary>
+        /// The ML-DSA parameter set of the key pair to create.
+        /// </summary>
+        private protected MLDsaParameterSet? m_mldsaParameterSet;
+
+        /// <summary>
+        /// The ML-DSA public key, as encoded SubjectPublicKeyInfo, to use if a certificate is signed.
+        /// </summary>
+        private protected byte[]? m_mldsaPublicKey;
     }
 }

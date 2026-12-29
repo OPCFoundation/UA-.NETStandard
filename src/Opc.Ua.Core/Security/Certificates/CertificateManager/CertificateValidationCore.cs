@@ -1230,9 +1230,13 @@ namespace Opc.Ua
 
                 bool isECDsaSignature = X509PfxUtils.IsECDsaSignature(certificate);
 
+                // A ML-DSA key can only sign. It is recognized by the key, not by the
+                // signature of the issuer.
+                bool isMLDsaKey = MLDsaUtils.IsMLDsaPublicKey(certificate);
+
                 // check if certificate is valid for use as app/sw or user cert
                 X509KeyUsageFlags certificateKeyUsage = X509Utils.GetKeyUsage(certificate);
-                if (isECDsaSignature || options?.ValidateForSigning == true)
+                if (isECDsaSignature || isMLDsaKey || options?.ValidateForSigning == true)
                 {
                     if ((certificateKeyUsage & X509KeyUsageFlags.DigitalSignature) == 0)
                     {
@@ -1290,8 +1294,24 @@ namespace Opc.Ua
                         sresult);
                 }
 
+                if (isMLDsaKey)
+                {
+                    // The key length of a ML-DSA parameter set is fixed and every
+                    // parameter set is at least NIST category 2, so there is no minimum
+                    // length to configure. A platform without ML-DSA cannot verify
+                    // anything the key signs.
+                    if (!MLDsaUtils.IsSupported)
+                    {
+                        sresult = new ServiceResult(
+                            null,
+                            StatusCodes.BadCertificatePolicyCheckFailed,
+                            LocalizedText.From("ML-DSA certificates are not supported on this platform."),
+                            null,
+                            sresult);
+                    }
+                }
                 // Signing keys are independent of the issuer's certificate-signature algorithm.
-                if (options?.ValidateForSigning == true)
+                else if (options?.ValidateForSigning == true)
                 {
                     using ECDsa? signingKey = certificate.GetECDsaPublicKey();
                     int keySize = signingKey?.KeySize ?? X509Utils.GetRSAPublicKeySize(certificate);

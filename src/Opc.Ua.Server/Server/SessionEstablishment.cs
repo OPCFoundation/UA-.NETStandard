@@ -807,6 +807,8 @@ namespace Opc.Ua.Server
                 return parameters;
             }
 
+            CryptoTrace.EcdhKey(key);
+
             var entry = new KeyValuePair
             {
                 Key = QualifiedName.From(AdditionalParameterNames.ECDHKey),

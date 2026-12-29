@@ -90,12 +90,13 @@ namespace Opc.Ua.Bindings
                     throw new ArgumentNullException(nameof(clientCertificate));
                 }
 
-                if (clientCertificate.RawData.Length > TcpMessageLimits.MaxCertificateSize)
+                int maxCertificateSize = TcpMessageLimits.GetMaxCertificateSize(clientCertificate);
+                if (clientCertificate.RawData.Length > maxCertificateSize)
                 {
                     throw new ArgumentException(
                         Utils.Format(
                             "The DER encoded certificate may not be more than {0} bytes.",
-                            TcpMessageLimits.MaxCertificateSize
+                            maxCertificateSize
                         ),
                         nameof(clientCertificate));
                 }
@@ -123,6 +124,21 @@ namespace Opc.Ua.Bindings
             m_handshakeComplete = new AsyncCallback(OnHandshakeComplete);
             m_transportFactory = transportFactory;
             m_transportReceiveBufferSize = ReceiveBufferSize;
+
+            // a post-quantum SecurityPolicy needs a connection negotiated with
+            // Hello2, which has its own chunk size for the OpenSecureChannel
+            // messages: at least the MinimumChunkSize of the policy, whatever
+            // the buffer size for the other messages is.
+            m_useHello2 = SecurityPolicy?.IsPqc == true;
+            m_maxDataChunkSize = ReceiveBufferSize;
+            if (m_useHello2)
+            {
+                m_minConnectionChunkSize = Math.Min(
+                    SecurityPolicy!.MinimumChunkSize,
+                    TcpMessageLimits.MaxBufferSize);
+                m_maxConnectionChunkSize = Math.Max(m_maxDataChunkSize, m_minConnectionChunkSize);
+                m_transportReceiveBufferSize = Math.Max(m_transportReceiveBufferSize, m_maxConnectionChunkSize);
+            }
             m_implementationString = Utils.Format(
                 "UA.NETStandard ClientChannel {0} {1}",
                 m_transportFactory.Implementation,
@@ -515,6 +531,12 @@ namespace Opc.Ua.Bindings
 
             m_logger.UaSCClientLog6(ChannelId);
 
+            if (m_useHello2)
+            {
+                SendHello2Message(operation);
+                return;
+            }
+
             byte[]? buffer = BufferManager.TakeBuffer(SendBufferSize, "SendHelloMessage");
 
             try
@@ -553,6 +575,170 @@ namespace Opc.Ua.Bindings
                     BufferManager.ReturnBuffer(buffer, "SendHelloMessage");
                 }
             }
+        }
+
+        /// <summary>
+        /// Sends a Hello2 message (OPC 10000-6, Hello2 Message): the client
+        /// requests a range for the chunk size of the OpenSecureChannel
+        /// messages and a range for the chunk size of all other messages.
+        /// </summary>
+        private void SendHello2Message(WriteOperation operation)
+        {
+            const int kHello2FixedSize = TcpMessageLimits.MessageTypeAndSize + (6 * 4) + 4 + 1 + 4;
+
+            byte[] endpointUrl = Encoding.UTF8.GetBytes(m_url!.ToString());
+
+            if (endpointUrl.Length > TcpMessageLimits.MaxEndpointUrlLength)
+            {
+                byte[] truncatedUrl = new byte[TcpMessageLimits.MaxEndpointUrlLength];
+                Array.Copy(endpointUrl, truncatedUrl, TcpMessageLimits.MaxEndpointUrlLength);
+                endpointUrl = truncatedUrl;
+            }
+
+            int bufferSize = kHello2FixedSize + endpointUrl.Length;
+            byte[]? buffer = BufferManager.TakeBuffer(bufferSize, "SendHello2Message");
+
+            try
+            {
+                var ostrm = new MemoryStream(buffer, 0, bufferSize);
+                using var encoder = new BinaryEncoder(ostrm, Quotas.MessageContext, false);
+                encoder.WriteUInt32(null, TcpMessageType.Hello2);
+                encoder.WriteUInt32(null, 0);
+                encoder.WriteUInt32(null, (uint)m_minConnectionChunkSize);
+                encoder.WriteUInt32(null, (uint)m_maxConnectionChunkSize);
+                encoder.WriteUInt32(null, (uint)Math.Min(TcpMessageLimits.MinDataChunkSize, m_maxDataChunkSize));
+                encoder.WriteUInt32(null, (uint)m_maxDataChunkSize);
+                encoder.WriteUInt32(null, (uint)MaxResponseMessageSize);
+                encoder.WriteUInt32(null, (uint)MaxResponseChunkCount);
+                encoder.WriteByteString(null, endpointUrl);
+                // the client sends the OpenSecureChannel request.
+                encoder.WriteBoolean(null, false);
+                encoder.WriteUInt32(null, TcpSenderCapabilities.None);
+
+                int size = encoder.Close();
+                UpdateMessageSize(buffer, 0, size);
+
+                BeginWriteMessage(new ArraySegment<byte>(buffer, 0, size), operation);
+                buffer = null;
+            }
+            finally
+            {
+                if (buffer != null)
+                {
+                    BufferManager.ReturnBuffer(buffer, "SendHello2Message");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Processes an Acknowledge2 message (OPC 10000-6, Acknowledge2 Message).
+        /// </summary>
+        private async ValueTask<bool> ProcessAcknowledge2MessageAsync(
+            ArraySegment<byte> messageChunk,
+            CancellationToken ct)
+        {
+            m_logger.UaSCClientLog7(ChannelId);
+
+            // check state: only the answer to a Hello2 message is accepted.
+            if (State != TcpChannelState.Connecting || !m_useHello2)
+            {
+                ForceReconnectCore(
+                    ServiceResult.Create(
+                        StatusCodes.BadTcpMessageTypeInvalid,
+                        "Server sent an unexpected acknowledge2 message."));
+                return false;
+            }
+
+            // check if operation was abandoned.
+            if (m_handshakeOperation == null)
+            {
+                return false;
+            }
+
+            using (var decoder = new BinaryDecoder(messageChunk, Quotas.MessageContext))
+            {
+                ReadAndVerifyMessageTypeAndSize(
+                    decoder,
+                    TcpMessageType.Acknowledge2,
+                    messageChunk.Count);
+
+                uint connectionChunkSize = decoder.ReadUInt32(null);
+                uint dataChunkSize = decoder.ReadUInt32(null);
+                uint maxMessageSize = decoder.ReadUInt32(null);
+                uint maxChunkCount = decoder.ReadUInt32(null);
+
+                // the capabilities of the server: this client sends no PubSub
+                // messages and learns from the endpoints whether the server
+                // has sessions.
+                _ = decoder.ReadUInt32(null);
+
+                // the revised sizes are within the ranges of the Hello2 message.
+                if (connectionChunkSize < (uint)m_minConnectionChunkSize ||
+                    connectionChunkSize > (uint)m_maxConnectionChunkSize)
+                {
+                    m_handshakeOperation.Fault(
+                        StatusCodes.BadTcpNotEnoughResources,
+                        "The chunk size for OpenSecureChannel messages the server returned ({0} bytes) is " +
+                        "not within the requested range ({1} to {2} bytes).",
+                        connectionChunkSize,
+                        m_minConnectionChunkSize,
+                        m_maxConnectionChunkSize);
+                    return false;
+                }
+
+                if (dataChunkSize < (uint)Math.Min(TcpMessageLimits.MinDataChunkSize, m_maxDataChunkSize) ||
+                    dataChunkSize > (uint)m_maxDataChunkSize)
+                {
+                    m_handshakeOperation.Fault(
+                        StatusCodes.BadTcpNotEnoughResources,
+                        "The chunk size for messages the server returned ({0} bytes) is not within the " +
+                        "requested range ({1} to {2} bytes).",
+                        dataChunkSize,
+                        Math.Min(TcpMessageLimits.MinDataChunkSize, m_maxDataChunkSize),
+                        m_maxDataChunkSize);
+                    return false;
+                }
+
+                if (maxChunkCount == 0)
+                {
+                    m_handshakeOperation.Fault(
+                        StatusCodes.BadTcpNotEnoughResources,
+                        "The server returned a maximum chunk count of 0.");
+                    return false;
+                }
+
+                // one size per kind of message for both directions.
+                ConnectionChunkSize = (int)connectionChunkSize;
+                SendBufferSize = (int)dataChunkSize;
+                ReceiveBufferSize = (int)dataChunkSize;
+
+                // the revised limits apply to both directions.
+                if (maxMessageSize > 0 && maxMessageSize < MaxRequestMessageSize)
+                {
+                    MaxRequestMessageSize = (int)maxMessageSize;
+                }
+                if (maxMessageSize > 0 && maxMessageSize < MaxResponseMessageSize)
+                {
+                    MaxResponseMessageSize = (int)maxMessageSize;
+                }
+
+                if (MaxRequestMessageSize < SendBufferSize)
+                {
+                    MaxRequestMessageSize = SendBufferSize;
+                }
+
+                MaxRequestChunkCount = CalculateChunkCount(MaxRequestMessageSize, SendBufferSize);
+                if (maxChunkCount < MaxRequestChunkCount)
+                {
+                    MaxRequestChunkCount = (int)maxChunkCount;
+                }
+                if (maxChunkCount < MaxResponseChunkCount)
+                {
+                    MaxResponseChunkCount = (int)maxChunkCount;
+                }
+            }
+
+            return await OpenSecureChannelAfterAcknowledgeAsync(ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -637,6 +823,25 @@ namespace Opc.Ua.Bindings
                     return false;
                 }
 
+                // the server revised the buffers below the MinimumChunkSize of
+                // the SecurityPolicy the client intends to use
+                // (OPC 10000-6, SecurityPolicy): its OpenSecureChannel messages
+                // are not guaranteed to fit into one chunk.
+                if (SecurityMode != MessageSecurityMode.None &&
+                    SecurityPolicy is { } intendedPolicy &&
+                    Math.Min(sendBufferSize, receiveBufferSize) < (uint)intendedPolicy.MinimumChunkSize)
+                {
+                    m_handshakeOperation.Fault(
+                        StatusCodes.BadTcpNotEnoughResources,
+                        "The buffer sizes the server returned (send {0}, receive {1} bytes) are below " +
+                        "the minimum chunk size of the security policy {2} ({3} bytes).",
+                        sendBufferSize,
+                        receiveBufferSize,
+                        intendedPolicy.Name,
+                        intendedPolicy.MinimumChunkSize);
+                    return false;
+                }
+
                 // assign new values once ensured that sizes are within bounds
                 SendBufferSize = Math.Max(
                     TcpMessageLimits.MinBufferSize,
@@ -665,6 +870,14 @@ namespace Opc.Ua.Bindings
                 }
             }
 
+            return await OpenSecureChannelAfterAcknowledgeAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Sends the OpenSecureChannel request once the connection is negotiated.
+        /// </summary>
+        private async ValueTask<bool> OpenSecureChannelAfterAcknowledgeAsync(CancellationToken ct)
+        {
             // ready to open the channel.
             State = TcpChannelState.Opening;
 
@@ -685,7 +898,7 @@ namespace Opc.Ua.Bindings
             }
             catch (Exception e)
             {
-                m_handshakeOperation.Fault(
+                m_handshakeOperation?.Fault(
                     e,
                     StatusCodes.BadTcpInternalError,
                     "Could not send an Open Secure Channel request.");
@@ -919,7 +1132,7 @@ namespace Opc.Ua.Bindings
                 m_requestedToken.Lifetime = (int)response.SecurityToken.RevisedLifetime;
                 m_requestedToken.ServerNonce = response.ServerNonce.ToArray();
 
-                if (!ValidateNonce(ServerCertificate, response.ServerNonce.ToArray()))
+                if (!ValidateNonce(ServerCertificate, response.ServerNonce.ToArray(), responder: true))
                 {
                     throw new ServiceResultException(StatusCodes.BadNonceInvalid);
                 }
@@ -1121,6 +1334,13 @@ namespace Opc.Ua.Bindings
                     return await ProcessAcknowledgeMessageAsync(messageChunk, ct)
                         .ConfigureAwait(false);
                 }
+                // check for acknowledge2.
+                else if (messageType == TcpMessageType.Acknowledge2)
+                {
+                    m_logger.UaSCClientLog12(ChannelId);
+                    return await ProcessAcknowledge2MessageAsync(messageChunk, ct)
+                        .ConfigureAwait(false);
+                }
                 // check for error.
                 else if (messageType == TcpMessageType.Error)
                 {
@@ -1179,6 +1399,7 @@ namespace Opc.Ua.Bindings
             if (request.TypeId == DataTypeIds.ActivateSessionRequest ||
                 request.TypeId == DataTypeIds.CreateSessionRequest ||
                 request.TypeId == DataTypeIds.GetEndpointsRequest ||
+                request.TypeId == DataTypeIds.GetEndpoints2Request ||
                 request.TypeId == DataTypeIds.FindServersOnNetworkRequest ||
                 request.TypeId == DataTypeIds.FindServersRequest ||
                 request.TypeId == DataTypeIds.RegisterServerRequest ||
@@ -2386,6 +2607,10 @@ namespace Opc.Ua.Bindings
         private int m_waitBetweenReconnects = Timeout.Infinite;
         private readonly IUaSCByteTransportFactory m_transportFactory;
         private int m_transportReceiveBufferSize;
+        private readonly bool m_useHello2;
+        private readonly int m_maxDataChunkSize;
+        private readonly int m_minConnectionChunkSize;
+        private readonly int m_maxConnectionChunkSize;
         private readonly string m_implementationString;
         private readonly TimerCallback m_startHandshake;
         private readonly AsyncCallback m_handshakeComplete;

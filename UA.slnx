@@ -101,6 +101,13 @@
     <Project Path="samples/OpenUsd/GeneratorServer/GeneratorServer.csproj" />
     <Project Path="samples/OpenUsd/SiteCompositionServer/SiteCompositionServer.csproj" />
   </Folder>
+  <Folder Name="/samples/PQC/">
+    <File Path="samples/PQC/README.md" />
+    <File Path="samples/PQC/New-PqcCertificates.ps1" />
+    <Project Path="samples/PQC/PqcCertificateTool/PqcCertificateTool.csproj" />
+    <Project Path="samples/PQC/PqcClient/PqcClient.csproj" />
+    <Project Path="samples/PQC/PqcServer/PqcServer.csproj" />
+  </Folder>
   <Folder Name="/samples/PubSub/">
     <File Path="samples/PubSub/README.md" />
     <Project Path="samples/PubSub/ConsoleReferencePubSubClient/ConsoleReferencePubSubClient.csproj" />

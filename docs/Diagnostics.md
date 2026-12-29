@@ -60,7 +60,12 @@ It replaces the previous `Observability.md` and `PacketCapture.md` docs.
   - [Decrypting encrypted UADP](#decrypting-encrypted-uadp)
   - [Environment-variable auto-capture](#environment-variable-auto-capture)
   - [Security considerations](#security-considerations-1)
-- [6. Related references](#6-related-references)
+- [6. Interoperability key trace (`OpcUaCryptoTrace`)](#6-interoperability-key-trace-opcuacryptotrace)
+  - [Enabling the trace](#enabling-the-trace)
+  - [Reading the output](#reading-the-output)
+  - [User identity token secrets](#user-identity-token-secrets)
+  - [Scope](#scope)
+- [7. Related references](#7-related-references)
 
 ## 1. Telemetry context (`ITelemetryContext`)
 
@@ -1735,7 +1740,122 @@ needed. Capture is opt-in and inert until an observer is registered; decryption
 is an offline diagnostic aid that reuses the production security primitives
 unchanged.
 
-## 6. Related references
+## 6. Interoperability key trace (`OpcUaCryptoTrace`)
+
+When two implementations disagree on a secure channel, the key log of section 4
+shows that the final keys differ but not where the derivation diverged. The key
+trace prints every intermediate value of the key negotiation to the console
+while the channel opens, so two people at a plugfest table can compare their
+screens line by line.
+
+> **The output contains secret key material.** It is a debugging aid for a
+> locally built Debug stack. Never run a trace build against a system whose
+> traffic must stay confidential.
+
+### Enabling the trace
+
+The trace is compiled out of every normal build. Build the stack with
+
+```bash
+dotnet build -c Debug -p:OpcUaCryptoTrace=true
+```
+
+which defines `OPCUA_CRYPTOTRACE`. Without it the calls and the evaluation of
+their arguments are removed by the compiler (`[Conditional]`) and the printing
+code is not in the assembly. The build fails with `OPCUA0002` when the property
+is combined with a configuration other than `Debug` or with `pack`, and
+`CryptoTrace.cs` carries an `#error` for a Release build that defines the
+symbol some other way.
+
+A trace build prints from the start. These environment variables are read once
+when the process starts:
+
+| Variable | Effect |
+| --- | --- |
+| `OPCUA_CRYPTOTRACE=0` | Start with the trace paused. |
+| `OPCUA_CRYPTOTRACE_MESSAGES` | Messages printed per token and direction. Default 2; a message that fails to decrypt or verify is always printed. |
+| `OPCUA_CRYPTOTRACE_FULL=1` | Print every value in full instead of the shortened form. |
+| `OPCUA_CRYPTOTRACE_FILE` | A file that receives a copy of the console output. |
+
+### Reading the output
+
+Each block is written in one piece, so other console output cannot land in the
+middle of it. The header carries the channel id and the token id, which is
+enough to split a run with several channels afterwards (`grep "Channel 5 "`).
+
+```text
+============ Channel 7 Token 1 ComputeKeys http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP256 SignAndEncrypt ============
+  KeyDerivationAlgorithm=HKDFSha256
+  ClientNonce                 Len=64:1750F183...366DA012 #997c4d0c
+  ServerNonce                 Len=64:B0F2FF51...0AE7A197 #25a09d0a
+  PreviousSecret              Len=0:---
+  SharedSecret                Len=32:AE3FB29E...77D0CF86 #3bf7e606
+  IKM                         Len=32:AE3FB29E...77D0CF86 #3bf7e606
+  ClientSalt                  Len=142:40006F70...0AE7A197 #9bb903fc
+  PRK                         Len=32:5E385A5F...74A44CF3 #821e1149
+  ClientKeyData               Len=64:5D704BDF...5412DDC5 #d034cdce
+  ClientSigningKey            Len=32:5D704BDF...FF001F15 #d77ba426
+  ClientEncryptingKey         Len=16:F96C8EF85E67C08A667BA438F832CD30 #c25e2e17
+  ClientInitializationVector  Len=16:00D4F2B933085AA4C9AA4B0B5412DDC5 #6c812f74
+  ServerSalt                  Len=142:40006F70...366DA012 #eabe11e8
+  PRK                         Len=32:BA315D55...7B3DB8B6 #9ff590f9
+  ServerKeyData               Len=64:79090599...75DB2DC8 #4dd053ed
+  ServerSigningKey            Len=32:79090599...CDDBFC01 #1a95bd8f
+  ServerEncryptingKey         Len=16:5594860D6B879E281C3048857B93C296 #edf23a6a
+  ServerInitializationVector  Len=16:64B8B3DD046CAC0D2E51F3C175DB2DC8 #ad3f3c5e
+============ Channel 7 Token 1 ComputeKeys http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP256 SignAndEncrypt Finished ============
+```
+
+The values above are from a test run with throwaway keys.
+
+- The labels are the names used by OPC 10000-6 and are the same on the client
+  and on the server (`ClientSalt`, `ServerEncryptingKey`; never local/remote).
+  Both sides therefore print the same lines for the same channel and token, and
+  the first line that differs is where the two implementations diverge.
+- A value longer than 16 bytes is shortened to its first and last four bytes.
+  `#xxxxxxxx` is the first four bytes of the SHA-256 hash of the whole value;
+  it changes when any byte changes, including a swap of two bytes.
+- A post-quantum policy prints `IKMmlkem` and, for a hybrid policy, `IKMecc`
+  in place of `SharedSecret`.
+- `PRK` is only printed when the built-in HKDF runs. A registered
+  `IKeyDerivationProvider` derives the key data in one step.
+
+After the keys, the first messages secured with each token are printed when
+they are sent (`Encrypt`) and before they are decrypted (`Decrypt`): the keys
+used, the masked IV, the additional data, the ciphertext and the tag for an
+AEAD policy, or the signature for a Sign only channel. A later message is
+printed in red, together with the error, when it fails to decrypt or verify.
+
+### User identity token secrets
+
+The EphemeralKey negotiation for user identity tokens (OPC 10000-6 6.8.2) and
+the `EccEncryptedSecret` that protects a UserName or issued token are traced
+with the same labels on the client and on the server:
+
+- `RequestHeader ECDHPolicyUri` — the policy URI in the additional parameters
+  of a CreateSession or ActivateSession request, printed by the client when it
+  sends it and by the server when it reads it.
+- `ResponseHeader ECDHKey` — the `PublicKey` and `Signature` of the
+  `EphemeralKeyType` in the response, printed by the server when it adds the
+  key and by the client when it receives it, before the signature is checked.
+  A rejected policy prints the status code instead.
+- `EccEncryptedSecret Encrypt` and `EccEncryptedSecret Decrypt` — the sender
+  and receiver nonces, the shared secret, `IKM`, `Salt`, `PRK`, `KeyData`, the
+  encrypting key and IV, the additional data, the plaintext and the encrypted
+  data. The sender also prints the signed data and the signature; the receiver
+  prints them in an `EccEncryptedSecret Verify` block before it checks the
+  signature. A failed decryption ends the block in red with the error.
+
+> `PlainText` is the nonce, the secret and the padding. A short password is
+> therefore readable in full on the console.
+
+### Scope
+
+The trace covers the symmetric keys of an `opc.tcp` secure channel and the
+ECC user identity token secrets. It does not cover the asymmetric
+OpenSecureChannel signature, the `RsaEncryptedSecret` or PubSub.
+
+## 7. Related references
 
 - [Dependency Injection](DependencyInjection.md) — how the
   stack composes its services, including telemetry, around

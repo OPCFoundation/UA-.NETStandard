@@ -177,12 +177,13 @@ namespace Opc.Ua.Bindings
                         nameof(securityPolicyUri));
 
                 Certificate borrowed = instanceEntry.Certificate;
-                if (borrowed.RawData.Length > TcpMessageLimits.MaxCertificateSize)
+                int maxCertificateSize = TcpMessageLimits.GetMaxCertificateSize(borrowed);
+                if (borrowed.RawData.Length > maxCertificateSize)
                 {
                     throw new ArgumentException(
                         Utils.Format(
                             "The DER encoded certificate may not be more than {0} bytes.",
-                            TcpMessageLimits.MaxCertificateSize
+                            maxCertificateSize
                         ),
                         nameof(serverCertificate));
                 }
@@ -1216,13 +1217,25 @@ namespace Opc.Ua.Bindings
         {
             try
             {
-                if (message.Count > ReceiveBufferSize)
+                // a connection negotiated with Hello2 has its own chunk size
+                // for the OpenSecureChannel messages.
+                int receiveLimit = ReceiveBufferSize;
+                if (ConnectionChunkSize > 0 &&
+                    message.Count >= TcpMessageLimits.MessageTypeAndSize &&
+                    TcpMessageType.IsType(
+                        BitConverter.ToUInt32(message.GetArray(), message.Offset),
+                        TcpMessageType.Open))
+                {
+                    receiveLimit = ConnectionChunkSize;
+                }
+
+                if (message.Count > receiveLimit)
                 {
                     var result = ServiceResult.Create(
                         StatusCodes.BadTcpMessageTooLarge,
                         "Message size {0} bytes exceeds the negotiated receive buffer size of {1} bytes.",
                         message.Count,
-                        ReceiveBufferSize);
+                        receiveLimit);
                     BufferManager.ReturnBuffer(message.GetArray(), "OnChunkReceived");
                     OnTransportError(result);
                     return;
@@ -3064,6 +3077,33 @@ namespace Opc.Ua.Bindings
         /// The size of the send buffer.
         /// </summary>
         protected int SendBufferSize { get; set; }
+
+        /// <summary>
+        /// The size of the chunks of the OpenSecureChannel messages, in both
+        /// directions, if the connection was negotiated with the Hello2 and
+        /// Acknowledge2 messages (RevisedConnectionChunkSize). Zero for a
+        /// connection negotiated with Hello and Acknowledge, which has one
+        /// buffer size per direction for all messages.
+        /// </summary>
+        protected int ConnectionChunkSize { get; set; }
+
+        /// <summary>
+        /// Whether the connection was negotiated with the Hello2 and
+        /// Acknowledge2 messages.
+        /// </summary>
+        protected bool UsesHello2 => ConnectionChunkSize > 0;
+
+        /// <summary>
+        /// The largest OpenSecureChannel message chunk the channel sends.
+        /// </summary>
+        protected int AsymmetricSendBufferSize =>
+            ConnectionChunkSize > 0 ? ConnectionChunkSize : SendBufferSize;
+
+        /// <summary>
+        /// The largest OpenSecureChannel message chunk the channel accepts.
+        /// </summary>
+        protected int AsymmetricReceiveBufferSize =>
+            ConnectionChunkSize > 0 ? ConnectionChunkSize : ReceiveBufferSize;
 
         /// <summary>
         /// The maximum size for a request message.

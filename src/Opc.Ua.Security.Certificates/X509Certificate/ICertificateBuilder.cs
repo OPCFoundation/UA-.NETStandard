@@ -32,28 +32,32 @@ namespace Opc.Ua.Security.Certificates
     /// </summary>
     public interface ICertificateBuilderPublicKey :
         ICertificateBuilderRSAPublicKey,
-        ICertificateBuilderECDsaPublicKey;
+        ICertificateBuilderECDsaPublicKey,
+        ICertificateBuilderMLDsaPublicKey;
 
     /// <summary>
     /// The interface to set key parameters.
     /// </summary>
     public interface ICertificateBuilderParameter :
         ICertificateBuilderRSAParameter,
-        ICertificateBuilderECCParameter;
+        ICertificateBuilderECCParameter,
+        ICertificateBuilderMLDsaParameter;
 
     /// <summary>
     /// The interface to create a certificate.
     /// </summary>
     public interface ICertificateBuilderCreate :
         ICertificateBuilderCreateForRSA,
-        ICertificateBuilderCreateForECDsa;
+        ICertificateBuilderCreateForECDsa,
+        ICertificateBuilderCreateForMLDsa;
 
     /// <summary>
     /// The interface to use a signature generator.
     /// </summary>
     public interface ICertificateBuilderCreateGenerator :
         ICertificateBuilderCreateForRSAGenerator,
-        ICertificateBuilderCreateForECDsaGenerator;
+        ICertificateBuilderCreateForECDsaGenerator,
+        ICertificateBuilderCreateForMLDsaGenerator;
 
     /// <summary>
     /// The interface to create a RSA based certificate.
@@ -68,6 +72,13 @@ namespace Opc.Ua.Security.Certificates
     public interface ICertificateBuilderCreateForECDsaAny :
         ICertificateBuilderCreateForECDsa,
         ICertificateBuilderCreateForECDsaGenerator;
+
+    /// <summary>
+    /// The interface to create a ML-DSA based certificate.
+    /// </summary>
+    public interface ICertificateBuilderCreateForMLDsaAny :
+        ICertificateBuilderCreateForMLDsa,
+        ICertificateBuilderCreateForMLDsaGenerator;
 
     /// <summary>
     /// The interface to set the mandatory certificate
@@ -293,5 +304,61 @@ namespace Opc.Ua.Security.Certificates
         /// </summary>
         /// <returns>The signed certificate.</returns>
         Certificate CreateForECDsa(X509SignatureGenerator generator);
+    }
+
+    /// <summary>
+    /// The interface to select the ML-DSA parameter set.
+    /// </summary>
+    public interface ICertificateBuilderMLDsaParameter
+    {
+        /// <summary>
+        /// Set the ML-DSA parameter set of the key pair to create.
+        /// </summary>
+        /// <param name="parameterSet">The ML-DSA parameter set.</param>
+        ICertificateBuilderCreateForMLDsaAny SetMLDsaParameterSet(MLDsaParameterSet parameterSet);
+    }
+
+    /// <summary>
+    /// The interface to set a ML-DSA public key for a certificate.
+    /// </summary>
+    public interface ICertificateBuilderMLDsaPublicKey
+    {
+        /// <summary>
+        /// Set the public key using a ASN.1 encoded SubjectPublicKeyInfo.
+        /// </summary>
+        /// <param name="publicKey">The public key as encoded byte array.</param>
+        ICertificateBuilderCreateForMLDsaAny SetMLDsaPublicKey(byte[] publicKey);
+    }
+
+    /// <summary>
+    /// The interface to create a certificate using the ML-DSA algorithm.
+    /// </summary>
+    public interface ICertificateBuilderCreateForMLDsa
+    {
+        /// <summary>
+        /// Create the ML-DSA certificate with a pure ML-DSA signature
+        /// (FIPS 204, RFC 9881). Without an issuer the certificate is
+        /// self-signed; the issuer needs a ML-DSA private key.
+        /// </summary>
+        /// <returns>The signed certificate.</returns>
+        /// <exception cref="System.NotSupportedException">
+        /// The platform has no ML-DSA, or the settings are incomplete.
+        /// </exception>
+        Certificate CreateForMLDsa();
+    }
+
+    /// <summary>
+    /// The interface to create a certificate using a signature generator for a ML-DSA key.
+    /// </summary>
+    public interface ICertificateBuilderCreateForMLDsaGenerator
+    {
+        /// <summary>
+        /// Create the ML-DSA certificate with signature using an external generator.
+        /// </summary>
+        /// <returns>The signed certificate.</returns>
+        /// <exception cref="System.NotSupportedException">
+        /// The platform has no ML-DSA, or the settings are incomplete.
+        /// </exception>
+        Certificate CreateForMLDsa(X509SignatureGenerator generator);
     }
 }

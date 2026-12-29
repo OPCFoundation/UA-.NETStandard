@@ -5041,6 +5041,9 @@
   <opc:ObjectType SymbolicName="EccCurve25519ApplicationCertificateType" BaseType="EccApplicationCertificateType" PartNo="12"></opc:ObjectType>
   <opc:ObjectType SymbolicName="EccCurve448ApplicationCertificateType" BaseType="EccApplicationCertificateType" PartNo="12"></opc:ObjectType>
 
+  <opc:ObjectType SymbolicName="PqcApplicationCertificateType" BaseType="ApplicationCertificateType" IsAbstract="true" PartNo="12"></opc:ObjectType>
+  <opc:ObjectType SymbolicName="PqcMlDsaApplicationCertificateType" BaseType="PqcApplicationCertificateType" PartNo="12"></opc:ObjectType>
+
 
   <opc:ObjectType SymbolicName="ConfigurationFileType" BaseType="ua:FileType" PartNo="12">
     <opc:Children>

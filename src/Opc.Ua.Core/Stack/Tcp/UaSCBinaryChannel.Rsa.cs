@@ -42,7 +42,7 @@ namespace Opc.Ua.Bindings
                 m_logger.UaSCChannelLog7(dataToEncrypt.Count, inputBlockSize);
             }
 
-            byte[] encryptedBuffer = BufferManager.TakeBuffer(SendBufferSize, "Rsa_Encrypt");
+            byte[] encryptedBuffer = BufferManager.TakeBuffer(AsymmetricSendBufferSize, "Rsa_Encrypt");
             Array.Copy(
                 headerToCopy.GetArray(),
                 headerToCopy.Offset,

@@ -155,6 +155,10 @@ namespace Opc.Ua.Security.Certificates
                 case Oids.ECDsaWithSha384:
                 case Oids.ECDsaWithSha512:
                     return VerifyForECDsa(certificate);
+                case Oids.MLDsa44:
+                case Oids.MLDsa65:
+                case Oids.MLDsa87:
+                    return VerifyForMLDsa(certificate);
                 default:
                     throw new CryptographicException(
                         "Failed to verify signature due to unknown signature algorithm.");
@@ -190,6 +194,37 @@ namespace Opc.Ua.Security.Certificates
                 return false;
             }
             return key.VerifyData(Tbs, decodedSignature, Name);
+        }
+
+        /// <summary>
+        /// Verify the pure ML-DSA signature with the ML-DSA public key of the signer.
+        /// </summary>
+        /// <remarks>
+        /// The signature is over the DER encoded Tbs with an empty context
+        /// (RFC 9881). The parameter set of the key has to be the one the
+        /// signature algorithm names.
+        /// </remarks>
+        /// <exception cref="CryptographicException">The platform has no ML-DSA.</exception>
+        private bool VerifyForMLDsa(X509Certificate2 certificate)
+        {
+#if NET10_0_OR_GREATER
+            if (!MLDsa.IsSupported || certificate.GetKeyAlgorithm() != SignatureAlgorithm)
+            {
+                return false;
+            }
+
+            // SYSLIB5006: the ML-DSA members of X509Certificate2 are marked as
+            // experimental in .NET 10.
+#pragma warning disable SYSLIB5006
+            using MLDsa? key = certificate.GetMLDsaPublicKey();
+#pragma warning restore SYSLIB5006
+            return key != null &&
+                Signature.Length == key.Algorithm.SignatureSizeInBytes &&
+                key.VerifyData(Tbs, Signature);
+#else
+            throw new CryptographicException(
+                "Failed to verify signature, ML-DSA is not supported on this platform.");
+#endif
         }
 
         /// <summary>

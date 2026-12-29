@@ -1776,7 +1776,9 @@ namespace Opc.Ua
                 fileName.Append(ch);
             }
 
-            string signatureQualifier = X509Utils.GetECDsaQualifier(certificate);
+            string signatureQualifier = MLDsaUtils.TryGetParameterSet(certificate, out MLDsaParameterSet parameterSet)
+                ? parameterSet.ToString()
+                : X509Utils.GetECDsaQualifier(certificate);
             if (!string.IsNullOrEmpty(signatureQualifier))
             {
                 fileName.Append(" [")

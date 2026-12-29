@@ -107,6 +107,74 @@ namespace Opc.Ua.Bindings
                     StatusCodes.BadSecurityPolicyRejected,
                     "Unsupported security policy.");
 
+        /// <summary>
+        /// Checks that the connection can carry the OpenSecureChannel messages
+        /// of the SecurityPolicy of the channel: a post-quantum policy needs a
+        /// connection negotiated with Hello2 and Acknowledge2, and the chunk
+        /// size for the OpenSecureChannel messages is at least the
+        /// MinimumChunkSize of the policy (OPC 10000-6, SecurityPolicy,
+        /// Hello Message and Hello2 Message).
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The connection does not meet the requirements of the SecurityPolicy.
+        /// </exception>
+        protected void ValidateMinimumChunkSize()
+        {
+            SecurityPolicyInfo? securityPolicy = SecurityPolicy;
+            if (securityPolicy == null || SecurityMode == MessageSecurityMode.None)
+            {
+                return;
+            }
+
+            if (securityPolicy.IsPqc && !UsesHello2)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "The security policy {0} requires a connection negotiated with a Hello2 message.",
+                    securityPolicy.Name);
+            }
+
+            int minimumChunkSize = securityPolicy.MinimumChunkSize;
+            if (AsymmetricSendBufferSize < minimumChunkSize ||
+                AsymmetricReceiveBufferSize < minimumChunkSize)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "The chunk sizes of the connection for OpenSecureChannel messages (send {0}, " +
+                    "receive {1} bytes) are below the minimum chunk size of the security policy {2} ({3} bytes).",
+                    AsymmetricSendBufferSize,
+                    AsymmetricReceiveBufferSize,
+                    securityPolicy.Name,
+                    minimumChunkSize);
+            }
+        }
+
+        /// <summary>
+        /// Returns the largest MinimumChunkSize of the SecurityPolicies of the
+        /// endpoints the channel serves, which is the smallest chunk size for
+        /// OpenSecureChannel messages the server has to be able to accept.
+        /// </summary>
+        protected int GetEndpointMinimumChunkSize()
+        {
+            int minimumChunkSize = TcpMessageLimits.MinBufferSize;
+            if (m_endpoints != null)
+            {
+                foreach (EndpointDescription endpoint in m_endpoints)
+                {
+                    if (string.IsNullOrEmpty(endpoint.SecurityPolicyUri))
+                    {
+                        continue;
+                    }
+                    SecurityPolicyInfo? policy = SecurityPolicyRegistry.GetInfo(endpoint.SecurityPolicyUri!);
+                    if (policy != null && policy.MinimumChunkSize > minimumChunkSize)
+                    {
+                        minimumChunkSize = policy.MinimumChunkSize;
+                    }
+                }
+            }
+            return Math.Min(minimumChunkSize, TcpMessageLimits.MaxBufferSize);
+        }
+
         private bool UsesKeyAgreement => SecurityPolicy?.EphemeralKeyAlgorithm is
             CertificateKeyAlgorithm.RSADH or
             CertificateKeyAlgorithm.NistP256 or
@@ -114,7 +182,8 @@ namespace Opc.Ua.Bindings
             CertificateKeyAlgorithm.BrainpoolP256r1 or
             CertificateKeyAlgorithm.BrainpoolP384r1 or
             CertificateKeyAlgorithm.Curve25519 or
-            CertificateKeyAlgorithm.Curve448;
+            CertificateKeyAlgorithm.Curve448 or
+            CertificateKeyAlgorithm.MLKem;
 
         /// <summary>
         /// Builds a new owned collection holding the entry's certificate
@@ -209,14 +278,26 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Validates the nonce.
+        /// Creates the local nonce.
         /// </summary>
-        protected byte[]? CreateNonce(Certificate? certificate)
+        /// <param name="certificate">The local certificate.</param>
+        /// <param name="responder">
+        /// <see langword="true"/> when the nonce answers the remote nonce that
+        /// was already accepted by <see cref="ValidateNonce"/>, which is the
+        /// ServerNonce of an OpenSecureChannel response. A policy that uses a
+        /// key encapsulation mechanism needs the remote EphemeralKey to create it.
+        /// </param>
+        protected byte[]? CreateNonce(Certificate? certificate, bool responder = false)
         {
             SecurityPolicyInfo? securityPolicy = SecurityPolicy;
             if (securityPolicy == null)
             {
                 return null;
+            }
+
+            if (securityPolicy.UsesKeyEncapsulation)
+            {
+                return CreateLocalNonce(securityPolicy, responder);
             }
 
             switch (securityPolicy.CertificateKeyFamily)
@@ -244,7 +325,13 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Validates the nonce.
         /// </summary>
-        protected bool ValidateNonce(Certificate? certificate, byte[] nonce)
+        /// <param name="certificate">The remote certificate.</param>
+        /// <param name="nonce">The nonce received from the peer.</param>
+        /// <param name="responder">
+        /// <see langword="true"/> when the nonce is the answer to the local
+        /// nonce, which is the ServerNonce of an OpenSecureChannel response.
+        /// </param>
+        protected bool ValidateNonce(Certificate? certificate, byte[] nonce, bool responder = false)
         {
             // no nonce needed for no security.
             if (SecurityMode == MessageSecurityMode.None)
@@ -259,9 +346,29 @@ namespace Opc.Ua.Bindings
             }
 
             // check the length.
-            if (nonce == null || nonce.Length != securityPolicy.SecureChannelNonceLength)
+            int expectedLength = responder
+                ? securityPolicy.ResponderNonceLength
+                : securityPolicy.SecureChannelNonceLength;
+
+            if (nonce == null || nonce.Length != expectedLength)
             {
                 return false;
+            }
+
+            if (securityPolicy.UsesKeyEncapsulation)
+            {
+                // The checks on the EphemeralKey or the ciphertext reject a bad
+                // value by throwing, as for the other key-agreement policies.
+                try
+                {
+                    CreateRemoteNonce(securityPolicy, nonce, responder);
+                    return true;
+                }
+                catch (ArgumentException e)
+                {
+                    m_logger.UaSCChannelNonceRejected(e);
+                    return false;
+                }
             }
 
             // A nonce the peer chose is data, not a programming error: the
@@ -354,7 +461,7 @@ namespace Opc.Ua.Bindings
             }
         }
 
-        private byte[]? CreateLocalNonce(SecurityPolicyInfo securityPolicy)
+        private byte[]? CreateLocalNonce(SecurityPolicyInfo securityPolicy, bool responder = false)
         {
             lock (m_nonceLock)
             {
@@ -362,14 +469,26 @@ namespace Opc.Ua.Bindings
                 {
                     throw new ObjectDisposedException(nameof(UaSCUaBinaryChannel));
                 }
-                var localNonce = Nonce.CreateNonce(securityPolicy);
+                Nonce localNonce = responder
+                    ? Nonce.CreateResponderNonce(securityPolicy, m_remoteNonce)
+                    : Nonce.CreateNonce(securityPolicy);
                 m_localNonce?.Dispose();
                 m_localNonce = localNonce;
                 return localNonce.Data;
             }
         }
 
-        private void CreateRemoteNonce(SecurityPolicyInfo securityPolicy, byte[] data)
+        private static Nonce ParseRemoteNonce(SecurityPolicyInfo securityPolicy, byte[] data, bool responder)
+        {
+            if (responder)
+            {
+                return Nonce.CreateResponderNonce(securityPolicy, data);
+            }
+
+            return Nonce.CreateNonce(securityPolicy, data);
+        }
+
+        private void CreateRemoteNonce(SecurityPolicyInfo securityPolicy, byte[] data, bool responder = false)
         {
             lock (m_nonceLock)
             {
@@ -377,7 +496,7 @@ namespace Opc.Ua.Bindings
                 {
                     throw new ObjectDisposedException(nameof(UaSCUaBinaryChannel));
                 }
-                var remoteNonce = Nonce.CreateNonce(securityPolicy, data);
+                Nonce remoteNonce = ParseRemoteNonce(securityPolicy, data, responder);
                 m_remoteNonce?.Dispose();
                 m_remoteNonce = remoteNonce;
             }
@@ -475,7 +594,7 @@ namespace Opc.Ua.Bindings
             }
 
             if (headerSize >=
-                SendBufferSize -
+                AsymmetricSendBufferSize -
                 TcpMessageLimits.SequenceHeaderSize -
                 GetAsymmetricSignatureSize(senderCertificate) -
                 1)
@@ -484,7 +603,7 @@ namespace Opc.Ua.Bindings
                     StatusCodes.BadInternalError,
                     "AsymmetricSecurityHeader is {0} bytes which is too large for the send buffer size of {1} bytes.",
                     headerSize,
-                    SendBufferSize);
+                    AsymmetricSendBufferSize);
             }
 
             return headerSize;
@@ -519,7 +638,7 @@ namespace Opc.Ua.Bindings
             }
 
             if (headerSize >=
-                SendBufferSize -
+                AsymmetricSendBufferSize -
                 TcpMessageLimits.SequenceHeaderSize -
                 GetAsymmetricSignatureSize(senderCertificate) -
                 1)
@@ -528,7 +647,7 @@ namespace Opc.Ua.Bindings
                     StatusCodes.BadInternalError,
                     "AsymmetricSecurityHeader is {0} bytes which is too large for the send buffer size of {1} bytes.",
                     headerSize,
-                    SendBufferSize);
+                    AsymmetricSendBufferSize);
             }
 
             return headerSize;
@@ -555,6 +674,7 @@ namespace Opc.Ua.Bindings
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
                 case AsymmetricSignatureAlgorithm.EcdsaPure25519:
                 case AsymmetricSignatureAlgorithm.EcdsaPure448:
+                case AsymmetricSignatureAlgorithm.MLDsa65:
                     return CryptoUtils.GetSignatureLength(senderCertificate!);
                 default:
                     return 0;
@@ -678,13 +798,13 @@ namespace Opc.Ua.Bindings
                 encoder.WriteByteString(null, (byte[]?)null);
             }
 
-            if (encoder.Position - start > SendBufferSize)
+            if (encoder.Position - start > AsymmetricSendBufferSize)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInternalError,
                     "AsymmetricSecurityHeader is {0} bytes which is too large for the send buffer size of {1} bytes.",
                     encoder.Position - start,
-                    SendBufferSize);
+                    AsymmetricSendBufferSize);
             }
         }
 
@@ -730,7 +850,7 @@ namespace Opc.Ua.Bindings
             occupiedSize +=
                 (plainTextSize + plainTextBlockSize - 1) / plainTextBlockSize * cipherTextBlockSize;
 
-            return SendBufferSize - occupiedSize;
+            return AsymmetricSendBufferSize - occupiedSize;
         }
 
         /// <summary>
@@ -759,7 +879,7 @@ namespace Opc.Ua.Bindings
 
             return Math.Max(
                 TcpMessageLimits.MaxCertificateSize,
-                ReceiveBufferSize - occupiedSize);
+                AsymmetricReceiveBufferSize - occupiedSize);
         }
 
         /// <summary>
@@ -825,12 +945,12 @@ namespace Opc.Ua.Bindings
             bool success = false;
             var chunksToSend = new BufferCollection();
 
-            byte[] buffer = BufferManager.TakeBuffer(SendBufferSize, "WriteAsymmetricMessage");
+            byte[] buffer = BufferManager.TakeBuffer(AsymmetricSendBufferSize, "WriteAsymmetricMessage");
             BinaryEncoder? encoder = null;
 
             try
             {
-                encoder = new BinaryEncoder(buffer, 0, SendBufferSize, Quotas.MessageContext);
+                encoder = new BinaryEncoder(buffer, 0, AsymmetricSendBufferSize, Quotas.MessageContext);
 
                 int headerSize = 0;
                 if (senderCertificateChain != null && senderCertificateChain.Count > 0)
@@ -872,7 +992,7 @@ namespace Opc.Ua.Bindings
                 // calculate the space available.
                 int plainTextBlockSize = GetPlainTextBlockSize(receiverCertificate);
                 int cipherTextBlockSize = GetCipherTextBlockSize(receiverCertificate);
-                int maxCipherTextSize = SendBufferSize - headerSize;
+                int maxCipherTextSize = AsymmetricSendBufferSize - headerSize;
                 int maxCipherBlocks = maxCipherTextSize / cipherTextBlockSize;
                 int maxPlainTextSize = maxCipherBlocks * plainTextBlockSize;
                 int maxPayloadSize = maxPlainTextSize -
@@ -888,7 +1008,7 @@ namespace Opc.Ua.Bindings
                         StatusCodes.BadEncodingLimitsExceeded,
                         "The {0} byte asymmetric message body does not fit into a single chunk of {1} bytes.",
                         messageBody.Count,
-                        SendBufferSize);
+                        AsymmetricSendBufferSize);
                 }
 
                 int bytesToWrite = messageBody.Count;
@@ -1039,7 +1159,7 @@ namespace Opc.Ua.Bindings
                     {
                         encoder.Dispose();
                         // ostrm is disposed by the encoder.
-                        var ostrm = new MemoryStream(buffer, 0, SendBufferSize);
+                        var ostrm = new MemoryStream(buffer, 0, AsymmetricSendBufferSize);
                         ostrm.Seek(header.Count, SeekOrigin.Current);
                         encoder = new BinaryEncoder(ostrm, Quotas.MessageContext, false);
                     }
@@ -1102,12 +1222,12 @@ namespace Opc.Ua.Bindings
             bool success = false;
             var chunksToSend = new BufferCollection();
 
-            byte[] buffer = BufferManager.TakeBuffer(SendBufferSize, "WriteAsymmetricMessage", ct);
+            byte[] buffer = BufferManager.TakeBuffer(AsymmetricSendBufferSize, "WriteAsymmetricMessage", ct);
             BinaryEncoder? encoder = null;
 
             try
             {
-                encoder = new BinaryEncoder(buffer, 0, SendBufferSize, Quotas.MessageContext);
+                encoder = new BinaryEncoder(buffer, 0, AsymmetricSendBufferSize, Quotas.MessageContext);
 
                 int headerSize = 0;
                 if (senderCertificateChain != null && senderCertificateChain.Count > 0)
@@ -1149,7 +1269,7 @@ namespace Opc.Ua.Bindings
                 // calculate the space available.
                 int plainTextBlockSize = GetPlainTextBlockSize(receiverCertificate);
                 int cipherTextBlockSize = GetCipherTextBlockSize(receiverCertificate);
-                int maxCipherTextSize = SendBufferSize - headerSize;
+                int maxCipherTextSize = AsymmetricSendBufferSize - headerSize;
                 int maxCipherBlocks = maxCipherTextSize / cipherTextBlockSize;
                 int maxPlainTextSize = maxCipherBlocks * plainTextBlockSize;
                 int maxPayloadSize = maxPlainTextSize -
@@ -1165,7 +1285,7 @@ namespace Opc.Ua.Bindings
                         StatusCodes.BadEncodingLimitsExceeded,
                         "The {0} byte asymmetric message body does not fit into a single chunk of {1} bytes.",
                         messageBody.Count,
-                        SendBufferSize);
+                        AsymmetricSendBufferSize);
                 }
 
                 int bytesToWrite = messageBody.Count;
@@ -1316,7 +1436,7 @@ namespace Opc.Ua.Bindings
                     {
                         encoder.Dispose();
                         // ostrm is disposed by the encoder.
-                        var ostrm = new MemoryStream(buffer, 0, SendBufferSize);
+                        var ostrm = new MemoryStream(buffer, 0, AsymmetricSendBufferSize);
                         ostrm.Seek(header.Count, SeekOrigin.Current);
                         encoder = new BinaryEncoder(ostrm, Quotas.MessageContext, false);
                     }
@@ -1912,6 +2032,20 @@ namespace Opc.Ua.Bindings
                                 policy.Name);
                         }
                         break;
+                    case CertificateKeyFamily.MLDSA:
+                        // the certificate type does not name the parameter set of the key:
+                        // it has to be the one of the policy or a stronger one.
+                        if (leaf && !CryptoUtils.IsMLDsaKeyAllowed(policy.CertificateKeyAlgorithm, algorithm))
+                        {
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadCertificatePolicyCheckFailed,
+                                "The sender certificate key ({0}) is not allowed by security policy {1}, " +
+                                "which requires at least {2}.",
+                                algorithm,
+                                policy.Name,
+                                policy.CertificateKeyAlgorithm);
+                        }
+                        break;
                 }
             }
         }
@@ -2293,7 +2427,7 @@ namespace Opc.Ua.Bindings
             if (policy.AsymmetricSignatureAlgorithm == AsymmetricSignatureAlgorithm.None ||
                 policy.EphemeralKeyAlgorithm != CertificateKeyAlgorithm.None)
             {
-                byte[] encryptedBuffer = BufferManager.TakeBuffer(SendBufferSize, "Encrypt");
+                byte[] encryptedBuffer = BufferManager.TakeBuffer(AsymmetricSendBufferSize, "Encrypt");
 
                 Array.Copy(
                     headerToCopy.GetArray(),

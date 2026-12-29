@@ -415,6 +415,85 @@
     </opc:Response>
   </opc:ServiceType>
 
+  <opc:ComplexType Name="UserTokenPolicyReference" AllowArrays="true" PartNo="4">
+    <opc:Documentation>Describes a UserTokenPolicy available for a SecurityConfiguration.</opc:Documentation>
+    <opc:Field Name="Policy" DataType="s0:UInt32">
+      <opc:Documentation>The index of a UserTokenPolicy in the containing ServerEndpointConfiguration.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="SecurityPolicyUri" DataType="s0:String">
+      <opc:Documentation>The SecurityPolicy to use with the UserTokenPolicy. It overrides any SecurityPolicyUri specified in the Policy field.</opc:Documentation>
+    </opc:Field>
+  </opc:ComplexType>
+
+  <opc:ComplexType Name="EndpointSecurityConfiguration" AllowArrays="true" PartNo="4">
+    <opc:Documentation>Describes a security configuration available for an Endpoint.</opc:Documentation>
+    <opc:Field Name="SecurityPolicyUri" DataType="s0:String">
+      <opc:Documentation>The URI for the SecurityPolicy.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="SecurityModes" DataType="MessageSecurityMode" ValueRank="0">
+      <opc:Documentation>The SecurityModes that may be used. The MessageSecurityMode None is only valid if the SecurityPolicyUri is None.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="ServerCertificate" DataType="s0:Int32">
+      <opc:Documentation>The index of a ServerCertificate in the containing ServerEndpointConfiguration that is used with this Endpoint.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="UserTokenPolicies" DataType="UserTokenPolicyReference" ValueRank="0">
+      <opc:Documentation>The user identity tokens that the Server will accept with this SecurityConfiguration, in the order in which they are to appear in an EndpointDescription.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="SecurityLevel" DataType="s0:Byte">
+      <opc:Documentation>A numeric value that indicates how secure this SecurityConfiguration is compared to other SecurityConfigurations for the same Server.</opc:Documentation>
+    </opc:Field>
+  </opc:ComplexType>
+
+  <opc:ComplexType Name="EndpointGroup" AllowArrays="true" PartNo="4">
+    <opc:Documentation>Describes a network address and TransportProfile and the security configurations it supports.</opc:Documentation>
+    <opc:Field Name="EndpointUrl" DataType="s0:String">
+      <opc:Documentation>The URL for the Endpoint.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="TransportProfileUri" DataType="s0:String">
+      <opc:Documentation>The URI of the TransportProfile supported by the Endpoint.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="SecurityConfigurations" DataType="s0:UInt32" ValueRank="0">
+      <opc:Documentation>The indexes of the SecurityConfigurations in the containing ServerEndpointConfiguration that are available on this Endpoint.</opc:Documentation>
+    </opc:Field>
+  </opc:ComplexType>
+
+  <opc:ComplexType Name="ServerEndpointConfiguration" PartNo="4">
+    <opc:Documentation>Describes the Endpoints exposed by a Server.</opc:Documentation>
+    <opc:Field Name="Server" DataType="ApplicationDescription">
+      <opc:Documentation>The description of the Server.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="ServerCertificates" DataType="ApplicationInstanceCertificate" ValueRank="0">
+      <opc:Documentation>The ApplicationInstanceCertificates issued to the Server.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="UserTokenPolicies" DataType="UserTokenPolicy" ValueRank="0">
+      <opc:Documentation>The user identity tokens that the Server will accept. Each element shall have a unique PolicyId.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="SecurityConfigurations" DataType="EndpointSecurityConfiguration" ValueRank="0">
+      <opc:Documentation>The security configurations available on the Endpoints.</opc:Documentation>
+    </opc:Field>
+    <opc:Field Name="Endpoints" DataType="EndpointGroup" ValueRank="0">
+      <opc:Documentation>The network addresses and TransportProfiles available.</opc:Documentation>
+    </opc:Field>
+  </opc:ComplexType>
+
+  <opc:ServiceType Name="GetEndpoints2" InterfaceType="Discovery">
+    <opc:Request>
+      <opc:Parameter Name="RequestHeader" DataType="RequestHeader" />
+      <opc:Parameter Name="EndpointUrl" DataType="s0:String" />
+      <opc:Parameter Name="LocaleIds" DataType="LocaleId" ValueRank="0" />
+      <opc:Parameter Name="TransportProfileUris" DataType="s0:String" ValueRank="0" />
+      <opc:Parameter Name="SecurityPolicyUris" DataType="s0:String" ValueRank="0" />
+    </opc:Request>
+    <opc:Response>
+      <opc:Parameter Name="ResponseHeader" DataType="ResponseHeader">
+        <opc:Documentation>A standard header included in all responses returned by servers.</opc:Documentation>
+      </opc:Parameter>
+      <opc:Parameter Name="Endpoints" DataType="ServerEndpointConfiguration">
+        <opc:Documentation>The endpoints that met the criteria specified in the request.</opc:Documentation>
+      </opc:Parameter>
+    </opc:Response>
+  </opc:ServiceType>
+
   <opc:ComplexType Name="RegisteredServer" AllowArrays="true" PartNo="4">
     <opc:Field Name="ServerUri" DataType="s0:String" />
     <opc:Field Name="ProductUri" DataType="s0:String" />

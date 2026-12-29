@@ -235,7 +235,8 @@ namespace Opc.Ua
                 senderIssuerCertificates = issuers;
             }
 
-            using Nonce senderNonce = m_nonceFactory(securityPolicy);
+            // a key encapsulation policy encapsulates to the receiver's EphemeralKey.
+            using Nonce senderNonce = CreateSenderNonce(securityPolicy, receiverEphemeralKey);
             using var secret = EncryptedSecret.CreateForEcc(
                 context: context,
                 securityPolicyUri: securityPolicyUri,
@@ -467,6 +468,16 @@ namespace Opc.Ua
 
         private readonly IssuedIdentityToken m_token;
         private readonly ISecurityPolicyRegistry m_securityPolicies;
+        private Nonce CreateSenderNonce(SecurityPolicyInfo securityPolicy, Nonce? receiverEphemeralKey)
+        {
+            if (securityPolicy.UsesKeyEncapsulation)
+            {
+                return Nonce.CreateResponderNonce(securityPolicy, receiverEphemeralKey);
+            }
+
+            return m_nonceFactory(securityPolicy);
+        }
+
         private readonly Func<SecurityPolicyInfo, Nonce> m_nonceFactory = Nonce.CreateNonce;
     }
 }

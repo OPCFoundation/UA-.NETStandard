@@ -479,6 +479,29 @@ namespace Opc.Ua.Server
                 requestHeader, endpointUrl, localeIds, profileUris, requestLifetime);
         }
 
+        /// <inheritdoc/>
+        public override async ValueTask<GetEndpoints2Response> GetEndpoints2Async(
+            SecureChannelContext secureChannelContext,
+            RequestHeader? requestHeader,
+            string? endpointUrl,
+            ArrayOf<string> localeIds,
+            ArrayOf<string> transportProfileUris,
+            ArrayOf<string> securityPolicyUris,
+            RequestLifetime requestLifetime)
+        {
+            // GetEndpoints2 returns the same endpoints as GetEndpoints in a form
+            // that does not repeat what they have in common (OPC 10000-4, 5.5.5).
+            GetEndpointsResponse response = await m_discoveryServices.GetEndpointsAsync(
+                requestHeader, endpointUrl, localeIds, transportProfileUris, requestLifetime)
+                .ConfigureAwait(false);
+
+            return new GetEndpoints2Response
+            {
+                ResponseHeader = response.ResponseHeader,
+                Endpoints = ServerEndpointConfigurations.Create(response.Endpoints, securityPolicyUris)
+            };
+        }
+
         /// <summary>
         /// Returns the endpoints that match the base address and endpoint url.
         /// </summary>

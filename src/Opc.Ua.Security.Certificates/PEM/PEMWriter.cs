@@ -145,6 +145,28 @@ namespace Opc.Ua.Security.Certificates
                                     HashAlgorithmName.SHA1,
                                     2000));
                     }
+#if NET10_0_OR_GREATER
+                    else if (MLDsaUtils.IsMLDsaPublicKey(certificate))
+                    {
+                        using MLDsa? mldsaPrivateKey = certificate.GetMLDsaPrivateKey();
+                        if (mldsaPrivateKey != null)
+                        {
+                            // write private key as PKCS#8, encrypted with PBES2.
+                            // SYSLIB5006: the PKCS#8 members of MLDsa are marked as
+                            // experimental in .NET 10.
+#pragma warning disable SYSLIB5006
+                            exportedPkcs8PrivateKey = password.IsEmpty || password.IsWhiteSpace()
+                                ? mldsaPrivateKey.ExportPkcs8PrivateKey()
+                                : mldsaPrivateKey.ExportEncryptedPkcs8PrivateKey(
+                                    password,
+                                    new PbeParameters(
+                                        PbeEncryptionAlgorithm.Aes256Cbc,
+                                        HashAlgorithmName.SHA256,
+                                        100_000));
+#pragma warning restore SYSLIB5006
+                        }
+                    }
+#endif
                     else
                     {
                         using ECDsa? ecdsaPrivateKey = certificate.GetECDsaPrivateKey();

@@ -192,7 +192,10 @@ namespace Opc.Ua.Bindings
             m_bufferManager = new BufferManager(
                 m_bufferManagerFactory.Create(
                     "KestrelTcpServer",
-                    m_quotas.MaxBufferSize,
+                    TcpMessageLimits.GetMaxBufferSize(
+                        m_quotas.MaxBufferSize,
+                        m_descriptions.Select(d => d.SecurityPolicyUri),
+                        settings.SecurityPolicyRegistry),
                     Telemetry));
             m_channels = new ConcurrentDictionary<uint, (TcpListenerChannel Channel, TaskCompletionSource<bool> Done)>();
             m_callback = callback;

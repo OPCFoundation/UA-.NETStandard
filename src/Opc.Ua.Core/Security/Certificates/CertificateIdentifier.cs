@@ -420,6 +420,13 @@ namespace Opc.Ua
         /// <param name="certificate">The certificate with a signature.</param>
         public static NodeId GetCertificateType(Certificate certificate)
         {
+            // the key, not the signature of the issuer, makes a ML-DSA certificate.
+            NodeId mldsaCertificateType = CryptoUtils.GetMLDsaCertificateTypeId(certificate);
+            if (!mldsaCertificateType.IsNull)
+            {
+                return mldsaCertificateType;
+            }
+
             switch (certificate.SignatureAlgorithm.Value)
             {
                 case Oids.ECDsaWithSha1:
@@ -451,6 +458,19 @@ namespace Opc.Ua
             {
                 return true;
             }
+
+            // a certificate with a ML-DSA key only matches the ML-DSA certificate type,
+            // whatever its parameter set is, and no other certificate matches that type.
+            if (MLDsaUtils.IsMLDsaPublicKey(certificate))
+            {
+                return certificateType == ObjectTypeIds.PqcMlDsaApplicationCertificateType;
+            }
+
+            if (certificateType == ObjectTypeIds.PqcMlDsaApplicationCertificateType)
+            {
+                return false;
+            }
+
             switch (certificate.SignatureAlgorithm.Value)
             {
                 case Oids.ECDsaWithSha1:
@@ -532,6 +552,7 @@ namespace Opc.Ua
             { ObjectTypes.EccBrainpoolP384r1ApplicationCertificateType, "BrainpoolP384r1" },
             { ObjectTypes.EccCurve25519ApplicationCertificateType, "Curve25519" },
             { ObjectTypes.EccCurve448ApplicationCertificateType, "Curve448" },
+            { ObjectTypes.PqcMlDsaApplicationCertificateType, "MlDsa" },
             { ObjectTypes.RsaSha256ApplicationCertificateType, "RsaSha256" },
             { ObjectTypes.RsaMinApplicationCertificateType, "RsaMin" },
             { ObjectTypes.ApplicationCertificateType, "Rsa" },

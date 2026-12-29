@@ -259,7 +259,8 @@ namespace Opc.Ua.Bindings
             }
 
             if (m_listenerBound && defaultEndpoint == null &&
-                request is not GetEndpointsRequest and not FindServersRequest and not FindServersOnNetworkRequest)
+                request is not GetEndpointsRequest and not GetEndpoints2Request and
+                    not FindServersRequest and not FindServersOnNetworkRequest)
             {
                 return new ServiceFault
                 {

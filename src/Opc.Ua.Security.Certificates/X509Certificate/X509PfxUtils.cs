@@ -41,6 +41,12 @@ namespace Opc.Ua.Security.Certificates
             Certificate certWithPrivateKey,
             bool throwOnError = false)
         {
+            // the key algorithm, not the signature of the issuer, selects ML-DSA.
+            if (MLDsaUtils.IsMLDsaPublicKey(certWithPublicKey))
+            {
+                return MLDsaUtils.VerifyKeyPair(certWithPublicKey, certWithPrivateKey, throwOnError);
+            }
+
             if (IsECDsaSignature(certWithPublicKey))
             {
                 return VerifyECDsaKeyPair(certWithPublicKey, certWithPrivateKey, throwOnError);

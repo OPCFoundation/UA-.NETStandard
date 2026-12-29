@@ -2123,6 +2123,10 @@ namespace Opc.Ua
                 case ObjectTypes.HttpsCertificateType:
                 case ObjectTypes.UserCertificateType:
                     return true;
+                // ML-DSA is the only algorithm of the PQC certificate types.
+                case ObjectTypes.PqcApplicationCertificateType:
+                case ObjectTypes.PqcMlDsaApplicationCertificateType:
+                    return Security.Certificates.MLDsaUtils.IsSupported;
                 default:
                     return false;
             }

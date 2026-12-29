@@ -651,8 +651,22 @@ namespace Opc.Ua.Core.Tests.Security
                     SecurityPolicies.ECC_nistP256_ChaChaPoly,
                     SecurityPolicies.ECC_nistP384,
                     SecurityPolicies.ECC_nistP384_AesGcm,
-                    SecurityPolicies.ECC_nistP384_ChaChaPoly
+                    SecurityPolicies.ECC_nistP384_ChaChaPoly,
+                    SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly
                 }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForEccNistP384CertificateType");
+
+            // the ML-DSA certificate type is not supported on a platform without ML-DSA.
+            if (SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_AesGcm) != null)
+            {
+                yield return new TestCaseData(
+                    true,
+                    ObjectTypeIds.PqcMlDsaApplicationCertificateType,
+                    new[]
+                    {
+                        SecurityPolicies.None,
+                        SecurityPolicies.ML_DSA_ML_KEM_AesGcm
+                    }).SetName("SecurityConfigurationBuildsExpectedSupportedPolicySetForMLDsa65CertificateType");
+            }
 
             yield return new TestCaseData(
                 true,

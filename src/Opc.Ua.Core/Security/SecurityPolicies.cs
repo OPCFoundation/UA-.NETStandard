@@ -617,6 +617,7 @@ namespace Opc.Ua
                     break;
                 case AsymmetricSignatureAlgorithm.EcdsaSha256:
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
+                case AsymmetricSignatureAlgorithm.MLDsa65:
                     signatureData.Algorithm = null;
                     break;
                 case AsymmetricSignatureAlgorithm.None:
@@ -688,6 +689,7 @@ namespace Opc.Ua
                     break;
                 case AsymmetricSignatureAlgorithm.EcdsaSha256:
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
+                case AsymmetricSignatureAlgorithm.MLDsa65:
                     signatureData.Algorithm = null;
                     break;
                 case AsymmetricSignatureAlgorithm.None:
@@ -839,6 +841,8 @@ namespace Opc.Ua
                 case AsymmetricSignatureAlgorithm.EcdsaSha256:
 
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
+
+                case AsymmetricSignatureAlgorithm.MLDsa65:
                     if (string.IsNullOrEmpty(signature.Algorithm) || signature.Algorithm == securityPolicy.Uri)
                     {
                         return CryptoUtils.Verify(
@@ -1031,6 +1035,11 @@ namespace Opc.Ua
                 return s_eccCurve448PolicyUris;
             }
 
+            if (certificateType == ObjectTypeIds.PqcMlDsaApplicationCertificateType)
+            {
+                return s_pqcMlDsaPolicyUris;
+            }
+
             return [];
         }
 
@@ -1177,6 +1186,8 @@ namespace Opc.Ua
                 SecurityPolicyInfo.ECC_nistP384,
                 SecurityPolicyInfo.ECC_nistP384_AesGcm,
                 SecurityPolicyInfo.ECC_nistP384_ChaChaPoly,
+                SecurityPolicyInfo.ECC_ML_KEM_nistP384_ChaChaPoly,
+                SecurityPolicyInfo.ML_DSA_ML_KEM_AesGcm,
                 SecurityPolicyInfo.ECC_brainpoolP256r1,
                 SecurityPolicyInfo.ECC_brainpoolP256r1_AesGcm,
                 SecurityPolicyInfo.ECC_brainpoolP256r1_ChaChaPoly,
@@ -1258,7 +1269,8 @@ namespace Opc.Ua
             ECC_nistP256_ChaChaPoly,
             ECC_nistP384,
             ECC_nistP384_AesGcm,
-            ECC_nistP384_ChaChaPoly
+            ECC_nistP384_ChaChaPoly,
+            ECC_ML_KEM_nistP384_ChaChaPoly
         ];
 
         private static readonly string[] s_eccBrainpoolP256r1PolicyUris =
@@ -1290,6 +1302,11 @@ namespace Opc.Ua
             ECC_curve448,
             ECC_curve448_AesGcm,
             ECC_curve448_ChaChaPoly
+        ];
+
+        private static readonly string[] s_pqcMlDsaPolicyUris =
+        [
+            ML_DSA_ML_KEM_AesGcm
         ];
 
         private sealed class SecurityPolicyRegistration : IDisposable
@@ -1440,6 +1457,19 @@ namespace Opc.Ua
         public const string ECC_nistP384_ChaChaPoly = ECC_nistP384 + "_ChaChaPoly";
 
         /// <summary>
+        /// The URI for the hybrid post-quantum security policy that combines
+        /// ML-KEM with ECDH on nistP384 and uses ChaCha20Poly1305.
+        /// </summary>
+        public const string ECC_ML_KEM_nistP384_ChaChaPoly = BaseUri + "ECC_ML_KEM_nistP384_ChaChaPoly";
+
+        /// <summary>
+        /// The URI for the pure post-quantum security policy that uses ML-DSA
+        /// certificates and signatures, ML-KEM for key negotiation and AES-GCM.
+        /// The policy is provisional until OPC UA defines the profile.
+        /// </summary>
+        public const string ML_DSA_ML_KEM_AesGcm = BaseUri + "ML_DSA_ML_KEM_AesGcm";
+
+        /// <summary>
         /// The URI for the ECC_brainpoolP256r1 security policy.
         /// </summary>
         public const string ECC_brainpoolP256r1 = BaseUri + "ECC_brainpoolP256r1";
@@ -1507,6 +1537,16 @@ namespace Opc.Ua
         internal static bool SupportsAesGcmPolicy()
         {
             return AesGcm.IsSupported;
+        }
+
+        internal static bool SupportsMLKemPolicy()
+        {
+            return Opc.Ua.Security.Certificates.MLKemKey.IsSupported;
+        }
+
+        internal static bool SupportsMLDsaPolicy()
+        {
+            return Opc.Ua.Security.Certificates.MLDsaUtils.IsSupported;
         }
 
         internal static bool SupportsChaCha20Poly1305Policy()

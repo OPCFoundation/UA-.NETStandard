@@ -72,6 +72,72 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Returns true if the certificates of both security policies have a
+        /// key of the same family as far as it matters for a user identity
+        /// token: ECC, ML-DSA, or anything else (RSA, no or an unknown policy).
+        /// </summary>
+        /// <remarks>
+        /// A secret is encrypted for the certificate of the SecureChannel, or
+        /// with keys negotiated from an EphemeralKey that this certificate
+        /// signs, so a user token policy of another family cannot be used.
+        /// </remarks>
+        public static bool HasSameCertificateKeyFamily(string? securityPolicyUri1, string? securityPolicyUri2)
+        {
+            return GetUserTokenKeyFamily(securityPolicyUri1) == GetUserTokenKeyFamily(securityPolicyUri2);
+
+            static CertificateKeyFamily GetUserTokenKeyFamily(string? securityPolicyUri)
+            {
+                SecurityPolicyInfo? info = string.IsNullOrEmpty(securityPolicyUri)
+                    ? null
+                    : SecurityPolicies.Default.GetInfo(securityPolicyUri!);
+
+                return info?.CertificateKeyFamily is CertificateKeyFamily.ECC or CertificateKeyFamily.MLDSA
+                    ? info.CertificateKeyFamily
+                    : CertificateKeyFamily.None;
+            }
+        }
+
+        /// <summary>
+        /// Returns the NodeId of the certificate type for a certificate with a
+        /// ML-DSA key, or a null NodeId if the certificate has no ML-DSA key.
+        /// </summary>
+        /// <remarks>
+        /// There is one certificate type for all ML-DSA parameter sets. Unlike
+        /// the ECC certificate types, which name the curve, the certificate
+        /// type does not tell which parameter set the key has.
+        /// </remarks>
+        public static NodeId GetMLDsaCertificateTypeId(Certificate certificate)
+        {
+            return MLDsaUtils.IsMLDsaPublicKey(certificate)
+                ? ObjectTypeIds.PqcMlDsaApplicationCertificateType
+                : NodeId.Null;
+        }
+
+        /// <summary>
+        /// Whether a certificate with a ML-DSA key of the parameter set
+        /// <paramref name="certificateKey"/> may be used with a security policy
+        /// whose minimum is <paramref name="policyKey"/>: the parameter set of
+        /// the policy or a stronger one.
+        /// </summary>
+        internal static bool IsMLDsaKeyAllowed(
+            CertificateKeyAlgorithm policyKey,
+            CertificateKeyAlgorithm certificateKey)
+        {
+            return GetStrength(policyKey) > 0 && GetStrength(certificateKey) >= GetStrength(policyKey);
+
+            static int GetStrength(CertificateKeyAlgorithm algorithm)
+            {
+                return algorithm switch
+                {
+                    CertificateKeyAlgorithm.MLDsa44 => 2,
+                    CertificateKeyAlgorithm.MLDsa65 => 3,
+                    CertificateKeyAlgorithm.MLDsa87 => 5,
+                    _ => 0
+                };
+            }
+        }
+
+        /// <summary>
         /// Returns the NodeId for the certificate type for the specified certificate.
         /// </summary>
         public static NodeId GetEccCertificateTypeId(Certificate certificate)
@@ -126,6 +192,16 @@ namespace Opc.Ua
             if (keyAlgorithm == Oids.Rsa)
             {
                 return CertificateKeyAlgorithm.RSA;
+            }
+
+            switch (keyAlgorithm)
+            {
+                case Oids.MLDsa44:
+                    return CertificateKeyAlgorithm.MLDsa44;
+                case Oids.MLDsa65:
+                    return CertificateKeyAlgorithm.MLDsa65;
+                case Oids.MLDsa87:
+                    return CertificateKeyAlgorithm.MLDsa87;
             }
 
             if (keyAlgorithm == Oids.ECPublicKey)
@@ -321,7 +397,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Returns the length of a ECDsa signature of a digest.
+        /// Returns the length of a RSA, ECDsa or ML-DSA signature created with
+        /// the key of the certificate.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         public static int GetSignatureLength(Certificate signingCertificate)
@@ -331,6 +408,11 @@ namespace Opc.Ua
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
                     "No public key for certificate.");
+            }
+
+            if (MLDsaUtils.TryGetParameterSet(signingCertificate, out MLDsaParameterSet parameterSet))
+            {
+                return MLDsaUtils.GetSignatureLength(parameterSet);
             }
 
             using RSA? rsa = signingCertificate.GetRSAPublicKey();
@@ -403,6 +485,8 @@ namespace Opc.Ua
                 case AsymmetricSignatureAlgorithm.EcdsaSha256:
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
                     break;
+                case AsymmetricSignatureAlgorithm.MLDsa65:
+                    return SignMLDsa(dataToSign, signingCertificate, CertificateKeyAlgorithm.MLDsa65);
                 default:
                     throw new ServiceResultException(StatusCodes.BadSecurityPolicyRejected);
             }
@@ -463,6 +547,7 @@ namespace Opc.Ua
         /// A software key therefore behaves exactly as it does through
         /// <see cref="Sign(ArraySegment{byte}, Certificate, AsymmetricSignatureAlgorithm)"/>,
         /// including the order in which everything around the call happens.
+        /// A ML-DSA key has no asynchronous form and always signs inline.
         /// </remarks>
         /// <exception cref="ArgumentNullException"></exception>
         public static ValueTask<byte[]?> SignAsync(
@@ -590,6 +675,87 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Computes a pure ML-DSA signature with an empty context over the
+        /// data, which is not hashed first (FIPS 204, RFC 9881).
+        /// </summary>
+        /// <remarks>
+        /// The signature is created with the key of the certificate, so its
+        /// parameter set and its length are the ones of that key. The key has
+        /// to have at least the parameter set <paramref name="minimum"/>.
+        /// </remarks>
+        /// <exception cref="ServiceResultException"></exception>
+        private static byte[] SignMLDsa(
+            ArraySegment<byte> dataToSign,
+            Certificate signingCertificate,
+            CertificateKeyAlgorithm minimum)
+        {
+            if (!MLDsaUtils.IsSupported)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "ML-DSA is not supported on this platform.");
+            }
+
+            if (signingCertificate == null ||
+                !IsMLDsaKeyAllowed(minimum, GetCertificateKeyAlgorithm(signingCertificate)) ||
+                !signingCertificate.HasPrivateKey)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadCertificateInvalid,
+                    "Missing ML-DSA private key needed for create a signature.");
+            }
+
+            byte[] arrayToSign = dataToSign.Array
+                ?? throw new ServiceResultException(StatusCodes.BadInvalidArgument, "Data to sign must not be empty.");
+
+            try
+            {
+                return MLDsaUtils.SignData(
+                    signingCertificate,
+                    new ReadOnlySpan<byte>(arrayToSign, dataToSign.Offset, dataToSign.Count));
+            }
+            catch (CryptographicException e)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadCertificateInvalid,
+                    "Missing ML-DSA private key needed for create a signature.",
+                    e);
+            }
+        }
+
+        /// <summary>
+        /// Verifies a pure ML-DSA signature with an empty context over the data
+        /// with the key of the certificate, which has to have at least the
+        /// parameter set <paramref name="minimum"/>.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private static bool VerifyMLDsa(
+            ArraySegment<byte> dataToVerify,
+            byte[] signature,
+            Certificate signingCertificate,
+            CertificateKeyAlgorithm minimum)
+        {
+            if (signingCertificate == null ||
+                !IsMLDsaKeyAllowed(minimum, GetCertificateKeyAlgorithm(signingCertificate)))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadCertificateInvalid,
+                    "Missing ML-DSA public key for signature verification.");
+            }
+
+            byte[] arrayToVerify = dataToVerify.Array
+                ?? throw new ServiceResultException(
+                    StatusCodes.BadInvalidArgument,
+                    "Data to verify must not be empty.");
+
+            return signature != null &&
+                MLDsaUtils.VerifyData(
+                    signingCertificate,
+                    new ReadOnlySpan<byte>(arrayToVerify, dataToVerify.Offset, dataToVerify.Count),
+                    signature);
+        }
+
         private static byte[] ComputeHash(
             ArraySegment<byte> data,
             HashAlgorithmName hashAlgorithm)
@@ -686,6 +852,8 @@ namespace Opc.Ua
                 case AsymmetricSignatureAlgorithm.EcdsaSha256:
                 case AsymmetricSignatureAlgorithm.EcdsaSha384:
                     break;
+                case AsymmetricSignatureAlgorithm.MLDsa65:
+                    return VerifyMLDsa(dataToVerify, signature, signingCertificate, CertificateKeyAlgorithm.MLDsa65);
                 default:
                     return false;
             }

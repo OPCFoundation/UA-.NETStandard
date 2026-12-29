@@ -135,6 +135,11 @@ namespace Opc.Ua
                 return ecdsaPublicKey.KeySize;
             }
 
+            if (MLDsaUtils.TryGetParameterSet(certificate, out MLDsaParameterSet parameterSet))
+            {
+                return MLDsaUtils.GetPublicKeyLength(parameterSet) * 8;
+            }
+
             return -1;
         }
 

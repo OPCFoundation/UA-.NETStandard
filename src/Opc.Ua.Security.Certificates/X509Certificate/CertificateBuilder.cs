@@ -299,6 +299,172 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <inheritdoc/>
+        public override Certificate CreateForMLDsa()
+        {
+            if (m_mldsaPublicKey != null && IssuerCAKeyCert == null)
+            {
+                throw new NotSupportedException(
+                    "Cannot use a public key without an issuer certificate with a private key.");
+            }
+
+            return CreateForMLDsaCore(null);
+        }
+
+        /// <inheritdoc/>
+        public override Certificate CreateForMLDsa(X509SignatureGenerator generator)
+        {
+            if (generator == null)
+            {
+                throw new ArgumentNullException(nameof(generator));
+            }
+
+            if (m_mldsaPublicKey == null && IssuerCAKeyCert == null)
+            {
+                throw new NotSupportedException(
+                    "Need an issuer certificate or a public key for a signature generator.");
+            }
+
+            return CreateForMLDsaCore(generator);
+        }
+
+        /// <inheritdoc/>
+        public override ICertificateBuilderCreateForMLDsaAny SetMLDsaPublicKey(byte[] publicKey)
+        {
+            if (publicKey == null)
+            {
+                throw new ArgumentNullException(nameof(publicKey));
+            }
+
+#if NET10_0_OR_GREATER
+            try
+            {
+                // validates the encoding and the key.
+                // SYSLIB5006: the SubjectPublicKeyInfo members of MLDsa are
+                // marked as experimental in .NET 10.
+#pragma warning disable SYSLIB5006
+                using var key = MLDsa.ImportSubjectPublicKeyInfo(publicKey);
+#pragma warning restore SYSLIB5006
+            }
+            catch (Exception e)
+            {
+                throw new ArgumentException("Failed to decode the public key.", e);
+            }
+
+            m_mldsaPublicKey = (byte[])publicKey.Clone();
+            return this;
+#else
+            throw new NotSupportedException("ML-DSA is not supported on this platform.");
+#endif
+        }
+
+        /// <summary>
+        /// Creates a certificate with a ML-DSA public key.
+        /// </summary>
+        /// <param name="generator">The generator that signs the certificate, or null
+        /// to sign with the ML-DSA key of the issuer or with the new key.</param>
+        /// <exception cref="NotSupportedException"></exception>
+        /// <exception cref="CryptographicException"></exception>
+        private Certificate CreateForMLDsaCore(X509SignatureGenerator? generator)
+        {
+            if (m_mldsaPublicKey == null && m_mldsaParameterSet == null)
+            {
+                throw new NotSupportedException(
+                    "Need a public key or a ML-DSA parameter set to create the certificate.");
+            }
+
+#if NET10_0_OR_GREATER
+            if (!MLDsa.IsSupported)
+            {
+                throw new NotSupportedException("ML-DSA is not supported on this platform.");
+            }
+
+            CreateDefaults();
+
+            // SYSLIB5006: the ML-DSA members of CertificateRequest,
+            // X509SignatureGenerator and X509Certificate2 and the
+            // SubjectPublicKeyInfo members of MLDsa are marked as experimental
+            // in .NET 10. They are the only platform API to create a
+            // certificate with a ML-DSA key.
+#pragma warning disable SYSLIB5006
+            MLDsa? key = null;
+            MLDsa? importedPublicKey = null;
+            try
+            {
+                MLDsa publicKey;
+                if (m_mldsaPublicKey != null)
+                {
+                    importedPublicKey = MLDsa.ImportSubjectPublicKeyInfo(m_mldsaPublicKey);
+                    publicKey = importedPublicKey;
+                }
+                else
+                {
+                    key = MLDsa.GenerateKey(MLDsaUtils.GetAlgorithm(m_mldsaParameterSet!.Value));
+                    publicKey = key;
+                }
+
+                var request = new CertificateRequest(SubjectName, publicKey);
+
+                CreateX509Extensions(request, false, true);
+
+                byte[] serialNumber = [.. ((IEnumerable<byte>)m_serialNumber!).Reverse()];
+
+                X509Certificate2 signedCert;
+                if (generator != null)
+                {
+                    signedCert = request.Create(
+                        IssuerCAKeyCert?.SubjectName ?? SubjectName,
+                        generator,
+                        NotBefore,
+                        NotAfter,
+                        serialNumber);
+                }
+                else if (IssuerCAKeyCert != null)
+                {
+                    using MLDsa issuerKey = IssuerCAKeyCert.GetMLDsaPrivateKey() ??
+                        throw new CryptographicException("ML-DSA private key not found in issuer certificate.");
+                    signedCert = request.Create(
+                        IssuerCAKeyCert.SubjectName,
+                        X509SignatureGenerator.CreateForMLDsa(issuerKey),
+                        NotBefore,
+                        NotAfter,
+                        serialNumber);
+                }
+                else
+                {
+                    signedCert = request.Create(
+                        SubjectName,
+                        X509SignatureGenerator.CreateForMLDsa(key ??
+                            throw new CryptographicException("ML-DSA key pair is required.")),
+                        NotBefore,
+                        NotAfter,
+                        serialNumber);
+                }
+
+                if (key == null)
+                {
+                    return Certificate.From(signedCert);
+                }
+
+                // as for RSA and ECDsa the certificate takes over the new key.
+                using (signedCert)
+                {
+                    var result = Certificate.From(signedCert.CopyWithPrivateKey(key));
+                    key = null;
+                    return result;
+                }
+            }
+            finally
+            {
+                key?.Dispose();
+                importedPublicKey?.Dispose();
+            }
+#pragma warning restore SYSLIB5006
+#else
+            throw new NotSupportedException("ML-DSA is not supported on this platform.");
+#endif
+        }
+
+        /// <inheritdoc/>
         public override ICertificateBuilderCreateForECDsaAny SetECDsaPublicKey(byte[] publicKey)
         {
             if (publicKey == null)
@@ -428,7 +594,8 @@ namespace Opc.Ua.Security.Certificates
         /// </summary>
         /// <param name="request">A certificate request.</param>
         /// <param name="forECDsa">If the certificate is for ECDsa, not RSA.</param>
-        private void CreateX509Extensions(CertificateRequest request, bool forECDsa)
+        /// <param name="forMLDsa">If the certificate is for ML-DSA, not RSA or ECDsa.</param>
+        private void CreateX509Extensions(CertificateRequest request, bool forECDsa, bool forMLDsa = false)
         {
             // Basic Constraints
             if (m_extensions.FindExtension<X509BasicConstraintsExtension>() == null)
@@ -473,7 +640,15 @@ namespace Opc.Ua.Security.Certificates
                 }
                 else
                 {
-                    if (forECDsa)
+                    if (forMLDsa)
+                    {
+                        // Key Usage for ML-DSA: a signature key that cannot be used for
+                        // key agreement or encipherment (RFC 9881 section 5).
+                        keyUsageFlags =
+                            X509KeyUsageFlags.DigitalSignature |
+                            X509KeyUsageFlags.NonRepudiation;
+                    }
+                    else if (forECDsa)
                     {
                         // Key Usage for ECDsa
                         keyUsageFlags =
@@ -502,6 +677,7 @@ namespace Opc.Ua.Security.Certificates
 
             if (!m_isCA &&
                 !forECDsa &&
+                !forMLDsa &&
                 m_extensions.FindExtension<X509EnhancedKeyUsageExtension>() == null)
             {
                 // Enhanced key usage

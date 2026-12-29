@@ -129,6 +129,13 @@ namespace Opc.Ua.Security.Certificates
                     "Need a certificate with a private key.");
             }
 
+#if NET10_0_OR_GREATER
+            if (MLDsaUtils.IsMLDsaPublicKey(certificate))
+            {
+                return CreateMLDsaSigningRequest(certificate, subjectName, domainNames);
+            }
+#endif
+
             bool isECDsa = X509PfxUtils.IsECDsaSignature(certificate);
             CertificateRequest request;
             using RSA? rsaPublicKey = !isECDsa ? certificate.GetRSAPublicKey() : null;
@@ -152,6 +159,39 @@ namespace Opc.Ua.Security.Certificates
                         throw new CryptographicException("Signature algorithm OID value is null.")));
             }
 
+            request.CertificateExtensions.Add(
+                CreateSigningRequestSubjectAltName(certificate, domainNames));
+
+            if (!isECDsa)
+            {
+                using RSA rsa = certificate.GetRSAPrivateKey()
+                    ?? throw new NotSupportedException(
+                        "The certificate does not contain an RSA private key.");
+                var generator =
+                    X509SignatureGenerator.CreateForRSA(
+                        rsa, RSASignaturePadding.Pkcs1);
+                return request.CreateSigningRequest(generator);
+            }
+            else
+            {
+                using ECDsa key = certificate.GetECDsaPrivateKey()
+                    ?? throw new NotSupportedException(
+                        "The certificate does not contain an ECDsa private key.");
+                var generator =
+                    X509SignatureGenerator.CreateForECDsa(key);
+                return request.CreateSigningRequest(generator);
+            }
+        }
+
+        /// <summary>
+        /// Creates the subject alternative name of a signing request from the
+        /// application URIs and the domain names of the existing certificate
+        /// and the additional domain names.
+        /// </summary>
+        private static X509Extension CreateSigningRequestSubjectAltName(
+            Certificate certificate,
+            IReadOnlyList<string>? domainNames)
+        {
             // Collect domain names from the existing certificate.
             List<string> domainNameList = domainNames != null
                 ? [.. domainNames]
@@ -189,29 +229,33 @@ namespace Opc.Ua.Security.Certificates
             // Subject Alternative Name
             var subjectAltName = new X509SubjectAltNameExtension(
                 applicationUris, domainNameList);
-            request.CertificateExtensions.Add(
-                new X509Extension(subjectAltName, false));
-
-            if (!isECDsa)
-            {
-                using RSA rsa = certificate.GetRSAPrivateKey()
-                    ?? throw new NotSupportedException(
-                        "The certificate does not contain an RSA private key.");
-                var generator =
-                    X509SignatureGenerator.CreateForRSA(
-                        rsa, RSASignaturePadding.Pkcs1);
-                return request.CreateSigningRequest(generator);
-            }
-            else
-            {
-                using ECDsa key = certificate.GetECDsaPrivateKey()
-                    ?? throw new NotSupportedException(
-                        "The certificate does not contain an ECDsa private key.");
-                var generator =
-                    X509SignatureGenerator.CreateForECDsa(key);
-                return request.CreateSigningRequest(generator);
-            }
+            return new X509Extension(subjectAltName, false);
         }
+
+#if NET10_0_OR_GREATER
+        /// <summary>
+        /// Creates a signing request with the existing ML-DSA key and an explicit subject.
+        /// </summary>
+        /// <exception cref="NotSupportedException">The ML-DSA private key is not available.</exception>
+        private static byte[] CreateMLDsaSigningRequest(
+            Certificate certificate,
+            X500DistinguishedName subjectName,
+            IReadOnlyList<string>? domainNames)
+        {
+            using MLDsa key = certificate.GetMLDsaPrivateKey()
+                ?? throw new NotSupportedException(
+                    "The certificate does not contain a ML-DSA private key.");
+
+            // SYSLIB5006: the ML-DSA members of CertificateRequest and
+            // X509SignatureGenerator are marked as experimental in .NET 10.
+#pragma warning disable SYSLIB5006
+            var request = new CertificateRequest(subjectName, key);
+            request.CertificateExtensions.Add(
+                CreateSigningRequestSubjectAltName(certificate, domainNames));
+            return request.CreateSigningRequest(X509SignatureGenerator.CreateForMLDsa(key));
+#pragma warning restore SYSLIB5006
+        }
+#endif
 
         /// <inheritdoc/>
         public Certificate CreateWithPEMPrivateKey(
@@ -224,6 +268,17 @@ namespace Opc.Ua.Security.Certificates
             // own `using`) once the independent PFX round-trip copy has
             // been produced; the analyzer cannot see across that boundary.
 #pragma warning disable CA2000
+#if NET10_0_OR_GREATER
+            if (MLDsaUtils.IsMLDsaPublicKey(certificate))
+            {
+                using MLDsa mldsaPrivateKey =
+                    PEMReader.ImportMLDsaPrivateKeyFromPEM(
+                        pemDataBlob, password);
+                using var mldsaCert = Certificate.FromRawData(certificate.RawData);
+                return DetachFromSourceKey(mldsaCert.CopyWithPrivateKey(mldsaPrivateKey));
+            }
+#endif
+
             if (X509PfxUtils.IsECDsaSignature(certificate))
             {
                 using ECDsa ecdsaPrivateKey =
@@ -265,6 +320,24 @@ namespace Opc.Ua.Security.Certificates
             // regardless of how certificateWithPrivateKey was originally
             // loaded.
             using Certificate normalizedSource = DetachFromSourceKey(certificateWithPrivateKey.AddRef());
+
+#if NET10_0_OR_GREATER
+            if (MLDsaUtils.IsMLDsaPublicKey(certificate))
+            {
+                if (!MLDsaUtils.VerifyKeyPair(
+                    certificate, normalizedSource))
+                {
+                    throw new NotSupportedException(
+                        "The public and the private key pair doesn't match.");
+                }
+
+                using MLDsa privateKey =
+                    normalizedSource.GetMLDsaPrivateKey()
+                    ?? throw new NotSupportedException(
+                        "The certificate does not contain a ML-DSA private key.");
+                return DetachFromSourceKey(certificate.CopyWithPrivateKey(privateKey));
+            }
+#endif
 
             if (X509PfxUtils.IsECDsaSignature(certificate))
             {

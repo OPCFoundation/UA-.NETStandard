@@ -259,6 +259,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
         [TestCase(SecurityPolicies.ECC_nistP256)]
         [TestCase(SecurityPolicies.ECC_nistP384)]
         [TestCase(SecurityPolicies.ECC_nistP256_AesGcm)]
+        [TestCase(SecurityPolicies.ML_DSA_ML_KEM_AesGcm)]
 #endif
         public void FipsOnlyPermitsApprovedPolicies(string securityPolicyUri)
         {
@@ -280,6 +281,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
         [TestCase(SecurityPolicies.ECC_nistP256_AesGcm)]
         [TestCase(SecurityPolicies.ECC_nistP384_AesGcm)]
         [TestCase(SecurityPolicies.RSA_DH_AesGcm)]
+        [TestCase(SecurityPolicies.ML_DSA_ML_KEM_AesGcm)]
         public void FipsOnlyWithholdsBouncyCastlePoliciesOnNetFramework(string securityPolicyUri)
         {
             SecurityPolicyInfo? info = SecurityPolicies.Default.GetInfoIgnoringPlatformSupport(
@@ -301,6 +303,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
         [TestCase(SecurityPolicies.ECC_brainpoolP384r1_AesGcm)]
         [TestCase(SecurityPolicies.ECC_curve25519)]
         [TestCase(SecurityPolicies.ECC_curve448_ChaChaPoly)]
+        [TestCase(SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly)]
         public void FipsOnlyWithholdsUnapprovedPolicies(string securityPolicyUri)
         {
             Assert.That(

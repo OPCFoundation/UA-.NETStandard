@@ -373,6 +373,8 @@ namespace Opc.Ua.Bindings
                 output = Utils.PSHA(hmac, null, seed, 0, length);
             }
 
+            CryptoTrace.Value(isServer ? "ServerKeyData" : "ClientKeyData", output);
+
             byte[] signingKey = new byte[m_signatureKeySize];
             byte[] encryptingKey = new byte[m_encryptionKeySize];
             byte[] iv = new byte[EncryptionBlockSize];
@@ -395,6 +397,10 @@ namespace Opc.Ua.Bindings
                 token.ClientInitializationVector = iv;
                 token.ClientHmac = policy.CreateSignatureHmac(signingKey);
             }
+
+            CryptoTrace.Value(isServer ? "ServerSigningKey" : "ClientSigningKey", signingKey);
+            CryptoTrace.Value(isServer ? "ServerEncryptingKey" : "ClientEncryptingKey", encryptingKey);
+            CryptoTrace.Value(isServer ? "ServerInitializationVector" : "ClientInitializationVector", iv);
         }
 
         private static int GetHashLength(HashAlgorithmName algorithmName)
@@ -441,6 +447,8 @@ namespace Opc.Ua.Bindings
                     length);
             }
 
+            CryptoTrace.Value(isServer ? "ServerKeyData" : "ClientKeyData", keyData);
+
             // a Sign only channel without AuthenticatedEncryption derives no
             // encrypting key or IV; neither is used to sign.
             byte[] signingKey = new byte[m_signatureKeySize];
@@ -471,6 +479,10 @@ namespace Opc.Ua.Bindings
                 token.ClientInitializationVector = iv;
                 token.ClientHmac = tokenPolicy.CreateSignatureHmac(signingKey);
             }
+
+            CryptoTrace.Value(isServer ? "ServerSigningKey" : "ClientSigningKey", signingKey);
+            CryptoTrace.Value(isServer ? "ServerEncryptingKey" : "ClientEncryptingKey", encryptingKey);
+            CryptoTrace.Value(isServer ? "ServerInitializationVector" : "ClientInitializationVector", iv);
         }
 
         /// <summary>
@@ -490,15 +502,27 @@ namespace Opc.Ua.Bindings
             // SecurityPolicy was just assigned above and is non-null when SecurityMode != None.
             SecurityPolicyInfo tokenPolicy = token.SecurityPolicy!;
 
+            CryptoTrace.Begin(
+                $"Channel {ChannelId} Token {token.TokenId} ComputeKeys {SecurityPolicyUri} {SecurityMode}");
+            CryptoTrace.Note($"KeyDerivationAlgorithm={tokenPolicy.KeyDerivationAlgorithm}");
+            CryptoTrace.Value("ClientNonce", clientSecret);
+            CryptoTrace.Value("ServerNonce", serverSecret);
+
             switch (tokenPolicy.KeyDerivationAlgorithm)
             {
                 case KeyDerivationAlgorithm.HKDFSha256:
                 case KeyDerivationAlgorithm.HKDFSha384:
                     // OPC 10000-6 6.8.1 Step 2: a renewal chains the IKM of the current
                     // keys into the new IKM only when SecureChannelEnhancements = TRUE.
+                    CryptoTrace.Value(
+                        "PreviousSecret",
+                        tokenPolicy.SecureChannelEnhancements ? token.PreviousSecret : null);
+
                     token.Secret = m_localNonce!.GenerateSecret(
                         m_remoteNonce!,
                         tokenPolicy.SecureChannelEnhancements ? token.PreviousSecret : null);
+
+                    CryptoTrace.Value("IKM", token.Secret);
 
                     // OPC 10000-6 6.8.1: when not using AuthenticatedEncryption with Sign
                     // only, the EncryptionKeyLength and InitializationVectorLength are 0 in
@@ -519,6 +543,7 @@ namespace Opc.Ua.Bindings
                         clientSecret,
                         serverSecret);
 
+                    CryptoTrace.Value("ClientSalt", clientSalt);
                     DeriveKeysWithHKDF(token, clientSalt, false, clientKeyDataLength, signingKeyOnly);
 
                     byte[] serverSalt = Utils.Append(
@@ -527,6 +552,7 @@ namespace Opc.Ua.Bindings
                         serverSecret,
                         clientSecret);
 
+                    CryptoTrace.Value("ServerSalt", serverSalt);
                     DeriveKeysWithHKDF(token, serverSalt, true, serverKeyDataLength, signingKeyOnly);
                     break;
                 default:
@@ -535,6 +561,8 @@ namespace Opc.Ua.Bindings
                     DeriveKeysWithPSHA(algorithmName, clientSecret!, serverSecret!, token, true);
                     break;
             }
+
+            CryptoTrace.End();
         }
 
         /// <summary>
@@ -1128,7 +1156,7 @@ namespace Opc.Ua.Bindings
             uint lastSequenceNumber)
         {
             // The keys and security policy are populated in ComputeKeys before send/receive.
-            return CryptoUtils.SymmetricEncryptAndSign(
+            ArraySegment<byte> secured = CryptoUtils.SymmetricEncryptAndSign(
                 dataToEncrypt,
                 token.SecurityPolicy!,
                 (useClientKeys ? token.ClientEncryptingKey : token.ServerEncryptingKey)!,
@@ -1140,6 +1168,17 @@ namespace Opc.Ua.Bindings
                 lastSequenceNumber,
                 m_symmetricProvider,
                 useClientKeys ? token.ClientCiphers : token.ServerCiphers);
+
+            CryptoTrace.SymmetricSent(
+                ChannelId,
+                token,
+                useClientKeys,
+                SecurityMode,
+                lastSequenceNumber,
+                dataToEncrypt,
+                secured);
+
+            return secured;
         }
 
         /// <summary>
@@ -1308,6 +1347,37 @@ namespace Opc.Ua.Bindings
         }
 
         private ArraySegment<byte> DecryptAndVerify(
+            ChannelToken token,
+            ArraySegment<byte> dataToDecrypt,
+            bool useClientKeys)
+        {
+            // the values are taken before the chunk is decrypted in place.
+            CryptoTrace.SymmetricReceived(
+                ChannelId,
+                token,
+                useClientKeys,
+                SecurityMode,
+                m_remoteSequenceNumber,
+                dataToDecrypt);
+
+#if OPCUA_CRYPTOTRACE
+            try
+            {
+                ArraySegment<byte> verified = DecryptAndVerifyCore(token, dataToDecrypt, useClientKeys);
+                CryptoTrace.SymmetricVerified();
+                return verified;
+            }
+            catch (Exception e)
+            {
+                CryptoTrace.SymmetricFailed(e);
+                throw;
+            }
+#else
+            return DecryptAndVerifyCore(token, dataToDecrypt, useClientKeys);
+#endif
+        }
+
+        private ArraySegment<byte> DecryptAndVerifyCore(
             ChannelToken token,
             ArraySegment<byte> dataToDecrypt,
             bool useClientKeys)

@@ -347,6 +347,7 @@ namespace Opc.Ua
                 or BrowseRequest
                 or TranslateBrowsePathsToNodeIdsRequest
                 or GetEndpointsRequest
+                or GetEndpoints2Request
                 or FindServersRequest
                 or FindServersOnNetworkRequest;
         }

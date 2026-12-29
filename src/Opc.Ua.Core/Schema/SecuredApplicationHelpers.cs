@@ -378,6 +378,12 @@ namespace Opc.Ua.Security
                 case SecurityPolicies.ECC_brainpoolP384r1_ChaChaPoly:
                     result = 14;
                     break;
+                case SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly:
+                    result = 16;
+                    break;
+                case SecurityPolicies.ML_DSA_ML_KEM_AesGcm:
+                    result = 18;
+                    break;
                 case SecurityPolicies.None:
                     return 0;
                 default:

@@ -294,6 +294,88 @@ namespace Opc.Ua.Security.Certificates
             // If no recognized PEM label was found
             throw new ArgumentException("No ECDSA private PEM key found.");
         }
+
+#if NET10_0_OR_GREATER
+        /// <summary>
+        /// Import a ML-DSA private key from PEM data.
+        /// The PKCS#8 private key may be encrypted using a password.
+        /// </summary>
+        /// <param name="pemDataBlob">The PEM data as byte array.</param>
+        /// <param name="password">The password to use if the key is encrypted (optional)</param>
+        /// <returns>MLDsa instance containing the private key</returns>
+        /// <exception cref="ArgumentException"></exception>
+        /// <exception cref="CryptographicException"></exception>
+        public static MLDsa ImportMLDsaPrivateKeyFromPEM(
+            byte[] pemDataBlob,
+            ReadOnlySpan<char> password)
+        {
+            string[] labels = ["ENCRYPTED PRIVATE KEY", "PRIVATE KEY"];
+
+            try
+            {
+                // Convert PEM data to text for parsing
+                string pemText = Encoding.UTF8.GetString(pemDataBlob);
+
+                for (int labelIndex = 0; labelIndex < labels.Length; labelIndex++)
+                {
+                    string label = labels[labelIndex];
+                    string beginLabel = $"-----BEGIN {label}-----";
+                    int beginIndex = pemText.IndexOf(beginLabel, StringComparison.Ordinal);
+                    if (beginIndex < 0)
+                    {
+                        continue;
+                    }
+                    string endLabel = $"-----END {label}-----";
+                    int endIndex = pemText.IndexOf(endLabel, StringComparison.Ordinal);
+
+                    beginIndex += beginLabel.Length;
+                    if (endIndex < 0 || endIndex <= beginIndex)
+                    {
+                        continue;
+                    }
+
+                    // Extract the base64-encoded section
+                    string pemData = pemText[beginIndex..endIndex].Trim();
+                    byte[] decodedBytes = new byte[pemData.Length];
+                    if (Convert.TryFromBase64Chars(pemData, decodedBytes, out int bytesDecoded))
+                    {
+                        // Resize array to actual decoded length
+                        Array.Resize(ref decodedBytes, bytesDecoded);
+
+                        // SYSLIB5006: the PKCS#8 members of MLDsa are marked as
+                        // experimental in .NET 10.
+#pragma warning disable SYSLIB5006
+                        if (labelIndex == 0)
+                        {
+                            // ENCRYPTED PRIVATE KEY
+                            if (password.IsEmpty || password.IsWhiteSpace())
+                            {
+                                throw new ArgumentException(
+                                    "A password is required for an encrypted private key.");
+                            }
+                            return MLDsa.ImportEncryptedPkcs8PrivateKey(password, decodedBytes);
+                        }
+
+                        // PRIVATE KEY (Unencrypted PKCS#8)
+                        return MLDsa.ImportPkcs8PrivateKey(decodedBytes);
+#pragma warning restore SYSLIB5006
+                    }
+                }
+            }
+            catch (CryptographicException)
+            {
+                // Re-throw to handle upstream
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new CryptographicException("Failed to decode the PEM ML-DSA private key.", ex);
+            }
+
+            // If no recognized PEM label was found
+            throw new ArgumentException("No ML-DSA private PEM key found.");
+        }
+#endif
     }
 }
 #endif

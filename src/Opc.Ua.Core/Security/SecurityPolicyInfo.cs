@@ -58,6 +58,10 @@ namespace Opc.Ua
             CertificateKeyFamily = policy.CertificateKeyFamily;
             CertificateKeyAlgorithm = policy.CertificateKeyAlgorithm;
             EphemeralKeyAlgorithm = policy.EphemeralKeyAlgorithm;
+            EphemeralKeyEncapsulationAlgorithm = policy.EphemeralKeyEncapsulationAlgorithm;
+            ServerNonceLength = policy.ServerNonceLength;
+            m_createSessionNonceLength = policy.m_createSessionNonceLength;
+            m_minimumChunkSize = policy.m_minimumChunkSize;
             CertificateThumbprintAlgorithm = policy.CertificateThumbprintAlgorithm;
             SecureChannelNonceLength = policy.SecureChannelNonceLength;
             InitializationVectorLength = policy.InitializationVectorLength;
@@ -72,6 +76,9 @@ namespace Opc.Ua
             IsDefaultEcc = policy.IsDefaultEcc;
             IsDefaultDeprecated = policy.IsDefaultDeprecated;
         }
+
+        private readonly int m_createSessionNonceLength;
+        private readonly int m_minimumChunkSize;
 
         /// <summary>
         /// Short name for the policy.
@@ -165,7 +172,8 @@ namespace Opc.Ua
                 AsymmetricSignatureAlgorithm.EcdsaSha256 or
                 AsymmetricSignatureAlgorithm.EcdsaSha384 or
                 AsymmetricSignatureAlgorithm.EcdsaPure25519 or
-                AsymmetricSignatureAlgorithm.EcdsaPure448 &&
+                AsymmetricSignatureAlgorithm.EcdsaPure448 or
+                AsymmetricSignatureAlgorithm.MLDsa65 &&
             IsApprovedKeyExchange() &&
             SecureChannelNonceLength >= 32;
 
@@ -230,6 +238,51 @@ namespace Opc.Ua
         public CertificateKeyAlgorithm EphemeralKeyAlgorithm { get; init; }
 
         /// <summary>
+        /// The key encapsulation mechanism (ML-KEM) used for EphemeralKeys.
+        /// </summary>
+        /// <remarks>
+        /// When this is set together with an ECC <see cref="EphemeralKeyAlgorithm"/>
+        /// the policy is a hybrid: the ML-KEM EphemeralKey is followed by the ECC
+        /// EphemeralKey in the Nonce and the two shared secrets are concatenated
+        /// (OPC 10000-6, Post-Quantum Key Encapsulation). When
+        /// <see cref="EphemeralKeyAlgorithm"/> is <see cref="CertificateKeyAlgorithm.MLKem"/>
+        /// only ML-KEM is used.
+        /// </remarks>
+        public KeyEncapsulationAlgorithm EphemeralKeyEncapsulationAlgorithm { get; init; }
+
+        /// <summary>
+        /// Returns true if the policy uses a key encapsulation mechanism for
+        /// its EphemeralKeys.
+        /// </summary>
+        public bool UsesKeyEncapsulation =>
+            EphemeralKeyEncapsulationAlgorithm != KeyEncapsulationAlgorithm.None;
+
+        /// <summary>
+        /// Returns true if the policy is a post-quantum (PQC) SecurityPolicy:
+        /// the keys of the SecureChannel are negotiated with a quantum
+        /// resistant key encapsulation mechanism (ML-KEM), on its own or as a
+        /// hybrid with ECDH.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-6, Post-Quantum Key Encapsulation, defines two kinds of PQC
+        /// SecurityPolicies. A hybrid ECC-ML-KEM policy protects the
+        /// confidentiality of recorded traffic against a later decryption
+        /// (harvest now, decrypt later) but still authenticates with ECC
+        /// certificates. Only a policy with ML-DSA certificates is also
+        /// resistant to a real-time attack; see
+        /// <see cref="IsPqcAuthenticated"/>.
+        /// </remarks>
+        public bool IsPqc => UsesKeyEncapsulation;
+
+        /// <summary>
+        /// Returns true if the policy is a PQC policy that also authenticates
+        /// the applications with a quantum resistant signature algorithm
+        /// (ML-DSA certificates).
+        /// </summary>
+        public bool IsPqcAuthenticated =>
+            IsPqc && CertificateKeyFamily == CertificateKeyFamily.MLDSA;
+
+        /// <summary>
         /// The algorithm used to calculate the thumbprint of the certificate.
         /// </summary>
         public CertificateThumbprintAlgorithm CertificateThumbprintAlgorithm { get; init; }
@@ -238,6 +291,50 @@ namespace Opc.Ua
         /// The length, in bytes, of the Nonces used when opening a SecureChannel.
         /// </summary>
         public int SecureChannelNonceLength { get; init; }
+
+        /// <summary>
+        /// The length, in bytes, of the ServerNonce returned when opening a
+        /// SecureChannel. Zero if it is the same as the
+        /// <see cref="SecureChannelNonceLength"/>.
+        /// </summary>
+        public int ServerNonceLength { get; init; }
+
+        /// <summary>
+        /// The length, in bytes, of the Nonce the responder of a key agreement
+        /// returns: the ServerNonce of a SecureChannel, or the sender key of an
+        /// encrypted secret.
+        /// </summary>
+        public int ResponderNonceLength =>
+            ServerNonceLength > 0 ? ServerNonceLength : SecureChannelNonceLength;
+
+        /// <summary>
+        /// The length, in bytes, of the Nonces used when calling CreateSession
+        /// or ActivateSession. If the policy does not specify it the value is
+        /// the same as the <see cref="SecureChannelNonceLength"/>.
+        /// </summary>
+        /// <remarks>
+        /// A policy that negotiates keys specifies it, because its
+        /// <see cref="SecureChannelNonceLength"/> is the length of an
+        /// EphemeralKey and not of a random value.
+        /// </remarks>
+        public int CreateSessionNonceLength
+        {
+            get => m_createSessionNonceLength > 0 ? m_createSessionNonceLength : SecureChannelNonceLength;
+            init => m_createSessionNonceLength = value;
+        }
+
+        /// <summary>
+        /// The minimum MessageChunk size, in bytes, required by the policy. It
+        /// is the smallest send and receive buffer size an application may
+        /// negotiate for a connection that uses the policy. If the policy
+        /// does not specify it the value is the minimum of OPC UA Secure
+        /// Conversation (<see cref="Bindings.TcpMessageLimits.MinBufferSize"/>).
+        /// </summary>
+        public int MinimumChunkSize
+        {
+            get => m_minimumChunkSize > 0 ? m_minimumChunkSize : Bindings.TcpMessageLimits.MinBufferSize;
+            init => m_minimumChunkSize = value;
+        }
 
         /// <summary>
         /// The length, in bytes, of the data used to initialize the symmetric algorithm.
@@ -524,8 +621,29 @@ namespace Opc.Ua
                     MinAsymmetricKeyLength >= 2048 &&
                     IsApprovedRsaKeyExchange(),
                 CertificateKeyFamily.ECC => IsApprovedEccKeyExchange(),
+                CertificateKeyFamily.MLDSA => IsApprovedMLDsaKeyExchange(),
                 _ => false
             };
+        }
+
+        /// <summary>
+        /// A ML-DSA certificate can only sign: the keys are negotiated with a
+        /// key encapsulation mechanism on its own and the OpenSecureChannel
+        /// messages are not encrypted.
+        /// </summary>
+        private bool IsApprovedMLDsaKeyExchange()
+        {
+            return AsymmetricEncryptionAlgorithm == AsymmetricEncryptionAlgorithm.None &&
+                CertificateKeyAlgorithm is CertificateKeyAlgorithm.MLDsa65 or CertificateKeyAlgorithm.MLDsa87 &&
+                AsymmetricSignatureAlgorithm == AsymmetricSignatureAlgorithm.MLDsa65 &&
+                EphemeralKeyAlgorithm == CertificateKeyAlgorithm.MLKem &&
+                UsesKeyEncapsulation &&
+                ServerNonceLength > 0 &&
+                SecureChannelEnhancements &&
+                !LegacySequenceNumbers &&
+                KeyDerivationAlgorithm is
+                    KeyDerivationAlgorithm.HKDFSha256 or
+                    KeyDerivationAlgorithm.HKDFSha384;
         }
 
         private bool IsApprovedRsaKeyExchange()
@@ -558,6 +676,11 @@ namespace Opc.Ua
         {
             if (AsymmetricEncryptionAlgorithm != AsymmetricEncryptionAlgorithm.None ||
                 CertificateKeyAlgorithm != EphemeralKeyAlgorithm)
+            {
+                return false;
+            }
+
+            if (UsesKeyEncapsulation && ServerNonceLength <= 0)
             {
                 return false;
             }
@@ -760,6 +883,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 32,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure25519,
@@ -791,6 +916,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 32,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure25519,
@@ -822,6 +949,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 32,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure25519,
@@ -853,6 +982,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 456,
             MaxAsymmetricKeyLength = 456,
             SecureChannelNonceLength = 56,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure448,
@@ -884,6 +1015,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 456,
             MaxAsymmetricKeyLength = 456,
             SecureChannelNonceLength = 56,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure448,
@@ -915,6 +1048,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 456,
             MaxAsymmetricKeyLength = 456,
             SecureChannelNonceLength = 56,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaPure448,
@@ -946,6 +1081,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -978,6 +1115,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -1010,6 +1149,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -1042,6 +1183,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1074,6 +1217,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1106,6 +1251,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1127,6 +1274,103 @@ namespace Opc.Ua
         };
 
         /// <summary>
+        /// The hybrid post-quantum policy that combines ML-KEM-768 with ECDH on
+        /// nistP384 for key negotiation and uses ChaCha20Poly1305. It uses the
+        /// same ECC certificates as ECC_nistP384_ChaChaPoly.
+        /// </summary>
+        public static readonly SecurityPolicyInfo ECC_ML_KEM_nistP384_ChaChaPoly =
+            new(SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly)
+        {
+            DerivedSignatureKeyLength = 0,
+            SymmetricEncryptionKeyLength = 256 / 8,
+            InitializationVectorLength = 96 / 8,
+            SymmetricSignatureLength = 128 / 8,
+            MinAsymmetricKeyLength = 384,
+            MaxAsymmetricKeyLength = 384,
+            // ek (1184) + Jc (96)
+            SecureChannelNonceLength = 1184 + 96,
+            CreateSessionNonceLength = 32,
+            // ct (1088) + Js (96)
+            ServerNonceLength = 1088 + 96,
+            LegacySequenceNumbers = false,
+            AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
+            AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
+            CertificateKeyFamily = CertificateKeyFamily.ECC,
+            CertificateKeyAlgorithm = CertificateKeyAlgorithm.NistP384,
+            CertificateSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
+            EphemeralKeyAlgorithm = CertificateKeyAlgorithm.NistP384,
+            EphemeralKeyEncapsulationAlgorithm = KeyEncapsulationAlgorithm.MLKem768,
+            KeyDerivationAlgorithm = KeyDerivationAlgorithm.HKDFSha384,
+            SymmetricEncryptionAlgorithm = SymmetricEncryptionAlgorithm.ChaCha20Poly1305,
+            SymmetricSignatureAlgorithm = SymmetricSignatureAlgorithm.ChaCha20Poly1305,
+            SecureChannelEnhancements = true,
+            IsDeprecated = false,
+            IsFipsApproved = false,
+            CertificateThumbprintAlgorithm = CertificateThumbprintAlgorithm.SHA384,
+            SupportedCertificateTypes = [ObjectTypeIds.EccNistP384ApplicationCertificateType],
+            CertificateCurve = ECCurve.NamedCurves.nistP384,
+            PlatformSupport = () => SecurityPolicies.SupportsMLKemPolicy() &&
+                SecurityPolicies.SupportsChaCha20Poly1305Policy() &&
+                SecurityPolicies.SupportsCertificateType(ObjectTypeIds.EccNistP384ApplicationCertificateType)
+        };
+
+        /// <summary>
+        /// The pure post-quantum policy: ML-DSA-65 certificates and signatures,
+        /// ML-KEM-768 on its own for key negotiation and AES-256-GCM.
+        /// </summary>
+        /// <remarks>
+        /// The parameters are provisional until OPC UA defines the profile.
+        /// ML-DSA-65 is the minimum: the one certificate type for ML-DSA
+        /// certificates does not name a parameter set, and a certificate with
+        /// a ML-DSA-87 key is accepted and signs with its own parameter set,
+        /// while a certificate with a ML-DSA-44 key is rejected.
+        /// Every algorithm is NIST approved (FIPS 203, FIPS 204, SP 800-38D,
+        /// SP 800-56C), which is what <see cref="IsFipsApproved"/> states; it
+        /// does not state that the platform implementation is a validated module.
+        /// </remarks>
+        public static readonly SecurityPolicyInfo ML_DSA_ML_KEM_AesGcm =
+            new(SecurityPolicies.ML_DSA_ML_KEM_AesGcm)
+        {
+            DerivedSignatureKeyLength = 0,
+            SymmetricEncryptionKeyLength = 256 / 8,
+            InitializationVectorLength = 96 / 8,
+            SymmetricSignatureLength = 128 / 8,
+            // the length of a ML-DSA-65 public key (1952 bytes) and of a
+            // ML-DSA-87 public key (2592 bytes).
+            MinAsymmetricKeyLength = 1952 * 8,
+            MaxAsymmetricKeyLength = 2592 * 8,
+            // ek (1184)
+            SecureChannelNonceLength = 1184,
+            CreateSessionNonceLength = 32,
+            // provisional: an OpenSecureChannel message without CA certificates
+            // has about 10.4 kB with ML-DSA-65 keys and about 14 kB with
+            // ML-DSA-87 keys; the CA certificates are left out if they do not fit.
+            MinimumChunkSize = 15360,
+            // ct (1088)
+            ServerNonceLength = 1088,
+            LegacySequenceNumbers = false,
+            AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
+            AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.MLDsa65,
+            CertificateKeyFamily = CertificateKeyFamily.MLDSA,
+            CertificateKeyAlgorithm = CertificateKeyAlgorithm.MLDsa65,
+            CertificateSignatureAlgorithm = AsymmetricSignatureAlgorithm.MLDsa65,
+            EphemeralKeyAlgorithm = CertificateKeyAlgorithm.MLKem,
+            EphemeralKeyEncapsulationAlgorithm = KeyEncapsulationAlgorithm.MLKem768,
+            KeyDerivationAlgorithm = KeyDerivationAlgorithm.HKDFSha384,
+            SymmetricEncryptionAlgorithm = SymmetricEncryptionAlgorithm.Aes256Gcm,
+            SymmetricSignatureAlgorithm = SymmetricSignatureAlgorithm.Aes256Gcm,
+            SecureChannelEnhancements = true,
+            IsDeprecated = false,
+            IsFipsApproved = true,
+            CertificateThumbprintAlgorithm = CertificateThumbprintAlgorithm.SHA384,
+            SupportedCertificateTypes = [ObjectTypeIds.PqcMlDsaApplicationCertificateType],
+            PlatformSupport = () => SecurityPolicies.SupportsMLDsaPolicy() &&
+                SecurityPolicies.SupportsMLKemPolicy() &&
+                SecurityPolicies.SupportsAesGcmPolicy() &&
+                SecurityPolicies.SupportsCertificateType(ObjectTypeIds.PqcMlDsaApplicationCertificateType)
+        };
+
+        /// <summary>
         /// The ECC brainpoolP256r1 is a required minimum security policy.
         /// </summary>
         public static readonly SecurityPolicyInfo ECC_brainpoolP256r1 = new(SecurityPolicies.ECC_brainpoolP256r1)
@@ -1138,6 +1382,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -1171,6 +1417,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -1204,6 +1452,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 256,
             MaxAsymmetricKeyLength = 256,
             SecureChannelNonceLength = 64,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha256,
@@ -1237,6 +1487,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1269,6 +1521,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1301,6 +1555,8 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 384,
             MaxAsymmetricKeyLength = 384,
             SecureChannelNonceLength = 96,
+            CreateSessionNonceLength = 32,
+            MinimumChunkSize = Bindings.TcpMessageLimits.ECCMinBufferSize,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.EcdsaSha384,
@@ -1333,6 +1589,7 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 2048,
             MaxAsymmetricKeyLength = 4096,
             SecureChannelNonceLength = 384,
+            CreateSessionNonceLength = 32,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.RsaPkcs15Sha256,
@@ -1363,6 +1620,7 @@ namespace Opc.Ua
             MinAsymmetricKeyLength = 2048,
             MaxAsymmetricKeyLength = 4096,
             SecureChannelNonceLength = 384,
+            CreateSessionNonceLength = 32,
             LegacySequenceNumbers = false,
             AsymmetricEncryptionAlgorithm = AsymmetricEncryptionAlgorithm.None,
             AsymmetricSignatureAlgorithm = AsymmetricSignatureAlgorithm.RsaPkcs15Sha256,
@@ -1400,7 +1658,13 @@ namespace Opc.Ua
         /// <summary>
         /// Ellipic curve algorithms.
         /// </summary>
-        ECC
+        ECC,
+
+        /// <summary>
+        /// The Module-Lattice-Based Digital Signature Algorithm (FIPS 204).
+        /// A key of this family can only sign.
+        /// </summary>
+        MLDSA
     }
 
     /// <summary>
@@ -1451,7 +1715,55 @@ namespace Opc.Ua
         /// <summary>
         /// The Edward Curve25519 ellipic curve algorithm.
         /// </summary>
-        Curve448
+        Curve448,
+
+        /// <summary>
+        /// The Module-Lattice-Based Key-Encapsulation Mechanism (FIPS 203) used
+        /// on its own for EphemeralKeys. The parameter set is given by the
+        /// <see cref="SecurityPolicyInfo.EphemeralKeyEncapsulationAlgorithm"/>.
+        /// </summary>
+        MLKem,
+
+        /// <summary>
+        /// The Module-Lattice-Based Digital Signature Algorithm (FIPS 204)
+        /// with the ML-DSA-44 parameter set.
+        /// </summary>
+        MLDsa44,
+
+        /// <summary>
+        /// The Module-Lattice-Based Digital Signature Algorithm (FIPS 204)
+        /// with the ML-DSA-65 parameter set. As the algorithm of a security
+        /// policy it is the minimum: a certificate with a key of a stronger
+        /// parameter set is accepted as well.
+        /// </summary>
+        MLDsa65,
+
+        /// <summary>
+        /// The Module-Lattice-Based Digital Signature Algorithm (FIPS 204)
+        /// with the ML-DSA-87 parameter set.
+        /// </summary>
+        MLDsa87
+    }
+
+    /// <summary>
+    /// The key encapsulation mechanism used for EphemeralKeys.
+    /// </summary>
+    public enum KeyEncapsulationAlgorithm
+    {
+        /// <summary>
+        /// No key encapsulation mechanism is used.
+        /// </summary>
+        None,
+
+        /// <summary>
+        /// ML-KEM-768 as defined by FIPS 203.
+        /// </summary>
+        MLKem768,
+
+        /// <summary>
+        /// ML-KEM-1024 as defined by FIPS 203.
+        /// </summary>
+        MLKem1024
     }
 
     /// <summary>
@@ -1554,7 +1866,15 @@ namespace Opc.Ua
         /// <summary>
         /// ECDSA with Curve 448.
         /// </summary>
-        EcdsaPure448
+        EcdsaPure448,
+
+        /// <summary>
+        /// Pure (not pre-hash) ML-DSA with an empty context (FIPS 204, RFC 9881)
+        /// and at least the ML-DSA-65 parameter set. A signature is created with
+        /// the key of the certificate, so it has the parameter set and the
+        /// length of that key: ML-DSA-65 or ML-DSA-87.
+        /// </summary>
+        MLDsa65
     }
 
     /// <summary>

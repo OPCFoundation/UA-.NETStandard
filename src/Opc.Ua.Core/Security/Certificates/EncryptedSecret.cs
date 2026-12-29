@@ -333,14 +333,18 @@ namespace Opc.Ua
             bool created = false;
             try
             {
+                CryptoTrace.Value("SenderNonce", forDecryption ? remoteNonce.Data : localNonce.Data);
+                CryptoTrace.Value("ReceiverNonce", forDecryption ? localNonce.Data : remoteNonce.Data);
                 secret = localNonce.GenerateSecret(remoteNonce, null) ??
                     throw new InvalidOperationException("Failed to generate secret.");
+                CryptoTrace.Value("IKM", secret);
                 byte[] keyLength = BitConverter.GetBytes((ushort)(encryptingKeySize + blockSize));
                 byte[] salt = Utils.Append(
                     keyLength,
                     s_secretLabel,
                     forDecryption ? remoteNonce.Data : localNonce.Data,
                     forDecryption ? localNonce.Data : remoteNonce.Data);
+                CryptoTrace.Value("Salt", salt);
                 keyData = localNonce.DeriveKeyData(
                     secret,
                     salt,
@@ -348,6 +352,9 @@ namespace Opc.Ua
                     encryptingKeySize + blockSize);
                 Buffer.BlockCopy(keyData, 0, encryptingKey, 0, encryptingKey.Length);
                 Buffer.BlockCopy(keyData, encryptingKeySize, iv, 0, iv.Length);
+                CryptoTrace.Value("KeyData", keyData);
+                CryptoTrace.Value("EncryptingKey", encryptingKey);
+                CryptoTrace.Value("InitializationVector", iv);
                 created = true;
             }
             finally
@@ -455,6 +462,7 @@ namespace Opc.Ua
             int receiverNonceEnd = encoder.Position;
 
             // create keys.
+            CryptoTrace.Begin($"EccEncryptedSecret Encrypt {SecurityPolicy.Uri}");
             CreateKeysForEcc(
                 SecurityPolicy,
                 SenderNonce,
@@ -525,6 +533,9 @@ namespace Opc.Ua
                 message[lengthPosition++] = (byte)((length & 0xFF0000) >> 16);
                 message[lengthPosition++] = (byte)((length & 0xFF000000) >> 24);
 
+                CryptoTrace.Value("AdditionalData", message.AsSpan(0, startOfSecret));
+                CryptoTrace.Value("PlainText", message.AsSpan(startOfSecret, endOfSecret - startOfSecret));
+
                 if (SecurityPolicy.SymmetricEncryptionAlgorithm is
                     SymmetricEncryptionAlgorithm.Aes128Cbc or SymmetricEncryptionAlgorithm.Aes256Cbc)
                 {
@@ -541,6 +552,10 @@ namespace Opc.Ua
                         encryptingKey,
                         iv);
                 }
+
+                CryptoTrace.Value(
+                    "EncryptedData",
+                    message.AsSpan(startOfSecret, endOfSecret - startOfSecret + tagLength));
             }
             finally
             {
@@ -564,6 +579,10 @@ namespace Opc.Ua
                 message,
                 endOfSecret + tagLength,
                 signatureLength);
+
+            CryptoTrace.Value("SignedData", dataToSign);
+            CryptoTrace.Value("Signature", signature);
+            CryptoTrace.End();
 
             return message;
         }
@@ -1386,7 +1405,7 @@ namespace Opc.Ua
             try
             {
 #pragma warning disable CA2000 // Ownership transfers to EncryptedSecret through ReplaceSenderNonce.
-                senderNonceToReplace = Nonce.CreateNonce(SecurityPolicy, senderPublicKey.ToArray());
+                senderNonceToReplace = Nonce.CreateResponderNonce(SecurityPolicy, senderPublicKey.ToArray());
 #pragma warning restore CA2000
                 ReplaceSenderNonce(senderNonceToReplace, owns: true);
                 senderNonceToReplace = null;
@@ -1424,6 +1443,13 @@ namespace Opc.Ua
                 decryptArray,
                 dataToDecrypt.Offset,
                 dataToDecrypt.Count - signatureLength);
+
+            CryptoTrace.Begin($"EccEncryptedSecret Verify {SecurityPolicy.Uri}");
+            CryptoTrace.Value("SenderNonce", senderPublicKey.Span);
+            CryptoTrace.Value("ReceiverNonce", receiverPublicKey.Span);
+            CryptoTrace.Value("SignedData", dataToSign);
+            CryptoTrace.Value("Signature", signature);
+            CryptoTrace.End();
 
             if (!CryptoUtils.Verify(dataToSign, signature, SenderCertificate!, SecurityPolicy.AsymmetricSignatureAlgorithm))
             {
@@ -1555,7 +1581,7 @@ namespace Opc.Ua
             try
             {
 #pragma warning disable CA2000 // Ownership transfers to EncryptedSecret through ReplaceSenderNonce.
-                senderNonceToReplace = Nonce.CreateNonce(SecurityPolicy, senderPublicKey.ToArray());
+                senderNonceToReplace = Nonce.CreateResponderNonce(SecurityPolicy, senderPublicKey.ToArray());
 #pragma warning restore CA2000
                 ReplaceSenderNonce(senderNonceToReplace, owns: true);
                 senderNonceToReplace = null;
@@ -1593,6 +1619,13 @@ namespace Opc.Ua
                 decryptArray,
                 dataToDecrypt.Offset,
                 dataToDecrypt.Count - signatureLength);
+
+            CryptoTrace.Begin($"EccEncryptedSecret Verify {SecurityPolicy.Uri}");
+            CryptoTrace.Value("SenderNonce", senderPublicKey.Span);
+            CryptoTrace.Value("ReceiverNonce", receiverPublicKey.Span);
+            CryptoTrace.Value("SignedData", dataToSign);
+            CryptoTrace.Value("Signature", signature);
+            CryptoTrace.End();
 
             if (!CryptoUtils.Verify(dataToSign, signature, SenderCertificate!, SecurityPolicy.AsymmetricSignatureAlgorithm))
             {
@@ -1682,8 +1715,14 @@ namespace Opc.Ua
             ByteString key = default;
             try
             {
+                CryptoTrace.Begin($"EccEncryptedSecret Decrypt {SecurityPolicy.Uri}");
                 CreateKeysForEcc(SecurityPolicy, ReceiverNonce, SenderNonce, true, out encryptingKey, out iv);
+                CryptoTrace.Value("AdditionalData", dataToDecrypt.Array.AsSpan(0, dataToDecrypt.Offset));
+                CryptoTrace.Value("EncryptedData", dataToDecrypt);
                 ArraySegment<byte> plainText = m_decrypt(dataToDecrypt, SecurityPolicy, encryptingKey, iv);
+                CryptoTrace.Value(
+                    "PlainText",
+                    plainText.AsSpan(dataToDecrypt.Offset, plainText.Count - dataToDecrypt.Offset));
                 using var decoder = new BinaryDecoder(
                     plainText.GetArray(),
                     plainText.Offset + dataToDecrypt.Offset,
@@ -1722,8 +1761,16 @@ namespace Opc.Ua
                     throw new ServiceResultException(StatusCodes.BadDecodingError);
                 }
 
+                CryptoTrace.End();
                 return key.ToArray();
             }
+#if OPCUA_CRYPTOTRACE
+            catch (Exception e)
+            {
+                CryptoTrace.Fail(e);
+                throw;
+            }
+#endif
             finally
             {
                 ZeroMemory(encryptingKey);

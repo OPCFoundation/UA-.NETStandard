@@ -502,7 +502,10 @@ namespace Opc.Ua.Bindings
             m_bufferManager = new BufferManager(
                 m_bufferManagerFactory.Create(
                     "Server",
-                    m_quotas.MaxBufferSize,
+                    TcpMessageLimits.GetMaxBufferSize(
+                        m_quotas.MaxBufferSize,
+                        m_descriptions?.Select(d => d.SecurityPolicyUri) ?? [],
+                        settings.SecurityPolicyRegistry),
                     m_telemetry));
             m_channels = new ConcurrentDictionary<uint, TcpListenerChannel>();
             m_reverseConnectListener = settings.ReverseConnectListener;
@@ -1489,7 +1492,9 @@ namespace Opc.Ua.Bindings
                 }
                 uint messageType = ReadUInt32(buffer, 0);
                 uint messageSize = ReadUInt32(buffer, 4);
-                if ((messageType != TcpMessageType.Hello && messageType != TcpMessageType.ReverseHello) ||
+                if ((messageType != TcpMessageType.Hello &&
+                        messageType != TcpMessageType.Hello2 &&
+                        messageType != TcpMessageType.ReverseHello) ||
                     messageSize < TcpMessageLimits.MessageTypeAndSize ||
                     messageSize > (uint)buffer.Length ||
                     !await ReadExactlyAsync(

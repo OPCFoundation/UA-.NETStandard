@@ -61,15 +61,17 @@ namespace Opc.Ua
         /// <remarks>
         /// The .NET Framework BCL cannot return the raw ECDH secret OPC UA
         /// requires and has no AES-GCM or ChaCha20-Poly1305, so that build
-        /// computes the agreement and the authenticated ciphers in the managed
-        /// BouncyCastle implementation. The agreement and the encrypted user
+        /// computes the agreement, the ML-KEM key encapsulation and the
+        /// authenticated ciphers in the managed BouncyCastle implementation,
+        /// and it has no ML-DSA at all. The agreement and the encrypted user
         /// tokens bypass the provider registry, so the auditor cannot see
         /// them, and the ECC and AEAD policies are withheld instead.
         /// </remarks>
         private static bool UsesUnvalidatedManagedCrypto(SecurityPolicyInfo info)
         {
 #if NETFRAMEWORK
-            return info.CertificateKeyFamily == CertificateKeyFamily.ECC ||
+            return info.CertificateKeyFamily is CertificateKeyFamily.ECC or CertificateKeyFamily.MLDSA ||
+                info.UsesKeyEncapsulation ||
                 info.SymmetricEncryptionAlgorithm is
                     SymmetricEncryptionAlgorithm.Aes128Gcm or
                     SymmetricEncryptionAlgorithm.Aes256Gcm or

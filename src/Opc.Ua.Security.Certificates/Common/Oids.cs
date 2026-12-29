@@ -76,6 +76,21 @@ namespace Opc.Ua.Security.Certificates
         public const string ECDsaWithSha512 = "1.2.840.10045.4.3.4";
 
         /// <summary>
+        /// The Oid string for a ML-DSA-44 public key and signature (FIPS 204, RFC 9881).
+        /// </summary>
+        public const string MLDsa44 = "2.16.840.1.101.3.4.3.17";
+
+        /// <summary>
+        /// The Oid string for a ML-DSA-65 public key and signature (FIPS 204, RFC 9881).
+        /// </summary>
+        public const string MLDsa65 = "2.16.840.1.101.3.4.3.18";
+
+        /// <summary>
+        /// The Oid string for a ML-DSA-87 public key and signature (FIPS 204, RFC 9881).
+        /// </summary>
+        public const string MLDsa87 = "2.16.840.1.101.3.4.3.19";
+
+        /// <summary>
         /// The Oid string for the CRL extension of a CRL Number.
         /// </summary>
         public const string CrlNumber = "2.5.29.20";
@@ -178,14 +193,29 @@ namespace Opc.Ua.Security.Certificates
         }
 
         /// <summary>
+        /// Returns true if the Oid identifies a pure ML-DSA public key or signature.
+        /// </summary>
+        /// <param name="oid">The key or signature algorithm oid.</param>
+        public static bool IsMLDsa(string? oid)
+        {
+            return oid is MLDsa44 or MLDsa65 or MLDsa87;
+        }
+
+        /// <summary>
         /// Get the hash algorithm used to sign a certificate.
         /// </summary>
+        /// <remarks>
+        /// A pure ML-DSA signature has no separate hash algorithm. The default
+        /// <see cref="HashAlgorithmName"/>, whose name is <c>null</c>, is
+        /// returned for it.
+        /// </remarks>
         /// <param name="oid">The signature algorithm oid.</param>
         /// <exception cref="CryptographicException"></exception>
         public static HashAlgorithmName GetHashAlgorithmName(string oid)
         {
             return oid switch
             {
+                MLDsa44 or MLDsa65 or MLDsa87 => default,
                 ECDsaWithSha1 or RsaPkcs1Sha1 => HashAlgorithmName.SHA1,
                 ECDsaWithSha256 or RsaPkcs1Sha256 => HashAlgorithmName.SHA256,
                 ECDsaWithSha384 or RsaPkcs1Sha384 => HashAlgorithmName.SHA384,

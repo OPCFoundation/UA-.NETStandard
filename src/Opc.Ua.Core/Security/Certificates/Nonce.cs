@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Security.Cryptography;
+using Opc.Ua.Security.Certificates;
 #if NETFRAMEWORK
 using Opc.Ua.Security.Certificates.BouncyCastle;
 #endif
@@ -30,6 +31,10 @@ namespace Opc.Ua
     {
         private ECDiffieHellman? m_ecdh;
         private RSADiffieHellman? m_rsadh;
+        private bool m_usesKeyEncapsulation;
+        private MLKemKey? m_mlkem;
+        private byte[]? m_kemCiphertext;
+        private byte[]? m_kemSharedSecret;
         private static readonly RandomNumberGenerator s_rng = RandomNumberGenerator.Create();
         private const uint kMinNonceLength = 32;
         private static ISecureRandomSource? s_randomSource;
@@ -54,15 +59,47 @@ namespace Opc.Ua
             byte[]? previousSecret)
         {
             byte[]? ikm = null;
-            if (m_ecdh != null)
+            if (m_usesKeyEncapsulation)
+            {
+                // OPC 10000-6 Post-Quantum Key Encapsulation:
+                // IKM = IKMmlkem | IKMecc, where IKMecc is absent for pure ML-KEM.
+                byte[] kemSecret = GenerateKeyEncapsulationSecret(remoteNonce);
+                CryptoTrace.Value("IKMmlkem", kemSecret);
+                try
+                {
+                    if (m_ecdh != null)
+                    {
+                        if (remoteNonce.m_ecdh == null)
+                        {
+                            throw new CryptographicException(
+                                "The remote nonce does not carry an ECC EphemeralKey.");
+                        }
+                        byte[] eccSecret = m_ecdh.DeriveRawSecretAgreement(remoteNonce.m_ecdh.PublicKey);
+                        CryptoTrace.Value("IKMecc", eccSecret);
+                        ikm = Utils.Append(kemSecret, eccSecret);
+                        Array.Clear(eccSecret, 0, eccSecret.Length);
+                    }
+                    else
+                    {
+                        ikm = (byte[])kemSecret.Clone();
+                    }
+                }
+                finally
+                {
+                    Array.Clear(kemSecret, 0, kemSecret.Length);
+                }
+            }
+            else if (m_ecdh != null)
             {
                 // On .NET Framework this resolves to the BouncyCastle polyfill
                 // in Opc.Ua.Security.Certificates; .NET 8+ uses the BCL method.
                 ikm = m_ecdh.DeriveRawSecretAgreement(remoteNonce.m_ecdh!.PublicKey);
+                CryptoTrace.Value("SharedSecret", ikm);
             }
             else if (m_rsadh != null)
             {
                 ikm = m_rsadh.DeriveRawSecretAgreement(remoteNonce.m_rsadh!);
+                CryptoTrace.Value("SharedSecret", ikm);
             }
 
             if (ikm != null && previousSecret != null)
@@ -73,6 +110,28 @@ namespace Opc.Ua
                 }
             }
             return ikm;
+        }
+
+        /// <summary>
+        /// Returns the ML-KEM shared secret: the one created when this nonce
+        /// encapsulated to the remote EphemeralKey, or the one recovered by
+        /// decapsulating the ciphertext in the remote nonce.
+        /// </summary>
+        /// <exception cref="CryptographicException"></exception>
+        private byte[] GenerateKeyEncapsulationSecret(Nonce remoteNonce)
+        {
+            if (m_kemSharedSecret != null)
+            {
+                return (byte[])m_kemSharedSecret.Clone();
+            }
+
+            if (m_mlkem != null && remoteNonce.m_kemCiphertext != null)
+            {
+                return m_mlkem.Decapsulate(remoteNonce.m_kemCiphertext);
+            }
+
+            throw new CryptographicException(
+                "The nonces do not form a ML-KEM EphemeralKey and ciphertext pair.");
         }
 
         /// <summary>
@@ -121,6 +180,7 @@ namespace Opc.Ua
             };
 
             byte[] prk = extract.ComputeHash(secret);
+            CryptoTrace.Value("PRK", prk);
             using HMAC expand = algorithm switch
             {
                 KeyDerivationAlgorithm.HKDFSha256 => new HMACSHA256(prk),
@@ -207,6 +267,11 @@ namespace Opc.Ua
                 throw new ArgumentNullException(nameof(securityPolicy));
             }
 
+            if (securityPolicy.UsesKeyEncapsulation)
+            {
+                return CreateKeyEncapsulationInitiatorNonce(securityPolicy);
+            }
+
             switch (securityPolicy.EphemeralKeyAlgorithm)
             {
                 case CertificateKeyAlgorithm.RSADH:
@@ -278,6 +343,18 @@ namespace Opc.Ua
                 throw new ArgumentNullException(nameof(nonceData));
             }
 
+            if (securityPolicy.UsesKeyEncapsulation)
+            {
+                // The EphemeralKey (ek) and the ciphertext (ct) have different
+                // lengths for every parameter set except ML-KEM-1024, so the
+                // role is inferred from the length where that is unambiguous.
+                // Callers that know the role use CreateResponderNonce.
+                bool responder =
+                    securityPolicy.ResponderNonceLength != securityPolicy.SecureChannelNonceLength &&
+                    nonceData.Length == securityPolicy.ResponderNonceLength;
+                return ParseKeyEncapsulationNonce(securityPolicy, nonceData, responder);
+            }
+
             if (securityPolicy.EphemeralKeyAlgorithm == CertificateKeyAlgorithm.RSADH)
             {
                 return new Nonce
@@ -304,6 +381,195 @@ namespace Opc.Ua
                 default:
                     return new Nonce { Data = nonceData };
             }
+        }
+
+        /// <summary>
+        /// Creates the nonce the responder of a key agreement returns for the
+        /// nonce it received from the initiator.
+        /// </summary>
+        /// <remarks>
+        /// For a policy that uses ML-KEM this encapsulates to the EphemeralKey in
+        /// <paramref name="initiatorNonce"/>, so the result carries the
+        /// ciphertext (followed by a new ECC EphemeralKey for a hybrid policy).
+        /// For every other policy the two sides are symmetric and this is the
+        /// same as <see cref="CreateNonce(SecurityPolicyInfo)"/>.
+        /// </remarks>
+        /// <param name="securityPolicy">The security policy.</param>
+        /// <param name="initiatorNonce">The nonce received from the initiator.</param>
+        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ArgumentException">
+        /// <paramref name="initiatorNonce"/> does not carry an EphemeralKey for the policy.
+        /// </exception>
+        public static Nonce CreateResponderNonce(SecurityPolicyInfo securityPolicy, Nonce? initiatorNonce)
+        {
+            if (securityPolicy == null)
+            {
+                throw new ArgumentNullException(nameof(securityPolicy));
+            }
+
+            if (!securityPolicy.UsesKeyEncapsulation)
+            {
+                return CreateNonce(securityPolicy);
+            }
+
+            if (initiatorNonce?.m_mlkem == null)
+            {
+                throw new ArgumentException(
+                    "The initiator nonce does not carry a ML-KEM EphemeralKey.",
+                    nameof(initiatorNonce));
+            }
+
+            ECCurve? curve = GetEphemeralCurve(securityPolicy);
+            Nonce nonce = curve != null ? CreateNonce(curve.Value) : new Nonce();
+
+            try
+            {
+                initiatorNonce.m_mlkem.Encapsulate(out byte[] ciphertext, out byte[] sharedSecret);
+                nonce.m_usesKeyEncapsulation = true;
+                nonce.m_kemCiphertext = ciphertext;
+                nonce.m_kemSharedSecret = sharedSecret;
+                nonce.Data = Utils.Append(ciphertext, nonce.Data);
+                return nonce;
+            }
+            catch (CryptographicException e)
+            {
+                nonce.Dispose();
+                throw new ArgumentException(
+                    "Invalid nonce data provided", nameof(initiatorNonce), e);
+            }
+        }
+
+        /// <summary>
+        /// Creates a Nonce object for the nonce data received from the
+        /// responder of a key agreement.
+        /// </summary>
+        /// <param name="securityPolicy">The security policy.</param>
+        /// <param name="nonceData">The nonce data received from the responder.</param>
+        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ArgumentException">The nonce data is not valid for the policy.</exception>
+        public static Nonce CreateResponderNonce(SecurityPolicyInfo securityPolicy, byte[] nonceData)
+        {
+            if (securityPolicy == null)
+            {
+                throw new ArgumentNullException(nameof(securityPolicy));
+            }
+
+            if (nonceData == null)
+            {
+                throw new ArgumentNullException(nameof(nonceData));
+            }
+
+            if (!securityPolicy.UsesKeyEncapsulation)
+            {
+                return CreateNonce(securityPolicy, nonceData);
+            }
+
+            return ParseKeyEncapsulationNonce(securityPolicy, nonceData, responder: true);
+        }
+
+        private static Nonce CreateKeyEncapsulationInitiatorNonce(SecurityPolicyInfo securityPolicy)
+        {
+            ECCurve? curve = GetEphemeralCurve(securityPolicy);
+            Nonce nonce = curve != null ? CreateNonce(curve.Value) : new Nonce();
+
+            nonce.m_usesKeyEncapsulation = true;
+            nonce.m_mlkem = MLKemKey.Generate(GetMLKemParameterSet(securityPolicy));
+            nonce.Data = Utils.Append(nonce.m_mlkem.ExportEncapsulationKey(), nonce.Data);
+            return nonce;
+        }
+
+        private static Nonce ParseKeyEncapsulationNonce(
+            SecurityPolicyInfo securityPolicy,
+            byte[] nonceData,
+            bool responder)
+        {
+            MLKemParameterSet parameterSet = GetMLKemParameterSet(securityPolicy);
+            int kemLength = responder
+                ? MLKemKey.GetCiphertextLength(parameterSet)
+                : MLKemKey.GetEncapsulationKeyLength(parameterSet);
+            int expectedLength = responder
+                ? securityPolicy.ResponderNonceLength
+                : securityPolicy.SecureChannelNonceLength;
+
+            // OPC 10000-6: the receiver shall reject a Nonce that does not have
+            // the exact length required by the SecurityPolicy.
+            if (nonceData.Length != expectedLength ||
+                nonceData.Length != kemLength + GetEphemeralEccKeyLength(securityPolicy))
+            {
+                throw new ArgumentException("Invalid nonce data provided", nameof(nonceData));
+            }
+
+            byte[] kemData = new byte[kemLength];
+            Buffer.BlockCopy(nonceData, 0, kemData, 0, kemLength);
+
+            Nonce nonce;
+            ECCurve? curve = GetEphemeralCurve(securityPolicy);
+            if (curve != null)
+            {
+                byte[] eccData = new byte[nonceData.Length - kemLength];
+                Buffer.BlockCopy(nonceData, kemLength, eccData, 0, eccData.Length);
+                nonce = CreateNonce(curve.Value, eccData);
+            }
+            else
+            {
+                nonce = new Nonce();
+            }
+
+            nonce.m_usesKeyEncapsulation = true;
+            nonce.Data = nonceData;
+
+            if (responder)
+            {
+                // the ciphertext type check (FIPS 203 7.3) is the length check above.
+                nonce.m_kemCiphertext = kemData;
+                return nonce;
+            }
+
+            try
+            {
+                // performs the encapsulation key check (FIPS 203 7.2).
+                nonce.m_mlkem = MLKemKey.ImportEncapsulationKey(parameterSet, kemData);
+                return nonce;
+            }
+            catch (CryptographicException e)
+            {
+                nonce.Dispose();
+                throw new ArgumentException("Invalid nonce data provided", nameof(nonceData), e);
+            }
+        }
+
+        private static MLKemParameterSet GetMLKemParameterSet(SecurityPolicyInfo securityPolicy)
+        {
+            return securityPolicy.EphemeralKeyEncapsulationAlgorithm switch
+            {
+                KeyEncapsulationAlgorithm.MLKem768 => MLKemParameterSet.MLKem768,
+                KeyEncapsulationAlgorithm.MLKem1024 => MLKemParameterSet.MLKem1024,
+                _ => throw new NotSupportedException("Unsupported key encapsulation algorithm.")
+            };
+        }
+
+        private static ECCurve? GetEphemeralCurve(SecurityPolicyInfo securityPolicy)
+        {
+            return securityPolicy.EphemeralKeyAlgorithm switch
+            {
+                CertificateKeyAlgorithm.NistP256 => ECCurve.NamedCurves.nistP256,
+                CertificateKeyAlgorithm.NistP384 => ECCurve.NamedCurves.nistP384,
+                CertificateKeyAlgorithm.BrainpoolP256r1 => ECCurve.NamedCurves.brainpoolP256r1,
+                CertificateKeyAlgorithm.BrainpoolP384r1 => ECCurve.NamedCurves.brainpoolP384r1,
+                CertificateKeyAlgorithm.MLKem => null,
+                _ => throw new NotSupportedException(
+                    "Unsupported EphemeralKey algorithm for a key encapsulation policy.")
+            };
+        }
+
+        private static int GetEphemeralEccKeyLength(SecurityPolicyInfo securityPolicy)
+        {
+            return securityPolicy.EphemeralKeyAlgorithm switch
+            {
+                CertificateKeyAlgorithm.NistP256 or CertificateKeyAlgorithm.BrainpoolP256r1 => 64,
+                CertificateKeyAlgorithm.NistP384 or CertificateKeyAlgorithm.BrainpoolP384r1 => 96,
+                _ => 0
+            };
         }
 
         /// <summary>
@@ -546,6 +812,14 @@ namespace Opc.Ua
                 m_ecdh?.Dispose();
                 m_ecdh = null;
                 m_rsadh = null;
+                m_mlkem?.Dispose();
+                m_mlkem = null;
+                if (m_kemSharedSecret != null)
+                {
+                    Array.Clear(m_kemSharedSecret, 0, m_kemSharedSecret.Length);
+                    m_kemSharedSecret = null;
+                }
+                m_kemCiphertext = null;
             }
         }
     }

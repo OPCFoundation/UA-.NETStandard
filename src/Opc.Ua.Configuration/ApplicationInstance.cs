@@ -1312,7 +1312,17 @@ namespace Opc.Ua.Configuration
                         }
 
                         bool deleteCert = false;
-                        if (X509Utils.IsECDsaSignature(certificates[ii]) &&
+                        if (MLDsaUtils.IsMLDsaPublicKey(certificates[ii]) ||
+                            MLDsaUtils.IsMLDsaPublicKey(certificate))
+                        {
+                            // a ML-DSA certificate only replaces a certificate
+                            // with a key of the same ML-DSA parameter set.
+                            deleteCert = string.Equals(
+                                certificates[ii].GetKeyAlgorithm(),
+                                certificate.GetKeyAlgorithm(),
+                                StringComparison.Ordinal);
+                        }
+                        else if (X509Utils.IsECDsaSignature(certificates[ii]) &&
                             X509Utils.IsECDsaSignature(certificate))
                         {
                             if (X509Utils

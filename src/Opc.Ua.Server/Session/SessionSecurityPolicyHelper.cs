@@ -93,6 +93,7 @@ namespace Opc.Ua.Server
 
                 policyRequested = true;
                 logger.ReceivedRequestForNewEphmeralKeyUsingSecurityPolicyUri(policyUri);
+                CryptoTrace.EcdhPolicyUri(policyUri);
 
                 SecurityPolicyInfo? securityPolicy = (securityPolicies ?? SecurityPolicies.Default)
                     .GetInfo(policyUri);
@@ -101,6 +102,7 @@ namespace Opc.Ua.Server
                     securityPolicy.EphemeralKeyAlgorithm != CertificateKeyAlgorithm.None &&
                     TrySwitchEphemeralKeyPolicy(session, policyUri, out EphemeralKeyType? key))
                 {
+                    CryptoTrace.EcdhKey(key);
                     responseParameters.Add(new KeyValuePair
                     {
                         Key = QualifiedName.From(AdditionalParameterNames.ECDHKey),
@@ -110,6 +112,7 @@ namespace Opc.Ua.Server
                 }
 
                 logger.RejectingRequestForNewEphemeralKeyUsingSecurityPolicyUri(policyUri);
+                CryptoTrace.EcdhKeyRejected(StatusCodes.BadSecurityPolicyRejected);
 
                 responseParameters.Add(new KeyValuePair
                 {
@@ -168,6 +171,7 @@ namespace Opc.Ua.Server
 
                     policyRequested = true;
                     logger?.ReceivedRequestForNewEphmeralKeyUsingSecurityPolicyUri(policyUri);
+                    CryptoTrace.EcdhPolicyUri(policyUri);
 
                     SecurityPolicyInfo? securityPolicy = (securityPolicies ?? SecurityPolicies.Default)
                         .GetInfo(policyUri);
@@ -181,6 +185,7 @@ namespace Opc.Ua.Server
                     }
 
                     logger?.RejectingRequestForNewEphemeralKeyUsingSecurityPolicyUri(policyUri);
+                    CryptoTrace.EcdhKeyRejected(StatusCodes.BadSecurityPolicyRejected);
                     responseParameters.Add(new KeyValuePair
                     {
                         Key = QualifiedName.From(AdditionalParameterNames.ECDHKey),
@@ -199,6 +204,7 @@ namespace Opc.Ua.Server
 
                 if (key != null)
                 {
+                    CryptoTrace.EcdhKey(key);
                     responseParameters.Add(new KeyValuePair
                     {
                         Key = QualifiedName.From(AdditionalParameterNames.ECDHKey),

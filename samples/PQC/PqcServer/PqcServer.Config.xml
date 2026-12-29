@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<ApplicationConfiguration
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xmlns:ua="http://opcfoundation.org/UA/2008/02/Types.xsd"
+  xmlns="http://opcfoundation.org/UA/SDK/Configuration.xsd"
+>
+  <ApplicationName>PqcServer</ApplicationName>
+  <!-- localhost is replaced by the host name. The certificates created by the
+       PqcCertificateTool carry the same URI (PqcSampleDefaults.ServerApplicationUri). -->
+  <ApplicationUri>urn:localhost:OPCFoundation:PqcServer</ApplicationUri>
+  <ProductUri>uri:opcfoundation.org:PqcServer</ProductUri>
+  <ApplicationType>Server_0</ApplicationType>
+  <SecurityConfiguration>
+    <!-- %PQC_PKI_ROOT% is an environment variable the PqcServer sets to the directory of the
+         selected PKI variant, e.g. samples/PQC/pki/self-signed/server, before it loads this file.
+         One certificate per certificate type; a security policy uses the certificate of its type.
+         Add a CertificateIdentifier for a new type here. MlDsa is the
+         PqcMlDsaApplicationCertificateType: one type for ML-DSA keys of every parameter set.
+         The certificate tool creates ML-DSA-65 keys, the minimum of ML_DSA_ML_KEM_AesGcm. -->
+    <ApplicationCertificates>
+      <CertificateIdentifier>
+        <StoreType>Directory</StoreType>
+        <StorePath>%PQC_PKI_ROOT%/own</StorePath>
+        <SubjectName>CN=PqcServer, O=OPC Foundation</SubjectName>
+        <CertificateTypeString>NistP384</CertificateTypeString>
+      </CertificateIdentifier>
+      <CertificateIdentifier>
+        <StoreType>Directory</StoreType>
+        <StorePath>%PQC_PKI_ROOT%/own</StorePath>
+        <SubjectName>CN=PqcServer, O=OPC Foundation</SubjectName>
+        <CertificateTypeString>MlDsa</CertificateTypeString>
+      </CertificateIdentifier>
+    </ApplicationCertificates>
+    <!-- The certificate authorities and their CRLs. They validate the chain of a trusted
+         certificate but do not make the certificates they issued trusted. -->
+    <TrustedIssuerCertificates>
+      <StoreType>Directory</StoreType>
+      <StorePath>%PQC_PKI_ROOT%/issuer</StorePath>
+    </TrustedIssuerCertificates>
+    <!-- The application certificates of the clients the server trusts. -->
+    <TrustedPeerCertificates>
+      <StoreType>Directory</StoreType>
+      <StorePath>%PQC_PKI_ROOT%/trusted</StorePath>
+    </TrustedPeerCertificates>
+    <RejectedCertificateStore>
+      <StoreType>Directory</StoreType>
+      <StorePath>%PQC_PKI_ROOT%/rejected</StorePath>
+    </RejectedCertificateStore>
+    <MaxRejectedCertificates>5</MaxRejectedCertificates>
+    <!-- The server and client trust each other through the certificate stores only. -->
+    <AutoAcceptUntrustedCertificates>false</AutoAcceptUntrustedCertificates>
+    <RejectSHA1SignedCertificates>true</RejectSHA1SignedCertificates>
+    <!-- A CA without a CRL in the issuer store is rejected. -->
+    <RejectUnknownRevocationStatus>true</RejectUnknownRevocationStatus>
+    <MinimumCertificateKeySize>2048</MinimumCertificateKeySize>
+    <AddAppCertToTrustedStore>false</AddAppCertToTrustedStore>
+    <SendCertificateChain>true</SendCertificateChain>
+    <!-- The certificate authorities of the user certificates and their CRLs. -->
+    <UserIssuerCertificates>
+      <StoreType>Directory</StoreType>
+      <StorePath>%PQC_PKI_ROOT%/issuerUser</StorePath>
+    </UserIssuerCertificates>
+    <!-- The user certificates the server accepts as X509 user identity token. -->
+    <TrustedUserCertificates>
+      <StoreType>Directory</StoreType>
+      <StorePath>%PQC_PKI_ROOT%/trustedUser</StorePath>
+    </TrustedUserCertificates>
+  </SecurityConfiguration>
+  <TransportConfigurations></TransportConfigurations>
+  <TransportQuotas>
+    <OperationTimeout>120000</OperationTimeout>
+    <MaxStringLength>1048576</MaxStringLength>
+    <MaxByteStringLength>1048576</MaxByteStringLength>
+    <MaxArrayLength>65535</MaxArrayLength>
+    <MaxMessageSize>4194304</MaxMessageSize>
+    <MaxBufferSize>65535</MaxBufferSize>
+    <ChannelLifetime>30000</ChannelLifetime>
+    <!-- The lifetime in milliseconds of the SecurityTokens the server issues. It is deliberately
+         short, for connection tests only: the SecureChannel is renewed after a few seconds.
+         A client can only shorten it, and not below the minimum of the stack (60 s), so this
+         value is the lifetime of every token. The PqcServer replaces it with its
+         token-lifetime option (default 10 s). Do not use such a lifetime in a real server. -->
+    <SecurityTokenLifetime>10000</SecurityTokenLifetime>
+  </TransportQuotas>
+  <ServerConfiguration>
+    <!-- The PqcServer replaces the port if it is started with the port option. -->
+    <BaseAddresses>
+      <ua:String>opc.tcp://localhost:62600/PqcServer</ua:String>
+    </BaseAddresses>
+    <!-- One endpoint per entry. Add the entries of a new security policy here. -->
+    <SecurityPolicies>
+      <!-- The pure post-quantum policy with ML-DSA-65 certificates. -->
+      <ServerSecurityPolicy>
+        <SecurityMode>Sign_2</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ML_DSA_ML_KEM_AesGcm</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+      <ServerSecurityPolicy>
+        <SecurityMode>SignAndEncrypt_3</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ML_DSA_ML_KEM_AesGcm</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+      <!-- The hybrid post-quantum policy with ECC nistP384 certificates. -->
+      <ServerSecurityPolicy>
+        <SecurityMode>Sign_2</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_ML_KEM_nistP384_ChaChaPoly</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+      <ServerSecurityPolicy>
+        <SecurityMode>SignAndEncrypt_3</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_ML_KEM_nistP384_ChaChaPoly</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+      <!-- The classic ECC policy with the same certificates, for comparison. -->
+      <ServerSecurityPolicy>
+        <SecurityMode>Sign_2</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP384_ChaChaPoly</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+      <ServerSecurityPolicy>
+        <SecurityMode>SignAndEncrypt_3</SecurityMode>
+        <SecurityPolicyUri>http://opcfoundation.org/UA/SecurityPolicy#ECC_nistP384_ChaChaPoly</SecurityPolicyUri>
+      </ServerSecurityPolicy>
+    </SecurityPolicies>
+    <MinRequestThreadCount>5</MinRequestThreadCount>
+    <MaxRequestThreadCount>100</MaxRequestThreadCount>
+    <MaxQueuedRequestCount>2000</MaxQueuedRequestCount>
+    <!-- Every endpoint offers all three user identity token types. Without a security
+         policy the user token uses the security policy of the endpoint. -->
+    <UserTokenPolicies>
+      <ua:UserTokenPolicy>
+        <ua:TokenType>Anonymous_0</ua:TokenType>
+      </ua:UserTokenPolicy>
+      <ua:UserTokenPolicy>
+        <ua:TokenType>UserName_1</ua:TokenType>
+      </ua:UserTokenPolicy>
+      <ua:UserTokenPolicy>
+        <ua:TokenType>Certificate_2</ua:TokenType>
+      </ua:UserTokenPolicy>
+    </UserTokenPolicies>
+    <DiagnosticsEnabled>true</DiagnosticsEnabled>
+    <MaxSessionCount>75</MaxSessionCount>
+    <MinSessionTimeout>10000</MinSessionTimeout>
+    <MaxSessionTimeout>3600000</MaxSessionTimeout>
+    <MaxRequestAge>600000</MaxRequestAge>
+    <MaxRegistrationInterval>0</MaxRegistrationInterval>
+    <ShutdownDelay>0</ShutdownDelay>
+    <MultiCastDnsEnabled>false</MultiCastDnsEnabled>
+  </ServerConfiguration>
+</ApplicationConfiguration>

@@ -376,6 +376,22 @@ namespace Opc.Ua.Identity
                 return true;
             }
 
+            // The EphemeralKey of the user token policy is signed with the certificate of
+            // the SecureChannel: a ML-DSA certificate cannot sign for another family, and
+            // no other certificate can sign for a ML-DSA policy.
+            if ((channelInfo.CertificateKeyFamily == CertificateKeyFamily.MLDSA) !=
+                (policyInfo.CertificateKeyFamily == CertificateKeyFamily.MLDSA))
+            {
+                rejectionReason = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "PublicKeyAlgorithmMismatch (channel '{0}' uses {1} certificates, user-token policy '{2}' uses {3} certificates; per Part 4 §7.41 they must match for USERNAME/ISSUEDTOKEN).",
+                    channelUri,
+                    channelInfo.CertificateKeyFamily,
+                    policy.SecurityPolicyUri,
+                    policyInfo.CertificateKeyFamily);
+                return false;
+            }
+
             bool channelIsEcc = channelInfo.EphemeralKeyAlgorithm != CertificateKeyAlgorithm.None;
             bool policyIsEcc = policyInfo.EphemeralKeyAlgorithm != CertificateKeyAlgorithm.None;
             if (channelIsEcc != policyIsEcc)
@@ -530,7 +546,9 @@ namespace Opc.Ua.Identity
             // ECC user-token encryption uses the client's instance
             // certificate as ECDH sender — its public-key curve must
             // match the policy's curve.
-            if (info.CertificateKeyAlgorithm == instanceAlg)
+            // A ML-DSA policy names its minimum parameter set, a stronger one is accepted.
+            if (info.CertificateKeyAlgorithm == instanceAlg ||
+                CryptoUtils.IsMLDsaKeyAllowed(info.CertificateKeyAlgorithm, instanceAlg))
             {
                 rejectionReason = null;
                 return true;
@@ -641,8 +659,7 @@ namespace Opc.Ua.Identity
             string policySecurityPolicyUri,
             string tokenSecurityPolicyUri)
         {
-            return CryptoUtils.IsEccPolicy(policySecurityPolicyUri) ==
-                CryptoUtils.IsEccPolicy(tokenSecurityPolicyUri);
+            return CryptoUtils.HasSameCertificateKeyFamily(policySecurityPolicyUri, tokenSecurityPolicyUri);
         }
     }
 

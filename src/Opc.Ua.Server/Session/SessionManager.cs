@@ -412,7 +412,9 @@ namespace Opc.Ua.Server
                 }
 
                 // create server nonce.
-                tempNonce = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
+                tempNonce = Nonce.CreateNonce(
+                    GetSessionNonceLength(channelContext.EndpointDescription?.SecurityPolicyUri),
+                    enforceMinimumLength: false);
                 serverNonceObject = tempNonce;
 
                 // assign client name (Part 4 5.7.2.2). The session id is only
@@ -800,7 +802,9 @@ namespace Opc.Ua.Server
                     {
                         // Session nonces are application nonces, independent of
                         // SecureChannel policy nonce or ephemeral-key sizes.
-                        serverNonceObject = Nonce.CreateNonce(m_sessionNonceLength, enforceMinimumLength: false);
+                        serverNonceObject = Nonce.CreateNonce(
+                            GetSessionNonceLength(currentEndpoint.SecurityPolicyUri),
+                            enforceMinimumLength: false);
                         (newIdentity, userTokenPolicy) = await session
                             .ValidateBeforeActivateAsync(
                                 context,
@@ -3282,6 +3286,25 @@ namespace Opc.Ua.Server
         {
             int configured = configuration.SecurityConfiguration?.NonceLength ?? kMinSessionNonceLength;
             return Math.Min(Math.Max(configured, kMinSessionNonceLength), kMaxSessionNonceLength);
+        }
+
+        /// <summary>
+        /// Gets the length of the Session nonces for a SecureChannel: the
+        /// configured length, raised to the CreateSessionNonceLength of the
+        /// SecurityPolicy of the channel (OPC 10000-6, SecurityPolicy) and kept
+        /// within the 128 bytes OPC 10000-4 5.7.2.2 allows.
+        /// </summary>
+        private int GetSessionNonceLength(string? securityPolicyUri)
+        {
+            if (string.IsNullOrEmpty(securityPolicyUri) || securityPolicyUri == SecurityPolicies.None)
+            {
+                return m_sessionNonceLength;
+            }
+
+            ISecurityPolicyRegistry policies =
+                (m_server as ISecurityPolicyRegistryProvider)?.SecurityPolicyRegistry ?? SecurityPolicies.Default;
+            int required = policies.GetInfo(securityPolicyUri!)?.CreateSessionNonceLength ?? 0;
+            return Math.Min(Math.Max(m_sessionNonceLength, required), kMaxSessionNonceLength);
         }
 
         /// <summary>

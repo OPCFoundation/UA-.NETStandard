@@ -65,6 +65,19 @@ namespace Opc.Ua.Sessions.Tests
             .. GetSupportedEccPolicyUris(includeCurvePolicies: false)
         ];
 
+        /// <summary>
+        /// The policies that encrypt a user identity token with keys negotiated from
+        /// EphemeralKeys (EccEncryptedSecret): the ECC policies and the pure
+        /// post-quantum policy with ML-DSA certificates.
+        /// </summary>
+        public static readonly string[] SupportedEncryptedSecretPolicies =
+        [
+            .. SupportedEccPolicies,
+            .. SecurityPolicies.Default.GetInfo(SecurityPolicies.ML_DSA_ML_KEM_AesGcm) != null
+                ? new[] { SecurityPolicies.ML_DSA_ML_KEM_AesGcm }
+                : []
+        ];
+
         public static readonly string[] SupportedEccX509Policies =
         [
             .. SupportedEccPolicies.Where(policyUri =>
@@ -2087,7 +2100,7 @@ namespace Opc.Ua.Sessions.Tests
         [Combinatorial]
         [DependsOnTest(nameof(ReadBuildInfoAsync), AllowFailure = true)]
         public async Task OpenSessionECCUserNamePwdIdentityTokenAsync(
-            [ValueSource(nameof(SupportedEccPolicies))] string securityPolicy)
+            [ValueSource(nameof(SupportedEncryptedSecretPolicies))] string securityPolicy)
         {
             IgnoreUnsupportedBrainpoolOnMacOs(securityPolicy);
             await IgnoreIfPolicyNotAdvertisedAsync(securityPolicy).ConfigureAwait(false);
@@ -2129,7 +2142,7 @@ namespace Opc.Ua.Sessions.Tests
         [Combinatorial]
         [DependsOnTest(nameof(OpenSessionECCUserNamePwdIdentityTokenAsync), AllowFailure = true)]
         public async Task OpenSessionECCIssuedIdentityTokenAsync(
-            [ValueSource(nameof(SupportedEccPolicies))] string securityPolicy)
+            [ValueSource(nameof(SupportedEncryptedSecretPolicies))] string securityPolicy)
         {
             IgnoreUnsupportedBrainpoolOnMacOs(securityPolicy);
             await IgnoreIfPolicyNotAdvertisedAsync(securityPolicy).ConfigureAwait(false);

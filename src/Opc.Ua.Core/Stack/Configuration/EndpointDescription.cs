@@ -51,15 +51,9 @@ namespace Opc.Ua
                         {
                             return policy;
                         }
-                        else if ((
-                                policy.SecurityPolicyUri != null &&
-                                tokenSecurityPolicyUri != null &&
-                                CryptoUtils.IsEccPolicy(policy.SecurityPolicyUri!) &&
-                                CryptoUtils.IsEccPolicy(tokenSecurityPolicyUri!)
-                            ) ||
-                            (
-                                !CryptoUtils.IsEccPolicy(policy.SecurityPolicyUri!) &&
-                                !CryptoUtils.IsEccPolicy(tokenSecurityPolicyUri!)))
+                        else if (CryptoUtils.HasSameCertificateKeyFamily(
+                            policy.SecurityPolicyUri,
+                            tokenSecurityPolicyUri))
                         {
                             sameEncryptionAlgorithm ??= policy;
                         }
@@ -69,7 +63,7 @@ namespace Opc.Ua
                         }
                     }
                 }
-                // The first token with the same encryption algorithm (RSA/ECC) follows
+                // The first token with the same encryption algorithm (RSA/ECC/ML-DSA) follows
                 if (sameEncryptionAlgorithm != null)
                 {
                     return sameEncryptionAlgorithm;
@@ -124,15 +118,9 @@ namespace Opc.Ua
                         {
                             return policy;
                         }
-                        else if ((
-                                policy.SecurityPolicyUri != null &&
-                                tokenSecurityPolicyUri != null &&
-                                CryptoUtils.IsEccPolicy(policy.SecurityPolicyUri!) &&
-                                CryptoUtils.IsEccPolicy(tokenSecurityPolicyUri!)
-                            ) ||
-                            (
-                                !CryptoUtils.IsEccPolicy(policy.SecurityPolicyUri!) &&
-                                !CryptoUtils.IsEccPolicy(tokenSecurityPolicyUri!)))
+                        else if (CryptoUtils.HasSameCertificateKeyFamily(
+                            policy.SecurityPolicyUri,
+                            tokenSecurityPolicyUri))
                         {
                             sameEncryptionAlgorithm ??= policy;
                         }
@@ -145,7 +133,7 @@ namespace Opc.Ua
                         }
                     }
                 }
-                // The first token with the same encryption algorithm (RSA/ECC) follows
+                // The first token with the same encryption algorithm (RSA/ECC/ML-DSA) follows
                 if (sameEncryptionAlgorithm != null)
                 {
                     return sameEncryptionAlgorithm;

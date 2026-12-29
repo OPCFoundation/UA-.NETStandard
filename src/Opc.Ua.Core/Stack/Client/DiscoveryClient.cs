@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -393,6 +394,58 @@ namespace Opc.Ua
                 ct)
                 .ConfigureAwait(false);
             return PatchEndpointUrls(response.Endpoints);
+        }
+
+        /// <summary>
+        /// Invokes the GetEndpoints2 service and expands the result to the
+        /// endpoints it describes. Falls back to GetEndpoints if the server
+        /// does not support GetEndpoints2.
+        /// </summary>
+        /// <param name="transportProfileUris">The transport profiles the endpoints shall support.</param>
+        /// <param name="securityPolicyUris">The security policies the endpoints shall support.</param>
+        /// <param name="ct">The cancellation token.</param>
+        public virtual async Task<ArrayOf<EndpointDescription>> GetEndpoints2Async(
+            ArrayOf<string> transportProfileUris,
+            ArrayOf<string> securityPolicyUris,
+            CancellationToken ct = default)
+        {
+            try
+            {
+                GetEndpoints2Response response = await GetEndpoints2Async(
+                    null,
+                    Endpoint.EndpointUrl,
+                    default,
+                    transportProfileUris,
+                    securityPolicyUris,
+                    ct)
+                    .ConfigureAwait(false);
+                return PatchEndpointUrls(response.Endpoints.ToEndpointDescriptions());
+            }
+            catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadServiceUnsupported)
+            {
+                // OPC 10000-4 5.5.5: Clients shall fall back to GetEndpoints.
+                ArrayOf<EndpointDescription> endpoints =
+                    await GetEndpointsAsync(transportProfileUris, ct).ConfigureAwait(false);
+
+                if (securityPolicyUris.Count == 0)
+                {
+                    return endpoints;
+                }
+
+                var filtered = new List<EndpointDescription>();
+                foreach (EndpointDescription endpoint in endpoints)
+                {
+                    foreach (string uri in securityPolicyUris)
+                    {
+                        if (string.Equals(uri, endpoint.SecurityPolicyUri, StringComparison.Ordinal))
+                        {
+                            filtered.Add(endpoint);
+                            break;
+                        }
+                    }
+                }
+                return [.. filtered];
+            }
         }
 
         /// <summary>
