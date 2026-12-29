@@ -5,8 +5,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Microsoft.Extensions.Logging.Abstractions;
-using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 using Quickstarts.Servers;
@@ -61,6 +59,44 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A prebatched message is already final. A version-four reader needs no
+        /// per-item hints and must stop exactly at the next subscription record.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void VersionFourRestoresFinalQueuedPayloadWithoutHints(bool reduced)
+        {
+            var original = CreateMinimalSubscription(46);
+            original.SequenceNumber = 9;
+            DataValue value = reduced
+                ? DataValue.FromStatusCode(StatusCodes.BadEncodingLimitsExceeded.SetSemanticsChanged(true))
+                : new DataValue(Variant.From(ByteString.From(new byte[4096])));
+            var changes = new DataChangeNotification
+            {
+                MonitoredItems = [new MonitoredItemNotification { ClientHandle = 9, Value = value }]
+            };
+            original.SentMessages.Add(new NotificationMessage
+            {
+                SequenceNumber = 8,
+                NotificationData = [new ExtensionObject(changes)]
+            });
+            using var encoder = new BinaryEncoder(m_context);
+            SubscriptionStore.EncodeSubscription(encoder, original);
+            SubscriptionStore.EncodeSubscription(encoder, CreateMinimalSubscription(47));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, m_context);
+            StoredSubscription restored = SubscriptionStore.DecodeSubscription(decoder, version: 4);
+
+            Assert.That(restored.LastSentMessage, Is.Zero);
+            Assert.That(restored.SequenceNumber, Is.EqualTo(9u));
+            Assert.That(restored.SentMessages[0].SequenceNumber, Is.EqualTo(8u));
+            Assert.That(restored.SentMessages[0].NotificationData[0].TryGetValue(
+                out DataChangeNotification? data), Is.True);
+            Assert.That(data!.MonitoredItems[0].Value.WrappedValue, Is.EqualTo(value.WrappedValue));
+            Assert.That(data.MonitoredItems[0].Value.StatusCodeValue, Is.EqualTo(value.StatusCodeValue));
+            Assert.That(SubscriptionStore.DecodeSubscription(decoder, version: 4).Id, Is.EqualTo(47u));
+        }
+
+        /// <summary>
         /// Verifies that the current sample format preserves publishing state and anonymous owner application URI.
         /// </summary>
         [TestCase(false)]
@@ -106,68 +142,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// The original buffers can be returned before restart. Only a value marked optional
-        /// when its message was batched may be omitted to fit the first Publish after restart.
-        /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void RoundTripUnsentMessagePreservesOmissionEligibility(bool optional)
-        {
-            var queue = new SentMessageQueue(() => 46, 2, null, NullLogger.Instance);
-            DataChangeNotificationBuffer buffer = DataChangeNotificationBuffer.Rent(1);
-            buffer.OptionalIndices = optional ? [0] : null;
-            buffer.Items[0].Value = new DataValue(Variant.From(ByteString.From(new byte[4096])));
-            var changes = new DataChangeNotification
-            {
-                MonitoredItems = new ArrayOf<MonitoredItemNotification>(buffer.Items.AsMemory(0, 1))
-            };
-            var queued = new NotificationMessage
-            {
-                SequenceNumber = 8,
-                NotificationData = [new ExtensionObject(changes)]
-            };
-            queue.Enqueue(
-                [new NotificationMessage { SequenceNumber = 7 }, queued], [], out _, out _,
-                out NotificationMessageLease first, [default, new RentedNotificationArrays(buffer)]);
-            first.Release();
-            StoredSubscription snapshot = CreateMinimalSubscription(46);
-            snapshot.SentMessages = queue.CreateSnapshot();
-            snapshot.LastSentMessage = queue.LastSentMessage;
-            snapshot.SequenceNumber = 9;
-            snapshot.OptionalNotificationIndices = queue.CreateOptionalIndicesSnapshot();
-            queue.Clear();
-
-            StoredSubscription restored = RoundTripSubscription(snapshot);
-            var resumed = SentMessageQueue.CreateRestored(
-                () => restored.Id, restored.MaxMessageCount, null, NullLogger.Instance,
-                restored.SentMessages, restored.SequenceNumber, restored.LastSentMessage,
-                restored.OptionalNotificationIndices);
-            var server = new Mock<IServerContext>();
-            server.SetupGet(s => s.MessageContext).Returns(m_context);
-            using var context = new OperationContext(Mock.Of<ISession>(), DiagnosticsMasks.None);
-            context.Execution.StartResponseBudget(256);
-            NotificationMessage? selected = resumed.TryDequeueQueued(
-                [], false, out _, out NotificationMessageLease? lease, new NotificationBudget(context, server.Object));
-            try
-            {
-                Assert.That(selected, Is.Not.Null);
-                Assert.That(selected.SequenceNumber, Is.EqualTo(8u));
-                Assert.That(selected.NotificationData[0].TryGetValue(out DataChangeNotification? data), Is.True);
-                DataValue value = data!.MonitoredItems[0].Value;
-                Assert.That(value.WrappedValue.IsNull, Is.EqualTo(optional));
-                Assert.That(value.StatusCode,
-                    Is.EqualTo(optional ? StatusCodes.BadEncodingLimitsExceeded : StatusCodes.Good));
-                Assert.That(resumed.CreateOptionalIndicesSnapshot(), Is.Null);
-                Assert.That(resumed.FindForRepublish(8)!.IsEqual(selected), Is.True);
-            }
-            finally
-            {
-                lease?.Release();
-                resumed.Clear();
-            }
-        }
-
-        /// <summary>
         /// Verifies that version-one sample records migrate to the safe default publishing state.
         /// </summary>
         [Test]
@@ -185,26 +159,6 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(result.PublishingEnabled, Is.True);
                 Assert.That(result.OwnerClientApplicationUri, Is.Null);
             });
-        }
-
-        /// <summary>
-        /// Version four ended with the triggering links, not an omission map.
-        /// </summary>
-        [Test]
-        public void DecodeVersionFourKeepsLinksWithoutReadingTheNextSubscription()
-        {
-            using var encoder = new BinaryEncoder(m_context);
-            StoredSubscription original = CreateMinimalSubscription(47);
-            original.TriggeringLinks = new Dictionary<uint, IReadOnlyList<uint>> { [7] = [8u] };
-            WriteLegacySubscription(encoder, original, version: 4);
-            WriteLegacySubscription(encoder, CreateMinimalSubscription(48), version: 4);
-            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, m_context);
-
-            StoredSubscription first = SubscriptionStore.DecodeSubscription(decoder, version: 4);
-
-            Assert.That(first.TriggeringLinks![7], Is.EqualTo(new uint[] { 8 }));
-            Assert.That(first.OptionalNotificationIndices, Is.Null);
-            Assert.That(SubscriptionStore.DecodeSubscription(decoder, version: 4).Id, Is.EqualTo(48u));
         }
 
         /// <summary>
@@ -317,7 +271,7 @@ namespace Opc.Ua.Server.Tests
             byte[] bytes = encoder.CloseAndReturnBuffer()!;
             using var decoder = new BinaryDecoder(bytes!, m_context);
 
-            IStoredMonitoredItem restored = SubscriptionStore.DecodeSubscription(decoder)
+            IStoredMonitoredItem restored = SubscriptionStore.DecodeSubscription(decoder, version: 4)
                 .MonitoredItems.Single();
 
             Assert.That(restored.Id, Is.EqualTo(item.Id));
@@ -506,8 +460,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void WriteLegacySubscription(
             BinaryEncoder encoder,
-            StoredSubscription subscription,
-            uint version = 1)
+            StoredSubscription subscription)
         {
             encoder.WriteUInt32(null, subscription.Id);
             encoder.WriteBoolean(null, subscription.IsDurable);
@@ -520,18 +473,9 @@ namespace Opc.Ua.Server.Tests
             encoder.WriteByte(null, subscription.Priority);
             encoder.WriteInt32(null, subscription.LastSentMessage);
             encoder.WriteUInt32(null, subscription.SequenceNumber);
-            if (version == 4)
-            {
-                encoder.WriteBoolean(null, subscription.PublishingEnabled);
-                encoder.WriteString(null, subscription.OwnerClientApplicationUri);
-            }
             encoder.WriteExtensionObject(null, ExtensionObject.Null);
             encoder.WriteExtensionObjectArray(null, []);
             encoder.WriteInt32(null, 0);
-            if (version == 4)
-            {
-                SubscriptionStore.EncodeTriggeringLinks(encoder, subscription.TriggeringLinks);
-            }
         }
 
         private StoredSubscription RoundTripSubscription(

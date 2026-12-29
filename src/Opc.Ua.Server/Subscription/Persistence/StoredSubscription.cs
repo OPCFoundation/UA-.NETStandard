@@ -6,10 +6,7 @@ using System.Collections.Generic;
 namespace Opc.Ua.Server
 {
     /// <inheritdoc/>
-    public class StoredSubscription :
-        IStoredSubscriptionState,
-        IStoredSubscriptionTriggering,
-        IStoredSubscriptionOmissions
+    public class StoredSubscription : IStoredSubscriptionState, IStoredSubscriptionTriggering
     {
         /// <inheritdoc/>
         public uint Id { get; set; }
@@ -55,9 +52,6 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public List<NotificationMessage> SentMessages { get; set; } = null!;
-
-        /// <inheritdoc/>
-        public IReadOnlyDictionary<uint, ArrayOf<int>>? OptionalNotificationIndices { get; set; }
 
         /// <inheritdoc/>
         public IEnumerable<IStoredMonitoredItem> MonitoredItems { get; set; } = null!;

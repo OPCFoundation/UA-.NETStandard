@@ -26,12 +26,11 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Replaces the entire retransmission snapshot, including payloads whose sequence
-        /// numbers were already present. Apply it before the subsequent send-state update.
+        /// Stores the current retransmission snapshot for a subscription.
         /// </summary>
         /// <param name="subscriptionId">The subscription id.</param>
         /// <param name="nextSequenceNumber">The next sequence number to assign.</param>
-        /// <param name="sentMessages">All retained notifications, including those queued for first Publish.</param>
+        /// <param name="sentMessages">The sent notifications still available for republish.</param>
         void StoreRetransmissionState(
             uint subscriptionId,
             uint nextSequenceNumber,

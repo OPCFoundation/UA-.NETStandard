@@ -6252,8 +6252,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Batches external reads by provider and completes them in request order.
-        /// A budgeted optional result must be consumed before calling another provider.
+        /// Batches external reads by provider and completes them in request order. Optional
+        /// results waiting for an earlier provider share a bounded read-ahead allowance.
         /// </summary>
         private async ValueTask ReadExternalValuesAsync(
             OperationContext context,
@@ -6266,23 +6266,20 @@ namespace Opc.Ua.Server
         {
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
             var results = new ValueReadResult[externalReads.Count];
-            var done = new bool[externalReads.Count];
+            // Zero is unread, -1 needs no reservation, positive entries reserve the
+            // maximum size of an optional result waiting behind another provider.
+            var reservations = new long[externalReads.Count];
             long responseBytes = 0;
             int next = 0;
-            for (int ii = 0; ii < externalReads.Count; ii++)
+            while (next < externalReads.Count)
             {
-                if (done[ii])
-                {
-                    continue;
-                }
-
                 // the reads of one value I/O, in request order.
-                IValueIo provider = externalReads[ii].Source.Io;
+                IValueIo provider = externalReads[next].Source.Io;
                 var indexes = new List<int>();
                 bool gap = false;
-                for (int jj = ii; jj < externalReads.Count; jj++)
+                for (int jj = next; jj < externalReads.Count; jj++)
                 {
-                    if (done[jj])
+                    if (reservations[jj] != 0)
                     {
                         continue;
                     }
@@ -6292,15 +6289,19 @@ namespace Opc.Ua.Server
                         gap = true;
                         continue;
                     }
-                    // An intervening provider prevents ordered completion of this sample.
-                    // Defer the read itself instead of keeping the full payload across the gap.
+                    long reservation = -1;
                     if (gap && responseBytesLeft >= 0 &&
-                        read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true })
+                        read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
                     {
-                        break;
+                        reservation = ReadAheadSize(variable);
+                        if (!operations.Span[read.Index].TryReserveReadAhead(
+                            reservation, responseBytesLeft - responseBytes))
+                        {
+                            break;
+                        }
                     }
                     indexes.Add(jj);
-                    done[jj] = true;
+                    reservations[jj] = reservation;
                 }
 
                 var batch = new ValueIoRead[indexes.Count];
@@ -6332,9 +6333,14 @@ namespace Opc.Ua.Server
                     batch[jj] = default;
                 }
 
-                while (next < externalReads.Count && done[next])
+                while (next < externalReads.Count && reservations[next] != 0)
                 {
                     ExternalReadOperation read = externalReads[next];
+                    ReadOperation operation = operations.Span[read.Index];
+                    if (reservations[next] > 0)
+                    {
+                        operation.ReleaseReadAhead(reservations[next]);
+                    }
                     var variable = (BaseVariableState)read.Access.Node;
                     (ServiceResult error, DataValue value) = variable.CompleteValueRead(
                         systemContext, read.Request, results[next], new DataValue());
@@ -6342,13 +6348,39 @@ namespace Opc.Ua.Server
                     AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
                     value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
                     responseBytes += SetReadResult(
-                        context, operations.Span[read.Index], variable, value, error, responseBytesLeft);
+                        context, operation, variable, value, error, responseBytesLeft);
                     if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                     {
                         return;
                     }
                 }
             }
+        }
+
+        private long ReadAheadSize(BaseVariableState variable)
+        {
+            // Cached lengths are not bounds on the next sample. Fixed-width scalars
+            // occupy at most a Guid plus the Variant tag. For variable-length data
+            // reserve the encoding quota, or defer if there is no finite bound.
+            if (variable.ValueRank == ValueRanks.Scalar)
+            {
+                BuiltInType type = TypeInfo.GetBuiltInType(variable.DataType);
+                if (TypeInfo.IsValueType(type) || type == BuiltInType.Enumeration)
+                {
+                    return 1 + 16;
+                }
+                int maximum = type switch
+                {
+                    BuiltInType.String => Server.MessageContext.MaxStringLength,
+                    BuiltInType.ByteString => Server.MessageContext.MaxByteStringLength,
+                    _ => 0
+                };
+                if (maximum > 0)
+                {
+                    return 1L + sizeof(int) + maximum;
+                }
+            }
+            return long.MaxValue;
         }
 
         /// <summary>

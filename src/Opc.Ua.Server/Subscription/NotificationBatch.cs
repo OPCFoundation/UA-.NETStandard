@@ -95,6 +95,7 @@ namespace Opc.Ua.Server
             m_dataChanges.Clear();
             m_dataChangeDiagnostics.Clear();
             m_optionalValues?.Clear();
+            m_optionalMessages?.Clear();
 
             // check for monitored items that are ready to publish.
             LinkedListNode<IMonitoredItem>? current = items.FirstToPublish;
@@ -142,13 +143,14 @@ namespace Opc.Ua.Server
 
                 // the item fills the queues for its kind.
                 bool hasMoreValuesToPublish;
-                if (MonitoredItemFastPath.TryGetNative(
-                    monitoredItem as ISampledDataChangeMonitoredItem, out DataChangeMonitoredItem? native))
+                ISampledDataChangeMonitoredItem? sampled = monitoredItem.DataChangeItem ??
+                    monitoredItem as ISampledDataChangeMonitoredItem;
+                if (MonitoredItemFastPath.TryGetNative(sampled, out DataChangeMonitoredItem? native))
                 {
                     hasMoreValuesToPublish = native.PublishBatch(
                         context, m_dataChanges, m_dataChangeDiagnostics, notificationLimit, this);
                 }
-                else if (monitoredItem is IOptionalDataChangeMonitoredItem { AttributeId: Attributes.Value } custom)
+                else if (sampled is IOptionalDataChangeMonitoredItem { AttributeId: Attributes.Value } custom)
                 {
                     int previousCount = m_dataChanges.Count;
                     hasMoreValuesToPublish = custom.PublishWithOmissionPolicy(
@@ -194,6 +196,13 @@ namespace Opc.Ua.Server
             while (m_events.Count + m_dataChanges.Count > 0)
             {
                 AddMessage(maxNotificationsPerPublish);
+            }
+
+            // All diagnostics have now contributed their header strings. Finalize the
+            // whole batch before any message is shared with the queue or a mirror.
+            if (m_optionalMessages is { Count: > 0 } && context.Execution.ResponseBytesRemaining > 0)
+            {
+                FitMessages(context, messageBudget);
             }
         }
 
@@ -268,6 +277,7 @@ namespace Opc.Ua.Server
                 // acknowledged, which is more than ArrayPool.Shared keeps.
                 rentedItems = DataChangeNotificationBuffer.Rent(dataChangeCount);
                 MonitoredItemNotification[] dataChangeList = rentedItems.Items;
+                List<int>? optionalIndices = null;
 
                 // the diagnostics list is only sent when one of the notifications has one,
                 // which is rare, so it is only allocated then.
@@ -279,7 +289,7 @@ namespace Opc.Ua.Server
                         StatusCode.IsNotBad(dataChangeList[ii].Value.StatusCode) &&
                         !dataChangeList[ii].Value.WrappedValue.IsNull)
                     {
-                        (rentedItems.OptionalIndices ??= []).Add(ii);
+                        (optionalIndices ??= []).Add(ii);
                     }
 
                     DiagnosticInfo diagnosticInfo = m_dataChangeDiagnostics.Dequeue();
@@ -289,7 +299,11 @@ namespace Opc.Ua.Server
                         diagnosticInfos[ii] = diagnosticInfo;
                     }
                 }
-                m_valuePublications.AssignMessage(message, dataChangeCount, rentedItems.OptionalIndices);
+                m_valuePublications.AssignMessage(message, dataChangeCount, optionalIndices);
+                if (optionalIndices is { Count: > 0 })
+                {
+                    (m_optionalMessages ??= []).Add((Messages.Count, optionalIndices));
+                }
 
                 var notification = (DataChangeNotification)DataChangeNotificationActivator.Instance.CreateInstance();
                 notification.MonitoredItems = new ArrayOf<MonitoredItemNotification>(
@@ -308,6 +322,100 @@ namespace Opc.Ua.Server
                 (uint)(dataChangeCount + eventCount));
         }
 
+        private void FitMessages(OperationContext context, uint capacity)
+        {
+            long remaining = context.Execution.ResponseBytesRemaining;
+            IServiceMessageContext encoding = ResponseSizeEstimator.BoundStrings(m_server.MessageContext, remaining);
+            ResponseHeader? header = context.Execution.GetResponseHeader(context);
+            if (header == null && context.Execution.CreatedStringTable is { Count: > 0 } strings)
+            {
+                header = new ResponseHeader { StringTable = strings.ToArrayOf() };
+            }
+            if (header != null)
+            {
+                remaining -= ResponseSizeEstimator.Measure(
+                    header, encoding, remaining + ResponseSizeEstimator.EmptyHeaderSize) -
+                    ResponseSizeEstimator.EmptyHeaderSize;
+            }
+
+            // Enqueue evicts older messages to make room for the entire batch. Assume
+            // no acknowledgements before each queued message is eventually delivered.
+            long retained = Math.Min(capacity, (long)m_messageQueue.SentCount + Messages.Count) - Messages.Count;
+            foreach ((int index, List<int> indices) in m_optionalMessages!)
+            {
+                long sequenceCount = retained + index + 1;
+                long limit = remaining - (sizeof(uint) * sequenceCount);
+                if (sequenceCount <= 0 || limit <= 0)
+                {
+                    continue;
+                }
+                try
+                {
+                    FitMessage(Messages[index], RentedArrays[index].Items!.Items, indices, encoding, limit);
+                }
+                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingError ||
+                    ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded ||
+                    ex.StatusCode == StatusCodes.BadDecodingError)
+                {
+                    m_logger.NotificationSizingFailed(Messages[index].SequenceNumber, ex);
+                }
+            }
+            m_optionalMessages.Clear();
+        }
+
+        private static void FitMessage(
+            NotificationMessage message,
+            MonitoredItemNotification[] items,
+            List<int> indices,
+            IServiceMessageContext encoding,
+            long limit)
+        {
+            var candidates = new ResponseSizeEstimator.InlineValue[indices.Count];
+            long fullCost = 0;
+            for (int i = 0; i < indices.Count; i++)
+            {
+                int index = indices[i];
+                DataValue value = items[index].Value;
+                long cost = ResponseSizeEstimator.InlineCost(value, encoding, limit);
+                candidates[i] = new ResponseSizeEstimator.InlineValue(index, value, cost);
+                fullCost += Math.Max(0, cost);
+            }
+            if (fullCost == 0)
+            {
+                return;
+            }
+
+            long available;
+            try
+            {
+                foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+                {
+                    items[candidate.Index].Value = candidate.Minimum;
+                }
+                available = limit - ResponseSizeEstimator.Measure(message, encoding, limit);
+            }
+            finally
+            {
+                // Sizing may fail, or the required data alone may already exceed the limit.
+                foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+                {
+                    items[candidate.Index].Value = candidate.Original;
+                }
+            }
+            if (available < 0 || fullCost <= available)
+            {
+                return;
+            }
+            Array.Sort(candidates, ResponseSizeEstimator.InlineValue.Compare);
+            foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+            {
+                if (!candidate.TryKeep(ref available))
+                {
+                    items[candidate.Index].Value = candidate.Minimum;
+                }
+            }
+        }
+
         private readonly IServerInternal m_server;
         private readonly SentMessageQueue m_messageQueue;
         private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
@@ -317,5 +425,20 @@ namespace Opc.Ua.Server
         private readonly Queue<MonitoredItemNotification> m_dataChanges = new();
         private readonly Queue<DiagnosticInfo> m_dataChangeDiagnostics = new();
         private Queue<bool>? m_optionalValues;
+        private List<(int Index, List<int> Indices)>? m_optionalMessages;
+    }
+
+    /// <summary>
+    /// Diagnostics for notification batch creation.
+    /// </summary>
+    internal static partial class NotificationBatchLog
+    {
+        /// <summary>
+        /// The transport will handle a message that cannot be measured.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.NotificationBatch, Level = LogLevel.Warning,
+            Message = "Could not size notification {SequenceNumber}; sending the original payload.")]
+        public static partial void NotificationSizingFailed(
+            this ILogger logger, uint sequenceNumber, Exception exception);
     }
 }

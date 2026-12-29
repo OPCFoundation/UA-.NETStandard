@@ -3719,14 +3719,23 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Each prebatched message uses its first delivery's budget, never the Republish budget.
+        /// Both messages use the creation budget. A smaller delivery budget cannot retroactively
+        /// reduce a queued payload; a larger one cannot recover a previously omitted payload.
         /// </summary>
         [TestCase(512, 8192)]
         [TestCase(8192, 512)]
-        public async Task PublishFitsQueuedMessagesOnlyAtFirstDeliveryAsync(int firstBudget, int secondBudget)
+        public async Task PublishFinalizesQueuedMessagesAtCreationAsync(int firstBudget, int secondBudget)
         {
             var clock = new FakeTimeProvider();
             using var queueFactory = ConfigureBudgetQueues();
+            var store = new Mock<ISubscriptionStore>();
+            Mock<ISubscriptionRetransmissionDeltaStore> mirror = store.As<ISubscriptionRetransmissionDeltaStore>();
+            ArrayOf<NotificationMessage> mirrored = default;
+            mirror.Setup(s => s.StoreRetransmissionStateDelta(
+                    1, 3, It.IsAny<ArrayOf<NotificationMessage>>(), It.IsAny<ArrayOf<uint>>()))
+                .Callback<uint, uint, ArrayOf<NotificationMessage>, ArrayOf<uint>>(
+                    (_, _, messages, _) => mirrored = messages);
+            m_serverMock.SetupGet(s => s.SubscriptionStore).Returns(store.Object);
             using Subscription subscription = CreateRuntimeSubscription(100, 1, clock);
             using DataChangeMonitoredItem first = CreateOptionalItem(subscription, 1);
             using DataChangeMonitoredItem second = CreateOptionalItem(subscription, 2);
@@ -3738,11 +3747,21 @@ namespace Opc.Ua.Server.Tests
             AdvancePublishTimer(subscription, clock);
 
             byte[] firstBytes = Deliver(1, firstValue, firstBudget);
+            Assert.That(mirrored, Has.Count.EqualTo(2));
+            Assert.That(EncodeNotification(mirrored[0]), Is.EqualTo(firstBytes));
+            byte[] queuedBytes = EncodeNotification(mirrored[1]);
+            IStoredSubscription snapshot = subscription.ToStorableSubscription();
+            Assert.That(snapshot.LastSentMessage, Is.EqualTo(1));
+            Assert.That(EncodeNotification(snapshot.SentMessages[1]), Is.EqualTo(queuedBytes));
             using OperationContext early = BudgetContext(secondBudget);
             ServiceResultException error = Assert.Throws<ServiceResultException>(
                 () => subscription.Republish(early, 2));
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadMessageNotAvailable));
             byte[] secondBytes = Deliver(2, secondValue, secondBudget);
+            Assert.That(secondBytes, Is.EqualTo(queuedBytes));
+            Assert.That(secondBytes.Length > secondBudget, Is.EqualTo(secondBudget < firstBudget));
+            mirror.Verify(s => s.StoreRetransmissionStateDelta(
+                1, It.IsAny<uint>(), It.IsAny<ArrayOf<NotificationMessage>>(), It.IsAny<ArrayOf<uint>>()), Times.Once);
 
             using OperationContext replayFirst = BudgetContext(secondBudget);
             using OperationContext replaySecond = BudgetContext(firstBudget);
@@ -3757,9 +3776,74 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(message.SequenceNumber, Is.EqualTo(sequence));
                 Assert.That(available.ToArray(), Is.EqualTo(sequence == 1 ? new uint[] { 1 } : new uint[] { 1, 2 }));
                 Assert.That(more, Is.EqualTo(sequence == 1));
-                AssertSample(GetChanges(message).MonitoredItems[0], sequence, sample, omitted: budget == 512);
+                AssertSample(GetChanges(message).MonitoredItems[0], sequence, sample, omitted: firstBudget == 512);
                 return EncodeNotification(message);
             }
+        }
+
+        /// <summary>
+        /// The second created message needs room for both advertised sequence numbers.
+        /// </summary>
+        [Test]
+        public async Task PublishReservesSequenceNumbersForEachCreatedMessageAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 1, clock);
+            using DataChangeMonitoredItem first = CreateOptionalItem(subscription, 1);
+            using DataChangeMonitoredItem second = CreateOptionalItem(subscription, 2);
+            await RegisterMonitoredItemsAsync(subscription, first, second).ConfigureAwait(false);
+            DataValue sample = LargeSample(clock, 1);
+            first.QueueValue(sample, null);
+            second.QueueValue(sample, null);
+            AdvancePublishTimer(subscription, clock);
+            using OperationContext context = BudgetContext(FirstPublishSize(sample));
+            NotificationMessage sent = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.True);
+            AssertSample(GetChanges(sent).MonitoredItems[0], 1, sample, omitted: false);
+            using OperationContext larger = BudgetContext(8192);
+            NotificationMessage queued = subscription.Publish(larger, out ArrayOf<uint> numbers, out more)!;
+            Assert.That(more, Is.False);
+            Assert.That(numbers, Has.Count.EqualTo(2));
+            AssertSample(GetChanges(queued).MonitoredItems[0], 2, sample, omitted: true);
+        }
+
+        /// <summary>
+        /// Failure while measuring a candidate or the mandatory part must not leave a
+        /// temporary omission in the queue or prevent delivery of the next message.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PublishSizingFailureKeepsOriginalAndAdvancesAsync(bool optionalError)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 2, clock);
+            using DataChangeMonitoredItem first = CreateOptionalItem(subscription, 1);
+            using DataChangeMonitoredItem invalid = optionalError
+                ? CreateOptionalItem(subscription, 2)
+                : CreateRequiredItem(subscription, 2);
+            using DataChangeMonitoredItem next = CreateOptionalItem(subscription, 3);
+            await RegisterMonitoredItemsAsync(subscription, first, invalid, next).ConfigureAwait(false);
+            DataValue full = LargeSample(clock, 1);
+            DataValue unencodable = LargeSample(clock, 2).WithWrappedValue(
+                Variant.From(new ExtensionObject(new ExpandedNodeId(1u), "{}")));
+            DataValue later = LargeSample(clock, 3);
+            first.QueueValue(full, null);
+            invalid.QueueValue(unencodable, null);
+            next.QueueValue(later, null);
+            AdvancePublishTimer(subscription, clock);
+            using OperationContext context = BudgetContext(512);
+            NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.True);
+            DataChangeNotification changes = GetChanges(message, 2);
+            AssertSample(changes.MonitoredItems[0], 1, full, omitted: false);
+            AssertSample(changes.MonitoredItems[1], 2, unencodable, omitted: false);
+            using OperationContext second = BudgetContext(8192);
+            NotificationMessage queued = subscription.Publish(second, out _, out more)!;
+            Assert.That(more, Is.False);
+            Assert.That(queued.SequenceNumber, Is.EqualTo(2u));
+            AssertSample(GetChanges(queued).MonitoredItems[0], 3, later, omitted: true);
         }
 
         /// <summary>
@@ -3807,9 +3891,11 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Old-source and final samples remain required even when their neighbor can be dropped.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task PublishHonorsOnlyAlignedCustomSamplePoliciesAsync(bool wrongLength)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public async Task PublishHonorsOnlyAlignedCustomSamplePoliciesAsync(bool wrongLength, bool wrapped)
         {
             var clock = new FakeTimeProvider();
             using var queueFactory = ConfigureBudgetQueues();
@@ -3839,7 +3925,18 @@ namespace Opc.Ua.Server.Tests
                     optional = wrongLength ? [true] : [false, true, false];
                     return false;
                 }));
-            await RegisterMonitoredItemsAsync(subscription, item.Object).ConfigureAwait(false);
+            IMonitoredItem registered = item.Object;
+            if (wrapped)
+            {
+                var wrapper = new Mock<IMonitoredItem>();
+                wrapper.SetupGet(i => i.Id).Returns(1);
+                wrapper.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
+                wrapper.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+                wrapper.SetupGet(i => i.IsReadyToPublish).Returns(true);
+                wrapper.SetupGet(i => i.DataChangeItem).Returns(item.Object);
+                registered = wrapper.Object;
+            }
+            await RegisterMonitoredItemsAsync(subscription, registered).ConfigureAwait(false);
             AdvancePublishTimer(subscription, clock);
             using OperationContext context = BudgetContext(9000);
             NotificationMessage message = subscription.Publish(context, out _, out _)!;
