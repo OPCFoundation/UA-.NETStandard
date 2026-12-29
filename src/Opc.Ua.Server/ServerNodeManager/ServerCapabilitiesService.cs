@@ -42,6 +42,37 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public async ValueTask<HistoryServerCapabilitiesState> GetDefaultHistoryCapabilitiesAsync(CancellationToken cancellationToken = default)
         {
+            using ServerNodeManager.HostOperation operation = m_host.BeginOperation();
+            HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
+                .ConfigureAwait(false);
+            await ReportChangesAsync(capabilities, null, cancellationToken).ConfigureAwait(false);
+            return capabilities;
+        }
+
+        /// <summary>
+        /// Reports what a refresh changed to the monitored items and the other observers of the nodes.
+        /// They can use the address space, so the caller must not hold the access to it.
+        /// </summary>
+        private async ValueTask ReportChangesAsync(
+            HistoryServerCapabilitiesState capabilities,
+            ServerObjectState? serverObject,
+            CancellationToken cancellationToken)
+        {
+            await capabilities.ClearChangeMasksAsync(m_host.SystemContext, true, cancellationToken)
+                .ConfigureAwait(false);
+            if (serverObject != null)
+            {
+                await serverObject.ClearChangeMasksAsync(m_host.SystemContext, false, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Updates the capabilities without reporting the changes.
+        /// </summary>
+        private async ValueTask<HistoryServerCapabilitiesState> RefreshHistoryCapabilitiesAsync(
+            CancellationToken cancellationToken)
+        {
             using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
             try
@@ -108,9 +139,11 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public async ValueTask UpdateServerEventNotifierAsync(CancellationToken cancellationToken = default)
         {
-            // Refresh the server-wide capability object first.
-            _ = await GetDefaultHistoryCapabilitiesAsync(cancellationToken)
+            // Refresh the server-wide capability object first. The changes are reported at the end, so
+            // an observer that fails does not leave the Server object outdated.
+            HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
                 .ConfigureAwait(false);
+            ServerObjectState? serverObject;
             Historian.HistorianNodeCapabilities? serverHistory = null;
             if (m_host.Server is Historian.IHistorianRegistryProvider registry)
             {
@@ -132,7 +165,7 @@ namespace Opc.Ua.Server
             try
             {
                 // Find the Server object
-                ServerObjectState serverObject = m_host.FindPredefinedNode<ServerObjectState>(
+                serverObject = m_host.FindPredefinedNode<ServerObjectState>(
                     ObjectIds.Server);
 
                 if (serverObject != null)
@@ -168,6 +201,7 @@ namespace Opc.Ua.Server
             {
                 m_host.ExitAddressSpace();
             }
+            await ReportChangesAsync(capabilities, serverObject, cancellationToken).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

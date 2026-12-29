@@ -155,8 +155,37 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// Stops the provider first when no deletion did. The provider is disposed also when that fails.
+        /// Every call waits for the same disposal and has its outcome.
         /// </remarks>
-        public virtual async ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
+        {
+            bool isOwn;
+            TaskCompletionSource<bool> disposal;
+            lock (m_stopLock)
+            {
+                isOwn = m_disposal == null;
+                disposal = m_disposal ??= new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            if (isOwn)
+            {
+                try
+                {
+                    await DisposeProviderAsync().ConfigureAwait(false);
+                    disposal.SetResult(true);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    disposal.SetException(exception);
+                }
+            }
+            await disposal.Task.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Stops the provider when it still runs, and disposes it. Runs once.
+        /// </summary>
+        private protected virtual async ValueTask DisposeProviderAsync()
         {
             if (!m_isStopped)
             {
@@ -798,10 +827,13 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The name of every target is looked up in the backend, so each lookup is charged to the
-        /// work the request may cost.
+        /// The host goes through every reference of the node, whichever ones the path selects, and
+        /// looks up the name of those targets in the backend. So each reference is charged to the work
+        /// the request may cost, before any of them is looked at.
         /// </remarks>
-        /// <exception cref="ServiceResultException">The request looks up more targets than it may.</exception>
+        /// <exception cref="ServiceResultException">
+        /// The request has more references to go through than it may.
+        /// </exception>
         public async ValueTask TranslateBrowsePathAsync(
             OperationContext context,
             NodeHandle sourceHandle,
@@ -825,13 +857,16 @@ namespace Opc.Ua.Server
 
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
                 context, sourceHandle, cancellationToken).ConfigureAwait(false);
+            if (context?.Execution.TranslateBudget?.TryCharge(references.Count) == false)
+            {
+                throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
+            }
             var filter = new ReferenceFilter(
                 this,
                 context,
                 relativePath.IsInverse ? BrowseDirection.Inverse : BrowseDirection.Forward,
                 relativePath.ReferenceTypeId,
                 relativePath.IncludeSubtypes);
-            TranslateBrowsePathBudget? budget = context?.Execution.TranslateBudget;
             var found = new HashSet<ExpandedNodeId>(targetIds);
             for (int ii = 0; ii < references.Count; ii++)
             {
@@ -840,10 +875,6 @@ namespace Opc.Ua.Server
                     !await filter.MatchesAsync(reference, cancellationToken).ConfigureAwait(false))
                 {
                     continue;
-                }
-                if (budget?.TryCharge(1) == false)
-                {
-                    throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
                 }
                 var targetId = (NodeId)reference.TargetId;
                 if (context?.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey(targetId) == true)
@@ -3192,6 +3223,7 @@ namespace Opc.Ua.Server
         private readonly Dictionary<NodeId, bool> m_foreignSources = [];
         private readonly Lock m_stopLock = new();
         private TaskCompletionSource<bool>? m_stop;
+        private TaskCompletionSource<bool>? m_disposal;
 
         /// <summary>Whether <see cref="CreateAddressSpaceAsync"/> has started the provider.</summary>
         private volatile bool m_isStarted;

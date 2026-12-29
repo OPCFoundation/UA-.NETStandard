@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -466,6 +467,68 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(capabilities.AccessHistoryDataCapability!.Value, Is.EqualTo(data));
                 Assert.That(capabilities.ReplaceDataCapability!.Value, Is.EqualTo(replace));
                 Assert.That(capabilities.MaxReturnDataValues!.Value, Is.EqualTo(limit));
+            }
+        }
+
+        /// <summary>
+        /// What a historian changes is reported once all of it is published. The observers can use the
+        /// address space, and one that fails does not leave the Server object outdated.
+        /// </summary>
+        [Test]
+        public async Task ChangesOfTheHistoryCapabilitiesAreReportedAsync()
+        {
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianEventProvider>();
+            historian.Setup(h => h.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadEventHistory = true, MaxReturnEventValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            await manager.Capabilities.UpdateServerEventNotifierAsync().ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            ServerObjectState server = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server)!;
+            uint before = capabilities.MaxReturnEventValues!.Value;
+
+            var reported = new List<(bool Events, uint Limit)>();
+            capabilities.AccessHistoryEventsCapability!.OnStateChangedAsync = ObserveAsync;
+            capabilities.MaxReturnEventValues.OnStateChangedAsync = ObserveAsync;
+            var notifiers = new List<byte>();
+            server.OnStateChanged = (_, _, changes) =>
+            {
+                Assert.That(changes.HasFlag(NodeStateChangeMasks.NonValue), Is.True);
+                notifiers.Add(server.EventNotifier);
+            };
+
+            registry.RegisterForNode(ObjectIds.Server, historian.Object);
+            await UpdateAsync().ConfigureAwait(false);
+            await UpdateAsync().ConfigureAwait(false);
+            Assert.That(reported, Is.EqualTo(new[] { (true, 50u), (true, 50u) }));
+            Assert.That(notifiers, Has.Count.EqualTo(1));
+            Assert.That(notifiers[0] & EventNotifiers.HistoryRead, Is.Not.Zero);
+
+            Assert.That(registry.UnregisterForNode(ObjectIds.Server), Is.True);
+            capabilities.MaxReturnEventValues.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("Busy.");
+            await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(before));
+            Assert.That(server.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
+
+            Task UpdateAsync()
+            {
+                return manager.Capabilities.UpdateServerEventNotifierAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+            }
+
+            async ValueTask ObserveAsync(
+                ISystemContext context, NodeState node, NodeStateChangeMasks changes, CancellationToken cancellationToken)
+            {
+                reported.Add((
+                    capabilities.AccessHistoryEventsCapability!.Value, capabilities.MaxReturnEventValues!.Value));
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
             }
         }
 

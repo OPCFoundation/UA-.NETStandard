@@ -630,6 +630,7 @@ namespace Opc.Ua.Server
 
         private protected override void OnSubscriptionAssigned()
         {
+            m_staged?.ReleaseCreatingSession();
             StartAnnotationRead();
         }
 

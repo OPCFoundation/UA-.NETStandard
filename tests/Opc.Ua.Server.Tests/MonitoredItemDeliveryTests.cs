@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -29,6 +30,7 @@ namespace Opc.Ua.Server.Tests
         private static readonly double[] s_change = [12.0];
         private static readonly double[] s_next = [4.0];
         private static readonly string[] s_deniedThenNewest = ["denied", "3+"];
+        private static readonly string[] s_newestOnly = ["4"];
         private static readonly double[] s_changes = [2.0, 3.0, 4.0];
         private static readonly double[] s_newest = [997.0, 998.0, 999.0, 1000.0];
         private static readonly bool[] s_oldestReportsTheLoss = [true, false, false, false];
@@ -708,6 +710,65 @@ namespace Opc.Ua.Server.Tests
             source.Report(1.0);
 
             Assert.That(source.Publish().ConvertAll(Text), Is.EqualTo(s_deniedThenNewest));
+        }
+
+        /// <summary>
+        /// A queue of size one holds the newest notification only, whatever the discard policy is
+        /// (OPC 10000-4 5.13.1.5), so the value of a subscriber who regained the access replaces the
+        /// status before it.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void QueueOfSizeOneHoldsTheNewestNotification(bool discardOldest)
+        {
+            using var source = new Source(queueSize: 1, discardOldest);
+            source.Report(1.0);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(2.0);
+            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_denied));
+
+            source.Denial = StatusCodes.Good;
+            source.Report(3.0);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(3.5);
+            source.Denial = StatusCodes.Good;
+            source.Report(4.0);
+            Assert.That(source.Publish().ConvertAll(Text), Is.EqualTo(s_newestOnly));
+            Assert.That(source.Publish(), Is.Empty);
+        }
+
+        /// <summary>
+        /// The item needs the session that creates it until it is part of its subscription, which can
+        /// outlive the session.
+        /// </summary>
+        [Test]
+        public void SessionThatCreatesTheItemIsReleasedWithTheSubscription()
+        {
+            using var source = new Source();
+            WeakReference session = CheckForANewSession(source.Item);
+            Collect();
+            Assert.That(session.IsAlive, Is.True);
+
+            source.Item.SubscriptionCallback = new Mock<ISubscription>().Object;
+            Collect();
+            Assert.That(session.IsAlive, Is.False);
+
+            // not inlined, so that nothing here keeps the session.
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static WeakReference CheckForANewSession(DataChangeMonitoredItem item)
+            {
+                ISession session = new Mock<ISession>().Object;
+                item.CheckDeliveries(
+                    session, kMaxQueueSize, (_, _) => new ValueTask<DeliveryAccess>(new DeliveryAccess(StatusCodes.Good)));
+                return new WeakReference(session);
+            }
+
+            static void Collect()
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
         }
 
         /// <summary>

@@ -968,6 +968,51 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The provider is disposed once. Every call that disposes the host waits for that and has the
+        /// same outcome.
+        /// </summary>
+        [Test]
+        public async Task EveryDisposalIsTheOnlyOneOfTheProviderAsync([Values] bool isMonitoring, [Values] bool fails)
+        {
+            Mock<INodeProvider> provider = CreateProvider();
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Mock<IAsyncDisposable> disposable = provider.As<IAsyncDisposable>();
+            disposable.Setup(d => d.DisposeAsync()).Returns(() => new ValueTask(release.Task));
+            if (isMonitoring)
+            {
+                provider.As<IMonitoringNodeProvider>();
+            }
+            var host = (IAsyncDisposable)Host(provider.Object);
+
+            Task[] calls = [host.DisposeAsync().AsTask(), host.DisposeAsync().AsTask()];
+            await Task.Delay(200).ConfigureAwait(false);
+            bool isEarly = Array.Exists(calls, call => call.IsCompleted);
+            if (fails)
+            {
+                release.SetException(new InvalidOperationException("The device is busy."));
+            }
+            else
+            {
+                release.SetResult(true);
+            }
+
+            Assert.That(isEarly, Is.False);
+            foreach (Task call in new[] { calls[0], calls[1], host.DisposeAsync().AsTask() })
+            {
+                Task outcome = call.WaitAsync(TimeSpan.FromSeconds(30));
+                if (fails)
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => outcome).ConfigureAwait(false);
+                }
+                else
+                {
+                    await outcome.ConfigureAwait(false);
+                }
+            }
+            disposable.Verify(d => d.DisposeAsync(), Times.Once);
+        }
+
+        /// <summary>
         /// A provider that could not stop is asked again, but not after it has stopped.
         /// </summary>
         [Test]

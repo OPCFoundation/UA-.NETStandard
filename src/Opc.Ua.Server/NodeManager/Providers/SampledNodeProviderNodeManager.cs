@@ -83,45 +83,25 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// A provider that is still read after <see cref="DrainLimit"/> is stopped and disposed in the
-        /// background, once the reads have ended. Every call waits for the same disposal.
+        /// background, once the reads have ended.
         /// </remarks>
-        public override async ValueTask DisposeAsync()
+        private protected override async ValueTask DisposeProviderAsync()
         {
-            bool isOwn;
-            TaskCompletionSource<bool> disposal;
-            lock (m_stopLock)
+            if (await WaitForSamplingAsync(CancellationToken.None).ConfigureAwait(false))
             {
-                isOwn = m_disposal == null;
-                disposal = m_disposal ??= new TaskCompletionSource<bool>(
-                    TaskCreationOptions.RunContinuationsAsynchronously);
+                await DisposeSampledProviderAsync().ConfigureAwait(false);
             }
-            if (isOwn)
+            else
             {
-                try
-                {
-                    if (await WaitForSamplingAsync(CancellationToken.None).ConfigureAwait(false))
-                    {
-                        await DisposeProviderAsync().ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        _ = Task.Run(DisposeLateAsync, CancellationToken.None);
-                    }
-                    disposal.SetResult(true);
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    disposal.SetException(exception);
-                }
+                _ = Task.Run(DisposeLateAsync, CancellationToken.None);
             }
-            await disposal.Task.ConfigureAwait(false);
 
             async Task DisposeLateAsync()
             {
                 try
                 {
                     await StopSamplingAsync().ConfigureAwait(false);
-                    await DisposeProviderAsync().ConfigureAwait(false);
+                    await DisposeSampledProviderAsync().ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
@@ -129,7 +109,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            async ValueTask DisposeProviderAsync()
+            async ValueTask DisposeSampledProviderAsync()
             {
                 try
                 {
@@ -143,7 +123,7 @@ namespace Opc.Ua.Server
                 {
                     try
                     {
-                        await base.DisposeAsync().ConfigureAwait(false);
+                        await base.DisposeProviderAsync().ConfigureAwait(false);
                     }
                     finally
                     {
@@ -1375,7 +1355,6 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private readonly Stopwatch m_stopTime = new();
         private Task? m_samplingStopped;
-        private TaskCompletionSource<bool>? m_disposal;
         private int m_isStillReadLogged;
         private volatile bool m_isDeletionPending;
     }

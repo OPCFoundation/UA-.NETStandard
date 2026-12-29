@@ -643,10 +643,11 @@ the methods of the condition find the branch by the EventId.
   returned it. Browse leaves out targets the user may not browse, so set
   `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
   visible to everybody.
-- To translate a path, the host reads the metadata of every target of the matching
-  reference type, and looks up the supertypes of the reference types a provider owns.
-  A path that needs more than 100,000 of these lookups, or a request that needs more
-  than 1,000,000, answers `Bad_QueryTooComplex`.
+- To translate a path, the host goes through all references of each node on it, reads
+  the metadata of the targets of the matching reference type, and looks up the supertypes
+  of the reference types a provider owns. A path that needs more than 100,000 of these
+  references and supertypes, or a request that needs more than 1,000,000, answers
+  `Bad_QueryTooComplex`.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
 - `ReadAsync` answers the Value attribute. The host reads the attributes the
   metadata holds from the metadata when the provider leaves the operation alone,
@@ -726,7 +727,9 @@ the methods of the condition find the branch by the EventId.
   filter compares a value with the last one the subscriber was allowed to see. The
   client gets the status of a denied access once, not for every value, and the
   sampling starts anew after it, so the first value it may see again is not delayed: it
-  does not wait for the end of the sampling interval either. Pass the
+  does not wait for the end of the sampling interval either. A queue of size 1 holds
+  only the newest notification (OPC 10000-4, 5.13.1.5), so there a value that follows
+  the status before the next Publish replaces it. Pass the
   cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
   when the item is disabled or deleted. The result of an operation has to be the item
   the factory created for it: the host refuses any other one with `Bad_NotSupported`
