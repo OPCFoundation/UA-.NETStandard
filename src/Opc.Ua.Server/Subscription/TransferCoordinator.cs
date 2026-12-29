@@ -158,7 +158,6 @@ namespace Opc.Ua.Server
                 m_registry.Exit();
             }
 
-            int monitoredItemCount;
             try
             {
                 Subscription.PreparedSessionTransfer? prepared = null;
@@ -186,9 +185,17 @@ namespace Opc.Ua.Server
                     throw;
                 }
 
-                // everything that needs the subscription comes first: an observer can delete it, or
-                // close one of the sessions. Requests of others wait until all observers were told.
-                monitoredItemCount = CompleteTransferred(context, reservation, result);
+                // everything that needs the subscription comes first: an observer can delete it, move
+                // it back or close one of the sessions. Requests of others wait until all observers
+                // were told.
+                int monitoredItemCount = CompleteTransferred(context, reservation, result);
+                if (reservation.OwnerSession != null)
+                {
+                    await NotifySourceSessionAsync(
+                        reservation.OwnerSession,
+                        subscription,
+                        monitoredItemCount).ConfigureAwait(false);
+                }
                 using (m_registry.EnterNotification(reservation.Transfer))
                 {
                     // raise subscription event.
@@ -199,15 +206,6 @@ namespace Opc.Ua.Server
             finally
             {
                 m_registry.EndTransfer(reservation.Transfer);
-            }
-
-            if (reservation.OwnerSession != null)
-            {
-                // also when the request was cancelled meanwhile, as by an observer that closed the session.
-                await NotifySourceSessionAsync(
-                    reservation.OwnerSession,
-                    subscription,
-                    monitoredItemCount).ConfigureAwait(false);
             }
 
             m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session.Id);

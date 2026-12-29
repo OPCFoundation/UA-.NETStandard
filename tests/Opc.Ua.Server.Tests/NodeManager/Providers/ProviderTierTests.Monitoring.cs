@@ -431,21 +431,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             await host.RestoreMonitoredItemsAsync([level, speed], items, new UserIdentity()).ConfigureAwait(false);
 
-            Assert.That(level.IsRestored, Is.True);
+            await ContinuedAsync(items[0]).ConfigureAwait(false);
             Assert.That(items[0].DataChangeItem!.ToStorableMonitoredItem().Range, Is.EqualTo(200));
-            Assert.That(speed.IsRestored, Is.False);
-            Assert.That(items[1], Is.Null);
-            using var context = new OperationContext(items[0]);
-            await host.DeleteMonitoredItemsAsync(
-                context, NodeManagerOperations.CreateMonitoredItem([items[0]], out _)).ConfigureAwait(false);
-            items[0].Dispose();
+            await ContinuedAsync(items[1], isServed: false).ConfigureAwait(false);
+            items[1].Dispose();
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
 
             raw.Overlays["Tools.Level.EURange"] = DenyAccess;
             try
             {
                 StoredMonitoredItem denied = StoreFiltered(LevelPath, 3);
                 await host.RestoreMonitoredItemsAsync([denied], items, new UserIdentity()).ConfigureAwait(false);
-                Assert.That(denied.IsRestored, Is.False);
+                await ContinuedAsync(items[0], isServed: false).ConfigureAwait(false);
+                items[0].Dispose();
             }
             finally
             {

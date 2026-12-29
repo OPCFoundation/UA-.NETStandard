@@ -98,7 +98,8 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The gate is released while waiting, so the transfer can take it to commit or roll
         /// back. On return the caller holds the gate. A transfer that tells its observers does not
-        /// hold up what these observers do: it waits for them.
+        /// hold up what these observers do: it waits for them. Neither does it hold up what the
+        /// observers of another transfer do, because each of the two could wait for the other.
         /// </remarks>
         public async ValueTask EnterAfterTransfersAsync(
             Func<uint, Transfer, bool>? conflicts,
@@ -112,7 +113,7 @@ namespace Opc.Ua.Server
                 {
                     Transfer transfer = entry.Key;
                     if ((conflicts == null || conflicts(transfer.SubscriptionId, transfer)) &&
-                        !IsCalledBy(transfer))
+                        !IsNotifiedTogether(transfer))
                     {
                         pending = transfer.Completion;
                         break;
@@ -170,18 +171,27 @@ namespace Opc.Ua.Server
         {
             Notification? outer = m_notification.Value;
             var notification = new Notification(this, transfer, outer);
+            transfer.SetNotifying();
             m_notification.Value = notification;
             return notification;
         }
 
         /// <summary>
-        /// Whether an observer of the transfer makes the current call.
+        /// Whether an observer of a transfer makes the current call while the given transfer, the same
+        /// one or another, tells its observers too. Both are committed, so the call finds the owner the
+        /// subscription has. The observer that calls last sees the other transfer notifying, so no
+        /// circle of observers waits for each other.
         /// </summary>
-        private bool IsCalledBy(Transfer transfer)
+        private bool IsNotifiedTogether(Transfer transfer)
         {
+            if (!transfer.IsNotifying)
+            {
+                return false;
+            }
             for (Notification? entry = m_notification.Value; entry != null; entry = entry.Outer)
             {
-                if (ReferenceEquals(entry.Transfer, transfer))
+                // work that an observer left behind waits like any other request.
+                if (!entry.Transfer.Completion.IsCompleted)
                 {
                     return true;
                 }
@@ -402,12 +412,25 @@ namespace Opc.Ua.Server
             public Task Completion => m_completed.Task;
 
             /// <summary>
+            /// Whether the transfer is committed and tells its observers.
+            /// </summary>
+            public bool IsNotifying => m_isNotifying;
+
+            /// <summary>
             /// Whether the transfer moves the subscription out of or into the session.
             /// </summary>
             public bool Touches(NodeId sessionId)
             {
                 return !sessionId.IsNull &&
                     (sessionId == m_sourceSessionId || sessionId == m_destinationSessionId);
+            }
+
+            /// <summary>
+            /// Sets <see cref="IsNotifying"/>.
+            /// </summary>
+            public void SetNotifying()
+            {
+                m_isNotifying = true;
             }
 
             /// <summary>
@@ -420,6 +443,7 @@ namespace Opc.Ua.Server
 
             private readonly NodeId m_sourceSessionId;
             private readonly NodeId m_destinationSessionId;
+            private volatile bool m_isNotifying;
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

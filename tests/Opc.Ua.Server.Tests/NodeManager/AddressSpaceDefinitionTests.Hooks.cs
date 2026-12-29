@@ -97,6 +97,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await deferred.NotifyCommittedAsync(CancellationToken.None).ConfigureAwait(false);
             Assert.That(observer.Transferred, Is.EqualTo(new[] { own.Object }));
 
+            // meanwhile an item can be deleted, or belong to another session again.
+            observer.Transferred.Clear();
+            Mock<IMonitoredItem> removed = CreateItem(h.Namespace);
+            Mock<IMonitoredItem> disposed = CreateItem(h.Namespace);
+            Mock<IMonitoredItem> moved = CreateItem(h.Namespace);
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.Id).Returns(new NodeId(1234));
+            deferred = new MonitoredItemTransferOptions { Committed = [] };
+            await TransferWithAsync(deferred, removed.Object, disposed.Object, moved.Object, own.Object)
+                .ConfigureAwait(false);
+            removed.As<IMonitoredItemGenerationBinding>().SetupGet(b => b.IsRemoved).Returns(true);
+            disposed.As<IMonitoredItemGenerationBinding>().SetupGet(b => b.IsDisposed).Returns(true);
+            moved.SetupGet(i => i.Session).Returns(session.Object);
+            await deferred.NotifyCommittedAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(observer.Transferred, Is.EqualTo(new[] { own.Object }));
+
             Task TransferAsync(params IMonitoredItem[] items)
             {
                 return TransferWithAsync(new MonitoredItemTransferOptions(), items);
@@ -112,6 +128,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             static Mock<IMonitoredItem> CreateItem(ushort namespaceIndex)
             {
                 var item = new Mock<IMonitoredItem>();
+                item.As<IMonitoredItemGenerationBinding>();
                 item.SetupGet(i => i.ManagerHandle)
                     .Returns(new NodeHandle { NodeId = new NodeId("Root.A.Leaf", namespaceIndex) });
                 return item;

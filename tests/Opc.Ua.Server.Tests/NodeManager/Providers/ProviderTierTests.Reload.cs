@@ -100,8 +100,63 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The provider does not stop while a request reads from it to create or to restore an item.
-        /// The request then has no item, and nothing samples the stopped provider.
+        /// A read that never seems to end does not hold up the teardown forever. The provider is neither
+        /// stopped nor disposed under it, but once the read has ended: a sample as well as a request.
+        /// </summary>
+        [Test]
+        public async Task ProviderOutlivesTheTeardownWhileItIsReadAsync([Values] bool isRequest)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var inner = new DictionaryNodeProvider(ReloadNamespaceUri);
+            var provider = new ReadOnlyNodeProvider(inner);
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync(
+                    [LifecycleChange.Add(NodeProviders.CreateFactory((_, _) => provider, ReloadNamespaceUri))],
+                    timeout.Token)
+                .ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var host = (SampledNodeProviderNodeManager)HostOf(ReloadNamespaceUri);
+            host.DrainLimit = TimeSpan.FromMilliseconds(300);
+            if (!isRequest)
+            {
+                await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            }
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            inner.BeforeRead = async () =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+            Task request = isRequest ? client.MonitorAsync(provider.Id(SpeedPath)) : Task.CompletedTask;
+            try
+            {
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                ServiceResultException? unfinished = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await host.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(unfinished!.StatusCode, Is.EqualTo(StatusCodes.BadTimeout));
+
+                await host.DisposeAsync().AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
+                await Task.Delay(200, timeout.Token).ConfigureAwait(false);
+                Assert.That((inner.Stopped, provider.IsDisposed), Is.EqualTo((false, false)));
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+            await provider.Disposed.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(inner.Stopped, Is.True);
+            Assert.That(inner.ReadsAtStop, Is.Zero);
+            await request.ConfigureAwait(false);
+            await RemoveStepsAsync(added.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The provider does not stop while the host reads from it to create an item or to continue a
+        /// restored one. The request then has no item, and nothing samples the stopped provider.
         /// </summary>
         [Test]
         public async Task RequestsDuringTheStopStartNoSamplingAsync([Values] bool restores)
@@ -139,8 +194,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             Assert.That(provider.ReadsAtStop, Is.Zero);
             await request.ConfigureAwait(false);
-            Assert.That(stored.IsRestored, Is.False);
-            Assert.That(items[0], Is.Null);
+            Assert.That(stored.IsRestored, Is.EqualTo(restores));
+            if (restores)
+            {
+                // nothing samples the item.
+                Assert.That(items[0].DataChangeItem!.MinimumSamplingInterval, Is.Zero);
+                items[0].Dispose();
+                stored.IsRestored = false;
+            }
             // the same for the requests that come later.
             await RestoreAsync().ConfigureAwait(false);
             Assert.That(stored.IsRestored, Is.False);

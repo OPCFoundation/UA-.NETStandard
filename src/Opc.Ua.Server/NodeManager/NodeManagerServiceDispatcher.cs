@@ -108,6 +108,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether another node manager replaces a node in the operation's view.
+        /// </summary>
+        internal bool IsOverridden(OperationContext context, NodeId nodeId)
+        {
+            return GetRouting(context).NodeOverrides.ContainsKey(nodeId);
+        }
+
+        /// <summary>
         /// Applies readiness admission to the generation selected by this dispatch.
         /// </summary>
         internal static bool CanDispatchTo(

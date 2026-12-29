@@ -292,7 +292,8 @@ namespace Opc.Ua.Server
                 bool ofUser = attributeId is
                     Attributes.UserAccessLevel or
                     Attributes.UserWriteMask or
-                    Attributes.UserExecutable;
+                    Attributes.UserExecutable or
+                    Attributes.UserRolePermissions;
                 if (!ReferenceEquals(operation.Error, s_unanswered))
                 {
                     if (ofUser &&
@@ -324,6 +325,16 @@ namespace Opc.Ua.Server
                 }
                 else if (TryGetAttribute(metadata, node, attributeId, out Variant value))
                 {
+                    if (attributeId == Attributes.UserRolePermissions)
+                    {
+                        (error, value) = await LimitRolePermissionsAsync(
+                            context, node, value, cancellationToken).ConfigureAwait(false);
+                        if (ServiceResult.IsBad(error))
+                        {
+                            operation.SetError(error);
+                            continue;
+                        }
+                    }
                     operation.SetResult(await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
                         this,
                         context,
@@ -354,6 +365,16 @@ namespace Opc.Ua.Server
             uint attributeId = operation.Request.AttributeId;
             DataValue result = operation.Result;
             Variant value = result.WrappedValue;
+            if (attributeId == Attributes.UserRolePermissions)
+            {
+                (error, value) = await LimitRolePermissionsAsync(
+                    context, node, value, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(error))
+                {
+                    operation.SetError(error);
+                    return;
+                }
+            }
             Variant limited = attributeId switch
             {
                 Attributes.UserAccessLevel when value.TryGetValue(out byte access) =>
@@ -373,6 +394,38 @@ namespace Opc.Ua.Server
                     result.WithWrappedValue(limited),
                     cancellationToken).ConfigureAwait(false),
                 operation.Error);
+        }
+
+        /// <summary>
+        /// Limits the UserRolePermissions of a node to its role permissions, or to the default ones of
+        /// its namespace, which the host enforces.
+        /// </summary>
+        private async ValueTask<(ServiceResult Error, Variant Value)> LimitRolePermissionsAsync(
+            OperationContext context,
+            NodeMetadata node,
+            Variant value,
+            CancellationToken cancellationToken)
+        {
+            if (!value.TryGetStructure(out ArrayOf<RolePermissionType> userRolePermissions))
+            {
+                return (ServiceResult.Good, value);
+            }
+            if (node.RolePermissions.IsEmpty)
+            {
+                try
+                {
+                    node = await AddNamespaceDefaultsAsync(context, node, cancellationToken).ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (new ServiceResult(exception), Variant.Null);
+                }
+            }
+            return (
+                ServiceResult.Good,
+                Variant.FromStructure(
+                    NodeManagerRequestValidation.LimitUserRolePermissions(node, userRolePermissions)));
         }
 
         /// <inheritdoc/>
@@ -1087,7 +1140,8 @@ namespace Opc.Ua.Server
         /// <param name="isRouted">
         /// Whether a Read of the user finds the EURange. The server does not route requests to this
         /// node manager while it takes items over from the one it replaces, and a restored item has
-        /// no session yet that could read; the EURange of the provider itself is used then.
+        /// no session yet that could read; the EURange of the provider itself is used then, or the one
+        /// that replaces it.
         /// </param>
         /// <param name="cancellationToken">Cancels the request.</param>
         protected async ValueTask<AsyncCustomNodeManager.ValidateMonitoringFilterResult> ValidateFilterAsync(
@@ -1178,9 +1232,10 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The value of a property the provider has itself, as the subscriber may read it, or null
-        /// when it has none. The value is empty when the subscriber may not read it. A subscriber
-        /// without a session has no channel the access restrictions could be checked for, so only
-        /// the roles count until a session takes the subscription over.
+        /// when it has none. A node manager that replaces the property answers instead, as for a Read.
+        /// The value is empty when the subscriber may not read it. A subscriber without a session has
+        /// no channel the access restrictions could be checked for, so only the roles count until a
+        /// session takes the subscription over.
         /// </summary>
         /// <exception cref="ServiceResultException">The references cannot be read.</exception>
         private async ValueTask<Variant?> ReadOwnPropertyAsync(
@@ -1202,12 +1257,27 @@ namespace Opc.Ua.Server
                     continue;
                 }
                 var targetId = (NodeId)reference.TargetId;
+                IAsyncNodeManager owner = this;
                 NodeHandle? handle;
                 NodeMetadata? metadata = null;
                 try
                 {
-                    handle = await m_provider.ResolveAsync(targetId, cancellationToken).ConfigureAwait(false);
-                    if (handle != null)
+                    if (Server.NodeManager is IRequestRouting routing && routing.IsOverridden(context, targetId))
+                    {
+                        (handle, IAsyncNodeManager? replacement) = await routing
+                            .GetManagerHandleAsync(context, targetId, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (handle != null && replacement != null)
+                        {
+                            owner = replacement;
+                            metadata = await owner
+                                .GetNodeMetadataAsync(context, handle, BrowseResultMask.All, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    else if ((handle = await m_provider
+                        .ResolveAsync(targetId, cancellationToken)
+                        .ConfigureAwait(false)) != null)
                     {
                         metadata = await m_provider
                             .GetMetadataAsync(context, handle, cancellationToken)
@@ -1242,7 +1312,7 @@ namespace Opc.Ua.Server
                     null,
                     values,
                     errors);
-                await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken)
+                await owner.ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken)
                     .ConfigureAwait(false);
                 // a provider can return the last value it had together with a bad status.
                 return ServiceResult.IsBad(errors[0]) || StatusCode.IsBad(values[0].StatusCode)

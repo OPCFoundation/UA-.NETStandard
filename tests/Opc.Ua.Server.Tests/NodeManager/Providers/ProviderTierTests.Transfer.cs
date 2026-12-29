@@ -119,6 +119,91 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Two sessions take over a subscription of each other. The observers of one transfer close one
+        /// session while those of the other close the other session, so neither may wait for the other.
+        /// </summary>
+        [Test]
+        public async Task ObserversOfTwoTransfersCanCloseBothSessionsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var acting = new ActingObserver();
+            NodeManagerSlot slot = await AddObservedAsync([acting], timeout.Token).ConfigureAwait(false);
+            Subscriber first = await Subscriber.CreateAsync(m_server, TransferApplicationUri).ConfigureAwait(false);
+            Subscriber second = await Subscriber.CreateAsync(m_server, TransferApplicationUri).ConfigureAwait(false);
+            await first.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            await second.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            NodeId[] sessions = [SubscriptionOf(first)!.Session.Id, SubscriptionOf(second)!.Session.Id];
+            var bothNotify = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var bothClosed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int entered = 0;
+            int closed = 0;
+            acting.Transferred = async () =>
+            {
+                int index = Interlocked.Increment(ref entered) - 1;
+                if (index == 1)
+                {
+                    bothNotify.SetResult(true);
+                }
+                await bothNotify.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await m_server.CurrentInstance
+                    .CloseSessionAsync(null!, sessions[index], true, timeout.Token).ConfigureAwait(false);
+                if (Interlocked.Increment(ref closed) == 2)
+                {
+                    bothClosed.SetResult(true);
+                }
+            };
+
+            Task[] transfers = [second.TransferAsync(first), first.TransferAsync(second)];
+
+            await bothClosed.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            // the requests end with their sessions, whatever they return.
+            await Task.WhenAny(Task.WhenAll(transfers)).WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(SubscriptionOf(first), Is.Null);
+            Assert.That(SubscriptionOf(second), Is.Null);
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The old session hears of the transfer before the observers do, which can give the subscription
+        /// back. The next observer then hears only of that.
+        /// </summary>
+        [Test]
+        public async Task ObserverCanGiveTheSubscriptionBackAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var acting = new ActingObserver();
+            var next = new SessionObserver();
+            NodeManagerSlot slot = await AddObservedAsync([acting, next], timeout.Token).ConfigureAwait(false);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
+            NodeId sourceSession = SubscriptionOf(source)!.Session.Id;
+            StatusCode heard = StatusCodes.Good;
+            int calls = 0;
+            acting.Transferred = async () =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    heard = await source.NextStatusAsync().ConfigureAwait(false);
+                    await source.TransferAsync(source).ConfigureAwait(false);
+                }
+            };
+
+            await destination.TransferAsync(source).WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(heard, Is.EqualTo(StatusCodes.GoodSubscriptionTransferred));
+            Assert.That(next.Sessions, Is.EqualTo(new[] { sourceSession }));
+            Assert.That(SubscriptionOf(source)!.Session.Id, Is.EqualTo(sourceSession));
+            Assert.That(
+                await destination.NextStatusAsync().ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.GoodSubscriptionTransferred));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+        }
+
         private async Task<NodeManagerSlot> AddObservedAsync(
             NodeManagerObserver[] observers,
             CancellationToken cancellationToken)

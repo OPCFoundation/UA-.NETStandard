@@ -1,0 +1,220 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
+
+namespace Opc.Ua.Server.Tests.NodeManager.Providers
+{
+    /// <summary>
+    /// When the host reads a raw provider for the items of stored subscriptions, which it restores
+    /// before the server runs.
+    /// </summary>
+    public sealed partial class ProviderTierTests
+    {
+        /// <summary>
+        /// A provider that is not ready before the server runs decides neither about the filter nor about
+        /// the settings of a restored item.
+        /// </summary>
+        [Test]
+        public async Task SettingsOfARestoredItemAreReadWhenTheServerRunsAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var server = (ServerInternalData)m_server.CurrentInstance;
+            StoredMonitoredItem stored = StorePercentItem();
+            var items = new IMonitoredItem[1];
+            server.CurrentState = ServerState.Suspended;
+            raw.Statuses[LevelRangePath] = StatusCodes.BadNoCommunication;
+            raw.MinimumSamplingIntervals[LevelPath] = 1;
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
+                await Task.Delay(300).ConfigureAwait(false);
+
+                Assert.That(stored.IsRestored, Is.True);
+                Assert.That(raw.Received, Is.Empty);
+
+                raw.Statuses.Clear();
+                raw.MinimumSamplingIntervals[LevelPath] = 5000;
+                server.CurrentState = ServerState.Running;
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                IStoredMonitoredItem continued = items[0].DataChangeItem!.ToStorableMonitoredItem();
+                Assert.That(continued.Range, Is.EqualTo(200));
+                Assert.That(continued.SamplingInterval, Is.GreaterThanOrEqualTo(5000));
+            }
+            finally
+            {
+                server.CurrentState = ServerState.Running;
+                raw.Statuses.Clear();
+                raw.MinimumSamplingIntervals.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The provider can fail for a restored item when the server runs already. The item reports that,
+        /// and the host tries again.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsTriedAgainAsync([Values] bool unknown)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            if (unknown)
+            {
+                raw.Overlays[SpeedPath] = _ =>
+                {
+                    failed.TrySetResult(true);
+                    throw new ServiceResultException(StatusCodes.BadNoCommunication);
+                };
+            }
+            else
+            {
+                raw.BeforeRead = () =>
+                {
+                    // the first read is the one of the interval.
+                    if (Interlocked.Increment(ref reads) == 1)
+                    {
+                        return default;
+                    }
+                    failed.TrySetResult(true);
+                    throw new InvalidOperationException("The device is gone.");
+                };
+            }
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await failed.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                Assert.That(items[0].DataChangeItem!.MinimumSamplingInterval, Is.Zero);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+                raw.BeforeRead = null;
+            }
+
+            await ContinuedAsync(items[0]).ConfigureAwait(false);
+            await SampledAsync(raw).ConfigureAwait(false);
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The client can modify or delete a restored item before the host has read the provider for it.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemCanChangeDuringItsFirstReadAsync([Values] bool isDeleted)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            raw.BeforeRead = async () =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+            var items = new IMonitoredItem[1];
+            Task change;
+            try
+            {
+                // the restore does not wait for the provider.
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(30))
+                    .ConfigureAwait(false);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                change = isDeleted ? DeleteRestoredAsync(host, items[0]) : ModifyAsync();
+            }
+            finally
+            {
+                release.SetResult(true);
+                raw.BeforeRead = null;
+            }
+            await change.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            if (isDeleted)
+            {
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+                return;
+            }
+            await ContinuedAsync(items[0]).ConfigureAwait(false);
+            Assert.That(items[0].DataChangeItem!.SamplingInterval, Is.GreaterThanOrEqualTo(2000));
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+
+            async Task ModifyAsync()
+            {
+                using var context = new OperationContext(items[0]);
+                (_, ServiceResult[] errors) = await NodeManagerOperations.ModifyMonitoredItemsAsync(
+                    host,
+                    context,
+                    TimestampsToReturn.Both,
+                    [items[0]],
+                    [
+                        new MonitoredItemModifyRequest
+                        {
+                            MonitoredItemId = items[0].Id,
+                            RequestedParameters = new MonitoringParameters { SamplingInterval = 2000, QueueSize = 1 }
+                        }
+                    ]).ConfigureAwait(false);
+                Assert.That(ServiceResult.IsGood(errors[0]), Is.True);
+            }
+        }
+
+        /// <summary>
+        /// The deadband of a restored item refers to the EURange a client reads, also when another node
+        /// manager replaces the property.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemUsesTheReplacementOfTheEuRangeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = RawHost();
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new ReplacingFactory(
+                        raw.Id(LevelRangePath),
+                        nodeId => new PropertyState(null)
+                        {
+                            NodeId = nodeId,
+                            BrowseName = QualifiedName.From(BrowseNames.EURange),
+                            DisplayName = LocalizedText.From(BrowseNames.EURange),
+                            TypeDefinitionId = VariableTypeIds.PropertyType,
+                            DataType = DataTypeIds.Range,
+                            ValueRank = ValueRanks.Scalar,
+                            AccessLevel = AccessLevels.CurrentRead,
+                            UserAccessLevel = AccessLevels.CurrentRead,
+                            Value = Variant.FromStructure(new Range { Low = 0, High = 1000 })
+                        }))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity(), timeout.Token)
+                    .ConfigureAwait(false);
+
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                Assert.That(items[0].DataChangeItem!.ToStorableMonitoredItem().Range, Is.EqualTo(1000));
+                await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+    }
+}

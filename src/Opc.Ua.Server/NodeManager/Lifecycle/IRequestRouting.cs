@@ -51,6 +51,13 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken);
 
         /// <summary>
+        /// Whether another node manager replaces a node in the operation's explicitly selected view.
+        /// </summary>
+        /// <param name="context">The operation selecting routes.</param>
+        /// <param name="nodeId">The node to look for.</param>
+        bool IsOverridden(OperationContext context, NodeId nodeId);
+
+        /// <summary>
         /// Finds an in-memory node through the operation's explicitly selected view.
         /// </summary>
         /// <param name="context">The operation selecting routes.</param>

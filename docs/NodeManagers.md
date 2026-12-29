@@ -519,9 +519,10 @@ implementation, which calls the observers. An observer that throws changes neith
 the result of the request nor what the other observers see: the manager logs the
 error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves to
 the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
-runs once the subscription belongs to its new session; a transfer that fails is not
-reported. It can delete that subscription or close a session and wait for it. Other
-requests for them wait until all observers have run.
+runs once the subscription belongs to its new session and the old session was told; a
+transfer that fails is not reported. It can delete that subscription, transfer it again
+or close a session, and wait for it. The next observer hears only of the items that the
+new session still has. Other requests for them wait until all observers have run.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
@@ -586,7 +587,9 @@ the methods of the condition find the branch by the EventId.
   UserExecutable); with a null context, what the node allows. The host asks for
   both and requires both; it answers `Bad_UserAccessDenied` when only the user is
   denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
-  answers itself is limited to what the node allows.
+  answers itself is limited to what the node allows. `UserRolePermissions` show no
+  permission that the `RolePermissions` of the node, or else the
+  `DefaultRolePermissions` of the namespace, do not grant.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -651,8 +654,10 @@ the methods of the condition find the branch by the EventId.
   metadata of a sampled node after every read, the first one included, and checks the
   permissions and the `AccessLevel` before it reports a sample. It checks the permissions
   before a sample too, and does not read a value its subscriber may not see.
-- A durable item is restored with the `EURange` the provider returns now. An item whose
-  filter does not fit any more is not restored.
+- The host reads the `MinimumSamplingInterval`, the `EURange` and the first value of a
+  durable item once the server runs, because the provider may not be ready before that. An
+  item whose filter does not fit any more reports `Bad_NodeIdUnknown`. When the read
+  fails, the item reports that, and the host tries again every second.
 - An item continues with the replacement of its provider under the terms of the replacement: the
   host checks the access of the subscriber before it reads the first value, and the item
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
@@ -660,7 +665,8 @@ the methods of the condition find the branch by the EventId.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in
-  `ReadAsync` and `GetMetadataAsync`: the host stops waiting after 30 seconds.
+  `ReadAsync` and `GetMetadataAsync`: the server waits 30 seconds for them. After that it
+  goes on without the provider, which is stopped and disposed when the last read has ended.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the

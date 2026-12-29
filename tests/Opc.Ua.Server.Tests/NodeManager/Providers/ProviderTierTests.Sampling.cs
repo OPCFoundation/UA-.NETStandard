@@ -484,6 +484,80 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A user has no permission that the node, or else its namespace, does not grant, whether the
+        /// provider describes the permissions of the user or answers the attribute itself.
+        /// </summary>
+        [Test]
+        public async Task UserRolePermissionsAreLimitedToWhatTheHostGrantsAsync(
+            [Values] bool isAnswered,
+            [Values] bool ofNamespace)
+        {
+            const PermissionType granted =
+                PermissionType.Browse | PermissionType.Read | PermissionType.ReadRolePermissions;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            ArrayOf<RolePermissionType> claimed =
+            [
+                Allow(ObjectIds.WellKnownRole_Anonymous, granted | PermissionType.Write),
+                Allow(ObjectIds.WellKnownRole_Operator, PermissionType.Call)
+            ];
+            ArrayOf<RolePermissionType> nodeRoles = [Allow(ObjectIds.WellKnownRole_Anonymous, granted)];
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+                    provider.Overlays[SpeedPath] = metadata =>
+                    {
+                        metadata.RolePermissions = ofNamespace ? [] : nodeRoles;
+                        metadata.UserRolePermissions = isAnswered ? nodeRoles : claimed;
+                    };
+                    if (isAnswered)
+                    {
+                        provider.OwnAttributes[Attributes.UserRolePermissions] = Variant.FromStructure(claimed);
+                    }
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+            NamespaceMetadataState? defaults = ofNamespace
+                ? await m_server.CurrentInstance.NamespaceMetadata!
+                    .CreateNamespaceMetadataStateAsync(ReloadNamespaceUri, timeout.Token).ConfigureAwait(false)
+                : null;
+            SetDefaults(nodeRoles);
+            try
+            {
+                DataValue result = await ReadAttributeAsync(provider.Id(SpeedPath), Attributes.UserRolePermissions)
+                    .ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.WrappedValue, Is.EqualTo(Variant.FromStructure<RolePermissionType>(
+                    [
+                        Allow(ObjectIds.WellKnownRole_Anonymous, granted),
+                        Allow(ObjectIds.WellKnownRole_Operator, PermissionType.None)
+                    ])));
+            }
+            finally
+            {
+                SetDefaults([]);
+            }
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            void SetDefaults(ArrayOf<RolePermissionType> roles)
+            {
+                if (defaults != null)
+                {
+                    defaults.DefaultRolePermissions!.Value = roles;
+                    defaults.DefaultRolePermissions.ClearChangeMasks(
+                        m_server.CurrentInstance.DefaultSystemContext, false);
+                }
+            }
+
+            static RolePermissionType Allow(NodeId roleId, PermissionType permissions)
+            {
+                return new RolePermissionType { RoleId = roleId, Permissions = (uint)permissions };
+            }
+        }
+
+        /// <summary>
         /// A property that cannot be looked up does not hide the EURange that follows it, and its
         /// failure counts when there is none.
         /// </summary>
@@ -509,7 +583,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 MonitoredItemCreateResult created = await client
                     .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
 
-                Assert.That(stored.IsRestored, Is.EqualTo(hasRange));
+                await ContinuedAsync(items[0], isServed: hasRange).ConfigureAwait(false);
                 Assert.That(
                     created.StatusCode, Is.EqualTo(hasRange ? StatusCodes.Good : StatusCodes.BadDeviceFailure));
                 if (hasRange)
@@ -539,10 +613,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             raw.Statuses[LevelRangePath] = StatusCodes.BadNoCommunication;
             try
             {
-                StoredMonitoredItem stored = StorePercentItem();
-                await host.RestoreMonitoredItemsAsync([stored], new IMonitoredItem[1], new UserIdentity())
+                var items = new IMonitoredItem[1];
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity())
                     .ConfigureAwait(false);
-                Assert.That(stored.IsRestored, Is.False);
+                await ContinuedAsync(items[0], isServed: false).ConfigureAwait(false);
+                items[0].Dispose();
 
                 MonitoredItemCreateResult created = await client
                     .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
@@ -573,6 +648,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
 
                 Assert.That(stored.IsRestored, Is.True);
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
                 double interval = items[0].DataChangeItem!.SamplingInterval;
                 if (minimumInterval > 0)
                 {
@@ -780,6 +856,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             stored.FilterToUse = Deadband(DeadbandType.Percent, 10);
             stored.Range = 5;
             return stored;
+        }
+
+        /// <summary>
+        /// Waits until the host samples a restored item, or until it finds that it cannot serve the item.
+        /// </summary>
+        private static async Task ContinuedAsync(IMonitoredItem item, bool isServed = true)
+        {
+            IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(item);
+            var elapsed = Stopwatch.StartNew();
+            while (isServed
+                ? item.DataChangeItem!.MinimumSamplingInterval == 0
+                : !binding.IsSourceUnavailable)
+            {
+                Assert.That(elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The host does not continue.");
+                await Task.Delay(20).ConfigureAwait(false);
+            }
         }
 
         private static async Task DeleteRestoredAsync(IAsyncNodeManager host, IMonitoredItem item)

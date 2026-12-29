@@ -70,7 +70,9 @@ namespace Opc.Ua.Server
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
             m_logger = server.Telemetry.CreateLogger<SamplingGroup>();
-            m_backgroundWork = new BackgroundTaskScope(nameof(SamplingGroup), server.Telemetry);
+            // whoever waits for the work decides how long.
+            m_backgroundWork = new BackgroundTaskScope(
+                nameof(SamplingGroup), server.Telemetry, drainTimeout: Timeout.InfiniteTimeSpan);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             m_providerHost = nodeManager as NodeProviderNodeManager;
             m_systemContextTemplate = new ServerSystemContext(server);
@@ -443,7 +445,6 @@ namespace Opc.Ua.Server
                         nameof(DoSampleAsync),
                         async ct =>
                         {
-                            await WaitForServerAsync(itemsToSample, ct).ConfigureAwait(false);
                             long nextSample = GetNextSample();
                             try
                             {
@@ -733,29 +734,6 @@ namespace Opc.Ua.Server
             catch (Exception e)
             {
                 m_logger.ServerSampleMonitoredItemsThreadExitedUnexpectedly(e);
-            }
-        }
-
-        /// <summary>
-        /// Delays the first sample of a raw provider until the server runs: the items of a stored
-        /// subscription are restored before that, when the provider may not be ready to be read.
-        /// Items that are deleted in the meantime are left out.
-        /// </summary>
-        private async ValueTask WaitForServerAsync(
-            List<ISampledDataChangeMonitoredItem> items,
-            CancellationToken cancellationToken)
-        {
-            if (m_providerHost == null || m_server.IsRunning)
-            {
-                return;
-            }
-            while (!m_server.IsRunning)
-            {
-                await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
-            }
-            lock (m_lock)
-            {
-                items.RemoveAll(item => !m_items.ContainsKey(item.Id));
             }
         }
 
@@ -1970,11 +1948,6 @@ namespace Opc.Ua.Server
         /// without revalidation, in milliseconds.
         /// </summary>
         private const double kPermissionRevalidationPeriod = 1000;
-
-        /// <summary>
-        /// How often a first sample that waits for the server checks whether it runs, in milliseconds.
-        /// </summary>
-        private const int kServerPollInterval = 50;
 
         /// <summary>
         /// How much earlier than an interval a cycle may follow the first value of an item, in milliseconds.

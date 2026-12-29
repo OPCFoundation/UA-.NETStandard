@@ -579,6 +579,19 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Starts to sample a registered item that was not sampled so far. The caller has queued its
+        /// first value, and applies the change.
+        /// </summary>
+        internal void StartSampling(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            IUserIdentity savedOwnerIdentity)
+        {
+            m_samplingGroupManager.StopMonitoring(monitoredItem);
+            m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem, savedOwnerIdentity);
+        }
+
         /// <inheritdoc/>
         public (MonitoredNode2?, ServiceResult) SubscribeToEvents(
             ServerSystemContext context,

@@ -63,7 +63,8 @@ namespace Opc.Ua.Server
                 ?? TimeProvider.System;
             m_samplingGroups = [];
             m_sampledItems = [];
-            m_samplingWork = new BackgroundTaskScope(nameof(SamplingGroupManager), server.Telemetry);
+            m_samplingWork = new BackgroundTaskScope(
+                nameof(SamplingGroupManager), server.Telemetry, drainTimeout: Timeout.InfiniteTimeSpan);
             m_maxQueueSize = maxQueueSize;
             m_maxDurableQueueSize = maxDurableQueueSize;
 
@@ -140,7 +141,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Disposes the manager and waits for the samples in flight, also of groups that stopped
-        /// before, so that the node manager can release what they read.
+        /// before, so that the node manager can release what they read. The wait has no limit.
         /// </summary>
         internal async ValueTask StopAsync()
         {
@@ -772,7 +773,7 @@ namespace Opc.Ua.Server
         private readonly HashSet<ISampledDataChangeMonitoredItem> m_initialValueQueued = [];
         private readonly List<SamplingRateGroup> m_samplingRates;
         private readonly BackgroundTaskScope m_semanticResampleWork =
-            new(nameof(SamplingGroupManager));
+            new(nameof(SamplingGroupManager), drainTimeout: Timeout.InfiniteTimeSpan);
         private readonly BackgroundTaskScope m_samplingWork;
         private readonly Dictionary<long, TaskCompletionSource<bool>> m_semanticResamples = [];
         private long m_nextSemanticResampleId;

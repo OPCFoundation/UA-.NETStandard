@@ -12542,6 +12542,7 @@ namespace Opc.Ua.Server
             var transferred = transferredItems.ToArrayOf();
             // a sub-class can keep its items elsewhere; they do not count as deleted.
             HashSet<IMonitoredItem> kept = [.. transferredItems.Where(item => !IsMonitored(item))];
+            NodeId destination = context.SessionId;
             if (transferOptions.Committed is { } committed)
             {
                 // the items still belong to the old session, and the transfer can fail.
@@ -12561,9 +12562,9 @@ namespace Opc.Ua.Server
                         (systemContext, transferred),
                         (observer, items, token) =>
                         {
-                            // another request, or an observer that was told before, can have deleted them.
-                            ArrayOf<IMonitoredItem> current = items.transferred
-                                .Filter(item => kept.Contains(item) || IsMonitored(item));
+                            // another request, or an observer that was told before, can have deleted
+                            // them or moved them on.
+                            ArrayOf<IMonitoredItem> current = items.transferred.Filter(IsCurrent);
                             return current.Count == 0
                                 ? default
                                 : observer.OnMonitoredItemsTransferredAsync(items.systemContext, current, token);
@@ -12574,6 +12575,19 @@ namespace Opc.Ua.Server
                 {
                     // the manager is gone, and its items with it.
                 }
+            }
+
+            bool IsCurrent(IMonitoredItem item)
+            {
+                if (kept.Contains(item)
+                    ? MonitoredItemBinding.TryGet(item, out IMonitoredItemGenerationBinding? binding) &&
+                        (binding.IsRemoved || binding.IsDisposed)
+                    : !IsMonitored(item))
+                {
+                    return false;
+                }
+                // a caller that does not tell when it commits still has the items in the old session.
+                return transferOptions.Committed == null || (item.Session?.Id ?? NodeId.Null) == destination;
             }
 
             bool IsMonitored(IMonitoredItem item)

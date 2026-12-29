@@ -915,10 +915,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     }
 
     /// <summary>
-    /// A raw provider with the required members only.
+    /// A raw provider with the required members only, which the host disposes.
     /// </summary>
-    public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider
+    public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider, IDisposable
     {
+        /// <summary>Completes when the host disposes the provider.</summary>
+        public Task Disposed => m_disposed.Task;
+
+        /// <summary>Whether the host has disposed the provider.</summary>
+        public bool IsDisposed => m_disposed.Task.IsCompleted;
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            m_disposed.TrySetResult(true);
+        }
+
         /// <summary>The provider with the nodes.</summary>
         public DictionaryNodeProvider Inner => inner;
 
@@ -965,5 +977,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             return inner.ReadAsync(context, maxAge, operations, cancellationToken);
         }
+
+        private readonly TaskCompletionSource<bool> m_disposed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

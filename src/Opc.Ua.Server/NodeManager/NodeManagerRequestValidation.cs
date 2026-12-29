@@ -623,6 +623,40 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Limits user role permissions to what the role permissions of the node, or else those of its
+        /// namespace, grant: the server denies the rest, see <see cref="GetRolePermissions"/>.
+        /// </summary>
+        /// <param name="node">The metadata of the node with the defaults of its namespace.</param>
+        /// <param name="userRolePermissions">The user role permissions to limit.</param>
+        internal static ArrayOf<RolePermissionType> LimitUserRolePermissions(
+            NodeMetadata node,
+            ArrayOf<RolePermissionType> userRolePermissions)
+        {
+            ArrayOf<RolePermissionType> rolePermissions = node.RolePermissions.IsEmpty
+                ? node.DefaultRolePermissions
+                : node.RolePermissions;
+            if (rolePermissions.IsEmpty || userRolePermissions.IsEmpty)
+            {
+                return userRolePermissions;
+            }
+            bool grantSecurityAdmin = PermissionMetadata.From(node).GrantsSecurityAdminBrowseAndCall;
+            Dictionary<NodeId, PermissionType> roles = GroupByRole(rolePermissions);
+            Dictionary<NodeId, PermissionType> userRoles = GroupByRole(userRolePermissions);
+            var limited = new RolePermissionType[userRolePermissions.Count];
+            for (int ii = 0; ii < limited.Length; ii++)
+            {
+                NodeId roleId = userRolePermissions[ii].RoleId;
+                limited[ii] = new RolePermissionType
+                {
+                    RoleId = roleId,
+                    Permissions = (uint)GetRolePermissions(
+                        roleId, rolePermissions, roles, userRolePermissions, userRoles, grantSecurityAdmin)
+                };
+            }
+            return limited;
+        }
+
+        /// <summary>
         /// The most roles of a user that each scan a permission list of any length.
         /// </summary>
         private const int kMaxScanningRoles = 8;
