@@ -337,7 +337,10 @@ manager can opt in to a smaller representation for optional inline data:
   the same order. Record that flag when queuing each sample, not from the
   current source at Publish time. Never mark a required final observation
   optional. Without explicit, aligned flags the server keeps all the item's
-  payloads. A wrapper can expose the implementation through `DataChangeItem`.
+  payloads. A wrapper can expose `IOptionalDataChangeMonitoredItem` through
+  `DataChangeItem` to use that facet's `PublishWithOmissionPolicy` instead of
+  the wrapper's `Publish`. Exposing a built-in item alone keeps the wrapper's
+  `Publish` callback and does not opt its notifications into omission.
   An encoding error during fitting leaves the original message for normal
   delivery and transport checks.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from

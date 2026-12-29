@@ -3889,6 +3889,38 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Exposing a built-in data change item does not opt the wrapper out of its own Publish callback.
+        /// </summary>
+        [Test]
+        public async Task PublishCallsWrapperAroundNativeDataChangeItemAsync([Values] bool optionalSource)
+        {
+            var clock = new FakeTimeProvider();
+            using var queueFactory = ConfigureBudgetQueues();
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            using DataChangeMonitoredItem inner = optionalSource
+                ? CreateOptionalItem(subscription, 1)
+                : CreateRequiredItem(subscription, 1);
+            Mock<IMonitoredItem> wrapper = CreateDataChangeWrapper(inner);
+            wrapper.Setup(i => i.Publish(
+                    It.IsAny<OperationContext>(), It.IsAny<Queue<MonitoredItemNotification>>(),
+                    It.IsAny<Queue<DiagnosticInfo>>(), It.IsAny<Queue<QueuedEvent>>(),
+                    It.IsAny<uint>(), It.IsAny<Microsoft.Extensions.Logging.ILogger>()))
+                .Returns<OperationContext, Queue<MonitoredItemNotification>, Queue<DiagnosticInfo>,
+                    Queue<QueuedEvent>, uint, Microsoft.Extensions.Logging.ILogger>(inner.Publish)
+                .Verifiable(Times.Once);
+            await RegisterMonitoredItemsAsync(subscription, wrapper.Object).ConfigureAwait(false);
+            DataValue sample = LargeSample(clock, 1);
+            inner.QueueValue(sample, null);
+            AdvancePublishTimer(subscription, clock);
+
+            using OperationContext context = BudgetContext(512);
+            NotificationMessage message = subscription.Publish(context, out _, out _)!;
+
+            wrapper.Verify();
+            AssertSample(GetChanges(message).MonitoredItems[0], 1, sample, omitted: false);
+        }
+
+        /// <summary>
         /// Old-source and final samples remain required even when their neighbor can be dropped.
         /// </summary>
         [TestCase(false, false)]
@@ -3925,17 +3957,7 @@ namespace Opc.Ua.Server.Tests
                     optional = wrongLength ? [true] : [false, true, false];
                     return false;
                 }));
-            IMonitoredItem registered = item.Object;
-            if (wrapped)
-            {
-                var wrapper = new Mock<IMonitoredItem>();
-                wrapper.SetupGet(i => i.Id).Returns(1);
-                wrapper.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
-                wrapper.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
-                wrapper.SetupGet(i => i.IsReadyToPublish).Returns(true);
-                wrapper.SetupGet(i => i.DataChangeItem).Returns(item.Object);
-                registered = wrapper.Object;
-            }
+            IMonitoredItem registered = wrapped ? CreateDataChangeWrapper(item.Object).Object : item.Object;
             await RegisterMonitoredItemsAsync(subscription, registered).ConfigureAwait(false);
             AdvancePublishTimer(subscription, clock);
             using OperationContext context = BudgetContext(9000);
@@ -4166,6 +4188,17 @@ namespace Opc.Ua.Server.Tests
             DataChangeNotification changes = GetChanges(message, 2);
             AssertSample(changes.MonitoredItems[0], 1, oldValue, omitted: false);
             AssertSample(changes.MonitoredItems[1], 1, newValue, omitted: !oneByteShort);
+        }
+
+        private static Mock<IMonitoredItem> CreateDataChangeWrapper(ISampledDataChangeMonitoredItem item)
+        {
+            var wrapper = new Mock<IMonitoredItem>();
+            wrapper.SetupGet(i => i.Id).Returns(item.Id);
+            wrapper.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
+            wrapper.SetupGet(i => i.MonitoredItemType).Returns(MonitoredItemTypeMask.DataChange);
+            wrapper.SetupGet(i => i.IsReadyToPublish).Returns(true);
+            wrapper.SetupGet(i => i.DataChangeItem).Returns(item);
+            return wrapper;
         }
 
         private DataChangeMonitoredItem CreateRequiredItem(Subscription subscription, uint id, uint queueSize = 1)
