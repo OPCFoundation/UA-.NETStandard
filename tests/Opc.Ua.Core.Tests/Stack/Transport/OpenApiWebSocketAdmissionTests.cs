@@ -9,6 +9,8 @@ using System.IO;
 using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -183,6 +185,108 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(connection.DispatchCount, Is.EqualTo(1));
             connection.Close();
             await connection.Finished.WaitAsync(kTimeout).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// OPC 10000-6 G.3: the envelope names the Service with the NodeId of the DataType of
+        /// its body, and a request can name the locales. The response has the same form.
+        /// </summary>
+        [Test]
+        public async Task FrameWithServiceIdIsAnsweredWithServiceIdAsync()
+        {
+            await using var connection = new Connection(null);
+            connection.Enqueue(
+                "{\"LocaleIds\":[\"de\",\"en\"],\"Body\":{\"RequestHeader\":{\"RequestHandle\":5},\"MaxAge\":7},\"ServiceId\":\"i=629\"}"u8);
+            connection.Start();
+
+            using JsonDocument frame = await connection.ReceiveFrameAsync().ConfigureAwait(false);
+
+            Assert.That(frame.RootElement.TryGetProperty("UaTypeId", out _), Is.False);
+            Assert.That(frame.RootElement.GetProperty("ServiceId").GetString(), Is.EqualTo("i=632"));
+            Assert.That(frame.RootElement.TryGetProperty("LocaleIds", out _), Is.False);
+            Assert.That(ReadRequestHandle(frame), Is.EqualTo(5));
+            Assert.That(connection.LastRequest, Is.InstanceOf<ReadRequest>());
+            Assert.That(((ReadRequest)connection.LastRequest!).MaxAge, Is.EqualTo(7));
+
+            // the locales are those of one request, the rest is that of the channel
+            Assert.That(string.Join(",", connection.LastContext!.LocaleIds.ToArray()!), Is.EqualTo("de,en"));
+            Assert.That(connection.LastContext.SecureChannelId, Is.EqualTo(connection.ChannelContext.SecureChannelId));
+            Assert.That(
+                connection.LastContext.EndpointDescription,
+                Is.SameAs(connection.ChannelContext.EndpointDescription));
+            Assert.That(connection.LastContext.PeerAddress, Is.EqualTo(connection.ChannelContext.PeerAddress));
+
+            connection.Enqueue(connection.Encode(new ReadRequest
+            {
+                RequestHeader = new RequestHeader { RequestHandle = 6 }
+            }));
+            using JsonDocument next = await connection.ReceiveFrameAsync().ConfigureAwait(false);
+            Assert.That(next.RootElement.GetProperty("UaTypeId").GetString(), Is.EqualTo("i=632"));
+            Assert.That(next.RootElement.TryGetProperty("Body", out _), Is.False);
+            Assert.That(connection.LastContext, Is.SameAs(connection.ChannelContext));
+            Assert.That(connection.ChannelContext.LocaleIds.IsNull, Is.True);
+        }
+
+        /// <summary>
+        /// A request that is refused or cannot be decoded is answered with a ServiceFault in
+        /// the envelope, which has the RequestHandle of the body.
+        /// </summary>
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5},\"NodesToRead\":7}}")]
+        [TestCase("{\"ServiceId\":\"i=632\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}}}")]
+        [TestCase("{\"ServiceId\":\"i=1\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}}}")]
+        [TestCase("{\"ServiceId\":\"junk\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}}}")]
+        [TestCase("{\"ServiceId\":\"i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}}}")]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}},")]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":[{\"RequestHeader\":{\"RequestHandle\":1}}]}", 0)]
+        [TestCase("{\"ServiceId\":\"i=629\"}", 0)]
+        public async Task UndecodableFrameWithServiceIdIsAnsweredWithAFaultInTheEnvelopeAsync(
+            string message,
+            int requestHandle = 5)
+        {
+            await using var connection = new Connection(null);
+            connection.Enqueue(Encoding.UTF8.GetBytes(message));
+            connection.Start();
+
+            using JsonDocument frame = await connection.ReceiveFrameAsync().ConfigureAwait(false);
+
+            Assert.That(frame.RootElement.GetProperty("ServiceId").GetString(), Is.EqualTo("i=" + DataTypes.ServiceFault));
+            Assert.That(ReadRequestHandle(frame), Is.EqualTo(requestHandle));
+            Assert.That(
+                frame.RootElement.GetProperty("Body").GetProperty("ResponseHeader")
+                    .GetProperty("ServiceResult").GetProperty("Code").GetUInt32(),
+                Is.EqualTo(StatusCodes.BadDecodingError.Code));
+            Assert.That(connection.DispatchCount, Is.Zero);
+        }
+
+        /// <summary>
+        /// A response that exceeds MaxMessageSize becomes a ServiceFault in the envelope.
+        /// </summary>
+        [Test]
+        public async Task TooLargeResponseToAFrameWithServiceIdIsAFaultInTheEnvelopeAsync()
+        {
+            await using var connection = new Connection(null);
+            connection.Process = (request, _) => new ValueTask<IServiceResponse>(new ReadResponse
+            {
+                ResponseHeader = new ResponseHeader { RequestHandle = request.RequestHeader.RequestHandle },
+                Results = [new DataValue(new Variant(new string('x', connection.Quotas.MaxMessageSize)))]
+            });
+            connection.Enqueue("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":5}}}"u8);
+            connection.Start();
+
+            using JsonDocument frame = await connection.ReceiveFrameAsync().ConfigureAwait(false);
+
+            Assert.That(frame.RootElement.GetProperty("ServiceId").GetString(), Is.EqualTo("i=" + DataTypes.ServiceFault));
+            Assert.That(ReadRequestHandle(frame), Is.EqualTo(5));
+            Assert.That(
+                frame.RootElement.GetProperty("Body").GetProperty("ResponseHeader")
+                    .GetProperty("ServiceResult").GetProperty("Code").GetUInt32(),
+                Is.EqualTo(StatusCodes.BadResponseTooLarge.Code));
+        }
+
+        private static int ReadRequestHandle(JsonDocument frame)
+        {
+            JsonElement header = frame.RootElement.GetProperty("Body").GetProperty("ResponseHeader");
+            return header.TryGetProperty("RequestHandle", out JsonElement handle) ? handle.GetInt32() : 0;
         }
 
         [Test]
@@ -455,8 +559,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 var callback = new Mock<ITransportListenerCallback>();
                 callback.Setup(value => value.ProcessRequestAsync(
                     It.IsAny<SecureChannelContext>(), It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
-                    .Returns((SecureChannelContext _, IServiceRequest request, CancellationToken ct) =>
+                    .Returns((SecureChannelContext context, IServiceRequest request, CancellationToken ct) =>
                     {
+                        LastContext = context;
+                        LastRequest = request;
                         Interlocked.Increment(ref m_dispatchCount);
                         m_dispatched.Release();
                         return Process(request, ct);
@@ -488,6 +594,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             public ChannelQuotas Quotas { get; }
             public Mock<WebSocket> Socket { get; } = new();
             public SecureChannelContext ChannelContext { get; }
+            public SecureChannelContext? LastContext { get; private set; }
+            public IServiceRequest? LastRequest { get; private set; }
             public Func<IServiceRequest, CancellationToken, ValueTask<IServiceResponse>> Process { get; set; } =
                 static (request, _) => new ValueTask<IServiceResponse>(CreateResponse(request));
             public Func<CancellationToken, Task> Send { get; set; } = static _ => Task.CompletedTask;
@@ -549,6 +657,17 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 return response!;
             }
 
+            /// <summary>
+            /// Returns the next frame as it was sent. Use either this or
+            /// <see cref="ReceiveResponseAsync"/> with a connection.
+            /// </summary>
+            public async Task<JsonDocument> ReceiveFrameAsync()
+            {
+                await m_framesSent.WaitAsync().WaitAsync(kTimeout).ConfigureAwait(false);
+                Assert.That(m_sentFrames.TryDequeue(out byte[]? frame), Is.True);
+                return JsonDocument.Parse(frame);
+            }
+
             public byte[] Encode(IServiceRequest request)
             {
                 using var stream = new MemoryStream();
@@ -572,6 +691,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 m_dispatched.Dispose();
                 m_framesReady.Dispose();
                 m_responsesReady.Dispose();
+                m_framesSent.Dispose();
                 Socket.Object.Dispose();
             }
 
@@ -601,9 +721,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(endOfMessage, Is.True);
                 Interlocked.Increment(ref m_sendCount);
                 await Send(ct).ConfigureAwait(false);
-                m_responses.Enqueue(JsonDecoder.DecodeMessage<IServiceResponse>(
-                    bytes.AsSpan().ToArray(), Quotas.MessageContext));
-                m_responsesReady.Release();
+                byte[] frame = bytes.AsSpan().ToArray();
+                m_sentFrames.Enqueue(frame);
+                m_framesSent.Release();
+                if (!OpenApiMessageEnvelope.IsEnvelope(frame, Quotas.MessageContext))
+                {
+                    m_responses.Enqueue(JsonDecoder.DecodeMessage<IServiceResponse>(
+                        frame, Quotas.MessageContext));
+                    m_responsesReady.Release();
+                }
             }
 
             public const int FrameSize = 4096;
@@ -611,6 +737,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private readonly CancellationTokenSource m_socketAborted = new();
             private readonly ConcurrentQueue<(byte[] Bytes, WebSocketMessageType Type)> m_frames = new();
             private readonly ConcurrentQueue<IServiceResponse> m_responses = new();
+            private readonly ConcurrentQueue<byte[]> m_sentFrames = new();
+            private readonly SemaphoreSlim m_framesSent = new(0);
             private readonly SemaphoreSlim m_framesReady = new(0);
             private readonly SemaphoreSlim m_responsesReady = new(0);
             private readonly SemaphoreSlim m_dispatched = new(0);

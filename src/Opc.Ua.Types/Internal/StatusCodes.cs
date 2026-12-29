@@ -51,6 +51,11 @@ namespace Opc.Ua.Types
         public static readonly StatusCode BadEncodingLimitsExceeded = new(0x80080000, nameof(BadEncodingLimitsExceeded));
 
         /// <summary>
+        /// The extension object cannot be (de)serialized because the data type id is not recognised.
+        /// </summary>
+        public static readonly StatusCode BadDataTypeIdUnknown = new(0x80110000, nameof(BadDataTypeIdUnknown));
+
+        /// <summary>
         /// User does not have permission to perform the requested operation.
         /// </summary>
         public static readonly StatusCode BadUserAccessDenied = new(0x801F0000, nameof(BadUserAccessDenied));

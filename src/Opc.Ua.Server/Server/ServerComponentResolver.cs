@@ -497,6 +497,13 @@ namespace Opc.Ua.Server
             return new MonitoredItemQueueFactory(m_server.MessageContext.Telemetry);
         }
 
+        internal IUrisVersionStore? CreateUrisVersionStore(
+            IServerInternal server,
+            ApplicationConfiguration configuration)
+        {
+            return ResolveComponent<IUrisVersionStore>(server, configuration);
+        }
+
         internal ISubscriptionStore? CreateSubscriptionStore(
             IServerInternal server,
             ApplicationConfiguration configuration)

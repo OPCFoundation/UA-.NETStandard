@@ -60,16 +60,19 @@ namespace Opc.Ua
             /// <summary>
             /// Initialize the Object with a Request
             /// </summary>
+            /// <exception cref="ServiceResultException">The request was sent in a
+            /// SessionlessInvoke envelope that is not accepted.</exception>
             public EndpointIncomingRequest(
                 EndpointBase endpoint,
                 SecureChannelContext context,
                 IServiceRequest request)
             {
                 m_endpoint = endpoint;
-                SecureChannelContext = context;
-                Request = request;
-                m_parkSink = request is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(request) == true
-                    ? new RequestParkSink(request)
+                // everything from here on sees the Service, also when it was sent in an envelope
+                Request = endpoint.OpenEnvelope(request, context, out SecureChannelContext requestContext);
+                SecureChannelContext = requestContext;
+                m_parkSink = Request is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(Request) == true
+                    ? new RequestParkSink(Request)
                     : null;
                 m_vts = ServiceResponsePooledValueTaskSource.Create();
                 m_lease = m_vts.Lease;
@@ -174,7 +177,7 @@ namespace Opc.Ua
                                 .ConfigureAwait(false);
                         }
 
-                        m_vts.TrySetResult(m_lease, response);
+                        m_vts.TrySetResult(m_lease, m_endpoint.CloseEnvelope(response, SecureChannelContext));
                     }
                 }
                 catch (Exception e)
@@ -197,7 +200,7 @@ namespace Opc.Ua
                 }
                 else
                 {
-                    m_vts.TrySetResult(m_lease, response!);
+                    m_vts.TrySetResult(m_lease, m_endpoint.CloseEnvelope(response!, SecureChannelContext));
                 }
             }
 

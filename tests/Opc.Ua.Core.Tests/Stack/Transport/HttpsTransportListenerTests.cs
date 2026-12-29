@@ -1065,6 +1065,143 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             callback.VerifyNoOtherCalls();
         }
 
+        /// <summary>
+        /// OPC 10000-6 §7.4.2: the Accept-Language header names the locales, by quality and
+        /// then by position. The wildcard and unacceptable ones are left out, and a malformed
+        /// header is ignored.
+        /// </summary>
+        [TestCase("de", new[] { "de" })]
+        [TestCase("fr;q=0.5, de-DE, en;q=0.8, es", new[] { "de-DE", "es", "en", "fr" })]
+        [TestCase("de;q=0, *;q=0.1, en;q=0.2", new[] { "en" })]
+        [TestCase("de;q=x, en", null)]
+        [TestCase("*", new string[0])]
+        [TestCase("", null)]
+        [TestCase(null, null)]
+        public void AcceptLanguageNamesTheLocales(string? header, string[]? expected)
+        {
+            var context = new DefaultHttpContext();
+            if (header != null)
+            {
+                context.Request.Headers["Accept-Language"] = header;
+            }
+
+            ArrayOf<string?> localeIds = HttpsRequestHeaders.GetLocaleIds(context.Request);
+
+            Assert.That(localeIds.IsNull ? null : localeIds.ToArray(), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The password is everything after the first colon; malformed credentials have an
+        /// empty user name, so that they are refused and not taken for an anonymous request.
+        /// </summary>
+        [TestCase("Basic", "user:password", "user", "password")]
+        [TestCase("bAsIc", "user:pass:word", "user", "pass:word")]
+        [TestCase("Basic", "j\u00fcrgen:pa\u00dfwort", "j\u00fcrgen", "pa\u00dfwort")]
+        [TestCase("Basic", "user:", "user", "")]
+        [TestCase("Basic", ":password", "", "password")]
+        [TestCase("Basic", "user", "", "")]
+        [TestCase("Basic", null, "", "")]
+        public void BasicAuthorizationNamesTheUser(
+            string scheme, string? credentials, string userName, string password)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Headers.Authorization = scheme + " " + (credentials == null
+                ? "not base 64!"
+                : Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(credentials)));
+
+            UserNameIdentityTokenHandler? handler = HttpsRequestHeaders.GetBasicCredentials(context.Request);
+
+            Assert.That(handler, Is.Not.Null);
+            Assert.That(handler!.UserName, Is.EqualTo(userName));
+            Assert.That(System.Text.Encoding.UTF8.GetString(handler.DecryptedPassword!), Is.EqualTo(password));
+        }
+
+        /// <summary>
+        /// The scheme decides: what .NET does not parse as a header must not run as an
+        /// anonymous request.
+        /// </summary>
+        [TestCase("Basic")]
+        [TestCase(" basic ")]
+        [TestCase("Basic \"abc")]
+        [TestCase("Basic\tabc,")]
+        [TestCase("Basic=")]
+        [TestCase("Basic \u00fc")]
+        public void MalformedBasicAuthorizationHasAnEmptyUserName(string header)
+        {
+            var context = new DefaultHttpContext();
+            context.Request.Headers.Authorization = header;
+
+            UserNameIdentityTokenHandler? handler = HttpsRequestHeaders.GetBasicCredentials(context.Request);
+
+            Assert.That(handler, Is.Not.Null);
+            Assert.That(handler!.UserName, Is.Empty);
+        }
+
+        [TestCase("Bearer abc")]
+        [TestCase("Digest Basic")]
+        [TestCase("Basic2 dXNlcjpwYXNzd29yZA==")]
+        [TestCase("Basic-X dXNlcjpwYXNzd29yZA==")]
+        [TestCase("")]
+        [TestCase(null)]
+        public void OtherAuthorizationHasNoBasicCredentials(string? header)
+        {
+            var context = new DefaultHttpContext();
+            if (header != null)
+            {
+                context.Request.Headers.Authorization = header;
+            }
+            Assert.That(HttpsRequestHeaders.GetBasicCredentials(context.Request), Is.Null);
+        }
+
+        /// <summary>
+        /// The headers reach the server with the request, and the user name and password only
+        /// with one that has no authenticationToken and does not create a Session.
+        /// </summary>
+        [Test]
+        public async Task HeadersReachTheServerWithTheRequestAsync([Values] bool json)
+        {
+            SecureChannelContext? channel = null;
+            var callback = new Mock<ITransportListenerCallback>();
+            callback.Setup(value => value.ProcessRequestAsync(
+                    It.IsAny<SecureChannelContext>(), It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((SecureChannelContext context, IServiceRequest request, CancellationToken _) =>
+                {
+                    channel = context;
+                    return new ValueTask<IServiceResponse>(new ReadResponse
+                    {
+                        ResponseHeader = new ResponseHeader { RequestHandle = request.RequestHeader.RequestHandle }
+                    });
+                });
+            await using HttpsTransportListener listener = CreateSecurityListener(callback.Object, mutualTls: false);
+            void AddHeaders(IHeaderDictionary headers)
+            {
+                headers["Accept-Language"] = "en;q=0.5, de";
+                headers.Authorization = "Basic " + Convert.ToBase64String("user:password"u8);
+            }
+
+            await DispatchSecurityRequestAsync(listener, new ReadRequest(), json, addHeaders: AddHeaders)
+                .ConfigureAwait(false);
+            Assert.That(string.Join(",", channel!.LocaleIds.ToArray()!), Is.EqualTo("de,en"));
+            Assert.That(channel.BasicCredentials!.UserName, Is.EqualTo("user"));
+            Assert.That(channel.UpstreamIdentity, Is.Null);
+
+            var inSession = new ReadRequest
+            {
+                RequestHeader = new RequestHeader { AuthenticationToken = new NodeId(123u) }
+            };
+            await DispatchSecurityRequestAsync(listener, inSession, json, addHeaders: AddHeaders)
+                .ConfigureAwait(false);
+            Assert.That(channel.BasicCredentials, Is.Null);
+
+            await DispatchSecurityRequestAsync(listener, new CreateSessionRequest(), json, addHeaders: AddHeaders)
+                .ConfigureAwait(false);
+            Assert.That(channel.BasicCredentials, Is.Null);
+
+            await DispatchSecurityRequestAsync(listener, new ReadRequest(), json).ConfigureAwait(false);
+            Assert.That(channel.LocaleIds.IsNull, Is.True);
+            Assert.That(channel.BasicCredentials, Is.Null);
+        }
+
         private HttpsTransportListener CreateSecurityListener(ITransportListenerCallback callback, bool mutualTls)
         {
             var listener = new HttpsTransportListener(Utils.UriSchemeHttps, m_telemetry);
@@ -1096,7 +1233,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         private async Task<IServiceResponse> DispatchSecurityRequestAsync(
-            HttpsTransportListener listener, IServiceRequest request, bool json, X509Certificate2? certificate = null)
+            HttpsTransportListener listener,
+            IServiceRequest request,
+            bool json,
+            X509Certificate2? certificate = null,
+            Action<IHeaderDictionary>? addHeaders = null)
         {
             byte[] payload;
             if (json)
@@ -1120,6 +1261,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using var requestBody = new MemoryStream(payload);
             context.Request.Body = requestBody;
             context.Connection.ClientCertificate = certificate;
+            addHeaders?.Invoke(context.Request.Headers);
             using var responseBody = new MemoryStream();
             context.Response.Body = responseBody;
             if (json)

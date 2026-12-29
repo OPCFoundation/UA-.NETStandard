@@ -1299,6 +1299,7 @@ namespace Opc.Ua
                     CertificateValidator = certificateValidator,
                     SecurityPolicyRegistry = SecurityPolicyRegistry,
                     NamespaceUris = messageContext.NamespaceUris,
+                    ServerUris = messageContext.ServerUris,
                     Factory = messageContext.Factory,
                     MaxChannelCount = 0,
                     ChunkReassemblyBudget = chunkReassemblyBudget,
@@ -2168,6 +2169,7 @@ namespace Opc.Ua
             // create a new encodeable factory with the Opc ua types included.
             ServiceMessageContext messageContext = configuration.CreateMessageContext(PrivateEncodeableFactory);
             messageContext.NamespaceUris = new NamespaceTable();
+            messageContext.ServerUris = new StringTable();
             m_messageContext = messageContext;
 
             // fetch properties and configuration.

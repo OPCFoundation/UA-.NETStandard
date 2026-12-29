@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Net;
 #if NET8_0_OR_GREATER
 using System.Security.Claims;
 #endif
@@ -17,6 +18,7 @@ using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
 #endif
 using Opc.Ua.Identity;
+using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Tests;
 
@@ -34,6 +36,7 @@ namespace Opc.Ua.Server.Tests
     {
         private const string kGoodAccessToken = "good.jwt.token";
         private static readonly string[] s_engineerRoles = ["Engineer"];
+        private static readonly string[] s_transportLocales = ["de", "en"];
 #if NET8_0_OR_GREATER
         private static readonly string[] s_wssScopes = ["browse", "read"];
 #endif
@@ -647,6 +650,240 @@ namespace Opc.Ua.Server.Tests
                 Throws.ArgumentNullException);
         }
 
+        /// <summary>
+        /// OPC 10000-6 §7.4.2: the Basic scheme of the Authorization header names the user.
+        /// </summary>
+        [Test]
+        public async Task BasicCredentialsAreCheckedByTheIdentityRegistryAsync()
+        {
+            UsePasswordAuthenticator();
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions
+                {
+                    AcceptBasicAuthentication = true,
+                    AllowAnonymous = true
+                }
+            };
+
+            OperationContext context = await ValidateAsync(manager, CreateBasicChannel(), NodeId.Null)
+                .ConfigureAwait(false);
+            Assert.That(context.UserIdentity.TokenType, Is.EqualTo(UserTokenType.UserName));
+            Assert.That(context.UserIdentity.DisplayName, Is.EqualTo("user"));
+
+            await AssertRefusedAsync(CreateBasicChannel(password: "wrong"), StatusCodes.BadUserAccessDenied)
+                .ConfigureAwait(false);
+            // malformed, on an endpoint without user names, without encryption, and unknown
+            await AssertRefusedAsync(CreateBasicChannel(userName: string.Empty), StatusCodes.BadIdentityTokenInvalid)
+                .ConfigureAwait(false);
+            await AssertRefusedAsync(
+                CreateBasicChannel(userTokenTypes: [UserTokenType.Anonymous]),
+                StatusCodes.BadIdentityTokenRejected).ConfigureAwait(false);
+            await AssertRefusedAsync(
+                CreateBasicChannel(endpointUrl: "http://localhost:4843/"),
+                StatusCodes.BadSecurityModeInsufficient).ConfigureAwait(false);
+            await AssertRefusedAsync(
+                new SecureChannelContext("unknown", null, RequestEncoding.Json)
+                {
+                    BasicCredentials = new UserNameIdentityTokenHandler("user", "password"u8)
+                },
+                StatusCodes.BadSecurityModeInsufficient).ConfigureAwait(false);
+
+            // an authenticationToken in the request comes first
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, CreateBasicChannel(), new NodeId("token", 0))
+                    .ConfigureAwait(false));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+
+            // not accepted: refused, although anonymous requests are allowed
+            manager.SessionlessInvocation.AcceptBasicAuthentication = false;
+            await AssertRefusedAsync(CreateBasicChannel(), StatusCodes.BadIdentityTokenRejected)
+                .ConfigureAwait(false);
+
+            async Task AssertRefusedAsync(SecureChannelContext channel, StatusCode expected)
+            {
+                ServiceResultException? refused = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false));
+                Assert.That(refused!.StatusCode, Is.EqualTo(expected));
+            }
+        }
+
+        /// <summary>
+        /// The audit events ActivateSession reports for a Session: the user, also a refused
+        /// one, but never the password.
+        /// </summary>
+        [Test]
+        public async Task BasicSignInsAreAuditedAsync()
+        {
+            UsePasswordAuthenticator();
+            m_config.ServerConfiguration!.MaxFailedAuthenticationAttempts = 1;
+            var events = new System.Collections.Generic.List<AuditSecurityEventState>();
+            m_serverMock.Setup(s => s.Auditing).Returns(true);
+            m_serverMock.Setup(s => s.DefaultAuditContext).Returns(
+                new SystemContext(m_telemetry) { NamespaceUris = new NamespaceTable() });
+            m_serverMock
+                .Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+                .Callback<ISystemContext, AuditEventState>((_, e) => events.Add((AuditSecurityEventState)e));
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions
+                {
+                    AcceptBasicAuthentication = true,
+                    AllowAnonymous = true
+                }
+            };
+
+            await SignInAsync(CreateBasicChannel(), StatusCodes.Good).ConfigureAwait(false);
+            await SignInAsync(CreateBasicChannel(password: "secret"), StatusCodes.BadUserAccessDenied)
+                .ConfigureAwait(false);
+            // locked out, and refused before the password is checked
+            await SignInAsync(CreateBasicChannel(), StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+            await SignInAsync(CreateBasicChannel(userName: string.Empty), StatusCodes.BadIdentityTokenInvalid)
+                .ConfigureAwait(false);
+            manager.SessionlessInvocation.AcceptBasicAuthentication = false;
+            await SignInAsync(CreateBasicChannel(), StatusCodes.BadIdentityTokenRejected).ConfigureAwait(false);
+
+            // an anonymous request signs nobody in
+            events.Clear();
+            await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null).ConfigureAwait(false);
+            Assert.That(events, Is.Empty);
+
+            async Task SignInAsync(SecureChannelContext channel, StatusCode expected)
+            {
+                events.Clear();
+                StatusCode result = StatusCodes.Good;
+                try
+                {
+                    await manager.ValidateRequestAsync(
+                        new RequestHeader { AuditEntryId = "entry" },
+                        channel,
+                        RequestType.Read,
+                        RequestLifetime.None).ConfigureAwait(false);
+                }
+                catch (ServiceResultException e)
+                {
+                    result = e.StatusCode;
+                }
+
+                Assert.That(result, Is.EqualTo(expected));
+                AuditSecurityEventState audit = events.Single();
+                Assert.That(audit.Status!.Value, Is.EqualTo(StatusCode.IsGood(expected)));
+                Assert.That(audit.StatusCodeId!.Value, Is.EqualTo(expected));
+                Assert.That(audit.ClientUserId!.Value, Is.EqualTo(channel.BasicCredentials!.UserName));
+                Assert.That(audit.ClientAuditEntryId!.Value, Is.EqualTo("entry"));
+                Assert.That(audit.Message!.Value.Text, Does.Contain("192.0.2.1").And.Not.Contain("secret"));
+            }
+        }
+
+        [Test]
+        public async Task BasicCredentialsOverHttpsWithMutualTlsNeedTheTlsClientCertificateAsync()
+        {
+            string? thumbprint = null;
+            var authenticator = new Mock<IUserTokenAuthenticator>();
+            authenticator.Setup(a => a.TokenType).Returns(UserTokenType.UserName);
+            authenticator
+                .Setup(a => a.AuthenticateAsync(It.IsAny<AuthenticationContext>(), It.IsAny<CancellationToken>()))
+                .Returns<AuthenticationContext, CancellationToken>((ctx, _) =>
+                {
+                    thumbprint = ctx.ChannelCertificate?.Thumbprint;
+                    return new ValueTask<AuthenticationResult>(
+                        AuthenticationResult.Accept(CreateUserNameIdentity("user")));
+                });
+            m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(authenticator.Object));
+            m_config.ServerConfiguration!.HttpsMutualTls = true;
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions { AcceptBasicAuthentication = true }
+            };
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, CreateBasicChannel(), NodeId.Null).ConfigureAwait(false));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+
+            using Certificate certificate = CertificateBuilder.Create("CN=Basic").CreateForRSA();
+            OperationContext context = await ValidateAsync(
+                manager,
+                CreateBasicChannel(clientCertificate: certificate.RawData),
+                NodeId.Null).ConfigureAwait(false);
+            Assert.That(context.UserIdentity.DisplayName, Is.EqualTo("user"));
+            Assert.That(thumbprint, Is.EqualTo(certificate.Thumbprint), "An authenticator can check the certificate.");
+        }
+
+        /// <summary>
+        /// A caller cannot guess passwords faster than with ActivateSession.
+        /// </summary>
+        [Test]
+        public async Task FailedBasicCredentialsLockTheAccountForTheCallerAsync()
+        {
+            UsePasswordAuthenticator();
+            m_config.ServerConfiguration!.MaxFailedAuthenticationAttempts = 3;
+            var clock = new FakeTimeProvider();
+            using var manager = new SessionManager(m_serverMock.Object, m_config, clock)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions { AcceptBasicAuthentication = true }
+            };
+            for (int ii = 0; ii < 3; ii++)
+            {
+                Assert.That(
+                    await SignInAsync("wrong", "192.0.2.1").ConfigureAwait(false),
+                    Is.EqualTo("Invalid user name or password."));
+            }
+
+            Assert.That(
+                await SignInAsync("password", "192.0.2.1").ConfigureAwait(false),
+                Does.StartWith("Too many failed authentication attempts."));
+            Assert.That(await SignInAsync("password", "192.0.2.2").ConfigureAwait(false), Is.Null);
+
+            clock.Advance(TimeSpan.FromDays(1));
+            Assert.That(await SignInAsync("password", "192.0.2.1").ConfigureAwait(false), Is.Null);
+
+            async Task<string?> SignInAsync(string password, string peerAddress)
+            {
+                try
+                {
+                    await ValidateAsync(
+                        manager,
+                        CreateBasicChannel(password: password, peerAddress: peerAddress),
+                        NodeId.Null).ConfigureAwait(false);
+                    return null;
+                }
+                catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadUserAccessDenied)
+                {
+                    return e.Result.LocalizedText.Text ?? e.Message;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The transport names the locales (Accept-Language or the LocaleIds of an OpenAPI
+        /// message); the localeIds of a SessionlessInvoke envelope come first.
+        /// </summary>
+        [Test]
+        public async Task TheLocalesOfTheTransportApplyToTheRequestAsync()
+        {
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions { AllowAnonymous = true }
+            };
+            SecureChannelContext channel = CreateHttpsChannel().ForRequest(["de", null, "en"]);
+
+            OperationContext context = await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false);
+            Assert.That(context.PreferredLocales.ToArray(), Is.EqualTo(s_transportLocales));
+
+            foreach ((ArrayOf<string?> envelope, string[] expected) in
+                new (ArrayOf<string?>, string[])[] { (["fr"], ["fr"]), ([], s_transportLocales) })
+            {
+                context = await ValidateAsync(
+                    manager,
+                    channel.ForRequest(envelope, sessionlessInvokeUrisVersion: 1),
+                    NodeId.Null).ConfigureAwait(false);
+                Assert.That(context.PreferredLocales.ToArray(), Is.EqualTo(expected));
+            }
+
+            context = await ValidateAsync(manager, CreateHttpsChannel(), NodeId.Null).ConfigureAwait(false);
+            Assert.That(context.PreferredLocales.Count, Is.Zero);
+        }
+
         [Test]
         public void AddSessionlessInvocationRegistersTheConfiguredOptions()
         {
@@ -666,6 +903,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(options, Is.Not.Null);
             Assert.That(options!.AcceptAccessTokens, Is.True);
+            Assert.That(options.AcceptBasicAuthentication, Is.False);
             Assert.That(options.AllowAnonymous, Is.True);
         }
 
@@ -786,6 +1024,28 @@ namespace Opc.Ua.Server.Tests
                 clientChannelCertificate: clientCertificate);
         }
 
+        private static SecureChannelContext CreateBasicChannel(
+            string userName = "user",
+            string password = "password",
+            string endpointUrl = "https://localhost:4843/",
+            string peerAddress = "192.0.2.1",
+            byte[]? clientCertificate = null,
+            UserTokenType[]? userTokenTypes = null)
+        {
+            SecureChannelContext channel = CreateHttpsChannel(
+                userTokenTypes: userTokenTypes ?? [UserTokenType.Anonymous, UserTokenType.UserName]);
+            channel.EndpointDescription!.EndpointUrl = endpointUrl;
+            return new SecureChannelContext(
+                "basic",
+                channel.EndpointDescription,
+                RequestEncoding.Json,
+                clientChannelCertificate: clientCertificate,
+                peerAddress: IPAddress.Parse(peerAddress))
+            {
+                BasicCredentials = new UserNameIdentityTokenHandler(userName, Encoding.UTF8.GetBytes(password))
+            };
+        }
+
         private static SecureChannelContext CreateWssChannel(IUserIdentity identity)
         {
             var endpoint = new EndpointDescription
@@ -829,6 +1089,17 @@ namespace Opc.Ua.Server.Tests
             identity.Setup(i => i.DisplayName).Returns(userName);
             identity.Setup(i => i.GrantedRoleIds).Returns([]);
             return identity.Object;
+        }
+
+        private void UsePasswordAuthenticator()
+        {
+            m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry(
+                new UserNamePasswordAuthenticator((token, _) =>
+                    token.UserName == "user" && Encoding.UTF8.GetString(token.DecryptedPassword!) == "password"
+                        ? new ValueTask<IUserIdentity>(new UserIdentity(token))
+                        : throw new ServiceResultException(new ServiceResult(
+                            StatusCodes.BadUserAccessDenied,
+                            new LocalizedText("Invalid user name or password."))))));
         }
 
         private void UseJwtAuthenticator(IUserIdentity issued)

@@ -880,7 +880,8 @@ namespace Opc.Ua.Client.WebApi
                             exception is ServiceResultException or FormatException or InvalidOperationException or
                                 System.Text.Json.JsonException)
                         {
-                            if (!TryFailResponse(RequestHandleReader.FromJsonResponse(bytes), exception))
+                            if (!TryFailResponse(
+                                RequestHandleReader.FromJsonResponse(bytes, Quotas.MessageContext), exception))
                             {
                                 throw;
                             }
