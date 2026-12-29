@@ -145,6 +145,198 @@ namespace Opc.Ua.Server.Tests.Historian
             }
         }
 
+        /// <summary>
+        /// An event the capture fails for does not fail the code that reports it, nor the capture of the
+        /// events after it. One that cannot be copied is recorded with the fields known when it is reported.
+        /// </summary>
+        /// <param name="published">Whether the node manager is published when the events are reported.</param>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CaptureSurvivesEventsItFailsForAsync(bool published)
+        {
+            ServerSystemContext context = CreateSystemContext();
+            var records = new List<HistorianEventRecord>();
+            var publication = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (published)
+            {
+                publication.SetResult(true);
+            }
+            await using var capture = new HistorianEventCapture(
+                context.Server,
+                CreateEventProvider(records),
+                HistorianNodeCapabilities.EventReadWrite,
+                published: publication.Task);
+            var notifier = new BaseObjectState(null) { NodeId = new NodeId("staged", 1) };
+            foreach (ComputedEventState reported in new ComputedEventState[]
+            {
+                new() { CopyFailure = new NotSupportedException("The event has no copy.") },
+                new() { ReadFailure = new NotSupportedException("The event has no fields.") },
+                new()
+            })
+            {
+                reported.Initialize(
+                    context,
+                    notifier,
+                    EventSeverity.Medium,
+                    new LocalizedText(reported.CopyFailure != null ? "not copied" : "last"));
+                Assert.That(() => capture.Enqueue(context, notifier, reported), Throws.Nothing);
+            }
+
+            publication.TrySetResult(true);
+            await capture.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(
+                records.Select(record => GetField(record, BrowseNames.Message)),
+                Is.EqualTo(new[]
+                {
+                    Variant.From(new LocalizedText("not copied")),
+                    Variant.From(new LocalizedText("last"))
+                }));
+            Assert.That(capture.DroppedEventCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// The record of an event has the values the event had when it was reported, also one its copy does not
+        /// keep, because the class of the event does not copy its members. The capabilities and the types the
+        /// node manager is published with select the fields and their index ranges.
+        /// </summary>
+        [Test]
+        public async Task CaptureKeepsTheValuesOfAReportedEventAsync()
+        {
+            ServerSystemContext context = CreateSystemContext();
+            var records = new List<HistorianEventRecord>();
+            var publication = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var superType = new NodeId("StagedEventType", 1);
+            var eventType = new NodeId("StagedDerivedEventType", 1);
+            SimpleAttributeOperand typed = CreateField("Typed", superType);
+            await using var capture = new HistorianEventCapture(
+                context.Server,
+                CreateEventProvider(records),
+                HistorianNodeCapabilities.EventReadWrite with { EventFields = [CreateField(nameof(ComputedEventState.Computed)), typed] },
+                published: publication.Task);
+            var notifier = new BaseObjectState(null) { NodeId = new NodeId("staged", 1) };
+            var reported = new ComputedEventState { Computed = [1, 2, 3] };
+            reported.Initialize(context, notifier, EventSeverity.Medium, new LocalizedText("reported"));
+            reported.TypeDefinitionId = eventType;
+            reported.EventType!.Value = eventType;
+            PropertyState<string> added = AddProperty("Added");
+            PropertyState<string> typedValue = AddProperty("Typed");
+
+            capture.Enqueue(context, notifier, reported);
+            reported.Message!.Value = new LocalizedText("later");
+            reported.Computed[1] = 9;
+            added.Value = "later";
+            typedValue.Value = "later";
+            context.Server.TypeTree.AddSubtype(superType, ObjectTypeIds.BaseEventType);
+            context.Server.TypeTree.AddSubtype(eventType, superType);
+            SimpleAttributeOperand part = CreateField(nameof(ComputedEventState.Computed));
+            part.IndexRange = "1:2";
+            capture.ReplaceCapabilities(HistorianNodeCapabilities.EventReadWrite with
+            {
+                EventTypes = [ObjectTypeIds.BaseEventType],
+                EventFields = [part, typed, CreateField("Added")]
+            });
+            publication.SetResult(true);
+            await capture.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+
+            Assert.That(records, Has.Count.EqualTo(1));
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(
+                    GetField(records[0], BrowseNames.Message),
+                    Is.EqualTo(Variant.From(new LocalizedText("reported"))));
+                Assert.That(
+                    GetField(records[0], nameof(ComputedEventState.Computed)), Is.EqualTo(Variant.From(s_selectedPart)));
+                Assert.That(GetField(records[0], "Added"), Is.EqualTo(Variant.From("reported")));
+                Assert.That(GetField(records[0], "Typed"), Is.EqualTo(Variant.From("reported")));
+                Assert.That(records[0].EventType, Is.EqualTo(eventType));
+            }
+
+            PropertyState<string> AddProperty(string browseName)
+            {
+                var property = new PropertyState<string>.Implementation<VariantBuilder>(reported)
+                {
+                    BrowseName = new QualifiedName(browseName),
+                    Value = "reported"
+                };
+                reported.AddChild(property);
+                return property;
+            }
+
+            static SimpleAttributeOperand CreateField(string browseName, NodeId typeDefinitionId = default)
+            {
+                return new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = typeDefinitionId.IsNull ? ObjectTypeIds.BaseEventType : typeDefinitionId,
+                    BrowsePath = [new QualifiedName(browseName)],
+                    AttributeId = Attributes.Value
+                };
+            }
+        }
+
+        private static Variant GetField(HistorianEventRecord record, string browseName)
+        {
+            Assert.That(record.TryGetField(browseName, out Variant value), Is.True);
+            return value;
+        }
+
+        private static IHistorianProvider CreateEventProvider(List<HistorianEventRecord> records)
+        {
+            var provider = new Mock<IHistorianProvider>();
+            provider.As<IHistorianEventProvider>().Setup(value => value.UpdateEventsAsync(
+                    It.IsAny<HistorianOperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<ArrayOf<HistorianEventRecord>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((
+                    HistorianOperationContext _,
+                    NodeId _,
+                    ArrayOf<HistorianEventRecord> events,
+                    CancellationToken _) =>
+                {
+                    records.AddRange(events.ToList());
+                    return new ValueTask<HistorianUpdateOutcome<HistorianEventRecord>>(
+                        new HistorianUpdateOutcome<HistorianEventRecord>(
+                            events.ConvertAll(_ => (StatusCode)StatusCodes.Good)));
+                });
+            return provider.Object;
+        }
+
+        /// <summary>
+        /// An event with a field that is no child, which its copy does not have.
+        /// </summary>
+        private sealed class ComputedEventState() : BaseEventState(null)
+        {
+            public int[] Computed { get; init; } = [];
+
+            public Exception? CopyFailure { get; init; }
+
+            public Exception? ReadFailure { get; init; }
+
+            protected override NodeState CreateCopy()
+            {
+                return CopyFailure == null ? base.CreateCopy() : throw CopyFailure;
+            }
+
+            public override Variant GetAttributeValue(
+                IFilterContext context,
+                NodeId typeDefinitionId,
+                ArrayOf<QualifiedName> relativePath,
+                uint attributeId,
+                NumericRange indexRange)
+            {
+                if (ReadFailure != null)
+                {
+                    throw ReadFailure;
+                }
+                if (relativePath.Count != 1 || relativePath[0].Name != nameof(Computed))
+                {
+                    return base.GetAttributeValue(context, typeDefinitionId, relativePath, attributeId, indexRange);
+                }
+                var value = Variant.From(Computed);
+                return indexRange.IsNull || StatusCode.IsGood(indexRange.ApplyRange(ref value)) ? value : default;
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task CaptureSurvivesProviderFailuresWithExactDropsAndBoundedLogsAsync(bool canceledByProvider)
@@ -651,5 +843,6 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         private static readonly DateTime s_start = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        private static readonly int[] s_selectedPart = [2, 3];
     }
 }
