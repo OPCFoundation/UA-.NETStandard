@@ -248,7 +248,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var mockTelemetry = new Mock<ITelemetryContext>();
             var registry = new HistorianProviderRegistry(nsTable);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));

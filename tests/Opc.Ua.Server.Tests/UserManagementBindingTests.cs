@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests
         [SetUp]
         public void SetUp()
         {
-            m_mockServer = new Mock<IServerInternal>();
+            m_mockServer = new Mock<IServerInternal>().WithClock();
             m_mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockServerNodeManager = new Mock<IServerNodeManager>();

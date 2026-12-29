@@ -13,6 +13,7 @@ using Opc.Ua.Di.Server;
 using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.Di.Server.SoftwareUpdate;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Di.Tests
@@ -177,7 +178,7 @@ namespace Opc.Ua.Di.Tests
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 m_queues = new MonitoredItemQueueFactory(telemetry);
-                m_server = new Mock<IServerInternal>();
+                m_server = new Mock<IServerInternal>().WithClock();
                 var namespaces = new NamespaceTable();
                 var master = new Mock<IMasterNodeManager>();
                 m_server.SetupGet(value => value.NamespaceUris).Returns(namespaces);

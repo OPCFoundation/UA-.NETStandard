@@ -71,7 +71,7 @@ namespace Opc.Ua.Server.StateMachines
             m_deferredCreateBrowseName = deferredCreateBrowseName;
             m_suppressInitialStateAutoSeed = suppressInitialStateAutoSeed;
             TimeProvider timeProvider =
-                ((context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider
+                (context as ServerSystemContext)?.Server.TimeProvider
                 ?? TimeProvider.System;
             m_dispatcher = new StateMachineDispatcher<TState>(stateMachine, context, timeProvider);
         }

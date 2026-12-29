@@ -183,7 +183,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 var telemetry = new Mock<ITelemetryContext>();
                 telemetry.SetupGet(value => value.LoggerFactory).Returns(factory.Object);
                 var server = new Mock<IServerInternal>();
-                server.As<ITimeProviderProvider>().SetupGet(value => value.TimeProvider).Returns(Clock);
+                server.SetupGet(value => value.TimeProvider).Returns(Clock);
                 var namespaces = new NamespaceTable();
                 namespaces.Append("urn:timed-transition-logging");
                 server.SetupGet(value => value.NamespaceUris).Returns(namespaces);

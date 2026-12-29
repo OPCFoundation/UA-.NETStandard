@@ -631,7 +631,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithClock();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
 
@@ -1209,7 +1209,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             IServiceMessageContext context = ServiceMessageContext.CreateEmpty(telemetry);
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithClock();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             var configuration = new ApplicationConfiguration
             {
@@ -1685,7 +1685,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             Action<SessionDiagnosticsDataType>? onCreateDiagnostics = null)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithClock();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             serverMock.Setup(s => s.SubscriptionStore).Returns((ISubscriptionStore)null!);

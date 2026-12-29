@@ -151,7 +151,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     .SetupGet(context => context.LoggerFactory)
                     .Returns(NullLoggerFactory.Instance);
 
-                var server = new Mock<IServerInternal>();
+                var server = new Mock<IServerInternal>().WithClock();
                 server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
                 server.SetupGet(value => value.Telemetry).Returns(telemetry.Object);
                 server.SetupGet(value => value.MessageContext)

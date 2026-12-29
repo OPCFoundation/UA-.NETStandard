@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.SetupGet(s => s.NamespaceMetadata).Returns(mockNamespaceMetadata.Object);
             mockServer.SetupGet(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.SetupGet(s => s.NamespaceUris).Returns(namespaceTable);

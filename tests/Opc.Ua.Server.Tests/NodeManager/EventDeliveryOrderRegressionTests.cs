@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task ParallelEventItemsKeepEnqueueOrderWhileIndependentItemsProgressAsync(bool serverNode)
         {
             var node = new BaseObjectState(null) { NodeId = serverNode ? ObjectIds.Server : new NodeId(100, 1) };
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var manager = new Mock<IAsyncNodeManager>();
             IFilterTarget first = Mock.Of<IFilterTarget>();
             IFilterTarget second = Mock.Of<IFilterTarget>();
@@ -133,7 +133,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     return ServiceResult.Good;
                 });
-            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().Object, node)
+            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().WithClock().Object, node)
             {
                 ParallelEventDeliveryBudget = -1,
                 MinItemsPerEventDeliveryRange = 8
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.Setup(value => value.ValidateEventRolePermissionsAsync(
                     It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().Object, node)
+            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().WithClock().Object, node)
             {
                 ParallelEventDeliveryBudget = -1,
                 MinItemsPerEventDeliveryRange = 16
@@ -233,7 +233,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     return ServiceResult.Good;
                 });
-            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().Object, node)
+            using var monitored = new MonitoredNode2(manager.Object, new Mock<IServerInternal>().WithClock().Object, node)
             {
                 ParallelEventDeliveryBudget = -1,
                 MinItemsPerEventDeliveryRange = 8
@@ -311,7 +311,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     return ServiceResult.Good;
                 });
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.Auditing).Returns(true);
             using var monitored = new MonitoredNode2(manager.Object, server.Object, node)
             {
@@ -394,7 +394,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             // millisecond runs out after the second item the consumer queued itself.
             var clock = new SteppingTimeProvider();
             using var monitored = new MonitoredNode2(
-                manager.Object, new Mock<IServerInternal>().Object, node, false, clock)
+                manager.Object, new Mock<IServerInternal>().WithClock().Object, node, false, clock)
             {
                 MinItemsPerEventDeliveryRange = 8
             };

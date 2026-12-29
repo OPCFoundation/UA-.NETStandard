@@ -961,7 +961,7 @@ namespace Opc.Ua.Server.Tests
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queueFactory)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

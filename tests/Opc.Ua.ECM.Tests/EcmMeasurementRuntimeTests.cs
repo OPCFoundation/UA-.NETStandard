@@ -11,6 +11,7 @@ using Opc.Ua.Di.Server.Locking;
 using Opc.Ua.ECM;
 using Opc.Ua.ECM.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.ECM.Tests
@@ -2089,7 +2090,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queues)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var namespaces = new NamespaceTable();
             IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddOpcUaECM().Commit();

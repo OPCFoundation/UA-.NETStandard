@@ -513,7 +513,7 @@ namespace Opc.Ua.Server.Tests
             public SessionEstablishment Component { get; }
             public FakeHost Host { get; } = new();
             public FakeAdmission Admission { get; } = new();
-            public Mock<IServerInternal> ServerInternal { get; } = new();
+            public Mock<IServerInternal> ServerInternal { get; } = new Mock<IServerInternal>().WithClock();
             public Mock<SessionManager> SessionManager { get; }
             public Mock<IMasterNodeManager> NodeManager { get; } = new();
             public Session Session { get; }

@@ -343,7 +343,7 @@ namespace Opc.Ua.Server.Tests
         {
             var filter = new EventFilter();
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithClock();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             serverMock.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

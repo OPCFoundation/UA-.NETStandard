@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests
         public void SetUp()
         {
             m_telemetry = NUnitTelemetryContext.Create();
-            m_serverMock = new Mock<IServerInternal>();
+            m_serverMock = new Mock<IServerInternal>().WithClock();
             m_nodeManagerMock = new Mock<IMasterNodeManager>();
             var diagnostics = new Mock<IServerDiagnostics>();
             var capabilities = new Mock<IServerCapabilitiesRegistry>();

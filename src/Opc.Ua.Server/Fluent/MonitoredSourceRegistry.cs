@@ -25,9 +25,7 @@ namespace Opc.Ua.Server.Fluent
         {
             m_owner = owner ?? throw new ArgumentNullException(nameof(owner));
             m_logger = logger;
-            m_timeProvider =
-                (owner.Server as ITimeProviderProvider)?.TimeProvider ??
-                TimeProvider.System;
+            m_timeProvider = owner.Server.TimeProvider;
             m_managerCts = new CancellationTokenSource();
         }
 

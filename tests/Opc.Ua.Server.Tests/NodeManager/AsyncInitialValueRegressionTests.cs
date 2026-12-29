@@ -518,7 +518,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static Opc.Ua.Server.Session CreateSession()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());
             return TestSessions.Create(server.Object, new UserIdentity());

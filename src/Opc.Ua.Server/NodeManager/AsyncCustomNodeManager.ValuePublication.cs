@@ -38,7 +38,7 @@ namespace Opc.Ua.Server
             MonitoredValuePublication.ValidateTimeout(timeout);
             cancellationToken.ThrowIfCancellationRequested();
             using NodeManagerOperation operation = BeginNodeManagerOperation();
-            TimeProvider clock = (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            TimeProvider clock = Server.TimeProvider;
             using CancellationTokenSource deadline = clock.CreateCancellationTokenSource(timeout);
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, deadline.Token, m_valuePublicationShutdown.Token);

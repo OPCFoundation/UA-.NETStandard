@@ -10,6 +10,7 @@ using Opc.Ua.Di.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.PlasticsRubber.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.PlasticsRubber.Runtime.Tests
@@ -221,7 +222,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
 
         private PortFreeRuntimeOwner CreateRuntimeOwner(bool loadCommon = true)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.NamespaceUris).Returns(m_context.NamespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

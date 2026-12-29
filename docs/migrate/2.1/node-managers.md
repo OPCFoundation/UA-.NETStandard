@@ -674,7 +674,7 @@ reporting, the other providers (`AddressSpace`) and the typed server services
 | `Server.NodeManager.BrowseAsync` / `ReadAsync` / `WriteAsync` / `CallAsync` (internal calls) | `Context.AddressSpace.BrowseAsync` / `ReadAsync` / `WriteAsync` / `CallAsync` |
 | `Server.ServerNodeManager`, `Diagnostics`, `Capabilities`, `ServerConfiguration`, `NamespaceMetadata`, `RoleManager`, `IdentityRegistry`, `UserManagement`, `AggregateManager`, `ResourceManager`, `SessionManager` | `Context.Services.…` |
 | `Server is IHistorianRegistryProvider registry` (and other capability casts) | `Context.Services.GetService<IHistorianRegistryProvider>()` |
-| `(server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System` | `Context.TimeProvider` |
+| `(server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System` | `Context.TimeProvider`; outside a node manager see [The server clock](#the-server-clock) |
 | `new ServerSystemContext(Server, operationContext)` | `Context.DefaultSystemContext.Copy(operationContext)` |
 | `new HistorianBuilder(Server)` | `new HistorianBuilder(Context)` |
 | `ServerMethodActionHandler(IMasterNodeManager, ...)` (PubSub) | `ServerMethodActionHandler(IAddressSpaceDirectory, ...)` |
@@ -691,6 +691,36 @@ Two leftovers of the old signature still compile and fail at run time:
 
 The 2.0 classes of the migration package (`CustomNodeManager2` and the others)
 keep their `IServerInternal` constructors and an obsolete `Server` property.
+
+## The server clock
+
+`IServerContext`, and with it `IServerInternal`, has a new member:
+
+```csharp
+TimeProvider TimeProvider { get; }
+```
+
+The server reads its clock through this member and no longer probes the server
+for `ITimeProviderProvider`.
+
+- Code that has a server, such as a startup task or a custom session manager,
+  uses `server.TimeProvider`. The cast to `ITimeProviderProvider` still works
+  for the server of the stack.
+- A class that implements `IServerContext` or `IServerInternal` itself must add
+  the member (`CS0535`). It must not return `null`; return
+  `TimeProvider.System` when it has no clock of its own. Implementing only
+  `ITimeProviderProvider` no longer has an effect.
+- A class derived from `ServerInternalData` needs no change.
+- A test that mocks the server must set the member up. A loose Moq mock
+  returns `null` for it, and there is no fallback to the system clock any more:
+
+  ```csharp
+  // 2.0
+  server.As<ITimeProviderProvider>().SetupGet(s => s.TimeProvider).Returns(clock);
+
+  // 2.1
+  server.SetupGet(s => s.TimeProvider).Returns(clock);
+  ```
 
 ## Behaviour changes
 

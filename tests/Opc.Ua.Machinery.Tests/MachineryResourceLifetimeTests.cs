@@ -10,6 +10,7 @@ using NUnit.Framework;
 using Opc.Ua.Di.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Machinery.Tests
@@ -266,7 +267,7 @@ namespace Opc.Ua.Machinery.Tests
 
         private static Mock<IServerInternal> CreateServer()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var namespaces = new NamespaceTable();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

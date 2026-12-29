@@ -113,8 +113,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_mockServer = new Mock<IServerInternal>();
             m_timeProvider = new FakeTimeProvider();
-            m_mockServer.As<ITimeProviderProvider>()
-                .Setup(value => value.TimeProvider)
+            m_mockServer.Setup(value => value.TimeProvider)
                 .Returns(m_timeProvider);
             m_mockLogger = new Mock<ILogger>();
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();

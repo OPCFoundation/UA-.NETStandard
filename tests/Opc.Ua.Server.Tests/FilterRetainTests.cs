@@ -1496,7 +1496,7 @@ namespace Opc.Ua.Server.Tests
 
         private IServerInternal CreateServer(ITelemetryContext telemetry)
         {
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithClock();
 
             SystemContext systemContext = GetSystemContext(telemetry);
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);

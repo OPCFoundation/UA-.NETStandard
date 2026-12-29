@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Bindings;
@@ -581,7 +582,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public EventHarness(EventIdentityAdmissionOptions options, int declarations, int maxRoutes)
             {
                 ISystemContext context = m_nodes.Builder.Context;
-                var server = new Mock<IServerInternal>();
+                var server = new Mock<IServerInternal>().WithClock();
                 server.SetupGet(value => value.Telemetry).Returns(context.Telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
                 m_subscriptions = new SubscriptionManager(server.Object, new ApplicationConfiguration

@@ -58,8 +58,7 @@ namespace Opc.Ua.Server
         /// Optional <see cref="TimeProvider"/> used by the diagnostics-scan
         /// and sampling timers and for the scan-throttle wall-clock checks.
         /// When <c>null</c>, the time provider exposed by the server
-        /// (via <see cref="ITimeProviderProvider"/>) is used, falling back
-        /// to <see cref="TimeProvider.System"/>.
+        /// (via <see cref="IServerContext.TimeProvider"/>) is used.
         /// </param>
         /// <param name="aliasNameOptions">
         /// The alias-name address-space options, or <see langword="null"/> to leave

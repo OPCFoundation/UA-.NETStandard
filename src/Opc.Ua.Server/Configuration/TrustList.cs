@@ -691,10 +691,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private static TimeProvider GetTimeProvider(ISystemContext context)
         {
-            return context is ServerSystemContext serverContext &&
-                serverContext.Server is ITimeProviderProvider provider
-                    ? provider.TimeProvider
-                    : TimeProvider.System;
+            return context is ServerSystemContext serverContext
+                ? serverContext.Server.TimeProvider
+                : TimeProvider.System;
         }
 
         /// <summary>
@@ -1488,10 +1487,9 @@ namespace Opc.Ua.Server
                         {
                             try
                             {
-                                TimeProvider clock = context is ServerSystemContext serverContext &&
-                                    serverContext.Server is ITimeProviderProvider provider
-                                        ? provider.TimeProvider
-                                        : TimeProvider.System;
+                                TimeProvider clock = context is ServerSystemContext serverContext
+                                    ? serverContext.Server.TimeProvider
+                                    : TimeProvider.System;
                                 await PushConfigurationRollback.RunAsync(RestoreOriginalTrustListAsync, clock)
                                     .ConfigureAwait(false);
                             }

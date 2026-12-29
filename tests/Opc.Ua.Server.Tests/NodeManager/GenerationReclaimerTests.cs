@@ -2161,7 +2161,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>The owning server mock.</summary>
-            private readonly Mock<IServerInternal> m_server = new();
+            private readonly Mock<IServerInternal> m_server = new Mock<IServerInternal>().WithClock();
 
             /// <summary>The host's master-node-manager interface.</summary>
             private readonly Mock<IMasterNodeManager> m_master = new();

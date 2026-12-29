@@ -16,6 +16,7 @@ using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.Di.Server.SoftwareUpdate;
 using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Di.Tests
@@ -327,7 +328,7 @@ namespace Opc.Ua.Di.Tests
         /// </summary>
         private static DiNodeManager CreateInProcessManager()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var namespaces = new NamespaceTable();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

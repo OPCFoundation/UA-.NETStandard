@@ -171,7 +171,7 @@ namespace Opc.Ua.Server
                     return null;
                 }
 
-                DateTime utcNow = ((server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System)
+                DateTime utcNow = server.TimeProvider
                     .GetUtcNow()
                     .UtcDateTime;
                 uint previous = tracker.Saving == null ? urisVersion.Value : tracker.Latest;

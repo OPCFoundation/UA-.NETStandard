@@ -40,7 +40,7 @@ namespace Opc.Ua.Server.Tests
         public void SetUp()
         {
             m_telemetry = NUnitTelemetryContext.Create();
-            m_serverMock = new Mock<IServerInternal>();
+            m_serverMock = new Mock<IServerInternal>().WithClock();
             m_serverMock.Setup(s => s.Telemetry).Returns(m_telemetry);
             m_serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             var sessionManagerMock = new Mock<ISessionManager>();
@@ -955,7 +955,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         private static Opc.Ua.Server.Session CreateRuntimeSession(Certificate serverCertificate)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             return TestSessions.Create(server.Object, new UserIdentity(), serverCertificate: serverCertificate);

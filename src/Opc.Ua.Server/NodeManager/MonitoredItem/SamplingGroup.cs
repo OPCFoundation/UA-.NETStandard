@@ -52,8 +52,7 @@ namespace Opc.Ua.Server
         /// Optional <see cref="TimeProvider"/> used for the sampling-loop pacing
         /// and for the wall-clock fallback timestamp emitted when a sampled
         /// read returns no value. When <c>null</c>, the time provider exposed
-        /// by the server (via <see cref="ITimeProviderProvider"/>) is used,
-        /// falling back to <see cref="TimeProvider.System"/>.
+        /// by the server (via <see cref="IServerContext.TimeProvider"/>) is used.
         /// </param>
         public SamplingGroup(
             IServerInternal server,
@@ -66,9 +65,7 @@ namespace Opc.Ua.Server
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_metrics = NodeManagerMetrics.Of(server);
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
             m_logger = server.Telemetry.CreateLogger<SamplingGroup>();
             m_backgroundWork = new BackgroundTaskScope(nameof(SamplingGroup), server.Telemetry);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));

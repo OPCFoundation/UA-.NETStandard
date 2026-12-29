@@ -57,6 +57,13 @@ namespace Opc.Ua.Server
         ServerSystemContext DefaultSystemContext { get; }
 
         /// <summary>
+        /// The clock of the server; never <c>null</c>. Every time, timeout and duration
+        /// of the server is taken from it. Implementations without a clock of their own
+        /// return <see cref="System.TimeProvider.System"/>.
+        /// </summary>
+        TimeProvider TimeProvider { get; }
+
+        /// <summary>
         /// Creates a context that attributes operations to the given session, carrying its
         /// identity and preferred locales.
         /// </summary>

@@ -115,7 +115,7 @@ namespace Opc.Ua.Server.Historian
                 ThrowIfDisposing();
                 var provider = new InMemoryHistorianProvider(
                     options ?? new InMemoryHistorianOptions(),
-                    (m_server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System);
+                    m_server.TimeProvider);
                 Provider = provider;
                 m_provisionNodes = true;
                 return provider;

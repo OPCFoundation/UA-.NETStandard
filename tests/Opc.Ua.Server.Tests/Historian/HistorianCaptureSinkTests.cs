@@ -348,7 +348,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             // Build a minimal HistorianOperationContext directly — for read-side counting only.
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
@@ -402,7 +402,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 var mockTelemetry = new Mock<ITelemetryContext>();
                 var registry = new HistorianProviderRegistry(nsTable);
 
-                var mockServer = new Mock<IServerInternal>();
+                var mockServer = new Mock<IServerInternal>().WithClock();
                 mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
                 mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
                 mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
@@ -689,7 +689,7 @@ namespace Opc.Ua.Server.Tests.Historian
             namespaceUris.Append("urn:test:builder-disposal");
             var registry = new HistorianProviderRegistry(namespaceUris);
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.Setup(server => server.NamespaceUris).Returns(namespaceUris);
             mockServer.Setup(server => server.ServerUris).Returns(new StringTable());
             mockServer.Setup(server => server.TypeTree).Returns(new TypeTable(namespaceUris));

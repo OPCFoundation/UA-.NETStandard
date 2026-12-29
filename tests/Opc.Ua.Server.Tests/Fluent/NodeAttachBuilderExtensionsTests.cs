@@ -933,7 +933,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 typeTree.AddSubtype(DerivedTypeId, BaseTypeId);
 
                 var mockTelemetry = new Mock<ITelemetryContext>();
-                var mock = new Mock<IServerInternal>();
+                var mock = new Mock<IServerInternal>().WithClock();
                 mock.SetupGet(m => m.NamespaceUris).Returns(ns);
                 mock.SetupGet(m => m.TypeTree).Returns(typeTree);
                 mock.SetupGet(m => m.Telemetry).Returns(mockTelemetry.Object);

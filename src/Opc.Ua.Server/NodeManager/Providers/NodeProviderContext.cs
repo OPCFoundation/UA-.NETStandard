@@ -98,8 +98,7 @@ namespace Opc.Ua.Server
         public ITelemetryContext Telemetry => Server.Telemetry;
 
         /// <inheritdoc/>
-        public TimeProvider TimeProvider =>
-            (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+        public TimeProvider TimeProvider => Server.TimeProvider;
 
         /// <inheritdoc/>
         public ServerSystemContext DefaultSystemContext => Server.DefaultSystemContext;

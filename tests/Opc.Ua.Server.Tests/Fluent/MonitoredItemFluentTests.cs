@@ -975,8 +975,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 out MonitoredItemQueueFactory queueFactory)
             {
                 var server = new Mock<IServerInternal>();
-                server.As<ITimeProviderProvider>()
-                    .SetupGet(value => value.TimeProvider)
+                server.SetupGet(value => value.TimeProvider)
                     .Returns(time);
 
                 var master = new Mock<IMasterNodeManager>();

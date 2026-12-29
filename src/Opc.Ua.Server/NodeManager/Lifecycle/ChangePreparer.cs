@@ -383,7 +383,7 @@ namespace Opc.Ua.Server
             public IServiceMessageContext MessageContext { get; }
 
             /// <inheritdoc/>
-            public TimeProvider TimeProvider => (m_server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            public TimeProvider TimeProvider => m_server.TimeProvider;
 
             /// <inheritdoc/>
             public ArrayOf<RolePermissionType> NamespaceDefaultRolePermissions =>

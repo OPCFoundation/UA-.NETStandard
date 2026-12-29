@@ -6,21 +6,12 @@ using System;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Optional opt-in interface that exposes a server's
-    /// <see cref="TimeProvider"/> so subordinate components can resolve
-    /// the server-wide clock without any change to
-    /// <see cref="IServerInternal"/>; external/mocked
-    /// <see cref="IServerInternal"/> implementations remain unaffected
-    /// and can fall back to <see cref="TimeProvider.System"/> when this
-    /// interface is not implemented.
+    /// Exposes the <see cref="TimeProvider"/> of a component.
     /// </summary>
     /// <remarks>
-    /// Consumers should resolve the time provider in a null-safe manner,
-    /// e.g.:
-    /// <code>
-    /// var tp = (server as ITimeProviderProvider)?.TimeProvider
-    ///          ?? TimeProvider.System;
-    /// </code>
+    /// The clock of a server is read through <see cref="IServerContext.TimeProvider"/>.
+    /// The server does not probe for this interface, so implementing it next to
+    /// <see cref="IServerInternal"/> has no effect on the clock the server uses.
     /// </remarks>
     public interface ITimeProviderProvider
     {

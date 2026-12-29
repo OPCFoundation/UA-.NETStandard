@@ -45,8 +45,7 @@ namespace Opc.Ua.Server
         /// <param name="timeProvider">
         /// Optional <see cref="TimeProvider"/> propagated to the <see cref="SamplingGroup"/>
         /// instances created by this manager. When <c>null</c>, the time provider exposed by
-        /// the server (via <see cref="ITimeProviderProvider"/>) is used, falling back to
-        /// <see cref="TimeProvider.System"/>.
+        /// the server (via <see cref="IServerContext.TimeProvider"/>) is used.
         /// </param>
         public SamplingGroupManager(
             IServerInternal server,
@@ -58,9 +57,7 @@ namespace Opc.Ua.Server
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
             m_samplingGroups = [];
             m_sampledItems = [];
             m_maxQueueSize = maxQueueSize;

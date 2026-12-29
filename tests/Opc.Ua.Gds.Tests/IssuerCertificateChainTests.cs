@@ -14,6 +14,7 @@ using Opc.Ua.Gds.Server;
 using Opc.Ua.Gds.Server.Database.Linq;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 using CertificateRequest = System.Security.Cryptography.X509Certificates.CertificateRequest;
 using X509AuthorityKeyIdentifierExtension = Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension;
@@ -213,7 +214,7 @@ namespace Opc.Ua.Gds.Tests
             CancellationToken cancellationToken = default)
         {
             var messageContext = ServiceMessageContext.Create(m_telemetry);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.Telemetry).Returns(m_telemetry);
             server.SetupGet(value => value.NamespaceUris).Returns(messageContext.NamespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(messageContext.ServerUris);

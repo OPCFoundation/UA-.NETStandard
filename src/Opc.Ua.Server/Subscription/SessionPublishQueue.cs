@@ -61,9 +61,7 @@ namespace Opc.Ua.Server
             m_queuedSubscriptions = new ConcurrentDictionary<uint, QueuedSubscription>();
             m_transferClaims = [];
             m_maxRequestCount = maxPublishRequests;
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
         }
 
         /// <summary>

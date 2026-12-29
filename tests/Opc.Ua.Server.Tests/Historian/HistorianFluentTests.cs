@@ -1430,8 +1430,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 var failure = new InvalidOperationException("The capture time provider failed.");
                 Task? constructionDisposal = null;
                 bool disposalPendingInCallback = false;
-                Mock.Get(constructionServer).As<ITimeProviderProvider>()
-                    .SetupGet(value => value.TimeProvider)
+                Mock.Get(constructionServer).SetupGet(value => value.TimeProvider)
                     .Returns(() =>
                     {
                         constructionDisposal = constructionHistorian.DisposeAsync().AsTask();
@@ -1526,8 +1525,7 @@ namespace Opc.Ua.Server.Tests.Historian
                         BatchWindow = TimeSpan.Zero
                     });
                 Task? constructionDisposal = null;
-                Mock.Get(constructionServer).As<ITimeProviderProvider>()
-                    .SetupGet(value => value.TimeProvider)
+                Mock.Get(constructionServer).SetupGet(value => value.TimeProvider)
                     .Returns(() =>
                     {
                         constructionDisposal = constructionHistorian.DisposeAsync().AsTask();
@@ -1571,8 +1569,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 constructionHistorian.UseProvider(constructionProvider.Object);
                 Task? constructionDisposal = null;
                 int timeProviderReads = 0;
-                Mock.Get(constructionServer).As<ITimeProviderProvider>()
-                    .SetupGet(value => value.TimeProvider)
+                Mock.Get(constructionServer).SetupGet(value => value.TimeProvider)
                     .Returns(() =>
                     {
                         if (++timeProviderReads == 1)
@@ -1890,8 +1887,7 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockServer.As<ITimeProviderProvider>()
-                .Setup(value => value.TimeProvider).Returns(timeProvider ?? TimeProvider.System);
+            mockServer.Setup(value => value.TimeProvider).Returns(timeProvider ?? TimeProvider.System);
             mockServer.As<IHistorianRegistryProvider>()
                 .Setup(p => p.HistorianRegistry).Returns(registry);
             if (builders != null)

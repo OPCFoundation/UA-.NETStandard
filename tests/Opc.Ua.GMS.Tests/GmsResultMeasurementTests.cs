@@ -17,6 +17,7 @@ using Opc.Ua.Machinery.Server.Builders;
 using Opc.Ua.MachineTool;
 using Opc.Ua.MachineTool.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 using ISession = Opc.Ua.Client.ISession;
 
@@ -610,7 +611,7 @@ namespace Opc.Ua.GMS.Tests
             types.AddSubtype(resultType, Ua.VariableTypeIds.BaseDataVariableType);
             types.AddSubtype(NodeId.Create(VariableTypes.GMSResultType, GmsModel.NamespaceUri, context.NamespaceUris),
                 resultType);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);

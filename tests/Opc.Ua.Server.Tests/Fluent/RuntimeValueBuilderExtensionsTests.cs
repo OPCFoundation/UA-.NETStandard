@@ -286,7 +286,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 NamespaceTable ns = CreateNamespaceTable();
 
                 var mockTelemetry = new Mock<ITelemetryContext>();
-                var mock = new Mock<IServerInternal>();
+                var mock = new Mock<IServerInternal>().WithClock();
                 mock.SetupGet(m => m.NamespaceUris).Returns(ns);
 
                 // Sealing activates behaviors, and PollEvery registers one, so the

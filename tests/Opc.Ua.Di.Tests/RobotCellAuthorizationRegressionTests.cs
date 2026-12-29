@@ -9,6 +9,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Di.Tests
@@ -114,7 +115,7 @@ namespace Opc.Ua.Di.Tests
             private Harness()
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-                var server = new Mock<IServerInternal>();
+                var server = new Mock<IServerInternal>().WithClock();
                 var master = new Mock<IMasterNodeManager>();
                 var namespaces = new NamespaceTable();
                 namespaces.Append("urn:security:f22:server");

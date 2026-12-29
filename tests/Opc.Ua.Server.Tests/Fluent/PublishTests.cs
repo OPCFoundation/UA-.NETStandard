@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             m_mockServer = new Mock<IServerInternal>();
             m_timeProvider = TimeProvider.System;
-            m_mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider)
+            m_mockServer.SetupGet(server => server.TimeProvider)
                 .Returns(() => m_timeProvider);
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();

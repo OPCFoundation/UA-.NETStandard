@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.Tests.Historian
         public void HistorianBuilderThrowsWhenServerLacksRegistry()
         {
             // A plain mock IServerInternal does not implement IHistorianRegistryProvider.
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.Setup(s => s.Telemetry).Returns(new Mock<ITelemetryContext>().Object);
 
             Assert.That(
@@ -172,7 +172,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var mockTelemetry = new Mock<ITelemetryContext>();
             var registry = new HistorianProviderRegistry(nsTable);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
@@ -194,7 +194,7 @@ namespace Opc.Ua.Server.Tests.Historian
         private static HistorianOperationContext CreateContext()
         {
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

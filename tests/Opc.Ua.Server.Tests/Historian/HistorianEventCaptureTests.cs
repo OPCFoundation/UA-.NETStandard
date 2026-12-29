@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));
@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));
@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));

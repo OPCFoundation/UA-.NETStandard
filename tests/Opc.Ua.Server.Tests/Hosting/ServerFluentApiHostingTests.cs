@@ -219,7 +219,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         [Test]
         public async Task AddSessionAndSubscriptionManagersFeedStandardServerHooksAsync()
         {
-            var sessionServer = new Mock<IServerInternal>();
+            var sessionServer = new Mock<IServerInternal>().WithClock();
             sessionServer.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
             sessionServer.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             using var sessionManager = new SessionManager(

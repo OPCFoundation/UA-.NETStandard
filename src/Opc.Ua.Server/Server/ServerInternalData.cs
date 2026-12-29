@@ -534,10 +534,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The time provider used for all time / duration calculations
-        /// performed by the server. Surfaces through the optional
-        /// <see cref="ITimeProviderProvider"/> interface so consumers can
-        /// discover it without any change to <see cref="IServerInternal"/>;
-        /// never <c>null</c>.
+        /// performed by the server; never <c>null</c>.
         /// </summary>
         public TimeProvider TimeProvider { get; }
 

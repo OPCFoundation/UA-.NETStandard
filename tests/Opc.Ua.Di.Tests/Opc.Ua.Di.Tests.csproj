@@ -27,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Common\ServerMockClockExtensions.cs" />
   </ItemGroup>
   <!-- A DI companion NodeSet2 generated with EmitNodeSetNodesOnly: its
        predefined nodes must be exactly the nodes of the NodeSet2, which is

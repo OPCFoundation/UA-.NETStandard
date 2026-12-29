@@ -9,6 +9,7 @@ using Opc.Ua;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.AI.Tests
@@ -59,7 +60,7 @@ namespace Opc.Ua.AI.Tests
             namespaceUris.GetIndexOrAppend(Opc.Ua.AI.Namespaces.AI);
             namespaceUris.GetIndexOrAppend(Opc.Ua.AI.Namespaces.xRegistry);
 
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var masterNodeManager = new Mock<IMasterNodeManager>();
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(new StringTable());

@@ -84,8 +84,7 @@ namespace Opc.Ua.Server
         /// cache lifetime and for wall-clock <c>SourceTimestamp</c> /
         /// <c>ServerTimestamp</c> values produced inside this node. When
         /// <c>null</c>, the time provider exposed by the server (via
-        /// <see cref="ITimeProviderProvider"/>) is used, falling back to
-        /// <see cref="TimeProvider.System"/>.
+        /// <see cref="IServerContext.TimeProvider"/>) is used.
         /// </param>
         public MonitoredNode2(
             IAsyncNodeManager nodeManager,
@@ -98,9 +97,7 @@ namespace Opc.Ua.Server
             m_metrics = NodeManagerMetrics.Of(server);
             m_nodeManager = nodeManager ?? throw new ArgumentNullException(nameof(nodeManager));
             m_nodeBinding = new NodeBinding(node ?? throw new ArgumentNullException(nameof(node)));
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
             m_logger = server.Telemetry is { } telemetry
                 ? s_loggers.GetValue(
                     telemetry.GetLoggerFactory(),

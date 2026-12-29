@@ -51,9 +51,7 @@ namespace Opc.Ua.Server
 
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<SubscriptionManager>();
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
 
             ServerConfiguration serverConfiguration = configuration.ServerConfiguration!;
             m_revisionLimits = new SubscriptionRevisionLimits(serverConfiguration);

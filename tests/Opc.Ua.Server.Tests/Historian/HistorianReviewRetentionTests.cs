@@ -37,7 +37,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var server = new Mock<IServerInternal>();
             server.As<IHistorianRegistryProvider>().SetupGet(s => s.HistorianRegistry)
                 .Returns(new HistorianProviderRegistry(namespaces));
-            server.As<ITimeProviderProvider>().SetupGet(s => s.TimeProvider).Returns(clock);
+            server.SetupGet(s => s.TimeProvider).Returns(clock);
             await using var builder = new HistorianBuilder(server.Object);
             using InMemoryHistorianProvider provider = builder.UseInMemory();
             HistorianOperationContext context = CreateContext();

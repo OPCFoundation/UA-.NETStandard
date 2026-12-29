@@ -411,7 +411,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 .SetupGet(t => t.LoggerFactory)
                 .Returns(NullLoggerFactory.Instance);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.SetupGet(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.SetupGet(s => s.NamespaceUris).Returns(namespaceTable);
 

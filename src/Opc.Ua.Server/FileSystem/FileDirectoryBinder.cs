@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.FileSystem
                 StorageQuota = new FileStorageQuota(
                     provider,
                     m_logger,
-                    ((context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider)
+                    (context as ServerSystemContext)?.Server.TimeProvider)
                 {
                     MaxFileSize = m_options.MaxFileSize,
                     MaxTotalBytes = m_options.MaxTotalBytes,

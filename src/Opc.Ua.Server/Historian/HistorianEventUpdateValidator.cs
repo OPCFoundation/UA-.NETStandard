@@ -248,11 +248,7 @@ namespace Opc.Ua.Server.Historian
                 Variant value = incoming.EventFields[plan.TimeIndex];
                 if (value.IsNull)
                 {
-                    TimeProvider timeProvider =
-                        (systemContext.Server as ITimeProviderProvider)?
-                            .TimeProvider ??
-                        TimeProvider.System;
-                    sourceTimestamp = timeProvider.GetUtcNow().UtcDateTime;
+                    sourceTimestamp = systemContext.Server.TimeProvider.GetUtcNow().UtcDateTime;
                 }
                 else if (!value.TryGetValue(out sourceTimestamp) ||
                     sourceTimestamp == DateTimeUtc.MinValue)

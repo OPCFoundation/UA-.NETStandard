@@ -196,9 +196,7 @@ namespace Opc.Ua.Server
             int monitoredItemType)
         {
             m_logger = GetSharedLogger(server);
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
 
             Initialize();
 
@@ -250,9 +248,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(storedMonitoredItem));
             }
             m_logger = GetSharedLogger(server);
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
 
             Initialize();
 

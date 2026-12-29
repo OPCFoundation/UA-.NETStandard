@@ -491,7 +491,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockTelemetry.SetupGet(t => t.LoggerFactory).Returns(mockLoggerFactory);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.SetupGet(s => s.Telemetry).Returns(mockTelemetry.Object);
 
             return mockServer;
@@ -508,7 +508,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             var mockTelemetry = new Mock<ITelemetryContext>();
             mockTelemetry.SetupGet(t => t.LoggerFactory).Returns(mockLoggerFactory);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithClock();
             mockServer.SetupGet(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
 

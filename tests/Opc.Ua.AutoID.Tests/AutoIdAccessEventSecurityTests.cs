@@ -9,6 +9,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.AutoID.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 
 namespace Opc.Ua.AutoID.Tests
 {
@@ -84,7 +85,7 @@ namespace Opc.Ua.AutoID.Tests
             AutoIdOperationStatusEnumeration status, bool includeData, bool empty = false, bool fault = false)
         {
             SystemContext context = AutoIdTestContext.CreateSystemContext();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithClock();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
