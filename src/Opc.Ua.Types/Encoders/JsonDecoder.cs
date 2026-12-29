@@ -2219,13 +2219,7 @@ namespace Opc.Ua
         private T ReadBinaryBody<T>(ByteString bytes, ExpandedNodeId typeId) where T : IEncodeable
         {
             // The embedded body continues this message's nesting budget (approximated by the
-            // JSON element depth). The bodies of one message share the limit of the encodeables
-            // they decode, which is that of the whole message: its length, or, when unknown,
-            // the bytes of all bodies.
-            m_binaryBodyRecoveries ??= new DecoderRecoveries();
-            m_binaryBodyBytes += bytes.Length;
-            m_binaryBodyRecoveries.RaiseEncodeableLimit(
-                BinaryDecoder.GetEncodeableLimit(Context, Math.Max(m_inputLength, m_binaryBodyBytes)));
+            // JSON element depth).
             return BinaryDecoder.DecodeBody<T>(
                 bytes,
                 typeId,
@@ -2233,8 +2227,23 @@ namespace Opc.Ua
                 m_namespaceMappings,
                 m_serverMappings,
                 (uint)m_stack.Count,
-                m_binaryBodyRecoveries,
+                ShareEncodeableCount(bytes.Length),
                 m_undefinedIndexesAreUnknown);
+        }
+
+        /// <summary>
+        /// Gets what the decoders of all binary and XML bodies of this message share. The limit
+        /// of the encodeables they decode is that of the whole message: its length, or, when
+        /// unknown, the length of all bodies.
+        /// </summary>
+        /// <param name="bodyLength">The length of the body to decode next.</param>
+        private DecoderRecoveries ShareEncodeableCount(int bodyLength)
+        {
+            m_bodyRecoveries ??= new DecoderRecoveries();
+            m_bodyLength += bodyLength;
+            m_bodyRecoveries.RaiseEncodeableLimit(
+                BinaryDecoder.GetEncodeableLimit(Context, Math.Max(m_inputLength, m_bodyLength)));
+            return m_bodyRecoveries;
         }
 
         /// <summary>
@@ -2258,6 +2267,7 @@ namespace Opc.Ua
                     m_namespaceMappings,
                     m_serverMappings,
                     (uint)m_stack.Count,
+                    ShareEncodeableCount(xml.OuterXml?.Length ?? 0),
                     m_undefinedIndexesAreUnknown);
                 decoder.PushNamespace(element.NamespaceURI);
                 T value = decoder.ReadEncodeable<T>(element.LocalName, typeId);
@@ -3240,6 +3250,7 @@ namespace Opc.Ua
                                             m_namespaceMappings,
                                             m_serverMappings,
                                             (uint)m_stack.Count,
+                                            ShareEncodeableCount(xml.OuterXml?.Length ?? 0),
                                             m_undefinedIndexesAreUnknown);
                                         decoder.PushNamespace(xmlElement.NamespaceURI);
                                         value = decoder.ReadEncodeable<T>(xmlElement.LocalName, typeId);
@@ -5077,9 +5088,9 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
 
-        // Shared by the decoders of the binary bodies embedded in this message.
-        private DecoderRecoveries? m_binaryBodyRecoveries;
-        private long m_binaryBodyBytes;
+        // Shared by the decoders of the binary and XML bodies embedded in this message.
+        private DecoderRecoveries? m_bodyRecoveries;
+        private long m_bodyLength;
         private readonly long m_inputLength;
         private readonly Stack<JsonElement> m_stack = new();
         private int m_wrappers;

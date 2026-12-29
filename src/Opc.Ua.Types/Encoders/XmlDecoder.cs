@@ -357,16 +357,25 @@ namespace Opc.Ua
         /// is decoded from inside another decoder - the nested body is part of
         /// the same message and must share both.
         /// </summary>
+        /// <param name="namespaceMappings">The outer namespace mappings.</param>
+        /// <param name="serverMappings">The outer server mappings.</param>
+        /// <param name="nestingLevel">The outer nesting level.</param>
+        /// <param name="recoveries">What the bodies of the message share. The binary bodies in
+        /// this one count their encodeables there.</param>
+        /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
+        /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
+            DecoderRecoveries recoveries,
             bool undefinedIndexesAreUnknown = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
             m_nestingLevel = nestingLevel;
+            m_recoveries = recoveries;
         }
 
         /// <inheritdoc/>
@@ -2703,7 +2712,7 @@ namespace Opc.Ua
                                 m_namespaceMappings,
                                 m_serverMappings,
                                 m_nestingLevel,
-                                null,
+                                m_recoveries,
                                 m_undefinedIndexesAreUnknown));
                     }
                     IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
@@ -3646,5 +3655,8 @@ namespace Opc.Ua
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
         private uint m_nestingLevel;
+
+        // What the bodies of the message share, if this decoder reads one of them.
+        private DecoderRecoveries? m_recoveries;
     }
 }

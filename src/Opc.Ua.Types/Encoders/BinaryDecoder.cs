@@ -1652,6 +1652,7 @@ namespace Opc.Ua
                         m_namespaceMappings,
                         m_serverMappings,
                         m_nestingLevel,
+                        ShareEncodeableCount(),
                         m_undefinedIndexesAreUnknown);
                     try
                     {
