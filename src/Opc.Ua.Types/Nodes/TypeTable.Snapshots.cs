@@ -120,6 +120,7 @@ namespace Opc.Ua
                     NodeId = original.NodeId,
                     BrowseName = original.BrowseName,
                     Deleted = original.Deleted,
+                    IsBorrowed = original.IsBorrowed,
                     RegistrationVersion = original.RegistrationVersion,
                     Encodings = original.Encodings is null ? null : [.. original.Encodings]
                 };
@@ -237,6 +238,7 @@ namespace Opc.Ua
                             $"Type '{entry.Key}' cannot redefine a serving supertype or reference name.");
                     }
                     existing.RegistrationVersion = candidate.RegistrationVersion;
+                    existing.IsBorrowed &= candidate.IsBorrowed;
                 }
                 else
                 {
@@ -244,6 +246,7 @@ namespace Opc.Ua
                     {
                         NodeId = candidate.NodeId,
                         BrowseName = candidate.BrowseName,
+                        IsBorrowed = candidate.IsBorrowed,
                         RegistrationVersion = candidate.RegistrationVersion
                     });
                 }

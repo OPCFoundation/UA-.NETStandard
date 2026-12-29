@@ -1715,6 +1715,19 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The BrowseName of a ReferenceType of the provider, or a null name for another node.
+        /// </summary>
+        internal async ValueTask<QualifiedName> FindReferenceTypeNameAsync(
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            NodeMetadata? metadata = await m_provider
+                .GetMetadataAsync(null, handle, cancellationToken)
+                .ConfigureAwait(false);
+            return metadata?.NodeClass == NodeClass.ReferenceType ? metadata.BrowseName : default;
+        }
+
+        /// <summary>
         /// The references of a node as the provider returns them; read each with
         /// <see cref="ToLocal"/>.
         /// </summary>
@@ -1783,8 +1796,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The references of a node an operation asks for. A reference type that only its provider
-        /// knows is looked up once per operation.
+        /// The references of a node an operation asks for.
         /// </summary>
         private sealed class ReferenceFilter(
             NodeProviderNodeManager host,
@@ -1800,47 +1812,16 @@ namespace Opc.Ua.Server
                 {
                     return new ValueTask<bool>(false);
                 }
-                if (referenceTypeId.IsNull || referenceTypeId == reference.ReferenceTypeId)
-                {
-                    return new ValueTask<bool>(true);
-                }
-                if (!includeSubtypes)
-                {
-                    return new ValueTask<bool>(false);
-                }
-                TypeTable typeTree = host.m_context.TypeTree;
-                if (typeTree.IsTypeOf(reference.ReferenceTypeId, referenceTypeId))
-                {
-                    return new ValueTask<bool>(true);
-                }
-                return typeTree.IsKnown(reference.ReferenceTypeId)
-                    ? new ValueTask<bool>(false)
-                    : IsSubtypeAsync(reference.ReferenceTypeId, cancellationToken);
+                return m_types.MatchesAsync(reference.ReferenceTypeId, cancellationToken);
             }
 
-            private async ValueTask<bool> IsSubtypeAsync(NodeId typeId, CancellationToken cancellationToken)
-            {
-                if (m_subtypes.TryGetValue(typeId, out bool isSubtype))
-                {
-                    return isSubtype;
-                }
-                try
-                {
-                    isSubtype = await ProviderTypeHierarchy
-                        .IsTypeOfAsync(host.m_context.GetServer(), context, typeId, referenceTypeId, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (ServiceResultException exception)
-                {
-                    // one type that fails does not hide the references of the others.
-                    cancellationToken.ThrowIfCancellationRequested();
-                    host.m_logger.ReferenceTargetResolutionFailed(exception, typeId);
-                }
-                m_subtypes[typeId] = isSubtype;
-                return isSubtype;
-            }
-
-            private readonly Dictionary<NodeId, bool> m_subtypes = [];
+            private readonly ReferenceTypeFilter m_types = new(
+                host.m_context.TypeTree,
+                host.m_context.GetServer,
+                context,
+                referenceTypeId,
+                includeSubtypes,
+                host.m_logger);
         }
 
         /// <summary>

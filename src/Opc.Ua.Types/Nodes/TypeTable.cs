@@ -573,21 +573,22 @@ namespace Opc.Ua
                     m_nodes.Add(node.NodeId, typeInfo);
                     TrackCandidateType(node.NodeId);
                 }
-                else if (typeInfo.SuperType != null &&
-                    !ReferenceEquals(typeInfo.SuperType, superTypeInfo))
-                {
-                    // re-parented: detach from the previous supertype (as AddSubtype does).
-                    typeInfo.SuperType.RemoveSubType(node.NodeId);
-                }
+                TypeInfo? previousSuperType = typeInfo.SuperType;
 
                 // update the info.
                 typeInfo.NodeId = node.NodeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.IsBorrowed = false;
                 typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
+                if (!ReferenceEquals(previousSuperType, superTypeInfo))
+                {
+                    // re-parented: detach from the previous supertype (as AddSubtype does).
+                    DetachFrom(previousSuperType, node.NodeId);
+                }
 
                 // remove the encodings.
                 if (typeInfo.Encodings != null)
@@ -762,20 +763,21 @@ namespace Opc.Ua
                     m_nodes.Add(subTypeId, typeInfo);
                     TrackCandidateType(subTypeId);
                 }
-                else if (typeInfo.SuperType != null &&
-                    !ReferenceEquals(typeInfo.SuperType, superTypeInfo))
-                {
-                    typeInfo.SuperType.RemoveSubType(subTypeId);
-                }
+                TypeInfo? previousSuperType = typeInfo.SuperType;
 
                 // update the info.
                 typeInfo.NodeId = subTypeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.IsBorrowed = false;
                 typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
+                if (!ReferenceEquals(previousSuperType, superTypeInfo))
+                {
+                    DetachFrom(previousSuperType, subTypeId);
+                }
 
                 // remove the encodings.
                 if (typeInfo.Encodings != null)
@@ -884,7 +886,7 @@ namespace Opc.Ua
             m_revision++;
             m_nodes.Remove(typeId);
             typeInfo.Deleted = true;
-            typeInfo.SuperType?.RemoveSubType(typeId);
+            DetachFrom(typeInfo.SuperType, typeId);
             if (typeInfo.Encodings != null)
             {
                 for (int ii = 0; ii < typeInfo.Encodings.Length; ii++)
@@ -899,11 +901,74 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Adds a type whose owner does not register it, for the types that derive from it: it leaves
+        /// the table with the last of them. A type the table knows stays as it is.
+        /// </summary>
+        /// <param name="typeId">The type.</param>
+        /// <param name="superTypeId">Its supertype, which the table knows.</param>
+        /// <param name="browseName">The name of a ReferenceType, or null.</param>
+        internal void AddBorrowedType(NodeId typeId, NodeId superTypeId, QualifiedName browseName)
+        {
+            lock (m_lock)
+            {
+                if (m_nodes.ContainsKey(typeId))
+                {
+                    return;
+                }
+                AddSubtype(
+                    typeId,
+                    superTypeId,
+                    browseName.IsNull || m_referenceTypes.ContainsKey(browseName) ? default : browseName);
+                m_nodes[typeId].IsBorrowed = true;
+            }
+        }
+
+        /// <summary>
+        /// Removes a borrowed type that no type derives from, because the registration of the one it
+        /// was added for failed.
+        /// </summary>
+        internal void ReleaseBorrowedType(NodeId typeId)
+        {
+            lock (m_lock)
+            {
+                if (!m_publicationPending && m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo))
+                {
+                    RemoveUnusedBorrowed(typeInfo);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Removes a type from the subtypes of a supertype while the storage lock is held.
+        /// </summary>
+        private void DetachFrom(TypeInfo? superType, NodeId typeId)
+        {
+            if (superType != null)
+            {
+                superType.RemoveSubType(typeId);
+                RemoveUnusedBorrowed(superType);
+            }
+        }
+
+        private void RemoveUnusedBorrowed(TypeInfo typeInfo)
+        {
+            if (typeInfo is { IsBorrowed: true, Deleted: false, SubTypes: null })
+            {
+                RemoveRegistration(typeInfo.NodeId);
+            }
+        }
+
+        /// <summary>
         /// Stores the information about an indexed type.
         /// </summary>
         private class TypeInfo
         {
             public bool Deleted;
+
+            /// <summary>
+            /// Whether the type is in the table for its subtypes only; see <see cref="AddBorrowedType"/>.
+            /// </summary>
+            public bool IsBorrowed;
 
             /// <summary>The identity of the most recent registration of this type.</summary>
             public long RegistrationVersion;

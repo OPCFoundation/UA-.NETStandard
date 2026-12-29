@@ -163,7 +163,7 @@ namespace Opc.Ua.Server
                         .ConfigureAwait(false);
                     roots.AddRange(nodes);
                 }
-                RegisterSourceTypes(roots, provisionalTypes);
+                await RegisterSourceTypesAsync(roots, provisionalTypes, cancellationToken).ConfigureAwait(false);
                 for (int ii = 0; ii < roots.Count; ii++)
                 {
                     await RegisterSubtreeAsync(
@@ -337,7 +337,11 @@ namespace Opc.Ua.Server
         /// <param name="provisionalTypes">
         /// Receives every registration made here, for <see cref="UndoProvisionalTypes"/>.
         /// </param>
-        private void RegisterSourceTypes(List<NodeState> roots, List<ProvisionalType> provisionalTypes)
+        /// <param name="cancellationToken">Cancels the registration.</param>
+        private async ValueTask RegisterSourceTypesAsync(
+            List<NodeState> roots,
+            List<ProvisionalType> provisionalTypes,
+            CancellationToken cancellationToken)
         {
             if (!Definition.HasInstanceHooks)
             {
@@ -371,7 +375,18 @@ namespace Opc.Ua.Server
                 while (pending.Count > 0)
                 {
                     BaseTypeState next = pending.Pop();
-                    RegisterSourceType(next);
+                    NodeId borrowedTypeId = await BorrowSuperTypeAsync(next, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        RegisterSourceType(next);
+                    }
+                    finally
+                    {
+                        if (!borrowedTypeId.IsNull)
+                        {
+                            Server.TypeTree.ReleaseBorrowedType(borrowedTypeId);
+                        }
+                    }
                 }
             }
 

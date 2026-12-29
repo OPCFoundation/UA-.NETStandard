@@ -564,7 +564,8 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// A status in place of a value that found no room in the queue, because the entry before it
-        /// is never discarded, follows as soon as there is some, and then once.
+        /// is never discarded, follows as soon as there is some, also when the source reports nothing
+        /// more, and then once.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
@@ -584,15 +585,54 @@ namespace Opc.Ua.Server.Tests
             source.Report(1.0);
             source.Report(2.0);
 
-            Assert.That(
-                source.Publish().Select(value => value.StatusCode.SetOverflow(false)),
-                Has.Member((StatusCode)StatusCodes.BadNoCommunication).And.No.Member(
-                    (StatusCode)StatusCodes.BadUserAccessDenied));
+            List<StatusCode> published = source.Publish().ConvertAll(value => value.StatusCode.SetOverflow(false));
+            Assert.That(published, Has.Count.EqualTo(3));
+            Assert.That(published, Has.One.EqualTo((StatusCode)StatusCodes.BadNoCommunication));
+            Assert.That(published[^1], Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+            Assert.That(source.Publish(), Is.Empty);
             source.Report(3.0);
             source.Report(4.0);
-            Assert.That(source.Publish().Select(value => value.StatusCode), Is.EqualTo(s_denied));
-            source.Report(5.0);
             Assert.That(source.Publish(), Is.Empty);
+        }
+
+        /// <summary>
+        /// The same when a Publish takes less than the queue holds: the item stays ready.
+        /// </summary>
+        [Test]
+        public void DenialThatFoundNoRoomFollowsInTheNextPublish()
+        {
+            using var source = new Source(queueSize: 2, discardOldest: false);
+            source.Report(0.0);
+            source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0);
+
+            StatusCode[] expected = [StatusCodes.Good, StatusCodes.BadNoCommunication, StatusCodes.BadUserAccessDenied];
+            foreach (StatusCode status in expected)
+            {
+                Assert.That(source.Item.IsReadyToPublish, Is.True);
+                List<DataValue> values = source.Publish(maxNotifications: 1);
+                Assert.That(values.ConvertAll(value => value.StatusCode.SetOverflow(false)), Is.EqualTo([status]));
+            }
+            Assert.That(source.Item.IsReadyToPublish, Is.False);
+        }
+
+        /// <summary>
+        /// A status that is never discarded also hides a later one of the same kind while the queue
+        /// has room. The denial is queued behind it at once.
+        /// </summary>
+        [Test]
+        public void DenialFollowsAPendingStatusWithoutAnotherReport()
+        {
+            using var source = new Source(queueSize: 5);
+            source.Item.QueueInitialValue(default, StatusCodes.BadNoCommunication, false);
+            source.Denial = StatusCodes.BadUserAccessDenied;
+            source.Report(1.0, initialValue: true);
+
+            StatusCode[] expected = [StatusCodes.BadNoCommunication, StatusCodes.BadUserAccessDenied];
+            Assert.That(
+                source.Publish().ConvertAll(value => value.StatusCode.SetOverflow(false)),
+                Is.EqualTo(expected));
         }
 
         /// <summary>
@@ -816,7 +856,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             /// <summary>Publishes once the next sample is due.</summary>
-            public List<DataValue> Publish()
+            public List<DataValue> Publish(uint maxNotifications = 1000)
             {
                 Advance(1000);
                 var notifications = new Queue<MonitoredItemNotification>();
@@ -825,7 +865,7 @@ namespace Opc.Ua.Server.Tests
                     context,
                     notifications,
                     new Queue<DiagnosticInfo>(),
-                    1000,
+                    maxNotifications,
                     m_telemetry.CreateLogger<MonitoredItemDeliveryTests>());
                 return [.. notifications.Select(notification => notification.Value)];
             }

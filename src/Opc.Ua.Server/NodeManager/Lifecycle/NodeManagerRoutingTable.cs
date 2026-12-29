@@ -834,6 +834,7 @@ namespace Opc.Ua.Server
                 m_generations = new HashSet<NodeManagerGeneration>(
                     Generations, RefEqualityComparer.Default);
                 NodeManagers = [.. owners.Select(static owner => owner.Manager)];
+                HasProviders = Array.Exists(NodeManagers, static manager => manager is NodeProviderNodeManager);
                 HiddenNodeManagers = [.. hiddenOwners.Select(static owner => owner.Manager)];
                 NamespaceManagers = routes.ToDictionary(
                     static entry => entry.Key,
@@ -1209,6 +1210,11 @@ namespace Opc.Ua.Server
             /// Gets all registered NodeManagers, in dispatch order, including hidden ones.
             /// </summary>
             public IAsyncNodeManager[] NodeManagers { get; }
+
+            /// <summary>
+            /// Gets whether one of the <see cref="NodeManagers"/> hosts a raw provider.
+            /// </summary>
+            public bool HasProviders { get; }
 
             /// <summary>
             /// Gets the NodeManagers serving each namespace index, including hidden ones.

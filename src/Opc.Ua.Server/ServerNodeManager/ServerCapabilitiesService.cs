@@ -448,23 +448,32 @@ namespace Opc.Ua.Server
         /// server, also one of the value that is published already.
         /// </summary>
         /// <typeparam name="T">The type of the values.</typeparam>
-        private sealed class ConfiguredValues<T>
+        /// <param name="toVariant">Wraps a value.</param>
+        private sealed class ConfiguredValues<T>(Func<T, Variant> toVariant)
             where T : struct
         {
             /// <summary>
-            /// Publishes the configured value together with what the historians add.
+            /// Publishes the configured value together with what the historians add. The server can
+            /// assign the property at the same time, which starts the publication over.
             /// </summary>
             public void Publish(PropertyState<T> property, Func<T, T> addHistorians)
             {
-                T configured = m_values.TryGetValue(property.BrowseName, out (T Configured, long Version) last) &&
-                    last.Version == property.ValueVersion
+                bool isPublished = m_values.TryGetValue(
+                    property.BrowseName, out (T Configured, int Assignment) last);
+                T configured;
+                int assignment;
+                do
+                {
+                    assignment = property.ValueAssignment;
+                    configured = isPublished && last.Assignment == assignment
                         ? last.Configured
                         : property.Value;
-                property.Value = addHistorians(configured);
-                m_values[property.BrowseName] = (configured, property.ValueVersion);
+                }
+                while (!property.TryReplaceValue(toVariant(addHistorians(configured)), ref assignment));
+                m_values[property.BrowseName] = (configured, assignment);
             }
 
-            private readonly Dictionary<QualifiedName, (T Configured, long Version)> m_values = [];
+            private readonly Dictionary<QualifiedName, (T Configured, int Assignment)> m_values = [];
         }
 
         /// <summary>
@@ -663,8 +672,8 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private HistoryServerCapabilitiesState? m_historyCapabilities;
         private bool m_historiansRolledUp;
-        private readonly ConfiguredValues<bool> m_historyFlags = new();
-        private readonly ConfiguredValues<uint> m_historyLimits = new();
+        private readonly ConfiguredValues<bool> m_historyFlags = new(static value => Variant.From(value));
+        private readonly ConfiguredValues<uint> m_historyLimits = new(static value => Variant.From(value));
         private List<string>? m_declaredServerProfiles;
     }
 }

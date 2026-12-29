@@ -74,7 +74,7 @@ namespace Opc.Ua
                 m_valueTouched = instance.m_valueTouched;
                 // after the copy, which takes no lock: a decode that read a version taken
                 // before or during it no longer matches.
-                Interlocked.Increment(ref m_valueVersion);
+                Interlocked.Add(ref m_valueVersion, kValueAssigned);
             }
 
             base.Initialize(context, source);
@@ -302,10 +302,33 @@ namespace Opc.Ua
                     }
 
                     m_value = value;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
 
                     m_valueTouched = true;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Assigns the value unless it was assigned since the caller read it.
+        /// </summary>
+        /// <param name="value">The new value.</param>
+        /// <param name="assignment">
+        /// The <see cref="ValueAssignment"/> before the caller read the value. Set to that of the new
+        /// value.
+        /// </param>
+        /// <returns><c>false</c> when another assignment came first; the value is unchanged.</returns>
+        internal bool TryReplaceValue(in Variant value, ref int assignment)
+        {
+            lock (m_attributeLock)
+            {
+                if (ValueAssignment != assignment)
+                {
+                    return false;
+                }
+                Value = value;
+                assignment = ValueAssignment;
+                return true;
             }
         }
 
@@ -319,6 +342,12 @@ namespace Opc.Ua
         internal long ValueVersion => IntPtr.Size == 8
             ? Volatile.Read(ref m_valueVersion)
             : Interlocked.Read(ref m_valueVersion);
+
+        /// <summary>
+        /// The part of <see cref="ValueVersion"/> that every assignment of the value moves, and one of
+        /// the status code alone does not.
+        /// </summary>
+        internal int ValueAssignment => (int)(ValueVersion >> 32);
 
         /// <summary>
         /// The value of the variable as a Variant.
@@ -2664,7 +2693,7 @@ namespace Opc.Ua
             {
                 m_value = stored;
                 m_committedTicket = Interlocked.Increment(ref m_sourceTickets);
-                m_cachedVersion = Interlocked.Increment(ref m_valueVersion);
+                m_cachedVersion = Interlocked.Add(ref m_valueVersion, kValueAssigned);
                 m_cachedAt = cachedAt;
                 // a late report of a replaced source does not make the cache of the new one fresh.
                 m_cachedSource = ReferenceEquals(reportingSource, m_valueSource) ? reportingSource : null;
@@ -2748,7 +2777,7 @@ namespace Opc.Ua
                         }
                     }
                     m_value = valueToWrite;
-                    long version = Interlocked.Increment(ref m_valueVersion);
+                    long version = Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     if (effectiveTimestamp != DateTimeUtc.MinValue && indexRange.IsNull)
                     {
                         // the source accepted the whole value: the cache holds what the source
@@ -2821,7 +2850,7 @@ namespace Opc.Ua
                     }
 
                     m_value = target;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
@@ -2834,7 +2863,7 @@ namespace Opc.Ua
                 lock (m_attributeLock)
                 {
                     m_value = value;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
@@ -2895,6 +2924,12 @@ namespace Opc.Ua
         /// </summary>
         private VariableValueSource? m_valueSource;
         private Variant m_value;
+
+        /// <summary>
+        /// What an assignment of the value adds to <see cref="m_valueVersion"/>. One of the status code
+        /// alone adds 1, so the upper half counts the assignments of the value.
+        /// </summary>
+        private const long kValueAssigned = 1L << 32;
         private long m_valueVersion;
         private DateTimeUtc m_timestamp;
 

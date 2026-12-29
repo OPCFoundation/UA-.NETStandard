@@ -622,6 +622,49 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// Two definitions can have historians that are equal. Both are historians of the server.
+        /// </summary>
+        [Test]
+        public async Task EqualHistoriansOfTwoDefinitionsAreTwoHistoriansAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            IHistorianProvider[] historians = [CreateEqual(), CreateEqual()];
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    .. historians.Select((historian, index) => LifecycleChange.Add(new FluentNodeManagerFactory(
+                        definition => definition
+                            .ConfigureFluent(nodes => nodes.AddFolder("Archive" + index))
+                            .UseHistorian(historian),
+                        "urn:opcfoundation.org:tests:providers:equal" + index)))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            try
+            {
+                List<IHistorianProvider> all = ServerHistorians.GetAll(m_server.CurrentInstance).ToList();
+                foreach (IHistorianProvider historian in historians)
+                {
+                    Assert.That(all.Count(known => ReferenceEquals(known, historian)), Is.EqualTo(1));
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle.ApplyAsync(
+                    [.. added.Registrations.ToList().Select(registration => LifecycleChange.Remove(registration.Slot))],
+                    timeout.Token).ConfigureAwait(false);
+            }
+
+            static IHistorianProvider CreateEqual()
+            {
+                var historian = new Mock<IHistorianProvider>();
+                historian.Setup(h => h.Equals(It.IsAny<object>())).Returns(true);
+                historian.Setup(h => h.GetHashCode()).Returns(1);
+                historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<HistorianNodeCapabilities>(HistorianNodeCapabilities.ReadOnly));
+                return historian.Object;
+            }
+        }
+
+        /// <summary>
         /// A variable that the fluent builder historizes is captured by the historian of the
         /// definition, from which its history is read. It cannot use another one.
         /// </summary>
@@ -789,6 +832,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 StartOfArchive = start
             };
             BaseVariableState level = null!;
+            BaseVariableState plain = null!;
             BaseObjectState notifier = null!;
             HistoricalDataConfigurationState dataConfiguration = null!;
             HistoricalEventConfigurationState eventConfiguration = null!;
@@ -808,11 +852,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(
                     Value(await ReadValueAsync(dataConfiguration.MinTimeInterval!.NodeId).ConfigureAwait(false)),
                     Is.EqualTo(5.0));
-                ArrayOf<ReferenceDescription> children = await BrowseAsync(level.NodeId, BrowseDirection.Forward)
-                    .ConfigureAwait(false);
-                Assert.That(
-                    children.ToList().ConvertAll(child => child.BrowseName.Name),
-                    Has.Member(BrowseNames.Annotations));
+                foreach (BaseVariableState variable in new[] { level, plain })
+                {
+                    ArrayOf<ReferenceDescription> children = await BrowseAsync(
+                        variable.NodeId, BrowseDirection.Forward).ConfigureAwait(false);
+                    Assert.That(
+                        children.ToList().ConvertAll(child => child.BrowseName.Name),
+                        Has.Member(BrowseNames.Annotations));
+                }
 
                 Assert.That(
                     notifier.EventNotifier,
@@ -835,6 +882,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             async ValueTask ConfigureAsync(INodeManagerBuilder nodes, CancellationToken cancellationToken)
             {
                 level = nodes.AddVariable<double>("Level").Node;
+                plain = nodes.AddVariable<double>("Plain").Node;
                 notifier = (BaseObjectState)nodes.AddFolder("Notifier").Node;
                 notifier.EventNotifier = EventNotifiers.SubscribeToEvents;
                 HistorianBuilder builder = new HistorianBuilder(((ServerSystemContext)nodes.Context).Server)
@@ -846,7 +894,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     nodes.Context, QualifiedName.From(BrowseNames.HAConfiguration))!;
                 eventConfiguration = (await builder.HistorizeEventsAsync(
                     notifier, nodes.Context, cancellationToken: cancellationToken).ConfigureAwait(false))!;
+                // without capabilities the variable shows the ones the historian has by default.
+                builder.Historize(plain, systemContext: nodes.Context, autoCapture: false);
                 historian.SetCapabilities(level.NodeId, data);
+                historian.SetCapabilities(plain.NodeId, data);
                 historian.SetCapabilities(notifier.NodeId, events);
             }
         }

@@ -1193,6 +1193,7 @@ namespace Opc.Ua.Server
                             out bool required))
                     {
                         PublishObservedValue(context, notifications, diagnostics, value, error, required);
+                        QueueDroppedDenial();
 
                         notificationCount++;
 
