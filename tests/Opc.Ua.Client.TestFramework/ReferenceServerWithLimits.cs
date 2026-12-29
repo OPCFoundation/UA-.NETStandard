@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Quickstarts.ReferenceServer;
@@ -129,16 +127,14 @@ namespace Opc.Ua.Client.TestFramework
             ArrayOf<IAsyncNodeManagerFactory> initialFactories)
             : base(server, configuration, initialFactories)
         {
-            m_logger = server.Telemetry.CreateLogger<MasterNodeManagerWithLimits>();
         }
 
         public uint MaxContinuationPointsPerBrowseForUnitTest { get; set; }
 
         /// <summary>
-        /// Returns the set of references that meet the filter criteria.
+        /// Browses the nodes and lets only the first
+        /// <see cref="MaxContinuationPointsPerBrowseForUnitTest"/> of them keep a continuation point.
         /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
         public override async ValueTask<(ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> BrowseAsync(
             OperationContext context,
             ViewDescription view,
@@ -146,134 +142,26 @@ namespace Opc.Ua.Client.TestFramework
             ArrayOf<BrowseDescription> nodesToBrowse,
             CancellationToken cancellationToken = default)
         {
-            if (context == null)
+            (ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) = await base.BrowseAsync(
+                context, view, maxReferencesPerNode, nodesToBrowse, cancellationToken).ConfigureAwait(false);
+
+            if (MaxContinuationPointsPerBrowseForUnitTest > 0)
             {
-                throw new ArgumentNullException(nameof(context));
-            }
-
-            if (view != null && !view.ViewId.IsNull)
-            {
-                (NodeHandle? viewHandle, IAsyncNodeManager? viewManager) =
-                    await ResolveManagerHandleAsync(context, view.ViewId, cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (viewHandle == null || viewManager == null)
+                uint continuationPointsAssigned = 0;
+                foreach (BrowseResult result in results)
                 {
-                    throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
-                }
-
-                NodeMetadata? metadata = await viewManager.GetNodeMetadataAsync(
-                        context,
-                        viewHandle,
-                        BrowseResultMask.NodeClass,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-
-                if (metadata == null || metadata.NodeClass != NodeClass.View)
-                {
-                    throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
-                }
-
-                // validate access rights and role permissions
-                ServiceResult validationResult = await ValidatePermissionsAsync(
-                        context,
-                        viewManager,
-                        viewHandle,
-                        PermissionType.Browse,
-                        null,
-                        true,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-                if (ServiceResult.IsBad(validationResult))
-                {
-                    throw new ServiceResultException(validationResult);
-                }
-                view.Handle = viewHandle;
-            }
-
-            bool diagnosticsExist = false;
-            var results = new List<BrowseResult>(nodesToBrowse.Count);
-            var diagnosticInfos = new List<DiagnosticInfo>(nodesToBrowse.Count);
-
-            uint continuationPointsAssigned = 0;
-
-            for (int ii = 0; ii < nodesToBrowse.Count; ii++)
-            {
-                // check if request has timed out or been cancelled.
-                if (StatusCode.IsBad(context.OperationStatus))
-                {
-                    // release all allocated continuation points.
-                    foreach (BrowseResult current in results)
+                    if (result.ContinuationPoint.IsEmpty ||
+                        ++continuationPointsAssigned <= MaxContinuationPointsPerBrowseForUnitTest)
                     {
-                        if (current != null && !current.ContinuationPoint.IsEmpty)
-                        {
-                            ContinuationPoint cp = context.Session
-                                .ContinuationPoints.RestoreBrowse(current.ContinuationPoint)!;
-                            cp!.Dispose();
-                        }
+                        continue;
                     }
-
-                    throw new ServiceResultException(context.OperationStatus);
-                }
-
-                BrowseDescription nodeToBrowse = nodesToBrowse[ii];
-
-                // initialize result.
-                var result = new BrowseResult { StatusCode = StatusCodes.Good };
-                results.Add(result);
-
-                ServiceResult error;
-
-                // need to trap unexpected exceptions to handle bugs in the node managers.
-                try
-                {
-                    error = await BrowseAsync(
-                        context,
-                        view,
-                        maxReferencesPerNode,
-                        MaxContinuationPointsPerBrowseForUnitTest <= 0 ||
-                        continuationPointsAssigned < MaxContinuationPointsPerBrowseForUnitTest,
-                        nodeToBrowse,
-                        result,
-                        cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    error = ServiceResult.Create(
-                        e,
-                        StatusCodes.BadUnexpectedError,
-                        "Unexpected error browsing node.");
-                }
-
-                // check for continuation point.
-                if (!result.ContinuationPoint.IsEmpty)
-                {
-                    continuationPointsAssigned++;
-                }
-
-                // check for error.
-                result.StatusCode = error.StatusCode;
-
-                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                {
-                    DiagnosticInfo? diagnosticInfo = null;
-
-                    if (error != null && error.Code != StatusCodes.Good)
-                    {
-                        diagnosticInfo = ServerUtils.CreateDiagnosticInfo(Server, context, error, m_logger)!;
-                        diagnosticsExist = true;
-                    }
-
-                    diagnosticInfos.Add(diagnosticInfo!);
+                    context.Session!.ContinuationPoints.RestoreBrowse(result.ContinuationPoint)?.Dispose();
+                    result.ContinuationPoint = default;
+                    result.References = default;
+                    result.StatusCode = StatusCodes.BadNoContinuationPoints;
                 }
             }
-
-            // clear the diagnostics array if no diagnostics requested or no errors occurred.
-            UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
-
             return (results, diagnosticInfos);
         }
-
-        private readonly ILogger m_logger;
     }
 }

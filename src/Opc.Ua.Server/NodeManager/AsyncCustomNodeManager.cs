@@ -5389,27 +5389,43 @@ namespace Opc.Ua.Server
         [ThreadStatic]
         private static Variant[]? t_validationValues;
 
-        /// <summary>
-        /// Browses the references from a node managed by the node manager.
-        /// </summary>
-        /// <remarks>
-        /// The continuation point is created for every browse operation and contains the browse parameters.
-        /// The node manager can store its state information in the Data and Index properties.
-        /// </remarks>
-        /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        public async ValueTask<ContinuationPoint?> BrowseAsync(
+        /// <inheritdoc/>
+        public async ValueTask BrowseAsync(
             OperationContext context,
-            ContinuationPoint continuationPoint,
-            IList<ReferenceDescription> references,
+            ReadOnlyMemory<BrowseOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            if (continuationPoint == null)
-            {
-                throw new ArgumentNullException(nameof(continuationPoint));
-            }
-
             ServerSystemContext systemContext = GetOperationSystemContext(context);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                BrowseOperation operation = operations.Span[ii];
+                try
+                {
+                    await BrowseNodeAsync(context, systemContext, operation, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    operation.SetException(e);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds the references of one node to its page.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private async ValueTask BrowseNodeAsync(
+            OperationContext context,
+            ServerSystemContext systemContext,
+            BrowseOperation operation,
+            CancellationToken cancellationToken)
+        {
+            ContinuationPoint continuationPoint = operation.ContinuationPoint;
 
             // check for valid view.
             ValidateViewDescription(systemContext, continuationPoint.View!);
@@ -5474,7 +5490,7 @@ namespace Opc.Ua.Server
             {
                 INodeBrowser browser = browserContext.Browser;
                 membership = browserContext.ViewMembership;
-                ReserveReferences(references, browser, continuationPoint.MaxResultsToReturn);
+                ReserveReferences(operation, browser);
                 bool defaultPermissionCheck = HasDefaultMember(DefaultMembers.RolePermissionCheck);
 
                 // apply filters to references.
@@ -5535,14 +5551,14 @@ namespace Opc.Ua.Server
                     }
 
                     // check if limit reached.
-                    if (continuationPoint.MaxResultsToReturn != 0 &&
-                        references.Count >= continuationPoint.MaxResultsToReturn)
+                    if (operation.IsPageFull)
                     {
                         browser.Push(reference);
-                        return continuationPoint;
+                        operation.Suspend();
+                        return;
                     }
 
-                    references.Add(description);
+                    operation.AddReference(description);
                 }
             }
             finally
@@ -5550,10 +5566,7 @@ namespace Opc.Ua.Server
                 browserContext.Semaphore.Release();
             }
 
-            // release the continuation point if all done.
-            continuationPoint.Dispose();
-
-            return null!;
+            operation.Complete();
         }
 
         /// <summary>
@@ -5651,16 +5664,16 @@ namespace Opc.Ua.Server
         /// <see cref="kMaxReservedReferences"/>.
         /// </summary>
         private static void ReserveReferences(
-            IList<ReferenceDescription> references,
-            INodeBrowser browser,
-            uint maxResultsToReturn)
+            BrowseOperation operation,
+            INodeBrowser browser)
         {
-            if (references is not List<ReferenceDescription> list || browser is not NodeBrowser nodeBrowser)
+            if (browser is not NodeBrowser nodeBrowser)
             {
                 return;
             }
 
-            long capacity = (long)list.Count + nodeBrowser.RemainingCount;
+            uint maxResultsToReturn = operation.ContinuationPoint.MaxResultsToReturn;
+            long capacity = (long)operation.ReferenceCount + nodeBrowser.RemainingCount;
             if (maxResultsToReturn != 0)
             {
                 capacity = Math.Min(capacity, maxResultsToReturn);
@@ -5668,11 +5681,7 @@ namespace Opc.Ua.Server
 
             // the filters can reject any number of the references: beyond the limit, the list
             // grows with the references that are returned.
-            capacity = Math.Min(capacity, kMaxReservedReferences);
-            if (list.Capacity < capacity)
-            {
-                list.Capacity = (int)capacity;
-            }
+            operation.Reserve((int)Math.Min(capacity, kMaxReservedReferences));
         }
 
         private async ValueTask<ReferenceDescription> GetReferenceDescriptionCoreAsync(
@@ -5775,27 +5784,52 @@ namespace Opc.Ua.Server
             return description;
         }
 
-        /// <summary>
-        /// Returns the target of the specified browse path fragment(s).
-        /// </summary>
-        /// <remarks>
-        /// If reference exists but the node manager does not know the browse name it must
-        /// return the NodeId as an unresolvedTargetIds. The caller will try to check the
-        /// browse name.
-        /// </remarks>
-        public virtual async ValueTask TranslateBrowsePathAsync(
+        /// <inheritdoc/>
+        public async ValueTask TranslateBrowsePathsAsync(
             OperationContext context,
-            NodeHandle sourceHandle,
-            RelativePathElement relativePath,
-            IList<ExpandedNodeId> targetIds,
-            IList<NodeId> unresolvedTargetIds,
+            ReadOnlyMemory<TranslateOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
+            var operationCache = new Dictionary<NodeId, NodeState>();
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                TranslateOperation operation = operations.Span[ii];
+                try
+                {
+                    await TranslateStepAsync(context, systemContext, operation, operationCache, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    operation.SetException(e);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds the targets of the references of one source node that match a path element.
+        /// </summary>
+        /// <remarks>
+        /// If a reference exists but the node manager does not know the browse name of its
+        /// target, the target is added as an unresolved one and the dispatcher checks the
+        /// browse name.
+        /// </remarks>
+        private async ValueTask TranslateStepAsync(
+            OperationContext context,
+            ServerSystemContext systemContext,
+            TranslateOperation operation,
+            IDictionary<NodeId, NodeState> operationCache,
+            CancellationToken cancellationToken)
+        {
+            RelativePathElement relativePath = operation.Element;
 
             // check for valid handle.
-            NodeHandle? handle = IsHandleInNamespace(sourceHandle);
+            NodeHandle? handle = IsHandleInNamespace(operation.Handle);
 
             if (handle == null)
             {
@@ -5838,7 +5872,7 @@ namespace Opc.Ua.Server
 
                     if (context.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey((NodeId)reference.TargetId) == true)
                     {
-                        unresolvedTargetIds.Add((NodeId)reference.TargetId);
+                        operation.AddUnresolvedTarget((NodeId)reference.TargetId);
                         continue;
                     }
 
@@ -5858,7 +5892,7 @@ namespace Opc.Ua.Server
                         // the target may be a reference to a node in another node manager.
                         if (!IsNodeIdInNamespace(targetId))
                         {
-                            unresolvedTargetIds.Add((NodeId)reference.TargetId);
+                            operation.AddUnresolvedTarget((NodeId)reference.TargetId);
                             continue;
                         }
 
@@ -5891,10 +5925,9 @@ namespace Opc.Ua.Server
                     }
 
                     // check browse name.
-                    if (target.BrowseName == relativePath.TargetName &&
-                        !targetIds.Contains(reference.TargetId))
+                    if (target.BrowseName == relativePath.TargetName)
                     {
-                        targetIds.Add(reference.TargetId);
+                        operation.AddTarget(reference.TargetId);
                     }
                 }
             }

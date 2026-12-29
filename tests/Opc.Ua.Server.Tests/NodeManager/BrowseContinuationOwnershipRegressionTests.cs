@@ -69,10 +69,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BrowseHarness();
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new InvalidOperationException("browse failure"));
+            harness.Manager.SetupBrowseFailure(new InvalidOperationException("browse failure"));
 
             (ArrayOf<BrowseResult> results, _) = await harness.Master.BrowseNextAsync(
                 harness.Context, false, [Token(point)]).ConfigureAwait(false);
@@ -82,83 +79,30 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// Verifies that reference-filtering failure releases a replacement continuation without double-disposing the
-        /// original.
+        /// Verifies that a reference-filtering failure releases the suspended continuation.
         /// </summary>
         [Test]
-        public async Task FilteringFailureReleasesTheReplacementContinuationAsync()
+        public async Task FilteringFailureReleasesTheSuspendedContinuationAsync()
         {
             using var harness = new BrowseHarness();
-            var originalResource = new Mock<IDisposable>();
-            var replacementResource = new Mock<IDisposable>();
-            ContinuationPoint point = harness.AddPoint(originalResource);
-            ContinuationPoint replacement = harness.NewPoint(replacementResource);
+            var resource = new Mock<IDisposable>();
+            ContinuationPoint point = harness.AddPoint(resource);
             harness.Manager.SetupSequence(value => value.GetNodeMetadataAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(),
                     It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(harness.Metadata)
                 .ThrowsAsync(new InvalidOperationException("reference metadata failure"));
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
+            harness.Manager.SetupBrowse((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                     CancellationToken _) =>
                 {
-                    current.Dispose();
                     references.Add(new ReferenceDescription { NodeId = harness.Metadata.NodeId, Unfiltered = true });
-                    return new ValueTask<ContinuationPoint?>(replacement);
+                    return new ValueTask<ContinuationPoint?>(current);
                 });
 
             (ArrayOf<BrowseResult> results, _) = await harness.Master.BrowseNextAsync(
                 harness.Context, false, [Token(point)]).ConfigureAwait(false);
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
-            originalResource.Verify(value => value.Dispose(), Times.Once);
-            replacementResource.Verify(value => value.Dispose(), Times.Once);
-        }
-
-        /// <summary>
-        /// Verifies that a replacement continuation keeps its issuing generation after the original is disposed.
-        /// </summary>
-        [Test]
-        public async Task ReplacedContinuationRetainsIssuingGenerationAfterOriginalDisposedAsync()
-        {
-            using var harness = new BrowseHarness();
-            var originalResource = new Mock<IDisposable>();
-            var replacementResource = new Mock<IDisposable>();
-            ContinuationPoint original = harness.AddPoint(originalResource);
-            ContinuationPoint replacement = harness.NewPoint(replacementResource);
-            NodeManagerGenerationReference? generation = original.Generation;
-
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
-                    CancellationToken _) =>
-                {
-                    references.Add(new ReferenceDescription { NodeId = harness.Metadata.NodeId });
-                    if (ReferenceEquals(current, original))
-                    {
-                        current.Dispose();
-                        return new ValueTask<ContinuationPoint?>(replacement);
-                    }
-                    return new ValueTask<ContinuationPoint?>((ContinuationPoint?)null);
-                });
-
-            (ArrayOf<BrowseResult> first, _) = await harness.Master.BrowseNextAsync(
-                harness.Context, false, [Token(original)]).ConfigureAwait(false);
-
-            Assert.That(first[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(first[0].ContinuationPoint.IsEmpty, Is.False);
-            Assert.That(replacement.Generation, Is.SameAs(generation));
-
-            (ArrayOf<BrowseResult> second, _) = await harness.Master.BrowseNextAsync(
-                harness.Context, false, [first[0].ContinuationPoint]).ConfigureAwait(false);
-
-            Assert.That(second[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(second[0].ContinuationPoint.IsEmpty, Is.True);
-            Assert.That(second[0].References, Has.Count.EqualTo(1));
-            originalResource.Verify(value => value.Dispose(), Times.Once);
-            replacementResource.Verify(value => value.Dispose(), Times.Once);
+            resource.Verify(value => value.Dispose(), Times.Once);
         }
 
         /// <summary>
@@ -193,10 +137,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BrowseHarness();
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> _,
+            harness.Manager.SetupBrowse((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> _,
                     CancellationToken _) =>
                 {
                     current.Dispose();
@@ -289,7 +230,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId id, CancellationToken _) =>
                     new ValueTask<NodeHandle?>(new NodeHandle { NodeId = id }));
-            harness.Manager.Setup(value => value.TranslateBrowsePathAsync(
+            harness.Manager.TranslateCalls().Setup(value => value.TranslateBrowsePathAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,
@@ -348,10 +289,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var secondResource = new Mock<IDisposable>();
             ContinuationPoint first = harness.AddPoint(firstResource);
             ContinuationPoint second = harness.AddPoint(secondResource);
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
+            harness.Manager.SetupBrowse((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                     CancellationToken token) =>
                 {
                     if (ReferenceEquals(current, second))
@@ -379,10 +317,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var harness = new BrowseHarness();
             var resource = new Mock<IDisposable>();
             ContinuationPoint point = harness.AddPoint(resource);
-            harness.Manager.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
+            harness.Manager.SetupBrowse((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                     CancellationToken _) =>
                 {
                     harness.Points.Clear();
@@ -469,8 +404,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(results[0].ContinuationPoint.IsEmpty, Is.True);
             harness.Manager.Verify(value => value.BrowseAsync(
                 It.IsAny<OperationContext>(),
-                It.IsAny<ContinuationPoint>(),
-                It.IsAny<IList<ReferenceDescription>>(),
+                It.IsAny<ReadOnlyMemory<BrowseOperation>>(),
                 It.IsAny<CancellationToken>()), Times.Never);
             resource.Verify(value => value.Dispose(), Times.Once);
         }
@@ -581,10 +515,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void ReturnAnotherPage()
             {
-                Manager.Setup(value => value.BrowseAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                        It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
+                Manager.SetupBrowse((OperationContext _, ContinuationPoint current, IList<ReferenceDescription> references,
                         CancellationToken _) =>
                     {
                         current.Data ??= new BrowseContinuationData(Metadata.NodeId);
@@ -698,8 +629,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             store.Verify(value => value.RestoreBrowse(token), Times.Once);
             store.VerifyNoOtherCalls();
             harness.Manager.Verify(value => value.BrowseAsync(
-                It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<OperationContext>(),
+                It.IsAny<ReadOnlyMemory<BrowseOperation>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
             resource.Verify(value => value.Dispose(), Times.Once);
         }
 
@@ -722,10 +654,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<OperationContext>(), handle, It.IsAny<BrowseResultMask>(),
                     It.IsAny<CancellationToken>())).ReturnsAsync(metadata);
                 ContinuationPoint? issued = null;
-                proxy.Setup(value => value.BrowseAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                    It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()))
-                    .Returns((OperationContext _, ContinuationPoint current,
+                proxy.SetupBrowse((OperationContext _, ContinuationPoint current,
                         IList<ReferenceDescription> references, CancellationToken _) =>
                     {
                         issued ??= current;
@@ -776,8 +705,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(generation.Gate.ActiveCount, Is.Zero);
                     Assert.That(master.AsyncNodeManagers, Does.Not.Contain(proxy.Object));
                     proxy.Verify(value => value.BrowseAsync(
-                        It.IsAny<OperationContext>(), It.IsAny<ContinuationPoint>(),
-                        It.IsAny<IList<ReferenceDescription>>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+                It.IsAny<OperationContext>(),
+                It.IsAny<ReadOnlyMemory<BrowseOperation>>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(2));
                     resource.Verify(value => value.Dispose(), Times.Once);
                 }
                 finally

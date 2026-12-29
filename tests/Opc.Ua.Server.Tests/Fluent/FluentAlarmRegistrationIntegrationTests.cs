@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -556,7 +557,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 ContinuationPoint continuationPoint,
                 IList<ReferenceDescription> references)
             {
-                return BrowseAsync(context, continuationPoint, references);
+                return NodeManagerOperationExtensions.BrowseAsync(this, context, continuationPoint, references);
             }
         }
     }

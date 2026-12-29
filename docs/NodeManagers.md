@@ -310,7 +310,12 @@ ModifyMonitoredItems, SetMonitoringMode, DeleteMonitoredItems and transfer are g
 
 A Call is routed by its `ObjectId`, and the owner of the object resolves the method once with `FindMethodStateAsync(context, request, objectHandle, objectNode)`, which receives the object the routing already resolved. The rules of OPC 10000-4 §5.12.2 apply there: an `ObjectId` that is not an Object or ObjectType is `Bad_NodeIdInvalid` (Table 61); on an ObjectType only a Method without a ModellingRule can be called, so an instance declaration is `Bad_MethodInvalid` (Table 59); a `MethodId` that names the declaration on the type definition of an Object resolves to the Method of the Object with the same BrowseName. For a client request the dispatcher then checks the Call permission on the object and on that Method, and passes the call to the owner with `CallOperation.Method` set. `AsyncCustomNodeManager.CallAsync` executes `operation.Method` on `operation.Node` without another lookup or permission check, and answers an operation without a method with `Bad_MethodInvalid`. A manager that resolves its methods differently overrides `FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)`. AddComment, Acknowledge and Confirm called on the ConditionType node itself are `Bad_NodeIdInvalid` before routing (OPC 10000-9).
 
-Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
+Browse and TranslateBrowsePaths work on slices as well, with the following differences:
+
+- **Browse, BrowseNext.** Each `BrowseOperation` is one node and the page of its result. The dispatcher owns the continuation points, the filters of the request (node class, permissions on the target, the view) and the target attributes. The manager adds references in a stable order until `IsPageFull`, then calls `Suspend()` (more to come; its position stays in `ContinuationPoint.Index` / `Data`) or `Complete()`. When filtering leaves room on a page, the dispatcher calls the owner again for the open pages only.
+- **TranslateBrowsePaths.** All paths of a request advance together: each `TranslateOperation` is the next step of one path, a source node of the manager and the `RelativePathElement` to follow. The manager adds matches with `AddTarget` and targets whose BrowseName it does not know with `AddUnresolvedTarget`; the dispatcher checks those, the Browse permission on every node on the way, duplicates and the work limits. An operation without targets has no match.
+
+ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
 
 #### Implementer contract
 
@@ -328,6 +333,10 @@ ValueTask HistoryReadAsync(OperationContext context, HistoryReadDetails details,
     ReadOnlyMemory<HistoryReadOperation> operations, CancellationToken cancellationToken = default);
 ValueTask HistoryUpdateAsync(OperationContext context, Type detailsType,
     ReadOnlyMemory<HistoryUpdateOperation> operations, CancellationToken cancellationToken = default);
+ValueTask BrowseAsync(OperationContext context,
+    ReadOnlyMemory<BrowseOperation> operations, CancellationToken cancellationToken = default);
+ValueTask TranslateBrowsePathsAsync(OperationContext context,
+    ReadOnlyMemory<TranslateOperation> operations, CancellationToken cancellationToken = default);
 // CreateMonitoredItemsAsync, ModifyMonitoredItemsAsync, DeleteMonitoredItemsAsync,
 // SetMonitoringModeAsync and TransferMonitoredItemsAsync follow the same pattern.
 ```
@@ -336,7 +345,7 @@ An operation is a small struct view of one request index. It exposes `Index`, `R
 
 - Every operation passed is the manager's own. There is nothing to skip and nothing to claim.
 - For client requests, permissions were already checked by the dispatcher.
-- Set a result or an error on each operation. An operation left alone is answered `Bad_NodeIdUnknown` (`Bad_MonitoredItemIdInvalid` for monitored-item operations).
+- Set a result or an error on each operation. An operation left alone is answered `Bad_NodeIdUnknown` (`Bad_MonitoredItemIdInvalid` for monitored-item operations; for TranslateBrowsePaths it means that nothing matches).
 - A manager may run concurrently with other managers for the same request, never concurrently with itself for one request. Each operation writes only its own index, so no locking is needed for the results.
 - `Span` cannot be held across `await`. In async code read `operations.Span[i]` into a local before awaiting; the operation struct itself can be kept across awaits.
 - Read: do not charge the response budget. A manager may stop early once its own estimate exceeds `context.ResponseBytesRemaining`.
@@ -363,7 +372,7 @@ public override async ValueTask ReadAsync(
 
 `AsyncCustomNodeManager` implements these methods. It takes the node from `operation.Node`, validates a handle that is not yet validated with `ValidateNodeAsync` (the extension point for dynamic nodes, together with `GetManagerHandleAsync` and `FindNodeInCacheAsync`), and calls the per-node hooks. Its history hooks (`HistoryReadRawModifiedAsync`, `HistoryUpdateDataAsync`, …) receive `IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)>` lists of the manager's own operations.
 
-Handles are typed. `GetManagerHandleAsync` returns a `NodeHandle`, and every place that passes a handle back to a manager (`GetNodeMetadataAsync`, `TranslateBrowsePathAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync`, `ContinuationPoint.NodeToBrowse`, `IMonitoredItem.ManagerHandle`) takes one. A manager that needs its own per-node state derives a class from `NodeHandle` or keeps it in `NodeHandle.ParsedNodeId`. A handle can come from another manager (a browse continuation point, metadata or event subscription call): check ownership with `IsHandleInNamespace` before casting to a derived handle type.
+Handles are typed. `GetManagerHandleAsync` returns a `NodeHandle`, and every place that passes a handle back to a manager (`GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync`, the `Handle` of the operations, `ContinuationPoint.NodeToBrowse`, `IMonitoredItem.ManagerHandle`) takes one. A manager that needs its own per-node state derives a class from `NodeHandle` or keeps it in `NodeHandle.ParsedNodeId`. A handle can come from another manager (a browse continuation point, metadata or event subscription call): check ownership with `IsHandleInNamespace` before casting to a derived handle type.
 
 The master node manager also merges references across managers. Each manager receives an `ExternalReferences` set of its own while `CreateAddressSpaceAsync` runs, tagged with the manager as `Publisher`, and declares in it the references it needs on nodes of other managers. After all managers have created their nodes and historical-access advertisement has been reconciled, the master calls `AddReferencesAsync` on every manager with the union of the sets; a manager adds the references whose source it owns and ignores the others. `MasterNodeManager.GetDeclaredReferences(manager)` returns what one manager declared. An `AsyncCustomNodeManager` fills its set from its activation: its reverse-reference pass, and every `activation.Editor.AddReferenceAsync` or `AddNodeAsync` with a `ParentId` owned by another manager inside a configure step, stage the cross-manager reference there (see [Declaring the address space](#declaring-the-address-space)). A manager that implements `IAsyncNodeManager` directly calls `externalReferences.Add(sourceId, referenceTypeId, isInverse, targetId)`. The target manager then materialises the reference on the node it owns, so a node owned by one manager can be browseable from a parent, folder, metadata object, or notifier owned by another manager. Attaching a child only in the source manager is not enough when the source and target owners differ.
 
@@ -1078,7 +1087,7 @@ expose one to inherit.
 An **`INodeBrowser` is iterated through `NextAsync`** by the async server paths. `Next()` and
 `NextAsync(CancellationToken)` drain the same sequence, and the default `NextAsync` simply wraps
 `Next()`, so a browser that only overrides `Next()` works unchanged. `AsyncCustomNodeManager`
-drives both `BrowseAsync` and `TranslateBrowsePathAsync` through `NextAsync`, which gives a
+drives both `BrowseAsync` and `TranslateBrowsePathsAsync` through `NextAsync`, which gives a
 browser whose references come from I/O — an aggregating server that browses another server, a
 device, a file system — a place to `await` instead of holding a request worker on a blocking
 call. Creation stays synchronous: `OnCreateBrowser` and `CreateBrowser` build the browser under

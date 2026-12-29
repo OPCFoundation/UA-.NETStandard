@@ -401,11 +401,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             point.ValidateOverrideReferences(empty, source, new Mock<ISystemContext>().Object);
             point.ValidateOverrideTarget(empty, nodeId);
-            using var successor = new ContinuationPoint { OverrideOwners = point.OverrideOwners };
-            successor.ShareOverrideDependencies(point);
 
             Assert.That(point.OverrideTargets, Is.Null);
-            Assert.That(successor.OverrideTargets, Is.Null);
             Assert.DoesNotThrow(() => point.ValidateOverrideOwners(empty));
             var published = View([CreateOverrideManager(nodeId)],
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
@@ -414,10 +411,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
-        /// A browse created while an override exists records its targets and shares them with a successor.
+        /// A browse created while an override exists records its targets.
         /// </summary>
         [Test]
-        public void ContinuationPointWithOverridesTracksAndSharesTargets()
+        public void ContinuationPointWithOverridesTracksTargets()
         {
             var overridden = new NodeId(29878u);
             var target = new NodeId(29880u);
@@ -428,14 +425,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [overridden] = snapshot.GetGeneration(snapshot.NodeOverrides[overridden]).Reference
             };
             using var point = new ContinuationPoint { OverrideOwners = owners };
-            using var successor = new ContinuationPoint { OverrideOwners = owners };
-            successor.ShareOverrideDependencies(point);
 
             point.ValidateOverrideTarget(snapshot, target);
 
             Assert.That(point.OverrideTargets, Is.Not.Null);
             Assert.That(point.OverrideTargets!.ContainsKey(target), Is.True);
-            Assert.That(successor.OverrideTargets, Is.SameAs(point.OverrideTargets));
         }
 
         /// <summary>

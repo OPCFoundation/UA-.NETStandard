@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -126,6 +128,20 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < references.Count; ii++)
             {
                 size += Estimate(references[ii]);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// A lower bound of the encoded size of a browse result with the references, without
+        /// copying the list to an array.
+        /// </summary>
+        public static long Estimate(List<ReferenceDescription>? references)
+        {
+            long size = MinBrowseResultSize;
+            for (int ii = 0; ii < (references?.Count ?? 0); ii++)
+            {
+                size += Estimate(references![ii]);
             }
             return size;
         }

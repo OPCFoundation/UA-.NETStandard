@@ -221,20 +221,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Shares dependency state when a manager replaces its continuation object.
-        /// </summary>
-        internal void ShareOverrideDependencies(ContinuationPoint previous)
-        {
-            if (ReferenceEquals(previous, this))
-            {
-                return;
-            }
-            m_overrideDependencies = TracksOverrideDependencies
-                ? previous.GetOverrideDependencies()
-                : previous.m_overrideDependencies;
-        }
-
-        /// <summary>
         /// Gets the dependency state, creating it on first use.
         /// </summary>
         private OverrideDependencies GetOverrideDependencies()
@@ -342,7 +328,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The observed targets and captured source references, shared by successor points.
+        /// The observed targets and captured source references.
         /// </summary>
         private sealed class OverrideDependencies
         {

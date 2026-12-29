@@ -108,7 +108,7 @@ namespace Opc.Ua.Server.Tests
                     .Returns((OperationContext _, NodeHandle handle, BrowseResultMask _, CancellationToken _) =>
                         new ValueTask<NodeMetadata?>(metadata[handle.NodeId]));
                 manager
-                    .Setup(m => m.TranslateBrowsePathAsync(
+                    .TranslateCalls().Setup(m => m.TranslateBrowsePathAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeHandle>(),
                         It.IsAny<RelativePathElement>(),

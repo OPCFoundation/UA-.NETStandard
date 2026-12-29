@@ -274,18 +274,6 @@ namespace Opc.Ua.Server
             m_serviceDispatch.UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
         }
 
-        /// <summary>
-        /// Translates a browse path.
-        /// </summary>
-        protected ValueTask<ServiceResult> TranslateBrowsePathAsync(
-            OperationContext context,
-            BrowsePath browsePath,
-            BrowsePathResult result,
-            CancellationToken cancellationToken)
-        {
-            return m_serviceDispatch.TranslateBrowsePathAsync(context, browsePath, result, cancellationToken);
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask<(ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> BrowseAsync(
             OperationContext context,
@@ -314,50 +302,6 @@ namespace Opc.Ua.Server
                 context,
                 releaseContinuationPoints,
                 continuationPoints,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Returns the set of references that meet the filter criteria.
-        /// </summary>
-        protected ValueTask<ServiceResult> BrowseAsync(
-            OperationContext context,
-            ViewDescription? view,
-            uint maxReferencesPerNode,
-            bool assignContinuationPoint,
-            BrowseDescription nodeToBrowse,
-            BrowseResult result,
-            CancellationToken cancellationToken = default)
-        {
-            return m_serviceDispatch.BrowseAsync(
-                context,
-                view,
-                maxReferencesPerNode,
-                assignContinuationPoint,
-                nodeToBrowse,
-                result,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Loops until browse is complete for max results reached.
-        /// </summary>
-        protected ValueTask<(
-            ServiceResult serviceResult,
-            ContinuationPoint? cp,
-            ArrayOf<ReferenceDescription> references
-            )> FetchReferencesAsync(
-                OperationContext context,
-                bool assignContinuationPoint,
-                ContinuationPoint cp,
-                ArrayOf<ReferenceDescription> references,
-                CancellationToken cancellationToken = default)
-        {
-            return m_serviceDispatch.FetchReferencesAsync(
-                context,
-                assignContinuationPoint,
-                cp,
-                references,
                 cancellationToken);
         }
 

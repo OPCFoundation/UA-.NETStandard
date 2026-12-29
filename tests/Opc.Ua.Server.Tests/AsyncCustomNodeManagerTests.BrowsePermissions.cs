@@ -421,13 +421,15 @@ namespace Opc.Ua.Server.Tests
                 NodeClassMask = (uint)NodeClass.Method,
                 ResultMask = BrowseResultMask.All
             };
-            var references = new List<ReferenceDescription>();
+            var page = new BrowsePage(0) { Point = continuationPoint };
+            BrowseOperation[] operations = [new BrowseOperation(page)];
 
             using OperationContext context = setup.CreateContext();
-            await setup.Manager.BrowseAsync(context, continuationPoint, references).ConfigureAwait(false);
+            await setup.Manager.BrowseAsync(context, operations).ConfigureAwait(false);
 
-            Assert.That(references, Is.Empty);
-            Assert.That(references.Capacity, Is.InRange(1, 1024));
+            Assert.That(page.State, Is.EqualTo(BrowsePageState.Completed));
+            Assert.That(page.References, Is.Empty);
+            Assert.That(page.References!.Capacity, Is.InRange(1, 1024));
         }
 
         [Test]
