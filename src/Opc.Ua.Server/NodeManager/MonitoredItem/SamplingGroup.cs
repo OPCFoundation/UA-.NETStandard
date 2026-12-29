@@ -756,8 +756,7 @@ namespace Opc.Ua.Server
                 // read values for all enabled items.
                 if (items != null && items.Count > 0)
                 {
-                    bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
-                        m_server, m_nodeManager, null, out var emission);
+                    bool admitted = TryAdmitSample(out var emission);
                     using var emissionLease = emission;
                     if (!admitted)
                     {
@@ -787,6 +786,26 @@ namespace Opc.Ua.Server
             {
                 m_logger.ServerUnexpectedErrorSamplingValues(e);
             }
+        }
+
+        /// <summary>
+        /// Admits a sampling pass, unless the node manager was replaced or removed.
+        /// </summary>
+        /// <param name="emission">
+        /// The admission the pass holds. The retirement of the node manager waits for it without a
+        /// limit. The host of a raw provider waits for the reads itself, up to a limit, so its samples
+        /// are admitted only when they are queued, see <see cref="QueueSample"/>.
+        /// </param>
+        private bool TryAdmitSample(out NodeManagerEventSources.SourceEmissionAdmission? emission)
+        {
+            bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
+                m_server, m_nodeManager, null, out emission);
+            if (m_providerHost != null)
+            {
+                emission?.Dispose();
+                emission = null;
+            }
+            return admitted;
         }
 
         /// <summary>
@@ -1062,7 +1081,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Queues a sampled value, or the error of a failed permission check, on an item.
+        /// Queues a sampled value, or the error of a failed permission check, on an item. A sample of a
+        /// raw provider is not queued when the provider was replaced or removed while it was read.
         /// </summary>
         private void QueueSample(
             ISampledDataChangeMonitoredItem item,
@@ -1072,6 +1092,13 @@ namespace Opc.Ua.Server
             ServiceResult permissionResult,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
+            NodeManagerEventSources.SourceEmissionAdmission? sampleEmission = null;
+            if (m_providerHost != null &&
+                !NodeManagerEventSources.TryCaptureItemEmission(m_server, m_nodeManager, null, out sampleEmission))
+            {
+                return;
+            }
+            using var emissionLease = sampleEmission;
             if (ServiceResult.IsBad(permissionResult))
             {
                 value = DataValue.FromStatusCode(
@@ -1088,7 +1115,8 @@ namespace Opc.Ua.Server
 
             if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem))
             {
-                concreteItem.QueueValueIfCurrent(context, value, error, sourceEmission: sourceEmission);
+                concreteItem.QueueValueIfCurrent(
+                    context, value, error, sourceEmission: sourceEmission ?? sampleEmission);
             }
             else
             {
@@ -1655,8 +1683,7 @@ namespace Opc.Ua.Server
                     Interlocked.CompareExchange(ref m_group.m_session, first.Session, null);
                 }
 
-                bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
-                    m_group.m_server, m_group.m_nodeManager, null, out var emission);
+                bool admitted = m_group.TryAdmitSample(out var emission);
                 using var emissionLease = emission;
                 if (!admitted)
                 {

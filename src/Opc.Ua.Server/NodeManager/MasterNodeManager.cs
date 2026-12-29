@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -2398,11 +2399,13 @@ namespace Opc.Ua.Server
             IReadOnlyCollection<NodeId>? nodeIds,
             CancellationToken cancellationToken)
         {
+            var failures = new List<Exception>();
             await ResolveMonitoredItemSourcesAsync(
                 generation.NodeManager,
                 GetUnresolvedMonitoredItems(generation.Slot, nodeIds),
                 unresolvedOnly: false,
                 generation,
+                failures,
                 cancellationToken).ConfigureAwait(false);
             if (Generations.TryGetOwnerlessSlot(out NodeManagerSlot? ownerless))
             {
@@ -2411,8 +2414,10 @@ namespace Opc.Ua.Server
                     GetUnresolvedMonitoredItems(ownerless, nodeIds),
                     unresolvedOnly: true,
                     generation,
+                    failures,
                     cancellationToken).ConfigureAwait(false);
             }
+            ThrowRecoveryFailures(failures);
         }
 
         /// <summary>
@@ -2444,28 +2449,54 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The node manager associated with the operation.</param>
         /// <param name="monitoredItems">The monitored items included in the operation.</param>
         /// <param name="cancellationToken">The token used to cancel the operation.</param>
-        internal ValueTask ResolveMonitoredItemSourcesAsync(
+        internal async ValueTask ResolveMonitoredItemSourcesAsync(
             IAsyncNodeManager nodeManager,
             IReadOnlyList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken = default)
         {
-            return ResolveMonitoredItemSourcesAsync(
-                nodeManager, monitoredItems, unresolvedOnly: false, expectedGeneration: null, cancellationToken);
+            var failures = new List<Exception>();
+            await ResolveMonitoredItemSourcesAsync(
+                nodeManager,
+                monitoredItems,
+                unresolvedOnly: false,
+                expectedGeneration: null,
+                failures,
+                cancellationToken).ConfigureAwait(false);
+            ThrowRecoveryFailures(failures);
         }
 
         /// <summary>
-        /// Resolves sources without detaching items that were rebound after an ownerless snapshot.
+        /// Reports the items that were not recovered. A single failure is thrown as it is.
+        /// </summary>
+        /// <exception cref="AggregateException">Several items were not recovered.</exception>
+        private static void ThrowRecoveryFailures(List<Exception> failures)
+        {
+            if (failures.Count == 1)
+            {
+                ExceptionDispatchInfo.Capture(failures[0]).Throw();
+            }
+            if (failures.Count > 1)
+            {
+                throw new AggregateException("Some monitored items could not be recovered.", failures);
+            }
+        }
+
+        /// <summary>
+        /// Resolves sources without detaching items that were rebound after an ownerless snapshot. An
+        /// item that fails does not keep the ones after it unresolved.
         /// </summary>
         /// <param name="nodeManager">The node manager associated with the operation.</param>
         /// <param name="monitoredItems">The monitored items included in the operation.</param>
         /// <param name="unresolvedOnly">Whether to skip items rebound since the recovery snapshot was taken.</param>
         /// <param name="expectedGeneration">The exact target when recovering on behalf of publication.</param>
+        /// <param name="failures">Receives the failures of the items.</param>
         /// <param name="cancellationToken">The token used to cancel the operation.</param>
         private async ValueTask ResolveMonitoredItemSourcesAsync(
             IAsyncNodeManager nodeManager,
             IReadOnlyList<IMonitoredItem> monitoredItems,
             bool unresolvedOnly,
             NodeManagerGeneration? expectedGeneration,
+            List<Exception> failures,
             CancellationToken cancellationToken)
         {
             NodeManagerGeneration? generation = GetLiveGeneration(nodeManager);
@@ -2475,7 +2506,6 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            var failures = new List<Exception>();
             foreach (IMonitoredItem monitoredItem in monitoredItems)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -2526,10 +2556,16 @@ namespace Opc.Ua.Server
                     }
                     catch (Exception finalizationFailure) when (finalizationFailure is not OutOfMemoryException)
                     {
-                        throw new AggregateException(
-                            "Source recovery and lost-node finalization both failed.", failure, finalizationFailure);
+                        failures.Add(new AggregateException(
+                            "Source recovery and lost-node finalization both failed.", failure, finalizationFailure));
+                        continue;
                     }
-                    throw;
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    failures.Add(failure);
+                    continue;
                 }
                 if (ServiceResult.IsGood(attachResult))
                 {
@@ -2541,13 +2577,6 @@ namespace Opc.Ua.Server
                 {
                     failures.Add(new ServiceResultException(attachResult));
                 }
-            }
-
-            if (failures.Count > 0)
-            {
-                throw new AggregateException(
-                    "One or more monitored items could not be recovered.",
-                    failures);
             }
         }
 

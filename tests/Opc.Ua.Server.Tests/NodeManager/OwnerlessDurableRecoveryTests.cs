@@ -389,24 +389,118 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Items whose adoption throws do not keep the others unresolved, whether those belong to the same
+        /// slot or to none. All failures are reported.
+        /// </summary>
+        [Test]
+        public async Task FailedAdoptionsDoNotKeepOtherItemsUnresolvedAsync([Values] bool isLastOwnerless)
+        {
+            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                Mock<IAsyncNodeManager> manager = CreateManager(CreateStored(queues).NodeId, out var source);
+                using DataChangeMonitoredItem first = RestoreOwned(1);
+                using DataChangeMonitoredItem second = RestoreOwned(2);
+                using DataChangeMonitoredItem last = isLastOwnerless
+                    ? Restore(server.Object, queues, 3)
+                    : RestoreOwned(3);
+                Claim(first);
+                Claim(second);
+                Claim(last);
+                var failures = new[]
+                {
+                    new InvalidOperationException("The first adoption failed."),
+                    new InvalidOperationException("The second adoption failed.")
+                };
+                Fail(first, failures[0]);
+                Fail(second, failures[1]);
+                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
+                    server, [manager.Object]);
+
+                AggregateException? observed = await Assert.ThrowsAsync<AggregateException>(
+                    async () => await ((IDynamicNodeManagerHost)master)
+                        .ResolveUnresolvedSourcesAsync(manager.Object, null, CancellationToken.None)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+
+                Assert.That(observed!.InnerExceptions, Is.EquivalentTo(failures));
+                Assert.That(last.NodeManager, Is.SameAs(manager.Object));
+                Assert.That(((IMonitoredItemGenerationBinding)first).IsSourceUnavailable, Is.True);
+                Assert.That(((IMonitoredItemGenerationBinding)second).IsSourceUnavailable, Is.True);
+
+                DataChangeMonitoredItem RestoreOwned(uint id)
+                {
+                    return new DataChangeMonitoredItem(
+                        server.Object, manager.Object, new NodeHandle(), CreateStored(queues, id));
+                }
+
+                void Fail(IMonitoredItem item, Exception failure)
+                {
+                    source.Setup(value => value.AdoptSourceAsync(
+                            item, It.IsAny<MonitoredItemAdoption>(), It.IsAny<CancellationToken>()))
+                        .Throws(failure);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A recovery that is cancelled ends with the item it was at, and reports the cancellation.
+        /// </summary>
+        [Test]
+        public async Task CancelledRecoveryDoesNotGoOnWithTheNextItemAsync()
+        {
+            Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
+            using (queues)
+            {
+                using DataChangeMonitoredItem first = Restore(server.Object, queues, 1);
+                using DataChangeMonitoredItem second = Restore(server.Object, queues, 2);
+                Claim(first);
+                Claim(second);
+                using var cancellation = new CancellationTokenSource();
+                Mock<IAsyncNodeManager> manager = CreateManager(first.NodeId, out var source);
+                source.Setup(value => value.AdoptSourceAsync(
+                        It.IsAny<IMonitoredItem>(), It.IsAny<MonitoredItemAdoption>(), It.IsAny<CancellationToken>()))
+                    .Returns((IMonitoredItem _, MonitoredItemAdoption _, CancellationToken token) =>
+                    {
+                        cancellation.Cancel();
+                        token.ThrowIfCancellationRequested();
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+                using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
+                    server, [manager.Object]);
+
+                await Assert.CatchAsync<OperationCanceledException>(
+                    async () => await ((IDynamicNodeManagerHost)master)
+                        .ResolveUnresolvedSourcesAsync(manager.Object, null, cancellation.Token)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+
+                source.Verify(value => value.AdoptSourceAsync(
+                    It.IsAny<IMonitoredItem>(), It.IsAny<MonitoredItemAdoption>(), It.IsAny<CancellationToken>()),
+                    Times.Once);
+            }
+        }
+
+        /// <summary>
         /// Restores an item before any source manager is registered.
         /// </summary>
-        private static DataChangeMonitoredItem Restore(IServerInternal server, MonitoredItemQueueFactory queues)
+        private static DataChangeMonitoredItem Restore(
+            IServerInternal server,
+            MonitoredItemQueueFactory queues,
+            uint id = 41)
         {
-            return new DataChangeMonitoredItem(server, CreateStored(queues));
+            return new DataChangeMonitoredItem(server, CreateStored(queues, id));
         }
 
         /// <summary>
         /// Creates persisted settings with a real, prehydrated data-change queue.
         /// </summary>
-        private static StoredMonitoredItem CreateStored(MonitoredItemQueueFactory queues)
+        private static StoredMonitoredItem CreateStored(MonitoredItemQueueFactory queues, uint id = 41)
         {
-            IDataChangeMonitoredItemQueue queue = queues.CreateDataChangeQueue(false, 41);
+            IDataChangeMonitoredItemQueue queue = queues.CreateDataChangeQueue(false, id);
             queue.ResetQueue(10, false);
             queue.Enqueue(new DataValue(Variant.From(7), StatusCodes.Good), ServiceResult.Good);
             return new StoredMonitoredItem
             {
-                Id = 41,
+                Id = id,
                 SubscriptionId = 1,
                 TypeMask = MonitoredItemTypeMask.DataChange,
                 MonitoringMode = MonitoringMode.Reporting,

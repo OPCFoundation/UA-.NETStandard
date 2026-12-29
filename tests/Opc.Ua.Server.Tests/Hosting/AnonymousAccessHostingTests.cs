@@ -181,6 +181,46 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
+        /// The permissions a provider reports for a user are limited to those of the server default
+        /// where that one decides about the access.
+        /// </summary>
+        [Test]
+        public void ReportedUserRolePermissionsAreLimitedToTheServerDefault([Values(0, 2)] int namespaceIndex)
+        {
+            IServerInternal server = CreateServer(
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.Read)
+                }
+            ]);
+            const uint reported = (uint)(PermissionType.Read | PermissionType.Write);
+
+            ArrayOf<RolePermissionType> limited = NodeManagerRequestValidation.LimitUserRolePermissions(
+                server,
+                new NodeMetadata(null!, new NodeId(42u, (ushort)namespaceIndex)),
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Anonymous,
+                        Permissions = reported
+                    },
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Operator,
+                        Permissions = reported
+                    }
+                ]);
+
+            Assert.That(
+                limited.ToList().Select(entry => entry.Permissions),
+                Is.EqualTo(namespaceIndex == 0
+                    ? new[] { reported, reported }
+                    : [(uint)PermissionType.Read, 0u]));
+        }
+
+        /// <summary>
         /// A grant to a custom role, on the node or on its namespace, is not replaced by the
         /// server default, which only lists the well-known roles.
         /// </summary>

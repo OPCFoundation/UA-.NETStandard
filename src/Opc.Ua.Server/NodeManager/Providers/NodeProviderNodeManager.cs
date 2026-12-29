@@ -328,7 +328,7 @@ namespace Opc.Ua.Server
                     if (attributeId == Attributes.UserRolePermissions)
                     {
                         (error, value) = await LimitRolePermissionsAsync(
-                            context, node, value, cancellationToken).ConfigureAwait(false);
+                            context, metadata, value, cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(error))
                         {
                             operation.SetError(error);
@@ -348,21 +348,24 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Limits what the provider says the user may do to what the metadata of the node allows, so
-        /// a client is not told about an access the host refuses.
+        /// a client is not told about an access the host refuses. The metadata the user gets decides
+        /// about the permissions.
         /// </summary>
         private async ValueTask LimitToNodeAsync(
             OperationContext context,
             ReadOperation operation,
             CancellationToken cancellationToken)
         {
+            uint attributeId = operation.Request.AttributeId;
             (ServiceResult error, NodeMetadata? node) = await GetProviderMetadataAsync(
-                null, operation.Handle, cancellationToken).ConfigureAwait(false);
+                attributeId == Attributes.UserRolePermissions ? context : null,
+                operation.Handle,
+                cancellationToken).ConfigureAwait(false);
             if (node == null)
             {
                 operation.SetError(error);
                 return;
             }
-            uint attributeId = operation.Request.AttributeId;
             DataValue result = operation.Result;
             Variant value = result.WrappedValue;
             if (attributeId == Attributes.UserRolePermissions)
@@ -397,35 +400,33 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits the UserRolePermissions of a node to its role permissions, or to the default ones of
-        /// its namespace, which the host enforces.
+        /// Limits the UserRolePermissions of a node to the permissions the host enforces: those in the
+        /// metadata the user gets, and the defaults of the namespace for the ones it does not have.
         /// </summary>
         private async ValueTask<(ServiceResult Error, Variant Value)> LimitRolePermissionsAsync(
             OperationContext context,
-            NodeMetadata node,
+            NodeMetadata metadata,
             Variant value,
             CancellationToken cancellationToken)
         {
-            if (!value.TryGetStructure(out ArrayOf<RolePermissionType> userRolePermissions))
+            if (!value.TryGetStructure(out ArrayOf<RolePermissionType> reported))
             {
                 return (ServiceResult.Good, value);
             }
-            if (node.RolePermissions.IsEmpty)
+            try
             {
-                try
-                {
-                    node = await AddNamespaceDefaultsAsync(context, node, cancellationToken).ConfigureAwait(false);
-                }
-                catch (ServiceResultException exception)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return (new ServiceResult(exception), Variant.Null);
-                }
+                metadata = await AddNamespaceDefaultsAsync(context, metadata, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (ServiceResultException exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return (new ServiceResult(exception), Variant.Null);
             }
             return (
                 ServiceResult.Good,
                 Variant.FromStructure(
-                    NodeManagerRequestValidation.LimitUserRolePermissions(node, userRolePermissions)));
+                    NodeManagerRequestValidation.LimitUserRolePermissions(Server, metadata, reported)));
         }
 
         /// <inheritdoc/>
@@ -2250,10 +2251,10 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Ends the service of this node manager. The one it was prepared to replace, which goes on
-        /// serving when the reload was given up, does not keep it and its provider. The caller holds
-        /// the gate of the references, so no change reaches a provider that stops.
+        /// serving when the reload was given up, does not keep it and its provider. A caller that goes
+        /// on to stop the provider holds the gate of the references, so no change reaches it then.
         /// </summary>
-        private void EndService()
+        protected void EndService()
         {
             m_isStopped = true;
             if (m_replaced is { } link && link.TryGetTarget(out NodeProviderNodeManager? replaced))

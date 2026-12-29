@@ -54,65 +54,74 @@ namespace Opc.Ua.Server
         internal TimeSpan DrainLimit { get; set; } = TimeSpan.FromSeconds(30);
 
         /// <inheritdoc/>
-        /// <exception cref="ServiceResultException">
-        /// The provider is still read after <see cref="DrainLimit"/>. It is not stopped; another call
-        /// stops it once the reads have ended.
-        /// </exception>
+        /// <remarks>
+        /// The server goes on without a provider that is still read after <see cref="DrainLimit"/>. The
+        /// disposal of the host stops it once the reads have ended.
+        /// </remarks>
         public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
             m_isDeletionPending = true;
             // no sample may reach a provider that is stopped.
             if (!await WaitForSamplingAsync(cancellationToken).ConfigureAwait(false))
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadTimeout,
-                    "The provider is still read {0} s after the sampling stopped.",
-                    DrainLimit.TotalSeconds);
+                EndService();
+                return;
             }
-            await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
-            m_isDeletionPending = false;
+            try
+            {
+                await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
+                m_isDeletionPending = false;
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                // the caller learns that the provider failed to stop, and can delete once more.
+                m_isDeletionPending = false;
+                throw;
+            }
         }
 
         /// <inheritdoc/>
         /// <remarks>
         /// A provider that is still read after <see cref="DrainLimit"/> is stopped and disposed in the
-        /// background, once the reads have ended.
+        /// background, once the reads have ended. Every call waits for the same disposal.
         /// </remarks>
         public override async ValueTask DisposeAsync()
         {
-            bool isDrained = await WaitForSamplingAsync(CancellationToken.None).ConfigureAwait(false);
+            bool isOwn;
+            TaskCompletionSource<bool> disposal;
             lock (m_stopLock)
             {
-                if (m_isDisposedLate)
-                {
-                    return;
-                }
-                m_isDisposedLate = !isDrained;
+                isOwn = m_disposal == null;
+                disposal = m_disposal ??= new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
             }
-            if (isDrained)
+            if (isOwn)
             {
-                await DisposeProviderAsync().ConfigureAwait(false);
-                return;
+                try
+                {
+                    if (await WaitForSamplingAsync(CancellationToken.None).ConfigureAwait(false))
+                    {
+                        await DisposeProviderAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _ = Task.Run(DisposeLateAsync, CancellationToken.None);
+                    }
+                    disposal.SetResult(true);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    disposal.SetException(exception);
+                }
             }
-            m_logger.ProviderStillRead(DrainLimit.TotalSeconds);
-            _ = Task.Run(DisposeLateAsync, CancellationToken.None);
+            await disposal.Task.ConfigureAwait(false);
 
             async Task DisposeLateAsync()
             {
                 try
                 {
                     await StopSamplingAsync().ConfigureAwait(false);
-                    try
-                    {
-                        if (m_isDeletionPending)
-                        {
-                            await base.DeleteAddressSpaceAsync(CancellationToken.None).ConfigureAwait(false);
-                        }
-                    }
-                    finally
-                    {
-                        await DisposeProviderAsync().ConfigureAwait(false);
-                    }
+                    await DisposeProviderAsync().ConfigureAwait(false);
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
@@ -122,10 +131,21 @@ namespace Opc.Ua.Server
 
             async ValueTask DisposeProviderAsync()
             {
-                await base.DisposeAsync().ConfigureAwait(false);
-                m_requestWork.Dispose();
-                m_items.Dispose();
-                m_registrationLock.Dispose();
+                try
+                {
+                    if (m_isDeletionPending)
+                    {
+                        // the deletion did not wait until the reads had ended.
+                        await base.DeleteAddressSpaceAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    await base.DisposeAsync().ConfigureAwait(false);
+                    m_requestWork.Dispose();
+                    m_items.Dispose();
+                    m_registrationLock.Dispose();
+                }
             }
         }
 
@@ -1124,7 +1144,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Runs a request that registers items for sampling, unless the provider is about to stop. The
-        /// stop cancels the request and waits for it, so no item is registered after the sampler ended.
+        /// stop cancels the request, and the provider stops only after the request has ended.
         /// </summary>
         /// <returns><c>false</c> when the provider stops: the request was refused or cut off.</returns>
         private async ValueTask<bool> TryRunAsync(
@@ -1169,12 +1189,16 @@ namespace Opc.Ua.Server
                 }
                 catch (TimeoutException) when (!stopped.IsFaulted)
                 {
-                    return stopped.IsCompleted;
+                    // the limit has passed.
                 }
             }
             if (!stopped.IsCompleted)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (Interlocked.Exchange(ref m_isStillReadLogged, 1) == 0)
+                {
+                    m_logger.ProviderStillRead(DrainLimit.TotalSeconds);
+                }
                 return false;
             }
             await stopped.ConfigureAwait(false);
@@ -1203,8 +1227,20 @@ namespace Opc.Ua.Server
             {
                 // the scope cancels the requests, and waits for them too.
                 m_requestWork.Run(nameof(StopSamplingAsync), _ => new ValueTask(m_requests.WaitForDrainAsync()));
-                await m_requestWork.DisposeAsync().ConfigureAwait(false);
-                await m_items.StopAsync().ConfigureAwait(false);
+                Task requests = m_requestWork.DisposeAsync().AsTask();
+                // a request that ignores the cancellation does not keep the sampling going. The lock is
+                // held only while items change, never while the provider is read.
+                Task samples;
+                await m_registrationLock.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    samples = m_items.StopAsync().AsTask();
+                }
+                finally
+                {
+                    m_registrationLock.Release();
+                }
+                await Task.WhenAll(requests, samples).ConfigureAwait(false);
             }
         }
 
@@ -1251,7 +1287,8 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private readonly Stopwatch m_stopTime = new();
         private Task? m_samplingStopped;
-        private bool m_isDisposedLate;
+        private TaskCompletionSource<bool>? m_disposal;
+        private int m_isStillReadLogged;
         private volatile bool m_isDeletionPending;
     }
 

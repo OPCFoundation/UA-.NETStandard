@@ -623,37 +623,43 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits user role permissions to what the role permissions of the node, or else those of its
-        /// namespace, grant: the server denies the rest, see <see cref="GetRolePermissions"/>.
+        /// Limits the permissions a provider reports for the roles of a user to what
+        /// <c>ValidateRolePermissions</c> grants them.
         /// </summary>
-        /// <param name="node">The metadata of the node with the defaults of its namespace.</param>
-        /// <param name="userRolePermissions">The user role permissions to limit.</param>
+        /// <param name="server">The server, whose defaults apply to a node without any permissions.</param>
+        /// <param name="metadata">The metadata the user gets, with the defaults of the namespace.</param>
+        /// <param name="reported">The permissions to limit.</param>
         internal static ArrayOf<RolePermissionType> LimitUserRolePermissions(
-            NodeMetadata node,
-            ArrayOf<RolePermissionType> userRolePermissions)
+            IServerInternal? server,
+            NodeMetadata metadata,
+            ArrayOf<RolePermissionType> reported)
         {
-            ArrayOf<RolePermissionType> rolePermissions = node.RolePermissions.IsEmpty
-                ? node.DefaultRolePermissions
-                : node.RolePermissions;
-            if (rolePermissions.IsEmpty || userRolePermissions.IsEmpty)
+            ArrayOf<RolePermissionType> rolePermissions = metadata.RolePermissions.IsEmpty
+                ? metadata.DefaultRolePermissions
+                : metadata.RolePermissions;
+            ArrayOf<RolePermissionType> userRolePermissions = metadata.UserRolePermissions.IsEmpty
+                ? metadata.DefaultUserRolePermissions
+                : metadata.UserRolePermissions;
+            bool grantSecurityAdmin = PermissionMetadata.From(metadata).GrantsSecurityAdminBrowseAndCall;
+            if (rolePermissions.IsEmpty && userRolePermissions.IsEmpty)
             {
-                return userRolePermissions;
+                rolePermissions = metadata.NodeId.NamespaceIndex != 0
+                    ? GetNamespaceDefaultRolePermissions(server)
+                    : default;
+                grantSecurityAdmin = false;
+                if (rolePermissions.IsEmpty)
+                {
+                    return reported;
+                }
             }
-            bool grantSecurityAdmin = PermissionMetadata.From(node).GrantsSecurityAdminBrowseAndCall;
             Dictionary<NodeId, PermissionType> roles = GroupByRole(rolePermissions);
             Dictionary<NodeId, PermissionType> userRoles = GroupByRole(userRolePermissions);
-            var limited = new RolePermissionType[userRolePermissions.Count];
-            for (int ii = 0; ii < limited.Length; ii++)
+            return reported.ConvertAll(entry => new RolePermissionType
             {
-                NodeId roleId = userRolePermissions[ii].RoleId;
-                limited[ii] = new RolePermissionType
-                {
-                    RoleId = roleId,
-                    Permissions = (uint)GetRolePermissions(
-                        roleId, rolePermissions, roles, userRolePermissions, userRoles, grantSecurityAdmin)
-                };
-            }
-            return limited;
+                RoleId = entry.RoleId,
+                Permissions = entry.Permissions & (uint)GetRolePermissions(
+                    entry.RoleId, rolePermissions, roles, userRolePermissions, userRoles, grantSecurityAdmin)
+            });
         }
 
         /// <summary>

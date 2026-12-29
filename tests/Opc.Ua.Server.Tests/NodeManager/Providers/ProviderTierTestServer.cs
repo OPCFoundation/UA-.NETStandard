@@ -431,6 +431,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before every read of the provider.</summary>
         public Func<ValueTask>? BeforeRead { get; set; }
 
+        /// <summary>Runs before every read of a node, by path.</summary>
+        public ConcurrentDictionary<string, Func<ValueTask>> BeforeReadOf { get; } = new();
+
         /// <summary>Cancels the last read the host asked for.</summary>
         public CancellationToken LastReadToken { get; private set; }
 
@@ -700,6 +703,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     await beforeRead().ConfigureAwait(false);
                 }
+                for (int ii = 0; !BeforeReadOf.IsEmpty && ii < operations.Length; ii++)
+                {
+                    if (BeforeReadOf.TryGetValue(
+                        operations.Span[ii].Handle!.NodeId.IdentifierAsString, out Func<ValueTask>? beforeReadOf))
+                    {
+                        await beforeReadOf().ConfigureAwait(false);
+                    }
+                }
                 Read(operations.Span);
             }
             finally
@@ -925,9 +936,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Whether the host has disposed the provider.</summary>
         public bool IsDisposed => m_disposed.Task.IsCompleted;
 
+        /// <summary>Whether the provider had stopped when the host disposed it.</summary>
+        public bool IsStoppedAtDispose { get; private set; }
+
+        /// <summary>How often the host disposed the provider.</summary>
+        public int Disposals => Volatile.Read(ref m_disposals);
+
         /// <inheritdoc/>
         public void Dispose()
         {
+            Interlocked.Increment(ref m_disposals);
+            IsStoppedAtDispose = inner.Stopped;
             m_disposed.TrySetResult(true);
         }
 
@@ -980,5 +999,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private readonly TaskCompletionSource<bool> m_disposed =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int m_disposals;
     }
 }

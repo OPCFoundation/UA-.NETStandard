@@ -588,8 +588,9 @@ the methods of the condition find the branch by the EventId.
   both and requires both; it answers `Bad_UserAccessDenied` when only the user is
   denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
   answers itself is limited to what the node allows. `UserRolePermissions` show no
-  permission that the `RolePermissions` of the node, or else the
-  `DefaultRolePermissions` of the namespace, do not grant.
+  permission that the host denies: it combines the `RolePermissions` and the
+  `UserRolePermissions` that `GetMetadataAsync` returns for the user, or else the
+  defaults of the namespace.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -665,8 +666,10 @@ the methods of the condition find the branch by the EventId.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in
-  `ReadAsync` and `GetMetadataAsync`: the server waits 30 seconds for them. After that it
-  goes on without the provider, which is stopped and disposed when the last read has ended.
+  `ReadAsync` and `GetMetadataAsync`: the server waits 30 seconds for a sample. After that the
+  removal, the reload or the shutdown goes on without the provider, which is stopped and
+  disposed when the last read has ended. As with every node manager, it waits for the
+  requests of clients without a limit.
 - Implement `IMonitoringNodeProvider` only for a backend that pushes its changes
   or that has to see every item, such as a server that forwards subscriptions. The
   provider then creates the items with the `IProviderMonitoredItemFactory` of the

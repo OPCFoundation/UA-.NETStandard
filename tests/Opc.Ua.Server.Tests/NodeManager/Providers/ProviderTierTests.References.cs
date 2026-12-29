@@ -209,7 +209,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 release.SetResult(true);
             }
             await Task.WhenAll(addition, stop).WaitAsync(timeout.Token).ConfigureAwait(false);
-            Assert.That(provider.Stopped, Is.EqualTo(!isDisposed));
+            // the disposal also completes the deletion that was given up.
+            Assert.That(provider.Stopped, Is.True);
 
             await AddEventSourceAsync(host, provider, InMemoryId("Plant")).ConfigureAwait(false);
             await DeleteEventSourceAsync(host, provider, InMemoryId("Plant.Line")).ConfigureAwait(false);

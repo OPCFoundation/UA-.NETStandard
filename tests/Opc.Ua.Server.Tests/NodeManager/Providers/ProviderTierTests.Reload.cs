@@ -133,11 +133,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             try
             {
                 await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                ServiceResultException? unfinished = await Assert.ThrowsAsync<ServiceResultException>(
-                    async () => await host.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false))
-                    .ConfigureAwait(false);
-                Assert.That(unfinished!.StatusCode, Is.EqualTo(StatusCodes.BadTimeout));
-
+                await host.DeleteAddressSpaceAsync(timeout.Token).ConfigureAwait(false);
                 await host.DisposeAsync().AsTask().WaitAsync(timeout.Token).ConfigureAwait(false);
                 await Task.Delay(200, timeout.Token).ConfigureAwait(false);
                 Assert.That((inner.Stopped, provider.IsDisposed), Is.EqualTo((false, false)));

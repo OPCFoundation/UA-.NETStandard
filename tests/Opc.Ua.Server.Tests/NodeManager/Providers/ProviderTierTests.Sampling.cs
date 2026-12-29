@@ -485,12 +485,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// A user has no permission that the node, or else its namespace, does not grant, whether the
-        /// provider describes the permissions of the user or answers the attribute itself.
+        /// provider describes the permissions of the user or answers the attribute itself. The host
+        /// also applies the permissions the provider describes for the user, and their defaults.
         /// </summary>
-        [Test]
+        [TestCase(false, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        [TestCase(true, false, true)]
+        [TestCase(true, true, true)]
         public async Task UserRolePermissionsAreLimitedToWhatTheHostGrantsAsync(
-            [Values] bool isAnswered,
-            [Values] bool ofNamespace)
+            bool isAnswered,
+            bool ofNamespace,
+            bool ofUser)
         {
             const PermissionType granted =
                 PermissionType.Browse | PermissionType.Read | PermissionType.ReadRolePermissions;
@@ -507,10 +514,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri);
                     provider.Overlays[SpeedPath] = metadata =>
-                    {
-                        metadata.RolePermissions = ofNamespace ? [] : nodeRoles;
-                        metadata.UserRolePermissions = isAnswered ? nodeRoles : claimed;
-                    };
+                        metadata.RolePermissions = ofNamespace || ofUser ? [] : nodeRoles;
+                    provider.UserOverlays[SpeedPath] = metadata =>
+                        metadata.UserRolePermissions = !isAnswered ? claimed : ofUser && !ofNamespace ? nodeRoles : [];
                     if (isAnswered)
                     {
                         provider.OwnAttributes[Attributes.UserRolePermissions] = Variant.FromStructure(claimed);
@@ -545,9 +551,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 if (defaults != null)
                 {
-                    defaults.DefaultRolePermissions!.Value = roles;
-                    defaults.DefaultRolePermissions.ClearChangeMasks(
-                        m_server.CurrentInstance.DefaultSystemContext, false);
+                    PropertyState<ArrayOf<RolePermissionType>> property = ofUser
+                        ? defaults.DefaultUserRolePermissions!
+                        : defaults.DefaultRolePermissions!;
+                    property.Value = roles;
+                    property.ClearChangeMasks(m_server.CurrentInstance.DefaultSystemContext, false);
                 }
             }
 
