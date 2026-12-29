@@ -72,6 +72,7 @@ namespace Alarms
         /// </summary>
         public void AddManualSample(ISystemContext systemContext, double value, StatusCode statusCode)
         {
+            CancelReset();
             AddSample(systemContext, value, statusCode, GetSampleTime());
         }
 

@@ -120,8 +120,9 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// The value to compare — the process value for a limit alarm, the
         /// deviation from the setpoint for a deviation alarm.
         /// </param>
+        /// <param name="time">The time of the reading or setpoint that caused the evaluation.</param>
         /// <param name="cancellationToken">Cancels before the evaluation.</param>
-        public ValueTask EvaluateAsync(double observed, CancellationToken cancellationToken)
+        public ValueTask EvaluateAsync(double observed, DateTimeUtc time, CancellationToken cancellationToken)
         {
             return m_reporter.EvaluateAsync(
                 current =>
@@ -131,6 +132,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     {
                         State = state,
                         Severity = SeverityOf(state),
+                        Time = time,
                         Message = new LocalizedText(state != LimitAlarmStates.Inactive
                             ? FormattableString.Invariant(
                                 $"{m_processValue.BrowseName.Name} {state} at {observed:G6}.")

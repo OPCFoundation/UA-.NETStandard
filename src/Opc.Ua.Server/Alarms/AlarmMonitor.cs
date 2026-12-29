@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,13 +13,9 @@ namespace Opc.Ua.Server.Alarms
     /// Evaluates an alarm when its input changes and reports the changes of its state.
     /// </summary>
     /// <remarks>
-    /// One thread at a time evaluates the samples and one reports the resulting transitions. So neither waits for
-    /// the event sinks, and an event sink may write to the input. The alarm keeps up to
-    /// <see cref="SampleMonitor.kMaxPending"/> transitions for a sink that is slower than the input. Then the
-    /// newest one is replaced: the state the alarm has in the end and the older transitions are always reported,
-    /// but not each change in between.
+    /// The delay timers and deadbands belong to the evaluation, so it does not wait for the alarm.
     /// </remarks>
-    internal sealed class AlarmMonitor : SampleMonitor
+    internal sealed class AlarmMonitor : ReportingMonitor<AlarmTransition>
     {
         public AlarmMonitor(
             ISystemContext context,
@@ -52,9 +47,6 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <inheritdoc/>
-        protected override bool IsReporting => m_reporting;
-
-        /// <inheritdoc/>
         public override void Start()
         {
             m_delayTimer = TimeProvider.CreateTimer(
@@ -73,96 +65,24 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <inheritdoc/>
-        protected override void OnDisposing()
-        {
-            m_transitions.Clear();
-        }
-
-        /// <inheritdoc/>
         protected override void Evaluate(Sample sample)
         {
             if (GetTransition(sample) is { } transition)
             {
-                WarnIf(Enqueue(transition));
+                Enqueue(transition);
             }
         }
 
         /// <inheritdoc/>
-        protected override void OnEvaluated()
+        protected override ValueTask UpdateAsync(AlarmTransition change)
         {
-            // Handles its own errors. It runs to its end here unless a sink of the alarm is asynchronous.
-            _ = ReportTransitionsAsync();
+            return m_reporter.UpdateAsync(change);
         }
 
-        /// <summary>
-        /// Adds a transition for the reporter, which ignores one that changes nothing.
-        /// </summary>
-        /// <returns>Whether it replaced another one because there are too many.</returns>
-        private bool Enqueue(in AlarmTransition transition)
+        /// <inheritdoc/>
+        protected override bool IsRepeated(in AlarmTransition last, in AlarmTransition next)
         {
-            lock (SyncRoot)
-            {
-                if (IsDisposed || IsLast(transition))
-                {
-                    return false;
-                }
-                bool full = m_transitions.Count >= kMaxPending;
-                if (full)
-                {
-                    m_transitions.RemoveLast();
-                    if (IsLast(transition))
-                    {
-                        return true;
-                    }
-                }
-                m_transitions.AddLast(transition);
-                return full;
-            }
-
-            bool IsLast(in AlarmTransition next)
-            {
-                return m_transitions.Last is { Value: var last } &&
-                    last.State == next.State &&
-                    last.Quality == next.Quality &&
-                    last.Severity == next.Severity;
-            }
-        }
-
-        private async Task ReportTransitionsAsync()
-        {
-            lock (SyncRoot)
-            {
-                if (m_reporting)
-                {
-                    return;
-                }
-                m_reporting = true;
-            }
-            while (true)
-            {
-                AlarmTransition transition;
-                lock (SyncRoot)
-                {
-                    if (m_transitions.First is not { } first)
-                    {
-                        m_reporting = false;
-                        EndOverload();
-                        CompleteDisposal();
-                        return;
-                    }
-                    transition = first.Value;
-                    m_transitions.RemoveFirst();
-                }
-                try
-                {
-                    await m_reporter.ApplyAsync(transition).ConfigureAwait(false);
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    // The reporter keeps the event and delivers it with the next transition.
-                    Logger.AlarmEvaluationFailed(ex, m_alarm.NodeId);
-                }
-            }
+            return last.State == next.State && last.Quality == next.Quality && last.Severity == next.Severity;
         }
 
         private AlarmTransition? GetTransition(Sample sample)
@@ -306,8 +226,6 @@ namespace Opc.Ua.Server.Alarms
         private readonly EventSeverity m_normalSeverity;
         private readonly Func<AlarmEvaluation, LocalizedText>? m_message;
         private ITimer? m_delayTimer;
-        private readonly LinkedList<AlarmTransition> m_transitions = new();
-        private bool m_reporting;
 
         // Used by the evaluation only.
         private LimitAlarmStates m_state;

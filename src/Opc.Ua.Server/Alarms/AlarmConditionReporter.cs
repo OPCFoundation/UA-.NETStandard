@@ -112,25 +112,37 @@ namespace Opc.Ua.Server.Alarms
                 throw new ArgumentNullException(nameof(evaluate));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            lock (m_lifetimeLock)
-            {
-                if (m_disposed != null)
-                {
-                    throw new ObjectDisposedException(nameof(AlarmConditionReporter));
-                }
-                m_running++;
-            }
+            BeginCall();
             try
             {
-                await EvaluateCoreAsync(evaluate, cancellationToken).ConfigureAwait(false);
+                bool caused = await EvaluateCoreAsync(evaluate, cancellationToken).ConfigureAwait(false);
+                if (caused || Alarm.HasQueuedEvents)
+                {
+                    await Alarm.DeliverEventsAsync(caused && m_options.WaitForDelivery, cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
             finally
             {
-                lock (m_lifetimeLock)
-                {
-                    m_running--;
-                    CompleteDisposal();
-                }
+                EndCall();
+            }
+        }
+
+        /// <summary>
+        /// Moves the alarm to a state and leaves the delivery of its event to
+        /// <see cref="ConditionState.DeliverEventsAsync"/>.
+        /// </summary>
+        /// <param name="transition">The new state.</param>
+        internal async ValueTask UpdateAsync(AlarmTransition transition)
+        {
+            BeginCall();
+            try
+            {
+                await EvaluateCoreAsync(_ => transition, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                EndCall();
             }
         }
 
@@ -150,6 +162,27 @@ namespace Opc.Ua.Server.Alarms
             }
         }
 
+        private void BeginCall()
+        {
+            lock (m_lifetimeLock)
+            {
+                if (m_disposed != null)
+                {
+                    throw new ObjectDisposedException(nameof(AlarmConditionReporter));
+                }
+                m_running++;
+            }
+        }
+
+        private void EndCall()
+        {
+            lock (m_lifetimeLock)
+            {
+                m_running--;
+                CompleteDisposal();
+            }
+        }
+
         /// <summary>
         /// Releases the gate once the reporter is disposed and idle. The caller holds the lifetime lock.
         /// </summary>
@@ -162,7 +195,11 @@ namespace Opc.Ua.Server.Alarms
             }
         }
 
-        private async ValueTask EvaluateCoreAsync(
+        /// <summary>
+        /// Evaluates and updates the alarm and notifies its state-change sinks.
+        /// </summary>
+        /// <returns>Whether events were queued.</returns>
+        private async ValueTask<bool> EvaluateCoreAsync(
             Func<LimitAlarmStates, AlarmTransition> evaluate,
             CancellationToken cancellationToken)
         {
@@ -173,9 +210,10 @@ namespace Opc.Ua.Server.Alarms
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!m_evaluated && !m_updatePending)
                 {
-                    ReadAlarm();
+                    await ReadAlarmAsync().ConfigureAwait(false);
                 }
                 AlarmTransition transition = evaluate(m_state);
+                transition = transition with { State = Normalize(transition.State) };
                 if (m_updatePending || HasChanged(transition))
                 {
                     // An application callback that failed leaves a partly updated alarm: the next evaluation
@@ -200,22 +238,47 @@ namespace Opc.Ua.Server.Alarms
             {
                 m_gate.Release();
             }
-            if (caused || Alarm.HasQueuedEvents)
-            {
-                await Alarm.DeliverEventsAsync(caused && m_options.WaitForDelivery, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            return caused;
         }
 
         /// <summary>
         /// Continues from the state the alarm has at the first evaluation, which is not Inactive if it was
         /// restored or driven otherwise before.
         /// </summary>
-        private void ReadAlarm()
+        private async ValueTask ReadAlarmAsync()
         {
             m_quality = Alarm.Quality!.Value;
             m_severity = (EventSeverity)Alarm.Severity!.Value;
             m_state = GetState(Alarm);
+            if (m_options.RequireAcknowledgement)
+            {
+                return;
+            }
+
+            // Nobody has to acknowledge a new alarm that never was active. A restored one, which has the EventId of
+            // its last event, can wait for its acknowledgement.
+            Alarm.EnterTransition(m_context);
+            if (m_state == LimitAlarmStates.Inactive && Alarm.EventId!.Value.IsEmpty && !Alarm.AckedState!.Id!.Value)
+            {
+                SetAcknowledgement(true);
+            }
+            await Alarm.LeaveTransition(out _).NotifyAsync(m_context).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Drops the limits a further one includes: beyond the HighHighLimit a value is beyond the HighLimit too.
+        /// </summary>
+        private static LimitAlarmStates Normalize(LimitAlarmStates state)
+        {
+            if ((state & LimitAlarmStates.HighHigh) != 0)
+            {
+                state &= ~LimitAlarmStates.High;
+            }
+            if ((state & LimitAlarmStates.LowLow) != 0)
+            {
+                state &= ~LimitAlarmStates.Low;
+            }
+            return state;
         }
 
         /// <summary>
@@ -231,11 +294,19 @@ namespace Opc.Ua.Server.Alarms
             {
                 ExclusiveLimitAlarmState exclusive =>
                     GetState(exclusive.LimitState?.CurrentState?.Id?.Value ?? default),
-                NonExclusiveLimitAlarmState { HighHighState.Id.Value: true } => LimitAlarmStates.HighHigh,
-                NonExclusiveLimitAlarmState { LowLowState.Id.Value: true } => LimitAlarmStates.LowLow,
-                NonExclusiveLimitAlarmState { LowState.Id.Value: true } => LimitAlarmStates.Low,
+                NonExclusiveLimitAlarmState nonExclusive => GetStates(nonExclusive),
                 _ => LimitAlarmStates.High
             };
+
+            static LimitAlarmStates GetStates(NonExclusiveLimitAlarmState alarm)
+            {
+                LimitAlarmStates state =
+                    (alarm.HighHighState?.Id?.Value == true ? LimitAlarmStates.HighHigh : default) |
+                    (alarm.HighState?.Id?.Value == true ? LimitAlarmStates.High : default) |
+                    (alarm.LowState?.Id?.Value == true ? LimitAlarmStates.Low : default) |
+                    (alarm.LowLowState?.Id?.Value == true ? LimitAlarmStates.LowLow : default);
+                return state == LimitAlarmStates.Inactive ? LimitAlarmStates.High : Normalize(state);
+            }
 
             static LimitAlarmStates GetState(NodeId stateId)
             {
@@ -305,6 +376,11 @@ namespace Opc.Ua.Server.Alarms
             }
             if (stateChanged && active && m_options.RequireAcknowledgement)
             {
+                if (m_newBranch == null)
+                {
+                    // Without a branch only the events of the new state can be acknowledged.
+                    Alarm.ReplaceReportedState();
+                }
                 SetAcknowledgement(false);
             }
             else if (m_newBranch != null)
@@ -400,7 +476,7 @@ namespace Opc.Ua.Server.Alarms
         {
             condition.Time!.Value = time;
             condition.ReceiveTime!.Value = receiveTime;
-            condition.QueueEvent(m_context, isRepeated: true);
+            condition.QueueEvent(m_context);
         }
 
         private readonly ISystemContext m_context;

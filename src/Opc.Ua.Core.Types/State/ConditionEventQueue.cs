@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -48,6 +47,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether a new event replaces another one.
+        /// </summary>
+        public bool IsFull
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_events.Count >= kMaxEvents;
+                }
+            }
+        }
+
+        /// <summary>
         /// Whether the event with an EventId waits for its delivery.
         /// </summary>
         public bool Contains(ByteString eventId)
@@ -65,11 +78,7 @@ namespace Opc.Ua
         /// <param name="context">The context to report the event with.</param>
         /// <param name="condition">The condition or the branch that reports the event.</param>
         /// <param name="snapshot">The state to report.</param>
-        /// <param name="isRepeated">
-        /// Whether an event that a sink rejected stays in the queue; otherwise it is lost.
-        /// </param>
-        public void Enqueue(
-            ISystemContext context, ConditionState condition, InstanceStateSnapshot snapshot, bool isRepeated)
+        public void Enqueue(ISystemContext context, ConditionState condition, InstanceStateSnapshot snapshot)
         {
             lock (m_lock)
             {
@@ -77,7 +86,7 @@ namespace Opc.Ua
                 {
                     MakeRoom(ReferenceEquals(condition, m_condition));
                 }
-                m_events.AddLast(new PendingEvent(context, condition, snapshot, isRepeated));
+                m_events.AddLast(new PendingEvent(context, condition, snapshot));
                 m_eventIds.Add(snapshot.ConditionEventId);
             }
         }
@@ -194,7 +203,7 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Delivers the events unless another call does.
+        /// Delivers the events unless another call does. An event that a sink rejects stays in the queue.
         /// </summary>
         public void Deliver()
         {
@@ -202,29 +211,23 @@ namespace Opc.Ua
             {
                 return;
             }
-            ExceptionDispatchInfo? failure = null;
             while (TryGetNext() is { } pending)
             {
                 try
                 {
                     pending.Condition.ReportEvent(pending.Context, pending.Snapshot);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    failure ??= ExceptionDispatchInfo.Capture(ex);
-                    if (pending.IsRepeated)
-                    {
-                        End();
-                        break;
-                    }
+                    End();
+                    throw;
                 }
                 RemoveFirst();
             }
-            failure?.Throw();
         }
 
         /// <summary>
-        /// Delivers the events. An event whose delivery is canceled stays in the queue.
+        /// Delivers the events. An event that a sink rejects or whose delivery is canceled stays in the queue.
         /// </summary>
         /// <param name="wait">
         /// Whether to wait for a delivery that is running: it can end before the events of the caller or fail.
@@ -241,7 +244,6 @@ namespace Opc.Ua
                 }
                 await running.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            ExceptionDispatchInfo? failure = null;
             while (TryGetNext() is { } pending)
             {
                 try
@@ -250,18 +252,13 @@ namespace Opc.Ua
                     await pending.Condition.ReportEventAsync(pending.Context, pending.Snapshot, cancellationToken)
                         .ConfigureAwait(false);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    failure ??= ExceptionDispatchInfo.Capture(ex);
-                    if (pending.IsRepeated || cancellationToken.IsCancellationRequested)
-                    {
-                        End();
-                        break;
-                    }
+                    End();
+                    throw;
                 }
                 RemoveFirst();
             }
-            failure?.Throw();
         }
 
         /// <summary>
@@ -356,9 +353,8 @@ namespace Opc.Ua
         /// <param name="Context">The context to report the event with.</param>
         /// <param name="Condition">The condition or the branch that reports the event.</param>
         /// <param name="Snapshot">The state to report.</param>
-        /// <param name="IsRepeated">Whether the event stays in the queue when a sink rejects it.</param>
         private sealed record class PendingEvent(
-            ISystemContext Context, ConditionState Condition, InstanceStateSnapshot Snapshot, bool IsRepeated)
+            ISystemContext Context, ConditionState Condition, InstanceStateSnapshot Snapshot)
         {
             /// <summary>The notification of its state.</summary>
             public long Notification { get; set; } = kInTransition;

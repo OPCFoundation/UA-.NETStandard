@@ -1030,27 +1030,35 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// Captures what the alarms compare with their limits.
         /// </summary>
         /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
-        private (double? Reading, double? Deviation) CaptureEvaluation(bool limit)
+        private Evaluation? CaptureEvaluation(bool limit)
         {
             if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
-                return (null, null);
+                return null;
             }
             double reported = Reported;
-            return (limit ? reported : null, reported - m_setpoint);
+            return new Evaluation(
+                limit ? reported : null,
+                reported - m_setpoint,
+                limit ? Signal.Timestamp : m_timeProvider.GetUtcNow().UtcDateTime);
         }
 
         /// <summary>
         /// Adds a captured evaluation. While a handler keeps failing the evaluations wait, so a new one replaces
         /// the newest if there are too many: the last values and the older ones are always evaluated.
         /// </summary>
-        private void AddEvaluation((double? Reading, double? Deviation) evaluation)
+        private void AddEvaluation(Evaluation? captured)
         {
+            if (captured is not { } evaluation)
+            {
+                // The reading is not usable: the alarms keep their state.
+                return;
+            }
             if (m_evaluations.Count >= kMaxEvaluations)
             {
-                (double? reading, double? deviation) = m_evaluations[^1];
+                Evaluation replaced = m_evaluations[^1];
                 m_evaluations.RemoveAt(m_evaluations.Count - 1);
-                evaluation = (evaluation.Reading ?? reading, evaluation.Deviation ?? deviation);
+                evaluation = evaluation with { Reading = evaluation.Reading ?? replaced.Reading };
             }
             m_evaluations.Add(evaluation);
         }
@@ -1074,16 +1082,17 @@ namespace Opc.Ua.Machinery.Server.Builders
             var deliveries = new List<Task>();
             try
             {
-                foreach ((double? reading, double? deviation) in m_evaluations)
+                foreach (Evaluation evaluation in m_evaluations)
                 {
-                    if (m_limitAlarm != null && reading != null)
+                    if (m_limitAlarm != null && evaluation.Reading is { } reading)
                     {
-                        deliveries.Add(m_limitAlarm.EvaluateAsync(reading.Value, CancellationToken.None).AsTask());
+                        deliveries.Add(m_limitAlarm.EvaluateAsync(
+                            reading, evaluation.Time, CancellationToken.None).AsTask());
                     }
-                    if (m_deviationAlarm != null && deviation != null)
+                    if (m_deviationAlarm != null && evaluation.Deviation is { } deviation)
                     {
-                        deliveries.Add(
-                            m_deviationAlarm.EvaluateAsync(deviation.Value, CancellationToken.None).AsTask());
+                        deliveries.Add(m_deviationAlarm.EvaluateAsync(
+                            deviation, evaluation.Time, CancellationToken.None).AsTask());
                     }
                 }
             }
@@ -1212,7 +1221,15 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// The readings and deviations the alarms are evaluated with after the handlers of their write ran, or
         /// with the next write if a handler failed. Null stands for a value the write does not change.
         /// </summary>
-        private readonly List<(double? Reading, double? Deviation)> m_evaluations = [];
+        private readonly List<Evaluation> m_evaluations = [];
+
+        /// <summary>
+        /// What the alarms compare with their limits.
+        /// </summary>
+        /// <param name="Reading">The reading, or null if only the setpoint changed.</param>
+        /// <param name="Deviation">The deviation of the reading from the setpoint, or null without one.</param>
+        /// <param name="Time">The source timestamp of the reading, or the time the setpoint changed.</param>
+        private readonly record struct Evaluation(double? Reading, double? Deviation, DateTimeUtc Time);
 
         /// <summary>The largest number of evaluations that wait for a failing handler.</summary>
         private const int kMaxEvaluations = 100;

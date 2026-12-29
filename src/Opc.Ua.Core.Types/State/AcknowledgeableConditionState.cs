@@ -378,9 +378,9 @@ namespace Opc.Ua
                 return StatusCodes.BadConditionBranchAlreadyAcked;
             }
 
-            if (!reported.IsLive)
+            if (!reported.IsLive || reported.IsReplaced)
             {
-                // the branch that reported the EventId no longer exists.
+                // the branch that reported the EventId no longer exists, or a later state replaced the reported one.
                 return StatusCodes.BadEventIdUnknown;
             }
 
@@ -566,9 +566,9 @@ namespace Opc.Ua
                 return StatusCodes.BadConditionBranchAlreadyConfirmed;
             }
 
-            if (!reported.IsLive)
+            if (!reported.IsLive || reported.IsReplaced)
             {
-                // the branch that reported the EventId no longer exists.
+                // the branch that reported the EventId no longer exists, or a later state replaced the reported one.
                 return StatusCodes.BadEventIdUnknown;
             }
 

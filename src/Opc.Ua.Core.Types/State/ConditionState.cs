@@ -720,7 +720,7 @@ namespace Opc.Ua
                 // report a state change event.
                 if (EventsMonitored())
                 {
-                    QueueEvent(context, isRepeated: false);
+                    QueueEvent(context);
                     GetRootCondition().m_deliverEvents = true;
                 }
             }
@@ -762,20 +762,34 @@ namespace Opc.Ua
             }
             cancellationToken.ThrowIfCancellationRequested();
             await ChangeAsync(
-                context,
-                () =>
-                {
-                    bool report = change();
-                    if (report && EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
-                    {
-                        UpdateRetainState();
-                        StartNewEvent(sourceTime);
-                        QueueEvent(context, isRepeated: true);
-                        GetRootCondition().m_deliverEvents = true;
-                    }
-                    NotifyStateChange(context);
-                },
-                cancellationToken).ConfigureAwait(false);
+                context, () => ChangeAndQueueEvent(context, change, sourceTime), cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Does the same as <see cref="ReportChangeAsync"/>, but leaves the delivery of the event to the caller.
+        /// </summary>
+        internal async ValueTask QueueChangeAsync(ISystemContext context, Func<bool> change, DateTimeUtc sourceTime)
+        {
+            StateNotification notification = ChangeState(
+                context, () => ChangeAndQueueEvent(context, change, sourceTime), out _);
+            await notification.NotifyAsync(context).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Changes the condition and queues its event. The caller is in a transition.
+        /// </summary>
+        private void ChangeAndQueueEvent(ISystemContext context, Func<bool> change, DateTimeUtc sourceTime)
+        {
+            bool report = change();
+            if (report && EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
+            {
+                UpdateRetainState();
+                StartNewEvent(sourceTime);
+                QueueEvent(context);
+                GetRootCondition().m_deliverEvents = true;
+            }
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -793,19 +807,7 @@ namespace Opc.Ua
             params NodeState?[] first)
         {
             ConditionState root = GetRootCondition();
-            StateNotification notification;
-            bool deliver;
-            EnterTransition(context);
-            try
-            {
-                change();
-            }
-            catch
-            {
-                root.LeaveTransition(out _).Fail();
-                throw;
-            }
-            notification = root.LeaveTransition(out deliver);
+            StateNotification notification = ChangeState(context, change, out bool deliver);
             try
             {
                 deliver |= await notification.NotifyAsync(context, first).ConfigureAwait(false);
@@ -820,6 +822,78 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Runs a change in one transition.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="change">Changes the condition with its synchronous methods.</param>
+        /// <param name="deliver">Whether the caller has to deliver events after the notification.</param>
+        /// <returns>The notification the caller has to run.</returns>
+        private StateNotification ChangeState(ISystemContext context, Action change, out bool deliver)
+        {
+            ConditionState root = GetRootCondition();
+            EnterTransition(context);
+            try
+            {
+                change();
+            }
+            catch
+            {
+                root.LeaveTransition(out _).Fail();
+                throw;
+            }
+            return root.LeaveTransition(out deliver);
+        }
+
+        /// <summary>
+        /// Runs the handler of the application for a method and then the change of the method, and reports the
+        /// result with one event. The state observers are notified after the event was captured, also of the
+        /// changes the handler makes: what an observer changes in return belongs to a later event.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="handler">The handler, which runs without a lock; null stands for a good result.</param>
+        /// <param name="change">Changes the condition, or null if the handler does.</param>
+        /// <returns>The result of the handler or of the change.</returns>
+        private protected ServiceResult ChangeByMethod(
+            ISystemContext context, Func<ServiceResult?> handler, Func<ServiceResult>? change)
+        {
+            ConditionState root = GetRootCondition();
+            ConditionState? outer = t_handled;
+            lock (root.m_transitionLock)
+            {
+                root.m_handlers++;
+            }
+            t_handled = root;
+            ServiceResult? result = null;
+            try
+            {
+                result = handler() ?? ServiceResult.Good;
+            }
+            finally
+            {
+                using (EnterTransition(context))
+                {
+                    t_handled = outer;
+                    root.m_handlers--;
+                    if (result != null && change != null && !ServiceResult.IsBad(result))
+                    {
+                        result = change();
+                    }
+                    if (result != null && ServiceResult.IsGood(result))
+                    {
+                        ReportStateChange(context, false);
+                    }
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Whether a method runs a handler of the application, whose changes are not reported yet. The caller holds
+        /// the transition lock.
+        /// </summary>
+        private protected bool IsHandlerRunning => GetRootCondition().m_handlers > 0;
+
+        /// <summary>
         /// Lets the EventId identify the current state after the condition got another EventId.
         /// </summary>
         internal void RecordEventId()
@@ -828,17 +902,25 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Lets no earlier EventId acknowledge or confirm the condition any more, because a state that needs
+        /// attention replaced the one they identify. The caller is in the transition that changes the state.
+        /// </summary>
+        internal void ReplaceReportedState()
+        {
+            m_stateCount++;
+        }
+
+        /// <summary>
         /// Captures the current state as an event that is delivered after those of earlier changes. The caller is
         /// in the transition that changed the state and gave the condition its EventId.
         /// </summary>
         /// <param name="context">The context to report the event with.</param>
-        /// <param name="isRepeated">Whether an event that a sink rejected is delivered again.</param>
-        internal void QueueEvent(ISystemContext context, bool isRepeated)
+        internal void QueueEvent(ISystemContext context)
         {
             var snapshot = new InstanceStateSnapshot();
             snapshot.Initialize(context, this);
             ConditionState root = GetRootCondition();
-            (root.m_eventQueue ??= new ConditionEventQueue(root)).Enqueue(context, this, snapshot, isRepeated);
+            (root.m_eventQueue ??= new ConditionEventQueue(root)).Enqueue(context, this, snapshot);
             root.m_changed ??= [];
 
             // The state can become a branch before the event is delivered: its EventId is known from now on.
@@ -849,6 +931,11 @@ namespace Opc.Ua
         /// Whether captured events of the condition or its branches wait for their delivery.
         /// </summary>
         internal bool HasQueuedEvents => m_eventQueue?.HasEvents == true;
+
+        /// <summary>
+        /// Whether so many events wait for their delivery that a new one replaces another.
+        /// </summary>
+        internal bool HasFullEventQueue => m_eventQueue?.IsFull == true;
 
         /// <summary>
         /// Whether a state observer failed, so that events wait for another notification.
@@ -892,7 +979,8 @@ namespace Opc.Ua
         {
             deliver = false;
             StateNotification notification = default;
-            if (--m_transitionDepth == 0)
+            // The method whose handler runs on this thread notifies and delivers after it captured its event.
+            if (--m_transitionDepth == 0 && !ReferenceEquals(t_handled, this))
             {
                 if (m_changed != null)
                 {
@@ -1495,7 +1583,8 @@ namespace Opc.Ua
             return (EventId is { } eventId ? eventId.Value : default, new ReportedConditionEvent(
                 this, false, false, m_acknowledgeCount, m_confirmCount,
                 acknowledgeable?.AckedState?.Id?.Value == true,
-                acknowledgeable?.ConfirmedState?.Id?.Value == true));
+                acknowledgeable?.ConfirmedState?.Id?.Value == true,
+                m_stateCount));
         }
 
         /// <summary>
@@ -1743,6 +1832,7 @@ namespace Opc.Ua
         /// <param name="ConfirmCount">The confirmations of the owner when the EventId was reported.</param>
         /// <param name="WasAcknowledged">Whether the captured state was already acknowledged.</param>
         /// <param name="WasConfirmed">Whether the captured state was already confirmed.</param>
+        /// <param name="StateCount">The replaced states of the owner when the EventId was reported.</param>
         internal sealed record class ReportedConditionEvent(
             ConditionState Owner,
             bool IsCurrent,
@@ -1750,8 +1840,14 @@ namespace Opc.Ua
             uint AcknowledgeCount,
             uint ConfirmCount,
             bool WasAcknowledged = false,
-            bool WasConfirmed = false)
+            bool WasConfirmed = false,
+            uint StateCount = 0)
         {
+            /// <summary>
+            /// True if another state that needs attention replaced the captured one.
+            /// </summary>
+            public bool IsReplaced => !IsCurrent && Owner.m_stateCount != StateCount;
+
             /// <summary>
             /// True if the captured state was acknowledged or the owner was acknowledged after capture.
             /// </summary>
@@ -1813,11 +1909,25 @@ namespace Opc.Ua
         private protected uint m_confirmCount;
 
         /// <summary>
+        /// The number of states that were replaced without becoming a branch.
+        /// </summary>
+        private uint m_stateCount;
+
+        /// <summary>
         /// Guards the state of the condition and its branches, see <see cref="EnterTransition"/>. Nothing is
         /// reported or notified while it is held. Taken before the other locks.
         /// </summary>
         private readonly Lock m_transitionLock = new();
         private int m_transitionDepth;
+
+        /// <summary>The methods that run a handler of the application, protected by the transition lock.</summary>
+        private int m_handlers;
+
+        /// <summary>
+        /// The condition whose method runs a handler of the application on this thread.
+        /// </summary>
+        [ThreadStatic]
+        private static ConditionState? t_handled;
 
         /// <summary>The condition and branches to notify after the transition in progress.</summary>
         private List<ConditionState>? m_changed;

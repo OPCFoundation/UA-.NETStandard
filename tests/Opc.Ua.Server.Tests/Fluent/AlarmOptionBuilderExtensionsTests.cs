@@ -418,6 +418,116 @@ namespace Opc.Ua.Server.Tests.Fluent
                 Is.EqualTo(new[] { alarm.NodeId }));
         }
 
+        [TestCase("Reset")]
+        [TestCase("Silence")]
+        [TestCase("Suppress")]
+        [TestCase("RemoveFromService")]
+        [TestCase("OneShotShelve")]
+        public async Task EventOfAMethodShowsItsChangeAsync(string name)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            ExclusiveLimitAlarmState alarm = CreateAlarm(manager)
+                .WithLatching().WithSilence().WithSuppression().WithOutOfService()
+                .WithShelving(TimeSpan.FromHours(1))
+                .Alarm;
+            alarm.AutoReportStateChanges = true;
+            alarm.SetAreEventsMonitored(manager.SystemContext, true, true);
+            alarm.SetAcknowledgedState(manager.SystemContext, true);
+            alarm.SetLimitState(manager.SystemContext, LimitAlarmStates.High);
+            if (name != "Silence")
+            {
+                alarm.SetLimitState(manager.SystemContext, LimitAlarmStates.Inactive);
+            }
+            (MethodState? method, BaseVariableState state) = name switch
+            {
+                "Reset" => (alarm.Reset, alarm.LatchedState!.Id!),
+                "Silence" => (alarm.Silence, alarm.SilenceState!.Id!),
+                "Suppress" => (alarm.Suppress, alarm.SuppressedState!.Id!),
+                "RemoveFromService" => (alarm.RemoveFromService, alarm.OutOfServiceState!.Id!),
+                _ => ((MethodState?)alarm.ShelvingState!.OneShotShelve, alarm.SuppressedOrShelved!)
+            };
+            manager.Events.Clear();
+
+            // A sink of the change puts the alarm into another state before the method ends.
+            bool changed = false;
+            state.StateChanged += (context, _, _) =>
+            {
+                if (!changed)
+                {
+                    changed = true;
+                    alarm.SetSeverity(context, EventSeverity.Max);
+                }
+            };
+            Assert.That(await CallAsync(manager, alarm, method), Is.EqualTo(Good));
+
+            Assert.That(changed, Is.True);
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Severity, Is.Not.EqualTo((ushort)EventSeverity.Max));
+        }
+
+        [Test]
+        public async Task ResetFailsIfTheAlarmBecomesActiveMeanwhileAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            ExclusiveLimitAlarmState alarm = CreateAlarm(manager).WithLatching().Alarm;
+            alarm.SetAcknowledgedState(manager.SystemContext, true);
+            alarm.SetLimitState(manager.SystemContext, LimitAlarmStates.High);
+            alarm.SetLimitState(manager.SystemContext, LimitAlarmStates.Inactive);
+            Assert.That(alarm.LatchedState!.Id!.Value, Is.True);
+            alarm.OnResetRequested = (context, _) =>
+            {
+                alarm.SetLimitState(context, LimitAlarmStates.High);
+                return ServiceResult.Good;
+            };
+
+            Assert.That(
+                await CallAsync(manager, alarm, alarm.Reset), Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+
+            Assert.That(alarm.LatchedState.Id.Value, Is.True);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SinksGetTheChangesOfAFailedShelvingAsync(bool throws)
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            int notified = 0;
+            alarm.SuppressedOrShelved!.StateChanged += (_, _, _) => notified++;
+            alarm.OnShelve = (context, condition, _, _, _) =>
+            {
+                condition.SetShelvingState(context, true, true, 0);
+                Assert.That(notified, Is.Zero, "the method did not report the change yet");
+                return throws ? throw new InvalidOperationException("rejected") : StatusCodes.BadInvalidState;
+            };
+
+            StatusCode result = await CallAsync(manager, alarm, alarm.ShelvingState!.OneShotShelve);
+
+            Assert.That(StatusCode.IsBad(result), Is.True);
+            Assert.That(notified, Is.EqualTo(1));
+            Assert.That(manager.Events, Is.Empty);
+        }
+
+        [Test]
+        public async Task ShelvingEndsAfterItWasReportedAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            AlarmConditionShelveEventHandler shelve = alarm.OnShelve!;
+            alarm.OnShelve = (context, condition, shelving, oneShot, time) =>
+            {
+                ServiceResult result = shelve(context, condition, shelving, oneShot, time);
+                manager.Clock.Advance(TimeSpan.FromMinutes(20));
+                Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+                return result;
+            };
+
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+
+            manager.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            AssertUnshelved(alarm);
+        }
+
         [Test]
         public void InvalidArgumentsAreRejected()
         {

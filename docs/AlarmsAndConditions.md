@@ -234,11 +234,13 @@ the message and whether a state must be acknowledged:
   or waits for its acknowledgement keeps its state, and the evaluation continues
   from it.
 - Each published value of the input is evaluated, after the monitored items got it. A
-  delay or sampling interval that ends in the meantime waits for them, too.
-  The evaluation does not wait for the event sinks. If a sink is much slower than the
-  input, up to 100 transitions wait for it. Then a new one replaces the newest of
-  them: the last state is always reported, but not each change before it. The server
-  logs a warning.
+  delay or sampling interval that ends in the meantime waits for them, too. If a sink
+  of the variable fails, the evaluation continues when the variable is published again.
+  The alarm does not wait for the event sinks: its state always follows the input. If a
+  sink is much slower than the input, up to 100 events wait for it. Then a new one
+  replaces the newest of them: the last state is always reported, but not each change
+  before it. The server logs a warning.
+- With `RequireAcknowledgement = false`, a new alarm starts acknowledged.
 - The evaluation of an alarm ends when the alarm is removed from the address space.
 
 Other builder options add the optional parts of an alarm together with their
@@ -296,6 +298,7 @@ before its own events are delivered.
 
 The events of the condition methods and of an expired shelving take the same path.
 They follow the events of earlier transitions and never show a part of a transition.
+If a sink fails, their events are delivered again, too.
 A method does not wait for a delivery that is running, so a client can get the
 response of `Acknowledge` before its event. The state-change sinks of the alarm are
 notified once per transition, after all of its nodes changed and before its event. If
@@ -322,12 +325,20 @@ await alarm.ReportChangeAsync(context, () =>
 The change is one transition: no method, timer or evaluation sees or reports a part of
 it, and its event follows those of earlier transitions. The function runs while the
 condition is locked, so it must not wait for anything. `UpdateOnChange` calls such a
-function for each value a variable publishes.
+function for each value a variable publishes, in their order. If a state-change sink of
+the condition is slower than the variable, up to 100 values wait, and then a new one
+replaces the newest of them.
+
+The latched, silence and shelving states change together with the active state in one
+transition. If you override `SetLatchedState`, `SetSilenceState` or `SetShelvingState`,
+override the synchronous and the asynchronous method: `SetActiveStateAsync` and the
+evaluations call the synchronous ones.
 
 ### Condition branches
 
-By default a new state replaces an unacknowledged one, and only the last event can
-be acknowledged. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
+By default a new state replaces an unacknowledged one. Then the events of the replaced
+state can no longer be acknowledged or confirmed: the methods return
+`Bad_EventIdUnknown`. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
 `AlarmEvaluationOptions` or `AlarmReporterOptions`, an active state that ends
 unacknowledged stays as a branch (Part 9 B.1.3):
 

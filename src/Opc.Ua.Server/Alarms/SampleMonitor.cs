@@ -18,7 +18,8 @@ namespace Opc.Ua.Server.Alarms
     /// also one of a change handler, does not hide the captured one. Later publications and expired timers wait
     /// for the notification of the earlier publications, so the samples are evaluated in their order. A timer
     /// evaluates the last published values, not one that a writer set but did not publish yet. A
-    /// publication whose notification failed is evaluated with the next sample. One thread at a time evaluates.
+    /// publication whose notification failed waits, like all later samples, until the variable was published
+    /// again without a failure. One thread at a time evaluates.
     /// </remarks>
     internal abstract class SampleMonitor : IAsyncDisposable, INodeStateChangeObserver
     {
@@ -254,9 +255,10 @@ namespace Opc.Ua.Server.Alarms
                 sample = new Sample(
                     m_publishedInput.Value, m_publishedReference.GetValueOrDefault(), TimeProvider.GetTimestamp())
                 {
-                    Kind = kind
+                    Kind = kind,
+                    Published = published
                 };
-                dropped = Add(m_captured, sample);
+                dropped = Add(m_captured, sample, waits: true);
             }
             WarnIf(dropped);
             return sample;
@@ -273,9 +275,11 @@ namespace Opc.Ua.Server.Alarms
             {
                 sample.State = state;
 
-                // The samples up to the last completed one before the first that still notifies. A failed one
-                // waits for the next completed one.
+                // The samples before the first that still notifies and before a failed one whose variable was not
+                // published again: the monitored items do not have its value yet, which the later samples have too.
                 int count = 0;
+                bool inputFailed = false;
+                bool referenceFailed = false;
                 foreach (Sample captured in m_captured)
                 {
                     if (captured.State == SampleState.Notifying)
@@ -283,7 +287,19 @@ namespace Opc.Ua.Server.Alarms
                         break;
                     }
                     count++;
-                    if (captured.State == SampleState.Completed)
+                    if (captured.Published != null)
+                    {
+                        bool failed = captured.State == SampleState.Failed;
+                        if (ReferenceEquals(captured.Published, m_input))
+                        {
+                            inputFailed = failed;
+                        }
+                        else
+                        {
+                            referenceFailed = failed;
+                        }
+                    }
+                    if (!inputFailed && !referenceFailed)
                     {
                         ready = count;
                     }
@@ -294,7 +310,7 @@ namespace Opc.Ua.Server.Alarms
                     m_captured.RemoveFirst();
                     if (next.Kind != SampleKind.Publication)
                     {
-                        dropped |= Add(m_samples, next);
+                        dropped |= Add(m_samples, next, waits: false);
                     }
                 }
             }
@@ -307,15 +323,22 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>
         /// Adds a sample. It replaces the newest waiting one if there are too many: the older changes and the last
-        /// values are always evaluated. A value that is being published stays, because the later samples wait for
-        /// its notification. The evaluation does not wait for event sinks, so this only happens when a function of
-        /// the application or a value notification hangs.
+        /// values are always evaluated. The evaluation does not wait for event sinks, so this only happens when a
+        /// function of the application or a value notification hangs or fails.
         /// </summary>
+        /// <param name="samples">The samples to add it to.</param>
+        /// <param name="sample">The new sample.</param>
+        /// <param name="waits">
+        /// Whether the samples wait for notifications. Then one that is being published stays, and only a later
+        /// publication of the same variable replaces an earlier one: it decides whether the later samples wait.
+        /// </param>
         /// <returns>Whether a sample was replaced.</returns>
-        private static bool Add(LinkedList<Sample> samples, Sample sample)
+        private static bool Add(LinkedList<Sample> samples, Sample sample, bool waits)
         {
             LinkedListNode<Sample>? newest = samples.Count < kMaxPending ? null : samples.Last;
-            while (newest?.Value.State == SampleState.Notifying)
+            while (waits && newest is { Value: var waiting } &&
+                (waiting.State == SampleState.Notifying ||
+                    (waiting.Published != null && !ReferenceEquals(waiting.Published, sample.Published))))
             {
                 newest = newest.Previous;
             }
@@ -416,7 +439,9 @@ namespace Opc.Ua.Server.Alarms
             /// <summary>The monitored items got the value, or it is the sample of a timer.</summary>
             Completed,
 
-            /// <summary>A sink failed. The variable publishes its value again with the next change.</summary>
+            /// <summary>
+            /// A sink failed. The later samples wait until the variable publishes its value again.
+            /// </summary>
             Failed
         }
 
@@ -427,6 +452,9 @@ namespace Opc.Ua.Server.Alarms
         {
             /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
             public SampleKind Kind { get; set; }
+
+            /// <summary>The variable that published its value, or null for the sample of a timer.</summary>
+            public NodeState? Published { get; init; }
 
             /// <summary>Protected by the lock of the monitor.</summary>
             public SampleState State { get; set; }

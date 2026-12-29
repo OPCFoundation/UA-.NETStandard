@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -385,7 +386,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             release.SetResult(true);
             await end;
 
-            Assert.That(manager.Events, Has.Count.EqualTo(1), "the waiting transition is dropped");
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
         }
 
         [Test]
@@ -1015,15 +1016,80 @@ namespace Opc.Ua.Server.Tests.Fluent
                 manager.Write(manager.Input, new Variant(95.0 + i));
             }
             Assert.That(manager.Events, Has.Count.EqualTo(1), "the sink still handles the first event");
+            Assert.That(
+                alarm.LimitState!.CurrentState!.Value.Text,
+                Is.EqualTo("HighHigh"),
+                "the state does not wait for the sink");
+            release.SetResult(true);
+
+            await manager.DeleteAddressSpaceAsync();
+            Assert.That(manager.Events, Has.Count.InRange(90, 102));
+            Assert.That(manager.Events[^1].EventId, Is.EqualTo(alarm.EventId!.Value), "the last state is reported");
+        }
+
+        [Test]
+        public async Task FailedPublicationWaitsForTheSameVariableAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            manager.Write(manager.Input, new Variant(50.0));
+            manager.Write(manager.Reference, new Variant(50.0));
+            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference, o => o.OnDelay = TimeSpan.FromSeconds(1));
+            await manager.StartAsync();
+            manager.Write(manager.Input, new Variant(125.0));
+            manager.Input.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("rejected");
+            Assert.That(
+                () => manager.Write(manager.Input, new Variant(150.0)), Throws.InvalidOperationException);
+            manager.Input.OnStateChangedAsync = null;
+
+            // More than wait at a time, and the end of the delay.
+            for (int i = 0; i < 150; i++)
+            {
+                manager.Write(manager.Reference, new Variant(50.0 - (i % 2)));
+            }
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Is.Empty, "the clients do not have the input");
+
+            manager.Write(manager.Input, new Variant(150.0));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Active, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task ConditionIsUpdatedInTheOrderOfTheNotificationsAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var updates = new List<double>();
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager)
+                .UpdateOnChange((condition, sample) =>
+                {
+                    double value = sample.WrappedValue.GetDouble();
+                    updates.Add(value);
+                    condition.Message!.Value = new LocalizedText(value.ToString(CultureInfo.InvariantCulture));
+                    return true;
+                })
+                .Alarm;
+            await manager.StartAsync();
+            updates.Clear();
+            manager.Events.Clear();
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.Message!.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+
+            for (int i = 1; i <= 2000; i++)
+            {
+                manager.Write(manager.Input, new Variant((double)i));
+            }
+            Assert.That(updates, Has.Count.EqualTo(1), "the sink still handles the first change");
             release.SetResult(true);
 
             Assert.That(
-                () => alarm.LimitState!.CurrentState!.Value.Text,
-                Is.EqualTo("HighHigh").After(10_000, 10),
-                "the last state is reported");
+                () => alarm.HasQueuedEvents || updates[^1] != 2000, Is.False.After(10_000, 10));
+            Assert.That(updates, Is.Ordered);
+            Assert.That(updates, Has.Count.InRange(90, 102));
             await manager.DeleteAddressSpaceAsync();
-            Assert.That(manager.Events, Has.Count.InRange(90, 102));
-            Assert.That(manager.Events[^1].Active, Is.True);
+            Assert.That(manager.Events[^1].Message, Is.EqualTo("2000"));
         }
 
         [Test]

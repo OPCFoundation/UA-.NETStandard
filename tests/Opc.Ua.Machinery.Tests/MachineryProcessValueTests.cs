@@ -207,6 +207,14 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
             Assert.That(alarm.Time!.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
             Assert.That(alarm.ReceiveTime!.Value, Is.EqualTo(alarm.Time.Value));
+
+            // The event has the time of the reading, not the time the server got it.
+            DateTime acquired = clock.GetUtcNow().UtcDateTime.AddSeconds(1);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await handle.SetValueAsync(new DataValue(new Variant(50.0), StatusCodes.Good, acquired));
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            Assert.That(alarm.Time.Value, Is.EqualTo((DateTimeUtc)acquired));
+            Assert.That(alarm.ReceiveTime.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
         }
 
         [TestCase("text")]

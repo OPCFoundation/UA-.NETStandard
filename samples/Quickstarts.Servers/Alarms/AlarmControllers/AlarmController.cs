@@ -93,6 +93,7 @@ namespace Alarms
         /// </summary>
         public void ManualWrite(int value)
         {
+            CancelReset();
             if (value is >= AlarmDefines.MIN_VALUE and <= AlarmDefines.MAX_VALUE)
             {
                 Level = value;
@@ -108,8 +109,18 @@ namespace Alarms
         /// </summary>
         public void ManualWrite(bool value)
         {
+            CancelReset();
             Level = GetLevel(value);
             m_increment |= value;
+        }
+
+        /// <summary>
+        /// Keeps the value a client writes after the end of the cycles: the last value of the ended cycle must
+        /// not replace it.
+        /// </summary>
+        protected void CancelReset()
+        {
+            m_reset = false;
         }
 
         /// <summary>

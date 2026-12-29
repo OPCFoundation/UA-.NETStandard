@@ -220,7 +220,10 @@ namespace Opc.Ua
         /// </param>
         /// <remarks>
         /// Derived classes that customize <see cref="SetActiveState(ISystemContext, bool)"/> must also override
-        /// this method.
+        /// this method. The latched, silence and shelving states change in the same transition, so this calls the
+        /// synchronous <see cref="SetLatchedState(ISystemContext, bool)"/>,
+        /// <see cref="SetSilenceState(ISystemContext, bool)"/> and <see cref="SetShelvingState"/>, but not their
+        /// asynchronous counterparts: a customization has to override both.
         /// </remarks>
         public virtual ValueTask SetActiveStateAsync(
             ISystemContext context,
@@ -806,13 +809,7 @@ namespace Opc.Ua
                     return error = StatusCodes.BadNotSupported;
                 }
 
-                error = OnShelve(context, this, true, true, 0);
-
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
+                error = ChangeByMethod(context, () => OnShelve(context, this, true, true, 0), null);
             }
             catch (Exception ex)
             {
@@ -905,13 +902,7 @@ namespace Opc.Ua
                     return error = StatusCodes.BadNotSupported;
                 }
 
-                error = OnShelve(context, this, true, false, shelvingTime);
-
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
+                error = ChangeByMethod(context, () => OnShelve(context, this, true, false, shelvingTime), null);
             }
             catch (Exception ex)
             {
@@ -1001,13 +992,7 @@ namespace Opc.Ua
                     return error = StatusCodes.BadNotSupported;
                 }
 
-                error = OnShelve(context, this, false, false, 0);
-
-                // report a state change event.
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
+                error = ChangeByMethod(context, () => OnShelve(context, this, false, false, 0), null);
             }
             catch (Exception ex)
             {
@@ -1065,8 +1050,9 @@ namespace Opc.Ua
                     }
                     shelving = m_shelving;
 
-                    // shelve times beyond the maximum timer due time are re-armed until reached.
-                    double remaining = GetRemainingShelveTime();
+                    // shelve times beyond the maximum timer due time are re-armed until reached. A shelving ends
+                    // after the method that began it reported it.
+                    double remaining = IsHandlerRunning ? 1 : GetRemainingShelveTime();
                     if (remaining >= 1 && m_unshelveTimer is { } timer)
                     {
                         timer.Change(GetUnshelveTimerDueTime(remaining), Timeout.InfiniteTimeSpan);

@@ -335,7 +335,7 @@ namespace Opc.Ua
         /// <summary>
         /// Event identifier offset for the evaluation of fluent alarms.
         /// </summary>
-        public const int AlarmMonitor = 780;
+        public const int AlarmMonitor = 790;
     }
 
     /// <summary>

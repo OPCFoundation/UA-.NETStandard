@@ -153,7 +153,14 @@ namespace Opc.Ua.Server.Tests
                 new NodeId("Alarms.AnalogSource", manager.NamespaceIndexes[0]));
             AcknowledgeableConditionState condition = GetCondition(manager, source);
             var severities = new List<ushort>();
-            condition.OnReportEvent = (_, _, _) => severities.Add(condition.Severity!.Value);
+            var filter = new FilterContext(
+                manager.SystemContext.NamespaceUris, manager.SystemContext.TypeTable, manager.SystemContext.Telemetry);
+            condition.OnReportEvent = (_, _, e) => severities.Add(e.GetAttributeValue(
+                filter,
+                NodeId.Null,
+                [QualifiedName.From(BrowseNames.Severity)],
+                Attributes.Value,
+                default).GetUInt16());
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             source.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
 
@@ -244,6 +251,34 @@ namespace Opc.Ua.Server.Tests
                     return StatusCodes.BadUnexpectedError;
                 }
             }
+        }
+
+        [Test]
+        public void EndOfTheCyclesDoesNotReplaceAWrittenValue()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var context = new SystemContext(telemetry);
+            var variable = new BaseDataVariableState(null);
+            var rateVariable = new BaseDataVariableState(null);
+            // Due at once: the interval is a millisecond.
+            var controller = new AlarmController(variable, 1, false, telemetry);
+            var rate = new RateOfChangeAlarmController(rateVariable, 1, false, telemetry);
+            foreach (AlarmController started in new[] { controller, rate })
+            {
+                started.Start(10);
+                started.Update(context);
+                started.Stop();
+            }
+
+            variable.WrappedValue = new Variant(80);
+            controller.ManualWrite(80);
+            rate.AddManualSample(context, 1234, StatusCodes.Good);
+            Thread.Sleep(50);
+            controller.Update(context);
+            rate.Update(context);
+
+            Assert.That(variable.WrappedValue, Is.EqualTo(new Variant(80)));
+            Assert.That(rateVariable.WrappedValue, Is.EqualTo(new Variant(1234.0)));
         }
 
         [Test]
