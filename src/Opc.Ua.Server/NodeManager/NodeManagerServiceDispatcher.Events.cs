@@ -23,16 +23,20 @@ namespace Opc.Ua.Server
             using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
             IList<IEventMonitoredItem> remaining = monitoredItems;
+            var refreshed = new Dictionary<IEventMonitoredItem, EventItemSource>(
+                MonitoredItemReferenceComparer.Instance);
             for (int attempt = 1; ; attempt++)
             {
-                HashSet<IEventMonitoredItem> refreshed = await RefreshConditionsOnceAsync(
-                    context, activeNodeManagers, remaining, cancellationToken).ConfigureAwait(false);
+                await RefreshConditionsOnceAsync(
+                    context, activeNodeManagers, remaining, refreshed, cancellationToken).ConfigureAwait(false);
 
-                // an item that moved to another source meanwhile is refreshed there.
+                // an item that moved to another source meanwhile is refreshed there. The callback
+                // of a later owner can also move an item that was refreshed before it.
                 var moved = new List<IEventMonitoredItem>();
-                foreach (IEventMonitoredItem item in remaining)
+                foreach (IEventMonitoredItem item in monitoredItems)
                 {
-                    if (item is { MonitoringAllEvents: false, NodeManager: not null } && !refreshed.Contains(item))
+                    if (item is { MonitoringAllEvents: false, NodeManager: not null } &&
+                        !(refreshed.TryGetValue(item, out EventItemSource source) && source.IsCurrent(item)))
                     {
                         moved.Add(item);
                     }
@@ -49,14 +53,20 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Refreshes the conditions of the items at the sources they have now.
         /// </summary>
-        /// <returns>The items of single notifiers that kept their source until their owner was done.</returns>
-        private async ValueTask<HashSet<IEventMonitoredItem>> RefreshConditionsOnceAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="activeNodeManagers">The node managers that can be called.</param>
+        /// <param name="monitoredItems">The items to refresh.</param>
+        /// <param name="refreshed">
+        /// Receives the sources of the items of single notifiers that kept them until their owner was done.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async ValueTask RefreshConditionsOnceAsync(
             OperationContext context,
             IAsyncNodeManager[] activeNodeManagers,
             IList<IEventMonitoredItem> monitoredItems,
+            Dictionary<IEventMonitoredItem, EventItemSource> refreshed,
             CancellationToken cancellationToken)
         {
-            var refreshed = new HashSet<IEventMonitoredItem>();
             NotificationDispatchLease[] dispatches =
                 m_eventSources.GetConditionRefreshDispatches(
                     activeNodeManagers,
@@ -87,7 +97,7 @@ namespace Opc.Ua.Server
                     {
                         if (dispatch.HasRoutedSource(ii))
                         {
-                            refreshed.Add(dispatch.MonitoredItems[ii]);
+                            refreshed[dispatch.MonitoredItems[ii]] = dispatch.GetRoutedSource(ii);
                         }
                     }
                 }
@@ -96,7 +106,39 @@ namespace Opc.Ua.Server
             {
                 NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
             }
-            return refreshed;
+        }
+
+        /// <summary>
+        /// Holds the owners of changes until the request is done with them, so that none is
+        /// disposed while its callback runs or before a moved item is released from it.
+        /// </summary>
+        /// <param name="context">The context of the request, whose view keeps its owners alive.</param>
+        /// <param name="changes">The changes to pass to their owners.</param>
+        /// <param name="admissions">Receives the owners to hold; the caller disposes it.</param>
+        /// <param name="isRetry">
+        /// Whether the items moved to their owners during the request. Such an owner is only called
+        /// while it is held. The first owner of an item can also be a retired one that serves its
+        /// remaining items, which admits nothing any more.
+        /// </param>
+        /// <returns>The changes to dispatch.</returns>
+        private List<EventSubscriptionChange> AdmitOwners(
+            OperationContext context,
+            List<EventSubscriptionChange> changes,
+            OwnerAdmissions admissions,
+            bool isRetry)
+        {
+            NodeManagerRoutingTable.RoutingSnapshot? pinned = context.Execution.RoutingSnapshot;
+            var admitted = new List<EventSubscriptionChange>(changes.Count);
+            foreach (EventSubscriptionChange change in changes)
+            {
+                if (pinned?.TryGetSourceGeneration(change.Owner, out _) == true ||
+                    admissions.TryHold(m_nodeManagers, change.Owner) ||
+                    !isRetry)
+                {
+                    admitted.Add(change);
+                }
+            }
+            return admitted;
         }
 
         /// <summary>
@@ -213,16 +255,21 @@ namespace Opc.Ua.Server
         /// The changes, created by <see cref="EventSubscriptionChange.AtRoutedSource"/> or
         /// <see cref="EventSubscriptionChange.AtCurrentSource"/>.
         /// </param>
+        /// <param name="admissions">Receives the owners to hold; the caller disposes it.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         private async ValueTask SubscribeNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
+            OwnerAdmissions admissions,
             CancellationToken cancellationToken)
         {
             List<EventSubscriptionChange> dispatched = changes;
             for (int attempt = 1; ; attempt++)
             {
-                await ChangeEventSubscriptionsAsync(context, dispatched, cancellationToken).ConfigureAwait(false);
+                await ChangeEventSubscriptionsAsync(
+                    context,
+                    AdmitOwners(context, dispatched, admissions, isRetry: attempt > 1),
+                    cancellationToken).ConfigureAwait(false);
 
                 List<EventSubscriptionChange>? moved = null;
                 foreach (EventSubscriptionChange change in dispatched)
@@ -325,10 +372,22 @@ namespace Opc.Ua.Server
             OperationContext context,
             List<EventSubscriptionChange> changes)
         {
+            using var admissions = new OwnerAdmissions();
+            await ReleaseNotifierItemsAsync(context, changes, admissions).ConfigureAwait(false);
+        }
+
+        private async ValueTask ReleaseNotifierItemsAsync(
+            OperationContext context,
+            List<EventSubscriptionChange> changes,
+            OwnerAdmissions admissions)
+        {
             List<EventSubscriptionChange> dispatched = changes;
             for (int attempt = 1; ; attempt++)
             {
-                await ChangeEventSubscriptionsAsync(context, dispatched, CancellationToken.None).ConfigureAwait(false);
+                await ChangeEventSubscriptionsAsync(
+                    context,
+                    AdmitOwners(context, dispatched, admissions, isRetry: attempt > 1),
+                    CancellationToken.None).ConfigureAwait(false);
 
                 var retries = new List<EventSubscriptionChange>();
                 List<EventSubscriptionChange> completed = [.. dispatched];
@@ -363,7 +422,12 @@ namespace Opc.Ua.Server
                     }
                     else if (attempt == MaxSourceAttempts)
                     {
-                        retry.SetResult(StatusCodes.BadInvalidState);
+                        // an owner that was not called although the item is still there is retired,
+                        // and drops the withdrawn item with its other registrations.
+                        retry.SetResult(
+                            !change.IsDispatched && change.IsSourceCurrent
+                                ? ServiceResult.Good
+                                : StatusCodes.BadInvalidState);
                     }
                     else
                     {
@@ -431,7 +495,20 @@ namespace Opc.Ua.Server
             IList<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken)
         {
-            await SubscribeNotifierItemsAsync(context, created, cancellationToken).ConfigureAwait(false);
+            using var admissions = new OwnerAdmissions();
+            await SubscribeCreatedNotifierItemsAsync(
+                context, created, errors, monitoredItems, admissions, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask SubscribeCreatedNotifierItemsAsync(
+            OperationContext context,
+            List<EventSubscriptionChange> created,
+            IList<ServiceResult> errors,
+            IList<IMonitoredItem> monitoredItems,
+            OwnerAdmissions admissions,
+            CancellationToken cancellationToken)
+        {
+            await SubscribeNotifierItemsAsync(context, created, admissions, cancellationToken).ConfigureAwait(false);
 
             List<EventSubscriptionChange>? releases = null;
             foreach (EventSubscriptionChange change in created)
@@ -464,7 +541,12 @@ namespace Opc.Ua.Server
             }
 
             bool cancelled = false;
-            await ChangeEventSubscriptionsAsync(context, releases, CancellationToken.None).ConfigureAwait(false);
+
+            // an owner that is retired and not held never got the item.
+            await ChangeEventSubscriptionsAsync(
+                context,
+                AdmitOwners(context, releases, admissions, isRetry: true),
+                CancellationToken.None).ConfigureAwait(false);
             foreach (EventSubscriptionChange release in releases)
             {
                 ServiceResult error = errors[release.Index];
@@ -527,5 +609,47 @@ namespace Opc.Ua.Server
         /// How often an item is passed to an owner while its source is replaced again and again.
         /// </summary>
         private const int MaxSourceAttempts = 3;
+
+        /// <summary>
+        /// Holds owners that the view of a request does not keep alive.
+        /// </summary>
+        private sealed class OwnerAdmissions : IDisposable
+        {
+            /// <summary>
+            /// Holds an owner until this object is disposed.
+            /// </summary>
+            /// <param name="nodeManagers">The current node managers.</param>
+            /// <param name="owner">The owner to hold.</param>
+            /// <returns>Whether the owner is held; a retired one admits nothing any more.</returns>
+            public bool TryHold(NodeManagerRoutingTable nodeManagers, IAsyncNodeManager owner)
+            {
+                foreach ((IAsyncNodeManager held, _, _) in m_held)
+                {
+                    if (ReferenceEquals(held, owner))
+                    {
+                        return true;
+                    }
+                }
+                if (!nodeManagers.Revision.TryGetSourceGeneration(owner, out NodeManagerGeneration? generation) ||
+                    !generation!.Gate.TryEnter(out int slot))
+                {
+                    return false;
+                }
+                m_held.Add((owner, generation.Gate, slot));
+                return true;
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                foreach ((_, GenerationGate gate, int slot) in m_held)
+                {
+                    gate.Exit(slot);
+                }
+                m_held.Clear();
+            }
+
+            private readonly List<(IAsyncNodeManager Owner, GenerationGate Gate, int Slot)> m_held = [];
+        }
     }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -96,17 +97,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// <returns>The master owned and disposed by the caller.</returns>
         public static MasterNodeManager CreateMasterNodeManager(
             Mock<IServerInternal> server,
-            ArrayOf<IAsyncNodeManager> managers)
+            ArrayOf<IAsyncNodeManager> managers,
+            NodeManagerRoutingTable? routing = null)
         {
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(server.Object.NodeManager.ServerNodeManager!);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
-            var master = new MasterNodeManager(
-                server.Object,
-                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
-                managers.ToArray());
+            var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            MasterNodeManager master = routing == null
+                ? new MasterNodeManager(server.Object, configuration, managers.ToArray())
+                : new MasterNodeManager(server.Object, configuration, routing);
             server.SetupGet(value => value.NodeManager).Returns(master);
+            if (routing != null)
+            {
+                foreach (IAsyncNodeManager manager in managers)
+                {
+                    routing.Add(
+                        manager,
+                        manager.NamespaceUris.Select(
+                            uri => (int)server.Object.NamespaceUris.GetIndexOrAppend(uri)));
+                }
+            }
             return master;
         }
 

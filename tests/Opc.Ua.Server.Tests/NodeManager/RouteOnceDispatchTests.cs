@@ -485,15 +485,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public const string LeftAlone = "left-alone";
             public const string Denied = "denied";
 
-            public Harness()
+            /// <summary>
+            /// Creates the server.
+            /// </summary>
+            /// <param name="routing">
+            /// When given, the routing table of the server, which the third owner is not part of yet.
+            /// </param>
+            public Harness(NodeManagerRoutingTable? routing = null)
             {
                 m_server = DeterministicServerMock.Create(out m_queues);
                 A = new FakeOwner("A", "urn:route-once:a", StatusCodes.Good);
                 B = new FakeOwner("B", "urn:route-once:b", StatusCodes.GoodClamped);
                 C = new FakeOwner("C", "urn:route-once:c", StatusCodes.GoodLocalOverride);
                 Master = DeterministicServerMock.CreateMasterNodeManager(
-                    m_server, new[] { A.Object, B.Object, C.Object }.ToArrayOf());
+                    m_server,
+                    (routing == null ? new[] { A.Object, B.Object, C.Object } : [A.Object, B.Object]).ToArrayOf(),
+                    routing);
                 NamespaceTable namespaces = m_server.Object.NamespaceUris;
+                namespaces.GetIndexOrAppend(C.NamespaceUri);
                 foreach (FakeOwner owner in new[] { A, B, C })
                 {
                     owner.NamespaceIndex = (ushort)namespaces.GetIndex(owner.NamespaceUri);

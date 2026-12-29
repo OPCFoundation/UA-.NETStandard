@@ -2494,6 +2494,17 @@ namespace Opc.Ua.Server
                             m_logger);
                     }
 
+                    if (pending.Count > 0 && itemToCreate.ItemToMonitor.NodeId == ObjectIds.Server)
+                    {
+                        // an all-events item reaches the event sources of the notifiers before it: those
+                        // items take effect first, so that its failure cannot affect them, and it is authorized
+                        // after their callbacks, which can change its permissions.
+                        List<EventSubscriptionChange> preceding = [.. pending];
+                        pending.Clear();
+                        await SubscribeCreatedNotifierItemsAsync(
+                            context, preceding, errors, monitoredItems, cancellationToken).ConfigureAwait(false);
+                    }
+
                     // check if a valid node.
                     (NodeHandle? handle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
                         context, itemToCreate.ItemToMonitor.NodeId, cancellationToken)
@@ -2547,16 +2558,6 @@ namespace Opc.Ua.Server
                     if (ServiceResult.IsBad(errors[ii]))
                     {
                         continue;
-                    }
-
-                    if (pending.Count > 0 && itemToCreate.ItemToMonitor.NodeId == ObjectIds.Server)
-                    {
-                        // an all-events item reaches the event sources of the notifiers before it: those
-                        // items take effect first, so that its failure cannot affect them.
-                        List<EventSubscriptionChange> preceding = [.. pending];
-                        pending.Clear();
-                        await SubscribeCreatedNotifierItemsAsync(
-                            context, preceding, errors, monitoredItems, cancellationToken).ConfigureAwait(false);
                     }
 
                     IEventMonitoredItem monitoredItem = Server.EventManager.CreateMonitoredItem(
@@ -3359,7 +3360,9 @@ namespace Opc.Ua.Server
 
             async ValueTask SubscribePendingAsync()
             {
-                await SubscribeNotifierItemsAsync(context, pending, cancellationToken).ConfigureAwait(false);
+                using var admissions = new OwnerAdmissions();
+                await SubscribeNotifierItemsAsync(context, pending, admissions, cancellationToken)
+                    .ConfigureAwait(false);
                 foreach (EventSubscriptionChange change in pending)
                 {
                     CommitModification(

@@ -410,6 +410,199 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The callback of a later owner can replace the source of an item that was refreshed
+        /// already. The item is then refreshed at its new owner too.
+        /// </summary>
+        /// <param name="whileRetried">Whether the source is replaced while another moved item is refreshed.</param>
+        [Test]
+        public async Task ConditionRefreshFollowsAnItemRefreshedBeforeAsync([Values] bool whileRetried)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-2")).ConfigureAwait(false);
+            harness.B.BeforeRefresh = () =>
+            {
+                harness.B.BeforeRefresh = null;
+                harness.MoveToC(items[whileRetried ? 1 : 0]);
+            };
+            harness.C.BeforeRefresh = () =>
+            {
+                harness.C.BeforeRefresh = null;
+                if (whileRetried)
+                {
+                    harness.MoveToC(items[0]);
+                }
+            };
+
+            await harness.Master.ConditionRefreshAsync(
+                harness.Client(RequestType.Call),
+                [.. items.Cast<IEventMonitoredItem>()]).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Refreshed, Is.EqualTo(new[] { "object-1" }));
+                Assert.That(harness.B.Refreshed, Is.EqualTo(new[] { "object-2" }));
+                Assert.That(
+                    harness.C.Refreshed,
+                    Is.EqualTo(whileRetried ? new[] { "object-1", "object-1" } : ["object-1"]));
+            });
+        }
+
+        /// <summary>
+        /// Items of other implementations can compare equal. One that moved is refreshed at its new
+        /// owner although an equal one kept its source.
+        /// </summary>
+        [Test]
+        public async Task ConditionRefreshTellsEqualItemsApartAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            IAsyncNodeManager owner = harness.A.Object;
+            var handle = new NodeHandle { NodeId = harness.A.Node("object-1") };
+            var moved = new Mock<IEventMonitoredItem>();
+            moved.SetupGet(item => item.NodeManager).Returns(() => owner);
+            moved.SetupGet(item => item.ManagerHandle).Returns(() => handle);
+            var stable = new Mock<IEventMonitoredItem>();
+            stable.SetupGet(item => item.NodeManager).Returns(harness.A.Object);
+            stable.SetupGet(item => item.ManagerHandle).Returns(
+                new NodeHandle { NodeId = harness.A.Node("object-2") });
+            foreach (Mock<IEventMonitoredItem> mock in new[] { moved, stable })
+            {
+                mock.Setup(item => item.Equals(It.IsAny<object>())).Returns(true);
+                mock.Setup(item => item.GetHashCode()).Returns(1);
+            }
+            Assert.That(moved.Object, Is.EqualTo(stable.Object));
+            harness.A.BeforeRefresh = () =>
+            {
+                owner = harness.C.Object;
+                handle = new NodeHandle { NodeId = harness.C.Node("object-1") };
+            };
+
+            await harness.Master.ConditionRefreshAsync(
+                harness.Client(RequestType.Call), [moved.Object, stable.Object]).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Refreshed, Is.EqualTo(new[] { "object-1,object-2" }));
+                Assert.That(harness.C.Refreshed, Is.EqualTo(new[] { "object-1" }));
+            });
+        }
+
+        /// <summary>
+        /// An item can move to a node manager that was added after the request started. When that
+        /// one is removed during its callback, it is not disposed before the request is done with it.
+        /// </summary>
+        /// <param name="requestType">The service that calls the node manager.</param>
+        [Test]
+        public async Task AddedOwnerIsHeldUntilTheRequestIsDoneAsync(
+            [Values(
+                RequestType.CreateMonitoredItems,
+                RequestType.ModifyMonitoredItems,
+                RequestType.DeleteMonitoredItems)]
+            RequestType requestType)
+        {
+            var routing = new NodeManagerRoutingTable();
+            using var harness = new Harness(routing);
+            harness.UseEvents();
+            NodeManagerGeneration? generation = null;
+            var held = new ConcurrentQueue<bool>();
+
+            ServiceResult[] errors = await harness.ChangeEventItemsAsync(requestType, item =>
+            {
+                routing.Add(harness.C.Object, [harness.C.NamespaceIndex]);
+                generation = routing.GetGeneration(harness.C.Object);
+                harness.C.BeforeService = () =>
+                {
+                    if (held.IsEmpty)
+                    {
+                        Harness.MoveTo(harness.B, item);
+                        routing.Remove(harness.C.Object);
+                    }
+                    held.Enqueue(!generation.Gate.WaitForDrainAsync().IsCompleted);
+                    return Task.CompletedTask;
+                };
+                harness.MoveToC(item);
+            }).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(held, Has.Count.EqualTo(requestType == RequestType.DeleteMonitoredItems ? 1 : 2));
+                Assert.That(held, Is.All.True, "the owner could be disposed during its callback");
+                Assert.That(harness.C.Calls("Unsubscribe"), Has.Length.EqualTo(1));
+                Assert.That(generation!.Gate.ActiveCount, Is.Zero);
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// A node manager that was added after the request started and is removed before it gets the
+        /// moved item is not called: it can be disposed at any time.
+        /// </summary>
+        /// <param name="requestType">The service that would call the node manager.</param>
+        [Test]
+        public async Task RemovedOwnerDoesNotGetMovedItemsAsync(
+            [Values(
+                RequestType.CreateMonitoredItems,
+                RequestType.ModifyMonitoredItems,
+                RequestType.DeleteMonitoredItems)]
+            RequestType requestType)
+        {
+            var routing = new NodeManagerRoutingTable();
+            using var harness = new Harness(routing);
+            harness.UseEvents();
+
+            ServiceResult[] errors = await harness.ChangeEventItemsAsync(requestType, item =>
+            {
+                routing.Add(harness.C.Object, [harness.C.NamespaceIndex]);
+                harness.MoveToC(item);
+                routing.Remove(harness.C.Object);
+            }).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    errors[1].StatusCode,
+                    Is.EqualTo(requestType == RequestType.DeleteMonitoredItems
+                        ? StatusCodes.Good
+                        : StatusCodes.BadInvalidState));
+                Assert.That(harness.C.Calls("Subscribe"), Is.Empty);
+                Assert.That(harness.C.Calls("Unsubscribe"), Is.Empty);
+            });
+        }
+
+        /// <summary>
+        /// The callback of an item before the Server item can revoke the permission for that one.
+        /// </summary>
+        [Test]
+        public async Task ServerItemIsAuthorizedAfterTheItemsBeforeItAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            harness.B.BeforeService = () =>
+            {
+                // the name of a numeric node id is empty.
+                harness.A.Revoked[string.Empty] = true;
+                return Task.CompletedTask;
+            };
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"), ObjectIds.Server).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(items[1], Is.Null);
+                Assert.That(harness.C.Calls("SubscribeAll"), Is.Empty);
+            });
+        }
+
+        /// <summary>
         /// An item whose source is replaced in every call ends with an error, not in a loop.
         /// </summary>
         [Test]
@@ -548,14 +741,54 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void MoveToC(IMonitoredItem item)
             {
+                MoveTo(C, item);
+            }
+
+            /// <summary>
+            /// Binds an item to a notifier of an owner.
+            /// </summary>
+            public static void MoveTo(FakeOwner owner, IMonitoredItem item)
+            {
                 IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(item);
                 Assert.That(
                     binding.TryBindSource(
                         binding.SourceRevision,
-                        C.Object,
-                        new NodeHandle { NodeId = C.Node("object-1") },
+                        owner.Object,
+                        new NodeHandle { NodeId = owner.Node("object-1") },
                         out _),
                     Is.True);
+            }
+
+            /// <summary>
+            /// Creates, modifies or deletes one event item of each of the first two owners.
+            /// </summary>
+            /// <param name="requestType">The service to call.</param>
+            /// <param name="beforeService">Called with the item of the second owner while the first is called.</param>
+            public async Task<ServiceResult[]> ChangeEventItemsAsync(
+                RequestType requestType,
+                Action<IMonitoredItem> beforeService)
+            {
+                NodeId[] nodeIds = [A.Node("object-1"), B.Node("object-1")];
+                IMonitoredItem[] items = [];
+                if (requestType != RequestType.CreateMonitoredItems)
+                {
+                    (_, items) = await CreateEventItemsAsync(nodeIds).ConfigureAwait(false);
+                }
+                A.BeforeService = () =>
+                {
+                    A.BeforeService = null;
+                    beforeService(items.Length > 0
+                        ? items[1]
+                        : Events!.GetMonitoredItems().Single(item => ReferenceEquals(item.NodeManager, B.Object)));
+                    return Task.CompletedTask;
+                };
+                return requestType switch
+                {
+                    RequestType.CreateMonitoredItems =>
+                        (await CreateEventItemsAsync(nodeIds).ConfigureAwait(false)).Errors,
+                    RequestType.ModifyMonitoredItems => await ModifyEventItemsAsync(items).ConfigureAwait(false),
+                    _ => await DeleteEventItemsAsync(items).ConfigureAwait(false)
+                };
             }
 
             public async Task<ServiceResult[]> DeleteEventItemsAsync(IMonitoredItem[] items)

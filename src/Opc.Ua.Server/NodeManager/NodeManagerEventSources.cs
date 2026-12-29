@@ -393,6 +393,15 @@ namespace Opc.Ua.Server
                 return item.MonitoringAllEvents || m_sources[index].IsCurrent(item);
             }
 
+            /// <summary>
+            /// Gets the source an item of a condition refresh was routed by.
+            /// </summary>
+            /// <param name="index">The index of the item in <see cref="MonitoredItems"/>.</param>
+            internal EventItemSource GetRoutedSource(int index)
+            {
+                return m_sources[index];
+            }
+
             /// <inheritdoc />
             public void Dispose()
             {
