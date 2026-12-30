@@ -94,7 +94,8 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             }
 
             ExpressionSyntax returned = method.ExpressionBody?.Expression;
-            if (returned is null && method.Body is { Statements: { Count: 1 } statements } &&
+            if (returned is null &&
+                method.Body is { Statements: { Count: 1 } statements } &&
                 statements[0] is ReturnStatementSyntax ret)
             {
                 returned = ret.Expression;
@@ -201,11 +202,26 @@ namespace Opc.Ua.MigrationAnalyzer.CodeFixer
             string builder = BuilderName(method);
             string text =
                 "protected override void DefineAddressSpace(" +
-                "global::Opc.Ua.Server.AddressSpaceDefinitionBuilder " + builder + ")" + eol +
-                "{" + eol +
-                "    base.DefineAddressSpace(" + builder + ");" + eol +
-                "    " + builder + ".AddNodes(" + context + " => " + nodes.WithoutTrivia().ToFullString() + ");" + eol +
-                "}" + eol;
+                "global::Opc.Ua.Server.AddressSpaceDefinitionBuilder " +
+                builder +
+                ")" +
+                eol +
+                "{" +
+                eol +
+                "    base.DefineAddressSpace(" +
+                builder +
+                ");" +
+                eol +
+                "    " +
+                builder +
+                ".AddNodes(" +
+                context +
+                " => " +
+                nodes.WithoutTrivia().ToFullString() +
+                ");" +
+                eol +
+                "}" +
+                eol;
 
             MemberDeclarationSyntax replacement = SyntaxFactory.ParseMemberDeclaration(text)!
                 .WithLeadingTrivia(method.GetLeadingTrivia())

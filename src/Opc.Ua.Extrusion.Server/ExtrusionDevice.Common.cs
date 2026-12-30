@@ -29,7 +29,8 @@ namespace Opc.Ua.Extrusion.Server
                             m_commonBindings.Add(new StartDeviceBinding(
                                 start, context, m_common.StartDevices, RequireAccessPolicy()));
                         }
-                        else if (start.StartRequest != null || start.StopRequest != null ||
+                        else if (start.StartRequest != null ||
+                            start.StopRequest != null ||
                             start.StartBlockedByClient != null)
                         {
                             throw MissingProvider(nameof(m_common.StartDevices));
@@ -58,8 +59,10 @@ namespace Opc.Ua.Extrusion.Server
                             }
                             BindSnapshotReads(parameter, parameter.Status);
                         }
-                        else if (parameter.SetValue != null || parameter.ResetMonitoring != null ||
-                            parameter.MinValue != null || parameter.MaxValue != null ||
+                        else if (parameter.SetValue != null ||
+                            parameter.ResetMonitoring != null ||
+                            parameter.MinValue != null ||
+                            parameter.MaxValue != null ||
                             parameter.AutomaticMonitoring != null)
                         {
                             throw MissingProvider(nameof(m_common.Parameters));
@@ -76,7 +79,7 @@ namespace Opc.Ua.Extrusion.Server
                         m_commonBindings.Add(new MachineConfigurationBinding(
                             configuration, context,
                             m_common.MachineConfiguration
-                                ?? throw MissingProvider(nameof(m_common.MachineConfiguration)),
+                            ?? throw MissingProvider(nameof(m_common.MachineConfiguration)),
                             RequireAccessPolicy()));
                         break;
                     case MaterialListState materials:
@@ -87,7 +90,8 @@ namespace Opc.Ua.Extrusion.Server
                                 StatusCodes.Good, DateTimeUtc.Now));
                         }
                         if (m_common.Materials != null ||
-                            materials.AddMaterial != null || materials.RemoveMaterialById != null)
+                            materials.AddMaterial != null ||
+                            materials.RemoveMaterialById != null)
                         {
                             IMaterialListProvider materialProvider =
                                 m_common.Materials ?? throw MissingProvider(nameof(m_common.Materials));
@@ -131,7 +135,8 @@ namespace Opc.Ua.Extrusion.Server
         {
             foreach (BaseInstanceState member in ExtrusionNodeAccess.Children(m_runtime.SystemContext, owner))
             {
-                if (member is BaseVariableState variable && !ReferenceEquals(variable, derivedValue) &&
+                if (member is BaseVariableState variable &&
+                    !ReferenceEquals(variable, derivedValue) &&
                     !HasReader(variable))
                 {
                     BindSource(variable, read: true, write: false);
@@ -168,7 +173,8 @@ namespace Opc.Ua.Extrusion.Server
                 UpperTolerance2 = Number(parameter.UpperTolerance2)
             };
             bool automatic = parameter.AutomaticMonitoring != null &&
-                values[parameter.AutomaticMonitoring.NodeId].WrappedValue.TryGetValue(out bool enabled) && enabled;
+                values[parameter.AutomaticMonitoring.NodeId].WrappedValue.TryGetValue(out bool enabled) &&
+                enabled;
             return (limits, automatic);
 
             double? Number(BaseVariableState? variable)
@@ -186,7 +192,8 @@ namespace Opc.Ua.Extrusion.Server
             lock (m_sync)
             {
                 return variable != null &&
-                    m_values[variable.NodeId].WrappedValue.TryGetValue(out bool enabled) && enabled;
+                    m_values[variable.NodeId].WrappedValue.TryGetValue(out bool enabled) &&
+                    enabled;
             }
         }
 

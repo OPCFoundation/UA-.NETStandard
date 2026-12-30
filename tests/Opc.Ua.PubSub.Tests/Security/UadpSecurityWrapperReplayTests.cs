@@ -164,8 +164,8 @@ namespace Opc.Ua.PubSub.Tests.Security
                 signingKeyLength: policy.SigningKeyLength,
                 encryptingKeyLength: policy.EncryptingKeyLength,
                 keyNonceLength: policy.NonceLength == 0 ? 0 : AesCtrNonceLayout.KeyNonceLength);
-            PublisherId publisherA = PublisherId.FromUInt32(100U);
-            PublisherId publisherB = PublisherId.FromUInt32(200U);
+            var publisherA = PublisherId.FromUInt32(100U);
+            var publisherB = PublisherId.FromUInt32(200U);
             UadpSecurityWrapper senderAGroup1 = CreateWrapper(policy, key, publisherA);
             UadpSecurityWrapper senderBGroup1 = CreateWrapper(policy, key, publisherB);
             UadpSecurityWrapper senderAGroup2 = CreateWrapper(policy, key, publisherA);
@@ -214,7 +214,7 @@ namespace Opc.Ua.PubSub.Tests.Security
                 signingKeyLength: policy.SigningKeyLength,
                 encryptingKeyLength: policy.EncryptingKeyLength,
                 keyNonceLength: policy.NonceLength == 0 ? 0 : AesCtrNonceLayout.KeyNonceLength);
-            PublisherId publisherId = PublisherId.FromUInt32(300U);
+            var publisherId = PublisherId.FromUInt32(300U);
             UadpSecurityWrapper signOnlySender = CreateWrapper(policy, key, publisherId);
             UadpSecurityWrapper securedSender = CreateWrapper(policy, key, publisherId);
             var receiverWindow = new SecurityTokenWindow();
@@ -287,7 +287,7 @@ namespace Opc.Ua.PubSub.Tests.Security
                 signingKeyLength: policy.SigningKeyLength,
                 encryptingKeyLength: policy.EncryptingKeyLength,
                 keyNonceLength: policy.NonceLength == 0 ? 0 : AesCtrNonceLayout.KeyNonceLength);
-            PublisherId publisherId = PublisherId.FromUInt32(321U);
+            var publisherId = PublisherId.FromUInt32(321U);
             UadpSecurityWrapper sender = CreateWrapper(policy, key, publisherId);
 
             // A token window that does not implement IScopedSecurityTokenWindow
@@ -326,7 +326,7 @@ namespace Opc.Ua.PubSub.Tests.Security
                 signingKeyLength: policy.SigningKeyLength,
                 encryptingKeyLength: policy.EncryptingKeyLength,
                 keyNonceLength: policy.NonceLength == 0 ? 0 : AesCtrNonceLayout.KeyNonceLength);
-            PublisherId publisherId = PublisherId.FromUInt32(654U);
+            var publisherId = PublisherId.FromUInt32(654U);
             UadpSecurityWrapper sender = CreateWrapper(policy, key, publisherId);
             var receiverWindow = new SecurityTokenWindow();
             receiverWindow.RegisterToken(TokenId);

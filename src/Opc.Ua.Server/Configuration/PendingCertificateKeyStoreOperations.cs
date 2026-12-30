@@ -17,6 +17,9 @@ namespace Opc.Ua.Server
         /// Runs an operation exclusively within its certificate scope and releases the idle queue afterward.
         /// </summary>
         /// <typeparam name="T">The result produced by the serialized pending-key operation.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<T> RunAsync<T>(
             PendingCertificateKeyContext context,
             Func<CancellationToken, ValueTask<T>> operation,

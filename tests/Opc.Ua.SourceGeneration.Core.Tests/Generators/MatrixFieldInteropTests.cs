@@ -637,6 +637,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
         private static readonly string[] s_matrixFields =
             ["Doubles", "Strings", "Colors", "Flags", "Objects", "Values", "Cells", "Cube"];
+
         private static readonly uint[] s_rowDimensions = [5];
         private static readonly uint[] s_unknownTwoDimensions = [0, 0];
         private static readonly int[] s_emptyRows = [0, 3];

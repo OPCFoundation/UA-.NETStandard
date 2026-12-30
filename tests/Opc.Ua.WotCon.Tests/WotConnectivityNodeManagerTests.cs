@@ -1246,7 +1246,7 @@ namespace Opc.Ua.WotCon.Tests
 
             public BaseInstanceState FindManagementChild(params string[] browseNames)
             {
-                NodeState current = (NodeState)typeof(WotConnectivityNodeManager)
+                var current = (NodeState)typeof(WotConnectivityNodeManager)
                     .GetField("m_managementObject",
                         System.Reflection.BindingFlags.Instance |
                         System.Reflection.BindingFlags.NonPublic)!
@@ -1264,7 +1264,7 @@ namespace Opc.Ua.WotCon.Tests
 
             public async Task StartAsync()
             {
-                Dictionary<NodeId, IList<IReference>> externalReferences =
+                var externalReferences =
                     new Dictionary<NodeId, IList<IReference>>();
                 await Manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             }

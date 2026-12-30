@@ -131,5 +131,4 @@ namespace Opc.Ua.PubSub.Server
             NodeId? methodId,
             NodeId? objectId);
     }
-
 }

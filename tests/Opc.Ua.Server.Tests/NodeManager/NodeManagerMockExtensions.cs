@@ -361,6 +361,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// A list view of the routed operations.
         /// </summary>
+        /// <typeparam name="T">The routed operation type.</typeparam>
         private sealed class OperationList<T> : IList<T>
         {
             public OperationList(int count, Func<int, T> get, Action<int, T> set)

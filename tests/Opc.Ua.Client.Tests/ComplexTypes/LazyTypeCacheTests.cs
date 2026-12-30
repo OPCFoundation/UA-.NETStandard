@@ -465,59 +465,73 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// Gets the connected session that owns the namespace table and serves discovery requests.
             /// </summary>
             public SessionMock Owner { get; } = SessionMock.Create();
+
             /// <summary>
             /// Gets the clock used to advance expiry and discovery deadlines deterministically.
             /// </summary>
             public FakeTimeProvider Clock { get; } = new();
+
             /// <summary>
             /// Gets the cache backed by the model's discovery requests.
             /// </summary>
             public LazyTypeCache Cache { get; }
+
             /// <summary>
             /// Gets or sets the coordinator associated with borrowed metadata requests.
             /// </summary>
             public ComplexTypeCoordinator? MetadataOwner { get; set; }
+
             /// <summary>
             /// Gets or sets a separate namespace index for the shared dependency and its encoding aliases.
             /// </summary>
             public ushort? DependencyNamespace { get; set; }
+
             /// <summary>
             /// Selects the root or field that has a custom structure ancestor.
             /// </summary>
             public uint DerivedType { get; init; }
+
             /// <summary>
             /// Makes the shared child's field an alias of Int32 rather than Int32 itself.
             /// </summary>
             public bool UseFieldAlias { get; init; }
+
             /// <summary>
             /// Gets the most recent request context borrowed for discovery.
             /// </summary>
             public SessionRequestContext? Borrowed { get; private set; }
+
             /// <summary>
             /// Gets the variables whose DataType attributes were requested, in request order.
             /// </summary>
             public List<NodeId> VariableReads { get; } = [];
+
             /// <summary>
             /// Gets the number of batched requests for variable data types.
             /// </summary>
             public int ReadBatches { get; private set; }
+
             /// <summary>
             /// Gets the number of Value attribute reads, which metadata prefetch must avoid.
             /// </summary>
             public int ValueReads { get; private set; }
+
             /// <summary>
             /// Gets the number of inverse HasEncoding lookups used to find data type owners.
             /// </summary>
             public int InverseBrowses { get; private set; }
+
             /// <summary>
             /// Gets the number of type builders created for discovery.
             /// </summary>
             public int Builds { get; private set; }
+
             /// <summary>
             /// Signals that discovery has borrowed a request context and reached the test gate.
             /// </summary>
             public TaskCompletionSource<bool> Started { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             /// <summary>
             /// Allows a paused discovery operation to use its borrowed context.
             /// </summary>
@@ -537,13 +551,19 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             /// <summary>
             /// Creates an identifier in the model namespace or the selected dependency namespace.
             /// </summary>
-            public NodeId Id(uint number) => new(number,
+            public NodeId Id(uint number)
+            {
+                return new(number,
                 number is 3 or 103 or 203 ? DependencyNamespace ?? m_ns : m_ns);
+            }
 
             /// <summary>
             /// Expands a model identifier against the session's current namespace table.
             /// </summary>
-            public ExpandedNodeId Expand(uint number) => NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
+            public ExpandedNodeId Expand(uint number)
+            {
+                return NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
+            }
 
             /// <summary>
             /// Requests a type or encoding alias and returns the resulting decoder context.

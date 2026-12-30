@@ -875,7 +875,8 @@ namespace Opc.Ua.Lds.Server
                 {
                     if (path.Length < 4 ||
                         !((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) ||
-                        path[1] != ':' || !IsSeparator(path[2]))
+                        path[1] != ':' ||
+                        !IsSeparator(path[2]))
                     {
                         return false;
                     }
@@ -900,7 +901,8 @@ namespace Opc.Ua.Lds.Server
 
                 foreach (string component in path.Substring(start).Split(['\\', '/']))
                 {
-                    if (component.Length == 0 || component[^1] is '.' or ' ' ||
+                    if (component.Length == 0 ||
+                        component[^1] is '.' or ' ' ||
                         char.IsWhiteSpace(component[0]))
                     {
                         return false;
@@ -915,9 +917,9 @@ namespace Opc.Ua.Lds.Server
                         name.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) ||
                         name.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase) ||
                         (name.Length == 4 &&
-                        (name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
-                        name.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
-                        (name[3] is >= '1' and <= '9' or '¹' or '²' or '³')))
+                            (name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
+                                name.StartsWith("LPT", StringComparison.OrdinalIgnoreCase)) &&
+                            (name[3] is (>= '1' and <= '9') or '¹' or '²' or '³')))
                     {
                         return false;
                     }

@@ -42,6 +42,11 @@ namespace Opc.Ua.Machinery.Server
         /// <param name="context">The system context used for initialisation.</param>
         /// <param name="parts">The parts to load.</param>
         /// <returns>The number of nodes the Machinery models added.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="nodes"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// <para>
         /// The OPC UA Device Integration base model is loaded first whenever a

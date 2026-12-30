@@ -1225,7 +1225,8 @@ namespace Opc.Ua.Client
                 }
                 foreach (ReferenceDescription reference in bySource[source])
                 {
-                    if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
+                    if (reference.IsForward == isInverse ||
+                        reference.ReferenceTypeId != referenceType ||
                         (include != null && !include(reference)))
                     {
                         continue;
@@ -1424,8 +1425,10 @@ namespace Opc.Ua.Client
                 {
                     reference.NodeId = ToNodeId(reference.NodeId);
                 }
-                if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
-                    !reference.NodeId.IsNull && !string.IsNullOrEmpty(reference.BrowseName.Name))
+                if (reference.IsForward &&
+                    reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    !reference.NodeId.IsNull &&
+                    !string.IsNullOrEmpty(reference.BrowseName.Name))
                 {
                     // Keep the target stamp alive only as long as the description. If the model
                     // changed in flight, we cannot prove the returned name is still current.
@@ -1521,7 +1524,7 @@ namespace Opc.Ua.Client
                 }
                 finally
                 {
-                    foreach (var entry in pending)
+                    foreach ((NodeId Id, PendingFetch<ArrayOf<ReferenceDescription>> Fetch) entry in pending)
                     {
                         ReleaseWaiter(entry.Fetch);
                     }
@@ -1718,7 +1721,7 @@ namespace Opc.Ua.Client
             // One level per pass, so a cached hierarchy deeper than the limit
             // is reported as not loaded and the loader applies the limit.
             // Cyclic HasSubtype answers end at the visited set.
-            List<NodeId> level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
+            var level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
             var visited = new HashSet<NodeId>();
             for (int depth = 0; level.Count > 0; depth++)
             {
@@ -1781,7 +1784,8 @@ namespace Opc.Ua.Client
                 node = entry.Value;
                 return true;
             }
-            if (!m_nodes.TryGet(id, out CacheValue<INode> cached) || cached.Generation != generation ||
+            if (!m_nodes.TryGet(id, out CacheValue<INode> cached) ||
+                cached.Generation != generation ||
                 !IsCurrent(generation))
             {
                 node = null;
@@ -1830,7 +1834,8 @@ namespace Opc.Ua.Client
                 // in this load. The encoding name can be used without reading its target.
                 foreach (ReferenceDescription reference in references.Value)
                 {
-                    if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    if (reference.IsForward &&
+                        reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
                         !reference.NodeId.IsNull)
                     {
                         discovery.Track(reference.NodeId.InnerNodeId);
@@ -1930,7 +1935,10 @@ namespace Opc.Ua.Client
             }
         }
 
-        // Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// <summary>
+        /// Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// </summary>
+        /// <typeparam name="T">The value produced by the pending fetch.</typeparam>
         private static PendingFetch<T> ClaimFetch<T>(
             Dictionary<NodeId, PendingFetch<T>> pendingOperations,
             NodeId id,
@@ -1939,7 +1947,8 @@ namespace Opc.Ua.Client
             out bool isOwner)
         {
             if (pendingOperations.TryGetValue(id, out PendingFetch<T>? existing) &&
-                existing.Generation == generation && existing.Batch.Waiters > 0 &&
+                existing.Generation == generation &&
+                existing.Batch.Waiters > 0 &&
                 !existing.Completion.Task.IsFaulted)
             {
                 isOwner = false;
@@ -2111,13 +2120,18 @@ namespace Opc.Ua.Client
         private readonly HashSet<Discovery> m_activeDiscoveries = [];
         private readonly Lock m_cacheLock = new();
         private readonly int m_capacity;
+
         private readonly ConcurrentDictionary<NodeId, WeakReference<CacheStamp>> m_nodeGenerations =
             new(NodeIdComparer.Default);
+
         private readonly ConditionalWeakTable<ReferenceDescription, CacheStamp> m_encodingTargets = new();
+
         private readonly Dictionary<NodeId, PendingFetch<NodeFetchResult>> m_pendingNodes =
             new(NodeIdComparer.Default);
+
         private readonly Dictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
             m_pendingReferences = new(NodeIdComparer.Default);
+
         private long m_browseGeneration;
         private long m_clearGeneration;
         private int m_stampsUntilSweep;

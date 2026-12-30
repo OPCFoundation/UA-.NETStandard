@@ -20,6 +20,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Read all fuzzer input bytes from a stream.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stream"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static byte[] ReadAllBytes(Stream stream)
         {
             if (stream == null)

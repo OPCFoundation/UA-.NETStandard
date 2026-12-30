@@ -129,7 +129,7 @@ namespace Opc.Ua.Vision.Server
                 for (int ii = 0; ii < documents.Count; ii++)
                 {
                     MachineVisionDocument document = documents[ii];
-                    var key = (kind, document.Id);
+                    (MachineVisionDocumentKind kind, string Id) key = (kind, document.Id);
                     present.Add(key);
                     if (!m_documentNodes.TryGetValue(key, out BaseInstanceState? node))
                     {

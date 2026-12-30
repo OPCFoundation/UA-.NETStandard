@@ -54,7 +54,7 @@ namespace Opc.Ua.Server.Tests
             using var cts = new CancellationTokenSource();
             int wrongTexts = 0;
 
-            Task[] readers = new Task[4];
+            var readers = new Task[4];
             for (int r = 0; r < readers.Length; r++)
             {
                 readers[r] = Task.Run(() =>

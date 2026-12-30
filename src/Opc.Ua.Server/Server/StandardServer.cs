@@ -1413,7 +1413,7 @@ namespace Opc.Ua.Server
                         // the results are a pooled buffer that the response returns once the
                         // transport has encoded it (see PooledReadResponse).
                         // ValidateOperationLimits rejected an empty request.
-                        ReadResultBuffer buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
+                        var buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
                         (_, ArrayOf<DiagnosticInfo> pooledDiagnostics) = await pooledRead.ReadPooledAsync(
                             context,
                             request.maxAge,
@@ -1489,7 +1489,8 @@ namespace Opc.Ua.Server
                             server.OperationLimits.MaxNodesPerHistoryReadData);
 
                         // every node is answered with one value per requested time, whatever is stored
-                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) && atTime != null &&
+                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) &&
+                            atTime != null &&
                             (long)atTime.ReqTimes.Count * request.nodesToRead.Count >
                                 HistorianDispatcher.kMaxAtTimeRequestedValues)
                         {
@@ -1506,7 +1507,7 @@ namespace Opc.Ua.Server
                         request.nodesToRead.Count,
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
                         request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
-                            rawModified is { IsReadModified: true });
+                        rawModified is { IsReadModified: true });
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();
@@ -2544,7 +2545,8 @@ namespace Opc.Ua.Server
             if (requestType == RequestType.ActivateSession && context.Session == null)
             {
                 context.Execution.ActivationTargetSessionId = serverInternal.SessionManager
-                    .GetSession(requestHeader.AuthenticationToken)?.Id ?? default;
+                    .GetSession(requestHeader.AuthenticationToken)?.Id ??
+                    default;
             }
 
             // Hand the validated request over to its execution scope. The context owns the scope
@@ -3106,6 +3108,9 @@ namespace Opc.Ua.Server
         /// Registers a user-token authenticator immediately or retains it until server startup.
         /// </summary>
         /// <param name="authenticator">The provider that authenticates user tokens.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="authenticator"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void RegisterIdentityAuthenticator(IUserTokenAuthenticator authenticator)
         {
             if (authenticator == null)
@@ -3126,6 +3131,9 @@ namespace Opc.Ua.Server
         /// Registers an identity augmenter immediately or retains it until server startup.
         /// </summary>
         /// <param name="augmenter">The provider that augments authenticated identities.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="augmenter"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void RegisterIdentityAugmenter(IIdentityAugmenter augmenter)
         {
             if (augmenter == null)

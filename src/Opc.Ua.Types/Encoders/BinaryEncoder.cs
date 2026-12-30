@@ -61,6 +61,9 @@ namespace Opc.Ua
         /// <summary>
         /// Creates an encoder that writes to a fixed size memory buffer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="buffer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public BinaryEncoder(
             byte[] buffer,
             int start,

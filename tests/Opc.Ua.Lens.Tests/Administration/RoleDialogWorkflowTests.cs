@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,7 +20,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class RoleDialogWorkflowTests
 {
-
     [Test]
     public void RoleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentity()
     {
@@ -32,9 +32,9 @@ public sealed partial class RoleDialogWorkflowTests
             [oldRule], ["urn:old:one", "urn:old:two"], false,
             [new EndpointType { EndpointUrl = "opc.tcp://old.test" }], true, false);
         var role = new RoleVm(original);
-        var identities = role.Identities;
-        var applications = role.Applications;
-        var endpoints = role.Endpoints;
+        ObservableCollection<IdentityMappingRuleType> identities = role.Identities;
+        ObservableCollection<string> applications = role.Applications;
+        ObservableCollection<EndpointType> endpoints = role.Endpoints;
         var user = new IdentityMappingRuleType { CriteriaType = IdentityCriteriaType.UserName, Criteria = "operator" };
         var anonymous = new IdentityMappingRuleType
         {
@@ -119,15 +119,17 @@ public sealed partial class RoleDialogWorkflowTests
     private static readonly string[] s_roleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentityExpected =
     [
         "urn:new:one",
-        "urn:new:two",
+        "urn:new:two"
     ];
+
     private static readonly string[] s_roleUpdateReplacesRulesInPlaceButKeepsTheOriginalRoleIdentityExpected2 =
     [
         "urn:old:one",
-        "urn:old:two",
+        "urn:old:two"
     ];
+
     private static readonly string[] s_roleSelectionDrivesCommandAvailabilityAndDisconnectClearsTheSExpected =
     [
-        "urn:operator",
+        "urn:operator"
     ];
 }

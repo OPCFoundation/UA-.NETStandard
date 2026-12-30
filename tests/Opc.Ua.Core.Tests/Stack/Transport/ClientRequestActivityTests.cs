@@ -127,7 +127,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// </summary>
         public void AssertSingleRequestActivity(string service)
         {
-            var expected = new[]
+            KeyValuePair<string, object?>[] expected = new[]
             {
                 new KeyValuePair<string, object?>("rpc.system", "opc.ua"),
                 new KeyValuePair<string, object?>("rpc.method", service),

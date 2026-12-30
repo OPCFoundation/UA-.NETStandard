@@ -427,7 +427,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             for (int source = 0; source < shares.Count - 1; source++)
             {
-                shares[(source * 7) % shares.Count].Dispose();
+                shares[source * 7 % shares.Count].Dispose();
             }
             AssertConflict(fixture, 1);
             shares.ForEach(share => share.Dispose());

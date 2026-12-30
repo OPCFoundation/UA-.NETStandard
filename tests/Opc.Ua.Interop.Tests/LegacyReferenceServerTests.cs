@@ -32,6 +32,7 @@ namespace Opc.Ua.Interop.Tests
     public class LegacyReferenceServerTests
     {
         private static readonly TimeSpan s_startTimeout = TimeSpan.FromMinutes(2);
+
         private static readonly string[] s_complexTypeNames =
             ["ScalarStructureDataType", "VectorUnion", "VectorWithOptionalFields"];
 
@@ -333,7 +334,7 @@ namespace Opc.Ua.Interop.Tests
         {
             ISession session = m_clientTest.Session;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using ComplexTypeSystem typeSystem =
+            using var typeSystem =
                 ComplexTypeSystem.Create(session, new ComplexTypeBuilderFactory(), telemetry);
             bool loaded = await typeSystem.LoadAsync(throwOnError: true, ct: ct).ConfigureAwait(false);
             Assert.That(loaded, Is.True, "the complex type system did not load every type");

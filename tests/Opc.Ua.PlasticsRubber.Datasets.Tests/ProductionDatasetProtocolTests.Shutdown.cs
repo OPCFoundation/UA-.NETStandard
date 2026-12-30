@@ -340,6 +340,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
         /// <summary>
         /// Inspects the existing lifecycle boundary without adding a production hook or scheduler.
         /// </summary>
+        /// <typeparam name="T">The expected field value type.</typeparam>
         private static T GetBindingField<T>(ProductionDatasetBinding binding, string name)
         {
             return (T)typeof(ProductionDatasetBinding)

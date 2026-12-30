@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.ComponentModel;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Opc.Ua.Mcp.Serialization;
@@ -110,7 +110,8 @@ namespace Opc.Ua.Mcp
         /// <inheritdoc/>
         protected override JsonTypeInfo<T> ElementType =>
             WotInputJsonContext.Default.GetTypeInfo(typeof(T)) as JsonTypeInfo<T> ??
-                throw new NotSupportedException("The type is not a registered WoT input contract.");
+
+            throw new NotSupportedException("The type is not a registered WoT input contract.");
     }
 
     /// <summary>

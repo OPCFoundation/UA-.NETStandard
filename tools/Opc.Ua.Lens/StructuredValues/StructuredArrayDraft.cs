@@ -26,7 +26,8 @@ internal sealed class StructuredArrayDraft
         m_context = context ?? throw new ArgumentNullException(nameof(context));
         m_ensureCurrent = ensureCurrent ?? throw new ArgumentNullException(nameof(ensureCurrent));
         m_isStructureField = isStructureField;
-        if (valueRank == ValueRanks.Scalar || valueRank < ValueRanks.ScalarOrOneDimension ||
+        if (valueRank == ValueRanks.Scalar ||
+            valueRank < ValueRanks.ScalarOrOneDimension ||
             valueRank > MaximumRank)
         {
             throw new ServiceResultException(
@@ -47,13 +48,16 @@ internal sealed class StructuredArrayDraft
             ? new StructuredArrayValue(expected, [],
                 initialRank > 1 ? new ArrayOf<int>(new int[initialRank]) : default, isNull: true)
             : StructuredArrayValue.Read(initialValue, context);
-        if (!initialValue.IsNull && initialValue.TypeInfo.ValueRank == ValueRanks.OneOrMoreDimensions &&
-            InitialValue.IsNull && initialRank > 1)
+        if (!initialValue.IsNull &&
+            initialValue.TypeInfo.ValueRank == ValueRanks.OneOrMoreDimensions &&
+            InitialValue.IsNull &&
+            initialRank > 1)
         {
             InitialValue = new StructuredArrayValue(
                 InitialValue.ElementType, [], new int[initialRank], isNull: true);
         }
-        if (expected != BuiltInType.Variant && expected != InitialValue.ElementType &&
+        if (expected != BuiltInType.Variant &&
+            expected != InitialValue.ElementType &&
             !(expected == BuiltInType.Enumeration && InitialValue.ElementType == BuiltInType.Int32))
         {
             throw new ServiceResultException(
@@ -111,7 +115,7 @@ internal sealed class StructuredArrayDraft
                 "Reshaping must retain the element count. Explicitly allow resizing to add or discard elements.");
         }
         var elements = new Variant[count];
-        TypeInfo scalarType = TypeInfo.Create(source.ElementType, ValueRanks.Scalar);
+        var scalarType = TypeInfo.Create(source.ElementType, ValueRanks.Scalar);
         for (int i = 0; i < elements.Length; i++)
         {
             elements[i] = i < source.Elements.Count
@@ -170,7 +174,7 @@ internal sealed class StructuredArrayDraft
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
                     "A null or empty matrix cannot preserve its dimensions in a Variant.");
             }
-            Variant candidate = value.ToVariant(m_context);
+            var candidate = value.ToVariant(m_context);
             using (var encoder = new BinaryEncoder(m_context))
             {
                 if (m_isStructureField)

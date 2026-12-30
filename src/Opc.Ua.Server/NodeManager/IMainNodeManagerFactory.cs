@@ -15,6 +15,5 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <returns>The server node manager.</returns>
         IServerNodeManager CreateServerNodeManager();
-
     }
 }

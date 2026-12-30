@@ -175,7 +175,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 }
                 await WaitForAsync(() => items.All(item => item.Created), ct).ConfigureAwait(false);
                 await WaitForAsync(() => manager.PublishWorkerCount == 1, ct).ConfigureAwait(false);
-                BurstReferenceServer? server = ReferenceServer as BurstReferenceServer;
+                var server = ReferenceServer as BurstReferenceServer;
                 uint initialRepublishCount = 0;
                 if (server is not null)
                 {
@@ -425,7 +425,7 @@ namespace Opc.Ua.Subscriptions.Tests
             }
             Assert.That(session.AddSubscription(subscription), Is.True);
             await subscription.CreateAsync(ct).ConfigureAwait(false);
-            BurstReferenceServer? server = ReferenceServer as BurstReferenceServer;
+            var server = ReferenceServer as BurstReferenceServer;
             if (server is not null)
             {
                 await WaitForAsync(() => server.InitialSamplesReady(session.SessionId, 3), ct)

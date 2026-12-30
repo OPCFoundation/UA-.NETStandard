@@ -33,7 +33,7 @@ namespace Opc.Ua.Tools.Tests
         {
             var services = new ServiceCollection();
             services.AddOpcUaMcpCore().AddOpcUaMcpMachineTool();
-            McpToolProfileSet profiles = McpToolProfileSet.Parse(selection);
+            var profiles = McpToolProfileSet.Parse(selection);
             services.AddMcpServer().WithOpcUaCoreTools(profiles)
                 .WithOpcUaMachineToolTools(profiles)
                 .WithOpcUaMachineToolTools(McpToolProfile.MachineTool)

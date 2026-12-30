@@ -94,7 +94,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             {
                 ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }
             };
-            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry)
                 .UseSessionFactory(factory)
                 .WithComplexTypes(ComplexTypeMode.OnDemand);
             await Assert.ThatAsync(() => builder.ConnectAsync(), Throws.ArgumentException

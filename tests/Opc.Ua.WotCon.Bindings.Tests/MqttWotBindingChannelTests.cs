@@ -49,9 +49,15 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string opClause = op is not null ? "\"op\":[\"" + op + "\"]," : string.Empty;
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"properties\":{\"p\":{\"type\":\"number\",\"observable\":true,\"forms\":[{" +
-                "\"href\":\"mqtt://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "/" + topic + "\"," + opClause +
-                "\"mqv:qos\":" + qos.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+
+                "\"href\":\"mqtt://127.0.0.1:" +
+                port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "/" +
+                topic +
+                "\"," +
+                opClause +
+                "\"mqv:qos\":" +
+                qos.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                 ",\"mqv:retain\":true}]}}}";
         }
 
@@ -59,8 +65,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"actions\":{\"act\":{\"forms\":[{" +
-                "\"href\":\"mqtt://127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "/" + topic + "\",\"mqv:qos\":0}]}}}";
+
+                "\"href\":\"mqtt://127.0.0.1:" +
+                port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "/" +
+                topic +
+                "\",\"mqv:qos\":0}]}}}";
         }
 
         private static WotCompiledForm BuildRawForm(
@@ -446,7 +456,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     await sub.DisposeAsync().ConfigureAwait(false);
 
                     // Clear and publish again: nothing should be enqueued.
-                    while (received.TryDequeue(out _)) { }
+                    while (received.TryDequeue(out _))
+                    { }
 
                     IWotBindingChannel publisher2 = await registry.OpenChannelAsync(write).ConfigureAwait(false);
                     await using (publisher2.ConfigureAwait(false))

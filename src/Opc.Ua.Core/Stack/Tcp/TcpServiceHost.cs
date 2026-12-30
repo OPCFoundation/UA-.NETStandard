@@ -154,5 +154,4 @@ namespace Opc.Ua.Bindings
             this ILogger logger,
             [NetworkAddress] global::System.UriBuilder uri);
     }
-
 }

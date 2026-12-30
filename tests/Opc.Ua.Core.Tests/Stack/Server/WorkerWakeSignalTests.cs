@@ -88,7 +88,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             int continuation = -1;
             bool issued = false;
             var parked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task wait = Task.Run(async () =>
+            var wait = Task.Run(async () =>
             {
                 ValueTask pending = signal.WaitAsync(waiter, CancellationToken.None);
                 parked.SetResult(true);
@@ -175,12 +175,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 Task leaverWait = signal.WaitAsync(leaver, cancellation.Token).AsTask();
 
                 using var start = new Barrier(2);
-                Task issue = Task.Run(() =>
+                var issue = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     Assert.That(signal.TryIssue(), Is.True);
                 });
-                Task cancel = Task.Run(() =>
+                var cancel = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     cancellation.Cancel();
@@ -271,7 +271,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 }
             }
 
-            Task[] consumers = new Task[workers];
+            var consumers = new Task[workers];
             for (int w = 0; w < workers; w++)
             {
                 consumers[w] = Task.Run(async () =>
@@ -297,7 +297,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     }
                 });
             }
-            Task[] producers = new Task[3];
+            var producers = new Task[3];
             for (int p = 0; p < producers.Length; p++)
             {
                 int share = items / producers.Length + (p < items % producers.Length ? 1 : 0);

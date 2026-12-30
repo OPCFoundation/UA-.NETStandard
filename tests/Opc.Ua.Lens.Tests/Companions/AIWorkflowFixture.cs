@@ -19,7 +19,6 @@ using Ai = Opc.Ua.AI;
 
 namespace UaLens.Tests.Companions
 {
-
     /// <summary>
     /// Typed clients dispatch to finite in-memory service responses. No endpoint is opened.
     /// </summary>

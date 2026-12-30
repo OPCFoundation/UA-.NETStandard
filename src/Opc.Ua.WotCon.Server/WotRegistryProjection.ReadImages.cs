@@ -80,7 +80,7 @@ namespace Opc.Ua.WotCon.Server
             WoTDocumentState document, WotResource resource, string versionId)
         {
             (string, string) identity = (resource.GroupId, resource.ResourceId);
-            ResourceReadImage initial = ResourceReadImage.Capture(resource);
+            var initial = ResourceReadImage.Capture(resource);
             document.ActiveVersionId!.ValueSource = new CallbackValueSource((context, _, _) =>
                 ReadPublishedResourcePropertyAsync(context.SystemContext, identity, initial,
                     static image => Variant.From(image.ActiveVersionId ?? string.Empty), context.CancellationToken));

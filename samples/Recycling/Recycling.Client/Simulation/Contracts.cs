@@ -14,22 +14,31 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Collection bins and transport.</summary>
         Collection,
+
         /// <summary>Inbound identification, feeding and two optical sorters.</summary>
         Sorting,
+
         /// <summary>Shredder and granulator.</summary>
         Shredding,
+
         /// <summary>Four distinct wash operations.</summary>
         Washing,
+
         /// <summary>Float/sink separation.</summary>
         DensitySeparation,
+
         /// <summary>Mechanical, thermal and buffered drying.</summary>
         Drying,
+
         /// <summary>Melting and extrusion.</summary>
         Extrusion,
+
         /// <summary>Particle filtration, not color removal.</summary>
         MeltFiltration,
+
         /// <summary>Pellet formation and screening.</summary>
         Pelletizing,
+
         /// <summary>Weighed full packages and residual inventory.</summary>
         Bagging
     }
@@ -41,12 +50,16 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Fresh-run registration barrier.</summary>
         WaitingForParticipants,
+
         /// <summary>Material time may advance.</summary>
         Running,
+
         /// <summary>Only administrative/control revisions may advance.</summary>
         Paused,
+
         /// <summary>Production has been deliberately stopped.</summary>
         Stopped,
+
         /// <summary>A configured resource bound prevents further material evolution.</summary>
         ResourceLimited
     }
@@ -58,20 +71,28 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>No eligible material.</summary>
         Idle,
+
         /// <summary>A material transformation was committed.</summary>
         Executing,
+
         /// <summary>An operator disabled the process.</summary>
         Stopped,
+
         /// <summary>The authenticated process view is not initialized or its lease expired.</summary>
         Unavailable,
+
         /// <summary>The downstream buffer is full.</summary>
         BufferFull,
+
         /// <summary>Insufficient electrical supply.</summary>
         ElectricalConstraint,
+
         /// <summary>Insufficient thermal supply.</summary>
         ThermalConstraint,
+
         /// <summary>A scheduled jam blocks material processing and residence progress.</summary>
         Jammed,
+
         /// <summary>A scheduled strand break blocks pellet formation.</summary>
         StrandBroken
     }
@@ -83,20 +104,28 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Collected material.</summary>
         Collected,
+
         /// <summary>Sorted material.</summary>
         Sorted,
+
         /// <summary>Coarsely reduced material.</summary>
         Shreds,
+
         /// <summary>Granulated material.</summary>
         Flakes,
+
         /// <summary>Washed, still wet material.</summary>
         Washed,
+
         /// <summary>Dried flakes.</summary>
         Dried,
+
         /// <summary>Molten polymer with entrained contaminants.</summary>
         Melt,
+
         /// <summary>Solid pellets.</summary>
         Pellets,
+
         /// <summary>A complete weighed package.</summary>
         Packaged
     }
@@ -108,8 +137,10 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>Not available for release.</summary>
         Held,
+
         /// <summary>An authorized operator explicitly released the hold.</summary>
         Released,
+
         /// <summary>An authorized operator rejected the affected material.</summary>
         Rejected
     }
@@ -141,8 +172,12 @@ namespace Opc.Ua.Recycling
         /// Whether every component is nonnegative.
         /// </summary>
         [JsonIgnore]
-        public bool IsNonnegative => NaturalPolymer >= 0 && ColoredPolymer >= 0 && DensePolymer >= 0 &&
-            Labels >= 0 && Dirt >= 0 && Water >= 0;
+        public bool IsNonnegative => NaturalPolymer >= 0 &&
+            ColoredPolymer >= 0 &&
+            DensePolymer >= 0 &&
+            Labels >= 0 &&
+            Dirt >= 0 &&
+            Water >= 0;
 
         /// <summary>
         /// Component-wise exact addition.

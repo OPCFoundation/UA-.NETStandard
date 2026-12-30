@@ -88,7 +88,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ResolveResourceToAsyncUsesContentIdentityNamespaceAndAdvancingRangesAsync()
         {
-            ByteString contentId = ByteString.From([0xA1, 0xB2]);
+            var contentId = ByteString.From([0xA1, 0xB2]);
             m_values.Enqueue(Value(2));
             m_values.Enqueue(Value(3, 4));
             m_values.Enqueue(Value());
@@ -377,10 +377,12 @@ namespace Opc.Ua.XRegistry.Tests
 
         private const uint kHandle = 67;
         private const string kRegistryNamespace = "urn:test:streaming-registry";
+
         private static readonly StatusCode[] s_badReadStatuses =
         [
             StatusCodes.BadNodeIdUnknown, StatusCodes.BadUserAccessDenied
         ];
+
         private static readonly string[] s_resolveRanges = ["0:3", "1:4", "3:6"];
         private static readonly string[] s_initialRange = ["0:3"];
         private static readonly string[] s_limitRanges = ["0:3", "2:5"];

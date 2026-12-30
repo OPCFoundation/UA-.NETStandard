@@ -113,8 +113,9 @@ namespace Opc.Ua.OpenUsd.Client
             string root = Path.GetFullPath(cacheDir);
             string rel = SanitizeRelativePath(identifier);
             string full = Path.GetFullPath(Path.Combine(root, rel));
-            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                && !string.Equals(full, root, StringComparison.Ordinal))
+
+            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                !string.Equals(full, root, StringComparison.Ordinal))
             {
                 // Traversal attempt — collapse to the file name inside the cache root.
                 full = Path.Combine(root, Path.GetFileName(rel));

@@ -19,8 +19,10 @@ namespace Opc.Ua.Core.Tests.Stack.State
     public class SelectionListStateTests
     {
         private static readonly string[] s_colors = ["Red", "Green", "Blue"];
+
         private static readonly Variant[] s_colorVariants =
             [Variant.From("Red"), Variant.From("Green"), Variant.From("Blue")];
+
         private static readonly int[] s_numbers = [1, 2, 3];
 
         private SystemContext m_context;

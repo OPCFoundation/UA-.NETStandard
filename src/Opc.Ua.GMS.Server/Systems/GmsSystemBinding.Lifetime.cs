@@ -13,7 +13,10 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Rejects a callback's attempt to dispose or reenter its containing facade before any cleanup begins.
         /// </summary>
-        internal void EnsureNotInCallback() => RejectReentry();
+        internal void EnsureNotInCallback()
+        {
+            RejectReentry();
+        }
 
         /// <summary>
         /// Serializes the composite native/inherited acquisition, including pending native event publication.

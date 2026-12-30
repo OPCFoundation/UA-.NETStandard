@@ -132,7 +132,7 @@ public sealed class IndustrialCompanionDiscoveryTests
         NodeId first = session.Id("first");
         session.AddObject(first, Opc.Ua.XRegistry.ObjectTypeIds.RegistryType);
         session.AddChild(ObjectIds.ObjectsFolder, first);
-        ByteString point = ByteString.From("continuation"u8);
+        var point = ByteString.From("continuation"u8);
         session.BrowseHandler = (description, _) =>
         {
             BrowseResult result = session.Browse(description);
@@ -160,7 +160,7 @@ public sealed class IndustrialCompanionDiscoveryTests
     {
         var session = new IndustrialCompanionTestSession();
         using var cancellation = new CancellationTokenSource();
-        ByteString point = ByteString.From("cancelled-page"u8);
+        var point = ByteString.From("cancelled-page"u8);
         session.BrowseHandler = (_, _) =>
         {
             cancellation.Cancel();
@@ -187,7 +187,7 @@ public sealed class IndustrialCompanionDiscoveryTests
     [Test]
     public void BrowseNextFailurePreservesOriginalFailureAndReleasesPreviousContinuation()
     {
-        ByteString point = ByteString.From("page"u8);
+        var point = ByteString.From("page"u8);
         var failure = new ServiceResultException(StatusCodes.BadTimeout);
         var session = new IndustrialCompanionTestSession
         {
@@ -205,7 +205,7 @@ public sealed class IndustrialCompanionDiscoveryTests
     [Test]
     public void EndlessEmptyContinuationPagesHitTheRequestBudgetAndAreReleased()
     {
-        ByteString point = ByteString.From("endless"u8);
+        var point = ByteString.From("endless"u8);
         int pages = 0;
         var session = new IndustrialCompanionTestSession
         {
@@ -335,8 +335,8 @@ public sealed class IndustrialCompanionDiscoveryTests
     [Test]
     public void AFailedBrowseNextResponseReleasesBothKnownContinuationTokens()
     {
-        ByteString first = ByteString.From("first"u8);
-        ByteString second = ByteString.From("second"u8);
+        var first = ByteString.From("first"u8);
+        var second = ByteString.From("second"u8);
         var session = new IndustrialCompanionTestSession
         {
             BrowseHandler = (_, _) => new BrowseResult { ContinuationPoint = first },

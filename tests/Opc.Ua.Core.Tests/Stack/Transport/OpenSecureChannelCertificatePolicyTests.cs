@@ -126,7 +126,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 TransportProfileUri = Profiles.UaTcpTransport,
                 ServerCertificate = serverCertificate.RawData.ToByteString()
             };
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 10000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = 64 * 1024;

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -122,13 +123,18 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Indicates whether the election can bind mutations to a committed writer grant.
         /// </summary>
-        internal static bool SupportsWriterFence(ILeaderElection election) =>
-            election is ISharedStoreWriteFenceSource;
+        internal static bool SupportsWriterFence(ILeaderElection election)
+        {
+            return election is ISharedStoreWriteFenceSource;
+        }
 
         /// <summary>
         /// Checks whether this synchronizer owns the given node's publication.
         /// </summary>
-        internal bool OwnsNode(NodeId nodeId) => m_ownsNode(nodeId);
+        internal bool OwnsNode(NodeId nodeId)
+        {
+            return m_ownsNode(nodeId);
+        }
 
         /// <summary>
         /// Writes a value-cache update through the same grant and generation used by replication.
@@ -192,7 +198,7 @@ namespace Opc.Ua.Redundancy.Server
                 }
                 hydration = CancellationTokenSource.CreateLinkedTokenSource(ct, m_cts.Token);
             }
-            using var hydrationCleanup = hydration;
+            using CancellationTokenSource hydrationCleanup = hydration;
             ct = hydration.Token;
             await m_applyGate.WaitAsync(ct).ConfigureAwait(false);
             Task? seedEpoch;
@@ -202,13 +208,15 @@ namespace Opc.Ua.Redundancy.Server
             }
             try
             {
-                if (seedEpoch != null && HasAuthoritativeReads &&
+                if (seedEpoch != null &&
+                    HasAuthoritativeReads &&
                     !await TryBindWriterFenceAsync(seedEpoch, ct).ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotWritable, "The address-space writer grant is not available.");
                 }
-                if (seedEpoch != null && RequiresCommitFence &&
+                if (seedEpoch != null &&
+                    RequiresCommitFence &&
                     await ((InMemoryNodeStateStore)m_store).HasPendingPublicationsAsync(ct).ConfigureAwait(false))
                 {
                     throw new ServiceResultException(
@@ -576,7 +584,10 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        public void Start() => StartCore(hydrating: false);
+        public void Start()
+        {
+            StartCore(hydrating: false);
+        }
 
         private void StartCore(bool hydrating)
         {
@@ -613,7 +624,10 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Starts replication, but defers live apply and readiness until initial hydration completes.
         /// </summary>
-        internal void StartBeforeHydration() => StartCore(hydrating: true);
+        internal void StartBeforeHydration()
+        {
+            StartCore(hydrating: true);
+        }
 
         /// <summary>
         /// Hands over initial hydration to live replication and waits for its first checkpoint outcome.
@@ -635,7 +649,9 @@ namespace Opc.Ua.Redundancy.Server
 
         private void FinishHydrationLocked()
         {
-            if (m_hydrated.TrySetResult(true) && CanInitializeWriter && HasAuthoritativeReads &&
+            if (m_hydrated.TrySetResult(true) &&
+                CanInitializeWriter &&
+                HasAuthoritativeReads &&
                 (!RequiresCommitFence || m_writeView != null))
             {
                 SetRole(ReplicationRole.Writer);
@@ -1030,7 +1046,8 @@ namespace Opc.Ua.Redundancy.Server
         private void MaybeTriggerSnapshotPublish(Task epoch)
         {
             if (!ReferenceEquals(GetWriterEpoch(), epoch) ||
-                !SupportsSnapshots || m_store is not INodeStateSnapshotStore snapshotStore)
+                !SupportsSnapshots ||
+                m_store is not INodeStateSnapshotStore snapshotStore)
             {
                 return;
             }
@@ -1109,7 +1126,8 @@ namespace Opc.Ua.Redundancy.Server
                         Task? promotionEpoch = await ConsumeInboundAsync(started, ct).ConfigureAwait(false);
                         lock (m_lock)
                         {
-                            if (!m_disposed && m_writerRequested &&
+                            if (!m_disposed &&
+                                m_writerRequested &&
                                 ReferenceEquals(promotionEpoch, m_roleChanged.Task))
                             {
                                 SetRole(ReplicationRole.Writer);
@@ -1149,7 +1167,7 @@ namespace Opc.Ua.Redundancy.Server
             IAsyncEnumerator<NodeStateChange> watch = m_store
                 .SubscribeChangesAsync(watchToken)
                 .GetAsyncEnumerator(watchToken);
-            await using var watchCleanup = watch.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable watchCleanup = watch.ConfigureAwait(false);
             Task<bool>? move = null;
             Task? promotionEpoch = null;
             try
@@ -1185,7 +1203,9 @@ namespace Opc.Ua.Redundancy.Server
                             verified = (!writerRequested ||
                                 await TryBindWriterFenceAsync(roleEpoch, watchToken).ConfigureAwait(false)) &&
                                 await VerifyStandbyCheckpointAsync(watchToken).ConfigureAwait(false);
-                            if (verified && writerRequested && RequiresCommitFence &&
+                            if (verified &&
+                                writerRequested &&
+                                RequiresCommitFence &&
                                 await ((InMemoryNodeStateStore)m_store)
                                     .HasPendingPublicationsAsync(watchToken).ConfigureAwait(false))
                             {
@@ -1490,13 +1510,15 @@ namespace Opc.Ua.Redundancy.Server
         private bool IsTopologyApplicable(NodeId nodeId, ulong sequence)
         {
             return !m_topologyState.TryGetValue(nodeId, out TopologyState state) ||
-                sequence > state.Sequence || (sequence == 0 && state.Sequence == 0);
+                sequence > state.Sequence ||
+                (sequence == 0 && state.Sequence == 0);
         }
 
         private bool IsValueApplicable(NodeId nodeId, ulong sequence)
         {
             return !m_valueSequence.TryGetValue(nodeId, out ulong last) ||
-                sequence > last || (sequence == 0 && last == 0);
+                sequence > last ||
+                (sequence == 0 && last == 0);
         }
 
         private void RecordTopology(NodeId nodeId, ulong sequence, bool exists)
@@ -1989,10 +2011,15 @@ namespace Opc.Ua.Redundancy.Server
 
         private bool CanInitializeWriter => m_writerRequested && !m_requiresCheckpoint && !m_disposed;
 
-        private void SetRole(ReplicationRole role) => Volatile.Write(ref m_role, (int)role);
+        private void SetRole(ReplicationRole role)
+        {
+            Volatile.Write(ref m_role, (int)role);
+        }
 
-        private static TaskCompletionSource<bool> NewSignal() =>
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private static TaskCompletionSource<bool> NewSignal()
+        {
+            return new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         private enum ReplicationRole
         {

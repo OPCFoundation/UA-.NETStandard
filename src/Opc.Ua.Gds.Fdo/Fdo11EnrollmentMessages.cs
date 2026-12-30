@@ -21,13 +21,18 @@ namespace Opc.Ua.Gds.Fdo
         /// <summary>
         /// Makes a flag message with a canonical CBOR true value.
         /// </summary>
-        internal static Fdo11ServiceInfoValue Flag(string name) => new(name, new byte[] { 0xf5 });
+        internal static Fdo11ServiceInfoValue Flag(string name)
+        {
+            return new(name, new byte[] { 0xf5 });
+        }
 
         /// <summary>
         /// Checks a canonical flag or activation value.
         /// </summary>
-        internal static bool IsFlag(Fdo11ServiceInfoValue value) =>
-            value.EncodedValue.Span is [0xf5];
+        internal static bool IsFlag(Fdo11ServiceInfoValue value)
+        {
+            return value.EncodedValue.Span is [0xf5];
+        }
 
         /// <summary>
         /// Encodes one bounded DER payload as a CBOR byte string.
@@ -64,7 +69,9 @@ namespace Opc.Ua.Gds.Fdo
         /// <summary>
         /// Reports an invalid module message or transition.
         /// </summary>
-        internal static ServiceResultException Unexpected() =>
-            new(StatusCodes.BadSecurityChecksFailed, "Unexpected FDO 1.1 DCA enrollment message or state.");
+        internal static ServiceResultException Unexpected()
+        {
+            return new(StatusCodes.BadSecurityChecksFailed, "Unexpected FDO 1.1 DCA enrollment message or state.");
+        }
     }
 }

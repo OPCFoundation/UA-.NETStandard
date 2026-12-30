@@ -68,7 +68,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     observationError = ex;
                 }
             }));
-            Task scan = Task.Run(() => time.Advance(TimeSpan.FromHours(1)));
+            var scan = Task.Run(() => time.Advance(TimeSpan.FromHours(1)));
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -137,12 +137,18 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             /// <summary>
             /// Passes the notification to the callback that controls the test's observation barrier.
             /// </summary>
-            public void OnNext(CertificateChangeEvent value) => onNext(value);
+            public void OnNext(CertificateChangeEvent value)
+            {
+                onNext(value);
+            }
 
             /// <summary>
             /// Fails the test if the certificate change stream reports an error.
             /// </summary>
-            public void OnError(Exception error) => Assert.Fail(error.Message);
+            public void OnError(Exception error)
+            {
+                Assert.Fail(error.Message);
+            }
 
             /// <summary>
             /// Accepts normal completion without changing the recorded observations.

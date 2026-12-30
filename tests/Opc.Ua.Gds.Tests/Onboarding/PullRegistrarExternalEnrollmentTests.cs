@@ -44,9 +44,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using ICertificateGroup group = factory.Create(Path.Combine(root, "authorities"), configuration);
             await group.InitAsync().ConfigureAwait(false);
             var issuer = (ICertificateGroupWithAuthenticatedSigningRequest)group;
-            ByteString deviceGuid = ByteString.From(Guid.NewGuid().ToByteArray(bigEndian: true));
+            var deviceGuid = ByteString.From(Guid.NewGuid().ToByteArray(bigEndian: true));
             ByteString attestation = GetIdentity(m_signer);
-            ByteString attestationPin = ByteString.From(SHA256.HashData(attestation.Span));
+            var attestationPin = ByteString.From(SHA256.HashData(attestation.Span));
             using var receipts = new FdoSampleReceiptStore(Path.Combine(root, "receipts"), m_product, m_product);
             var policy = new FdoRegistrarEnrollmentPolicy(
                 receipts, new PullRegistrarPolicy(m_product, m_product),
@@ -64,7 +64,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var credentials = new OnboardingDeviceCredentials(m_device.Config, m_telemetry);
             using CertificateEntry key = m_device.Config.CertificateManager!.AcquireApplicationCertificateByType(
                 CoreObjectTypeIds.RsaSha256ApplicationCertificateType)!;
-            ByteString csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(key.Certificate));
+            var csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(key.Certificate));
             using TrustListData authority = await registrarCertificates.ReadTrustListAsync(
                 registrarTrust, TrustListMasks.All).ConfigureAwait(false);
             await TrustEnrollmentAuthorityForChannelAsync(authority).ConfigureAwait(false);
@@ -74,7 +74,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 authority.TrustedCrls.Concat(authority.IssuerCrls)
                     .Select(crl => ByteString.From(crl.RawData.AsSpan())).ToArrayOf());
 
-            Guid run = Guid.NewGuid();
+            var run = Guid.NewGuid();
             ByteString issued = await policy.AuthorizeAndIssueAsync(run, deviceGuid, attestation, csr)
                 .ConfigureAwait(false);
             await credentials.ValidateExternalCredentialAsync(issued, key.Certificate, enrollmentTrust)
@@ -117,7 +117,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     await CloseSessionAsync(session).ConfigureAwait(false);
                 }
 
-                using Certificate issuedCertificate = Certificate.FromRawData(issued);
+                using var issuedCertificate = Certificate.FromRawData(issued);
                 X509CRL revoked = await group.RevokeCertificateAsync(issuedCertificate).ConfigureAwait(false);
                 ICertificateManager channelTrust = m_registrarChannelTrust() ??
                     throw new AssertionException("The registrar channel trust manager is unavailable.");

@@ -122,7 +122,7 @@ namespace Opc.Ua.AI.Client
         {
             Console.WriteLine();
             Console.WriteLine("--- Invoke");
-            ByteString payload = ByteString.From(Encoding.UTF8.GetBytes(
+            var payload = ByteString.From(Encoding.UTF8.GetBytes(
                 "{\"messages\":[{\"role\":\"user\",\"content\":\"Summarise the last shift.\"}]}"));
             AIInvokeResult result = await deployment.InvokeAsync(
                 payload,
@@ -137,7 +137,7 @@ namespace Opc.Ua.AI.Client
         {
             Console.WriteLine();
             Console.WriteLine("--- BeginTransfer");
-            ByteString payload = ByteString.From(Encoding.UTF8.GetBytes(
+            var payload = ByteString.From(Encoding.UTF8.GetBytes(
                 "{\"messages\":[{\"role\":\"user\",\"content\":\"" +
                 new string('x', 4096) +
                 "\"}]}"));
@@ -170,7 +170,7 @@ namespace Opc.Ua.AI.Client
         {
             Console.WriteLine();
             Console.WriteLine("--- InvokeAsync");
-            ByteString payload = ByteString.From(Encoding.UTF8.GetBytes(
+            var payload = ByteString.From(Encoding.UTF8.GetBytes(
                 "{\"messages\":[{\"role\":\"user\",\"content\":\"Explain the trend.\"}]}"));
             NodeId jobId = await deployment.InvokeAsyncAsync(
                 payload,

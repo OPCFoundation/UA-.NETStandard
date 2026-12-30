@@ -9,6 +9,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -60,7 +61,7 @@ namespace Opc.Ua.Server.Tests.Historian
         [Test]
         public void HistorizeRetainsOriginalBinarySignatures()
         {
-            var methods = typeof(HistorianFluentExtensions)
+            MethodInfo[] methods = typeof(HistorianFluentExtensions)
                 .GetMethods()
                 .Where(value => value.Name == nameof(HistorianFluentExtensions.Historize))
                 .ToArray();
@@ -76,7 +77,7 @@ namespace Opc.Ua.Server.Tests.Historian
                     value.GetParameters().Length == 6),
                 Is.EqualTo(1));
 
-            var stateMethods = typeof(HistorianStateFluentExtensions)
+            MethodInfo[] stateMethods = typeof(HistorianStateFluentExtensions)
                 .GetMethods()
                 .Where(value =>
                     value.Name == nameof(HistorianStateFluentExtensions.Historize))
@@ -2054,8 +2055,10 @@ namespace Opc.Ua.Server.Tests.Historian
 
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly ConcurrentQueue<string> m_events = new();
         }
 

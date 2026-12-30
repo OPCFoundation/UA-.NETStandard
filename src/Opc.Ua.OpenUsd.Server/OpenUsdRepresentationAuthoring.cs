@@ -69,6 +69,9 @@ namespace Opc.Ua.OpenUsd.Server
         /// (<c>Server/OpenUSD/Representations</c>) and a representation, so a generic
         /// connector discovers it without any domain knowledge (spec §4.2).
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="representation"/> is <see langword="null"/>.
+        /// </exception>
         public static void RegisterInDiscovery(
             this OpenUsdRepresentationState representation,
             FolderState registry)
@@ -92,6 +95,11 @@ namespace Opc.Ua.OpenUsd.Server
         /// are set on the base; intent-specific members (alarm aspect, command
         /// target/trigger) are added on the retyped subtype instance.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="representation"/> is <see langword="null"/>.
+        /// </exception>
         public static OpenUsdLiveBindingState AddLiveBinding(
             this OpenUsdRepresentationState representation,
             ISystemContext context,
@@ -204,6 +212,11 @@ namespace Opc.Ua.OpenUsd.Server
         /// optional component representation / asset reference / dynamic tracking /
         /// cross-server location.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="representation"/> is <see langword="null"/>.
+        /// </exception>
         public static OpenUsdComponentBindingState AddComponentBinding(
             this OpenUsdRepresentationState representation,
             ISystemContext context,

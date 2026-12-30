@@ -543,6 +543,7 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(ex!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
         }
+
         [Test]
         public async Task ValidateBeforeActivateWithClientCertificateAndEmptySignatureThrows()
         {
@@ -647,7 +648,7 @@ namespace Opc.Ua.Server.Tests
             OperationContext context = CreateContext(
                 CreateEndpoint(SecurityPolicies.Basic256Sha256, MessageSecurityMode.Sign));
 
-            Nonce stale = Nonce.CreateNonce(SecurityPolicies.ECC_nistP256);
+            var stale = Nonce.CreateNonce(SecurityPolicies.ECC_nistP256);
             System.Reflection.FieldInfo ecdhField = typeof(Nonce).GetField(
                 "m_ecdh",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
@@ -967,6 +968,7 @@ namespace Opc.Ua.Server.Tests
                 .SetECCurve(System.Security.Cryptography.ECCurve.NamedCurves.nistP256)
                 .CreateForECDsa();
         }
+
         [Test]
         public void ProcessCreateSessionAdditionalParametersReturnsNullForNullInput()
         {

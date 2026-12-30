@@ -22,6 +22,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Selects one Machinery owner with the crane dependency closure and mandatory building blocks.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddCranesHoists(
             this IOpcUaServerBuilder builder,
             Action<MachineryServerOptions>? configure = null)
@@ -45,6 +48,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds crane models to an already selected Machinery owner without registering another owner.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddCranesHoistsToMachinery(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -57,6 +63,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds crane and Machinery models to an existing Robotics owner using its application namespace.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddCranesHoistsToRobotics(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -85,6 +94,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Awaits crane construction on the standalone owner using a one-argument callback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureCranesHoists(
             this IOpcUaServerBuilder builder,
             Func<CranesHoistsBuildContext, ValueTask> configure)
@@ -100,6 +112,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Uses an existing DI-derived owner and the same construction/runtime path.
         /// </summary>
         /// <typeparam name="TManager">The exact existing owner type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureCranesHoistsFor<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TManager>(
             this IOpcUaServerBuilder builder,

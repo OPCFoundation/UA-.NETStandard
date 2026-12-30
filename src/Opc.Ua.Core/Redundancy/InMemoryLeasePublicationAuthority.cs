@@ -285,6 +285,9 @@ namespace Opc.Ua.Redundancy
         /// <summary>
         /// Validates the supplied fencing identity.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="token"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void ValidateToken(LeasePublicationToken token)
         {
             if (token == null)

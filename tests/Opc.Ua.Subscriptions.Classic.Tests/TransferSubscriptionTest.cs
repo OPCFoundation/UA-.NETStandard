@@ -12,9 +12,9 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Tests;
 using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
 using SubscriptionNotificationMessage = Opc.Ua.Client.Subscriptions.SubscriptionNotificationMessage;
-using Opc.Ua.Tests;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 

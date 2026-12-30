@@ -291,7 +291,7 @@ namespace Opc.Ua.Wot
                     }
                 }
                 var visited = new HashSet<string>(StringComparer.Ordinal);
-                JsonObject? definitions = m_root["securityDefinitions"] as JsonObject;
+                var definitions = m_root["securityDefinitions"] as JsonObject;
                 while (pending.Count != 0)
                 {
                     string name = pending.Pop();

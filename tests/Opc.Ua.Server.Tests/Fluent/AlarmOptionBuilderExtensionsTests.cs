@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 CreateAlarm(manager).WithShelving(TimeSpan.FromHours(1));
             MethodState shelve = builder.Alarm.ShelvingState!.OneShotShelve!;
             NodeAttributeEventHandler<bool> handler =
-                static (ISystemContext _, NodeState _, ref bool _) => ServiceResult.Good;
+                static (_, _, ref _) => ServiceResult.Good;
             shelve.OnReadExecutable = handler;
 
             builder.WithSuppression();
@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             };
             manager.Clock.Advance(TimeSpan.FromMinutes(10));
 
-            Assert.That(shelved, Is.EqualTo(new[] { new Variant(false) }), "the event shows the end of the shelving");
+            Assert.That(shelved, Is.EqualTo([new Variant(false)]), "the event shows the end of the shelving");
             Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
         }
 
@@ -409,7 +409,14 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(alarm.OutOfServiceState!.Id!.Value, Is.False);
             Assert.That(alarm.SilenceState!.Id!.Value, Is.False);
             Assert.That(
-                new[] { alarm.Suppress, alarm.Unsuppress, alarm.RemoveFromService, alarm.PlaceInService, alarm.Silence },
+                new[]
+                {
+                    alarm.Suppress,
+                    alarm.Unsuppress,
+                    alarm.RemoveFromService,
+                    alarm.PlaceInService,
+                    alarm.Silence
+                },
                 Is.All.Null);
         }
 
@@ -468,7 +475,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.That(
                 new AlarmGroup(group).GetMemberIds(manager.SystemContext),
-                Is.EqualTo(new[] { alarm.NodeId }));
+                Is.EqualTo([alarm.NodeId]));
         }
 
         [TestCase("Reset")]
@@ -497,7 +504,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 "Silence" => (alarm.Silence, alarm.SilenceState!.Id!),
                 "Suppress" => (alarm.Suppress, alarm.SuppressedState!.Id!),
                 "RemoveFromService" => (alarm.RemoveFromService, alarm.OutOfServiceState!.Id!),
-                _ => ((MethodState?)alarm.ShelvingState!.OneShotShelve, alarm.SuppressedOrShelved!)
+                _ => (alarm.ShelvingState!.OneShotShelve, alarm.SuppressedOrShelved!)
             };
             manager.Events.Clear();
 
@@ -581,7 +588,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             int notified = 0;
             alarm.SuppressedOrShelved!.StateChanged += (_, _, _) => notified++;
 
-            Task call = Task.Run(() => ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10)));
+            var call = Task.Run(() => ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10)));
             Assert.That(entered.Wait(10_000), Is.True);
             Task evaluation = reporter.ApplyAsync(new AlarmTransition
             {
@@ -621,8 +628,8 @@ namespace Opc.Ua.Server.Tests.Fluent
                 manager.SystemContext,
                 alarm.NodeId,
                 [new Variant(600_000.0)],
-                new List<ServiceResult>(),
-                new List<Variant>());
+                [],
+                []);
 
             Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadConditionAlreadyShelved));
             Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.EqualTo(60_000));
@@ -681,7 +688,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         private static AlarmTestManager CreateShelvable(out AlarmConditionState alarm)
         {
             var manager = new AlarmTestManager(new FakeTimeProvider());
-            var types = (TypeTable)manager.Server.TypeTree;
+            TypeTable types = manager.Server.TypeTree;
             types.AddSubtype(DataTypeIds.Double, NodeId.Null);
             types.AddSubtype(DataTypeIds.Duration, DataTypeIds.Double);
             alarm = manager.Builder.Node(manager.Root.NodeId)
@@ -704,7 +711,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             ArrayOf<Variant> arguments = time == null ? [] : [new Variant(time.Value.TotalMilliseconds)];
             var errors = new List<ServiceResult>();
             ServiceResult result = await method.CallAsync(
-                manager.SystemContext, alarm.NodeId, arguments, errors, new List<Variant>());
+                manager.SystemContext, alarm.NodeId, arguments, errors, []);
             Assert.That(result.StatusCode, Is.EqualTo(Good));
             Assert.That(errors.TrueForAll(ServiceResult.IsGood), Is.True);
             Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
@@ -722,7 +729,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             AlarmTestManager manager, AlarmConditionState alarm, MethodState? method)
         {
             ServiceResult result = await method!.CallAsync(
-                manager.SystemContext, alarm.NodeId, [], new List<ServiceResult>(), new List<Variant>());
+                manager.SystemContext, alarm.NodeId, [], [], []);
             return result.StatusCode;
         }
 

@@ -514,5 +514,4 @@ namespace Opc.Ua.Security
             Message = "Security level requested for unknown Security Policy {Policy}. Returning security level 0")]
         public static partial void SecuredApplicationHelpersLogMessage4(this ILogger logger, string policy);
     }
-
 }

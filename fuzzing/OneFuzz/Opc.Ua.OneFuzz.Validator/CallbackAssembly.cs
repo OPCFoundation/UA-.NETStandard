@@ -79,7 +79,7 @@ namespace Opc.Ua.OneFuzz
 
             var files = new HashSet<string>(StringComparer.Ordinal);
             string runtimeConfig = ContractPaths.Resolve(root, stem + ".runtimeconfig.json");
-            using (JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(runtimeConfig)))
+            using (var document = JsonDocument.Parse(File.ReadAllBytes(runtimeConfig)))
             {
                 JsonElement runtime = document.RootElement.GetProperty("runtimeOptions");
                 JsonElement framework = runtime.GetProperty("framework");
@@ -110,10 +110,11 @@ namespace Opc.Ua.OneFuzz
                 string relative = ContractPaths.Relative(root, assembly.Location);
                 ContractPaths.Resolve(root, relative);
                 files.Add(relative);
-                using (var stream = File.OpenRead(assembly.Location))
+                using (FileStream stream = File.OpenRead(assembly.Location))
                 using (var pe = new PEReader(stream))
                 {
-                    if (!pe.HasMetadata || pe.PEHeaders.CorHeader is null ||
+                    if (!pe.HasMetadata ||
+                        pe.PEHeaders.CorHeader is null ||
                         (pe.PEHeaders.CorHeader.Flags & CorFlags.ILOnly) == 0)
                     {
                         throw new InvalidDataException($"A managed, non-AOT assembly is required: {relative}");
@@ -148,15 +149,18 @@ namespace Opc.Ua.OneFuzz
         private static bool IsCallback(MethodInfo method)
         {
             ParameterInfo[] parameters = method.GetParameters();
-            return method.IsPublic && method.IsStatic && !method.ContainsGenericParameters &&
-                method.ReturnType == typeof(void) && parameters.Length == 1 &&
+            return method.IsPublic &&
+                method.IsStatic &&
+                !method.ContainsGenericParameters &&
+                method.ReturnType == typeof(void) &&
+                parameters.Length == 1 &&
                 parameters[0].ParameterType == typeof(ReadOnlySpan<byte>);
         }
 
         private static void ValidatePortablePdb(PEReader pe, string path)
         {
-            using var stream = File.OpenRead(path);
-            using MetadataReaderProvider provider = MetadataReaderProvider.FromPortablePdbStream(stream);
+            using FileStream stream = File.OpenRead(path);
+            using var provider = MetadataReaderProvider.FromPortablePdbStream(stream);
             DebugMetadataHeader header = provider.GetMetadataReader().DebugMetadataHeader
                 ?? throw new InvalidDataException($"Portable PDB has no debug metadata: {path}");
             var id = new BlobContentId(header.Id);
@@ -173,7 +177,7 @@ namespace Opc.Ua.OneFuzz
         {
             string path = ContractPaths.Resolve(root, relative);
             files.Add(relative);
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
             JsonElement dependencies = document.RootElement;
             foreach (JsonProperty library in dependencies.GetProperty("libraries").EnumerateObject())
             {
@@ -273,7 +277,7 @@ namespace Opc.Ua.OneFuzz
                 {
                     try
                     {
-                        AssemblyName name = AssemblyName.GetAssemblyName(path);
+                        var name = AssemblyName.GetAssemblyName(path);
                         versions[Path.GetFileNameWithoutExtension(path)] = name.Version ?? new Version(0, 0);
                     }
                     catch (BadImageFormatException)

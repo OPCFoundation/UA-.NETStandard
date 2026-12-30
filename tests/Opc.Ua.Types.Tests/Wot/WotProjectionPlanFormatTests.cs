@@ -130,7 +130,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? parsed = WotProjection.Parse(document, diagnostics);
+            var parsed = WotProjection.Parse(document, diagnostics);
 
             Assert.That(parsed.Required().ResultKind, Is.EqualTo(WotDocumentKind.ThingDescription));
             Assert.That(diagnostics, Is.Empty);
@@ -148,7 +148,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? parsed = WotProjection.Parse(document, diagnostics);
+            var parsed = WotProjection.Parse(document, diagnostics);
 
             Assert.That(parsed.Required().ResultKind, Is.EqualTo(expected));
             Assert.That(diagnostics.Any(value => value.Severity == WotDiagnosticSeverity.Error), Is.False);

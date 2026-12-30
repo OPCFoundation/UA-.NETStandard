@@ -37,7 +37,7 @@ namespace Opc.Ua.AI.Tests
                     new FakeInferenceBackend("primary") { Healthy = !fallsBack },
                     new FakeInferenceBackend("fallback"))).ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             InvokeMethodStateResult result = await InvokeAsync(nm, deployment).ConfigureAwait(false);
 
@@ -152,8 +152,8 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            var model = nm.FindPredefinedNode<ModelState>(
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            ModelState model = nm.FindPredefinedNode<ModelState>(
                 TargetOf(nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel));
 
             // A hosted endpoint that will not say which weights answered cannot be
@@ -189,8 +189,8 @@ namespace Opc.Ua.AI.Tests
                     backendOptions)
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            var model = nm.FindPredefinedNode<ModelState>(
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            ModelState model = nm.FindPredefinedNode<ModelState>(
                 TargetOf(nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel));
 
             Assert.Multiple(() =>
@@ -236,7 +236,7 @@ namespace Opc.Ua.AI.Tests
             var references = new List<IReference>();
             node.GetReferences(nm.SystemContext, references);
 
-            NodeId wanted = ExpandedNodeId.ToNodeId(
+            var wanted = ExpandedNodeId.ToNodeId(
                 referenceTypeId, nm.SystemContext.NamespaceUris);
 
             foreach (IReference reference in references)

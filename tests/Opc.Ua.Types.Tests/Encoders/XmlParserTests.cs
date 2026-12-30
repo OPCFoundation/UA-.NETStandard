@@ -1065,8 +1065,12 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext ctx = CreateContext();
             ctx.MaxEncodingNestingLevels = 5;
             string xml = $"<ListOfXmlElement xmlns=\"{Ns}\">" +
-                "<XmlElement>" + CreateNestedXml(6) + "</XmlElement>" +
-                "<XmlElement>" + CreateNestedXml(7) + "</XmlElement>" +
+                "<XmlElement>" +
+                CreateNestedXml(6) +
+                "</XmlElement>" +
+                "<XmlElement>" +
+                CreateNestedXml(7) +
+                "</XmlElement>" +
                 "</ListOfXmlElement>";
             using var decoder = new XmlParser(xml, ctx);
             decoder.PushNamespace(Namespaces.OpcUaXsd);
@@ -1087,7 +1091,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             // hold XmlElement values larger than the default MaxStringLength.
             ServiceMessageContext ctx = CreateContext();
             ctx.MaxStringLength = 32;
-            string xml = $"<XmlElement xmlns=\"{Ns}\"><v>" + new string('x', 1024) +
+            string xml = $"<XmlElement xmlns=\"{Ns}\"><v>" +
+                new string('x', 1024) +
                 "</v></XmlElement>";
             using var decoder = new XmlParser(xml, ctx);
             decoder.PushNamespace(Namespaces.OpcUaXsd);
@@ -1107,7 +1112,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             using var decoder = new XmlParser(xml, ctx);
             decoder.PushNamespace(Namespaces.OpcUaXsd);
 
-            System.Xml.Linq.XElement element = decoder.ReadXmlElement("XmlElement").ToXElement();
+            var element = decoder.ReadXmlElement("XmlElement").ToXElement();
 
             Assert.That(
                 element.Attribute(System.Xml.Linq.XName.Get("a", "urn:p"))?.Value,

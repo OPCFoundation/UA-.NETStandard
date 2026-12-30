@@ -610,6 +610,7 @@ namespace Opc.Ua.Configuration.Tests
             var managers = (HashSet<CertificateManager>)field.GetValue(configuration)!;
             return [.. managers];
         }
+
         /// <summary>
         /// An application attached after final release does not join initialization from the retired ownership period.
         /// </summary>
@@ -695,6 +696,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
             }
         }
+
         /// <summary>
         /// The retired period's cleanup keeps a newer in-flight initialization joinable by later callers.
         /// </summary>
@@ -824,6 +826,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
             }
         }
+
         /// <summary>
         /// Unattached validation keeps a manager assigned during factory work and discards its unpublished manager.
         /// </summary>
@@ -947,7 +950,7 @@ namespace Opc.Ua.Configuration.Tests
             var firstReplacement = new CertificateManager(telemetry);
             var secondReplacement = new CertificateManager(telemetry);
             var firstConfiguration = new ApplicationConfiguration(telemetry) { CertificateManager = manager };
-            var secondConfiguration = templateCopy
+            ApplicationConfiguration secondConfiguration = templateCopy
                 ? new ApplicationConfiguration(firstConfiguration)
                 : new ApplicationConfiguration(telemetry) { CertificateManager = manager };
             await using var first = new ApplicationInstance(firstConfiguration, telemetry);
@@ -1318,6 +1321,7 @@ namespace Opc.Ua.Configuration.Tests
             await Assert.ThrowsAsync<ObjectDisposedException>(
                 () => retired.LoadApplicationCertificatesAsync(configuration.SecurityConfiguration));
         }
+
         /// <summary>
         /// Validation rejects the retired current manager instead of returning it through initialization's fast path.
         /// </summary>
@@ -1493,7 +1497,7 @@ namespace Opc.Ua.Configuration.Tests
                 }
                 else
                 {
-                    using var stream = File.OpenRead(configPath!);
+                    using FileStream stream = File.OpenRead(configPath!);
                     observed = await Assert.CatchAsync<Exception>(
                         async () => await application.LoadApplicationConfigurationAsync(stream, cancel, token));
                 }
@@ -1775,7 +1779,10 @@ namespace Opc.Ua.Configuration.Tests
             public string StoreTypeName => "ScopedProvisioningDirectory";
             public int OpenCount { get; private set; }
 
-            public bool SupportsStorePath(string storePath) => false;
+            public bool SupportsStorePath(string storePath)
+            {
+                return false;
+            }
 
             public ICertificateStore CreateStore(ITelemetryContext telemetry)
             {

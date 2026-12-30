@@ -55,7 +55,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ManagedBrowseStopsAtDefaultReferenceLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, kLargePage, endlessPrefix: 1);
 
@@ -74,7 +74,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ManagedBrowseCompletesOtherNodesWhenOneReachesTheLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, 3, endlessPrefix: 1, finitePages: 4);
 
@@ -96,7 +96,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ManagedBrowseStopsAtConfiguredPageLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, 1, endlessPrefix: 1);
 
@@ -114,7 +114,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ManagedBrowseStopsAtMaxBrowseDurationAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var time = new FakeTimeProvider();
             var server = new PagingServer(session, abort, 1, endlessPrefix: 1)
@@ -135,7 +135,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ManagedBrowseWithoutLimitsFollowsAllPagesAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, 2, finitePrefix: 1, finitePages: 50);
 
@@ -157,7 +157,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task NodeBrowseStopsAtDefaultReferenceLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, kLargePage, endlessPrefix: 1);
 
@@ -174,7 +174,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task NodeBrowseStopsAtMaxBrowseDurationAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var time = new FakeTimeProvider();
             var server = new PagingServer(session, abort, 1, endlessPrefix: 1)
@@ -197,7 +197,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task NodeBrowseReturnsAllPagesInOrderAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             _ = new PagingServer(session, abort, 3, finitePrefix: 1, finitePages: 5);
 
@@ -216,7 +216,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task NodeBrowsePassesCollectedReferencesToMoreReferencesAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             using var abort = new CancellationTokenSource();
             var server = new PagingServer(session, abort, 2, finitePrefix: 1, finitePages: 5);
 

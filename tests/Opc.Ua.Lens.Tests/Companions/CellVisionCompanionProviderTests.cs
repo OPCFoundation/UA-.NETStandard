@@ -354,9 +354,15 @@ public sealed class CellVisionCompanionProviderTests
 
         public int Reads { get; private set; }
 
-        public IAsyncEnumerable<VisionNodeEntry> EnumerateSensorsAsync(CancellationToken cancellationToken) => Sensors;
+        public IAsyncEnumerable<VisionNodeEntry> EnumerateSensorsAsync(CancellationToken cancellationToken)
+        {
+            return Sensors;
+        }
 
-        public IAsyncEnumerable<VisionNodeEntry> EnumerateFramesAsync(CancellationToken cancellationToken) => Frames;
+        public IAsyncEnumerable<VisionNodeEntry> EnumerateFramesAsync(CancellationToken cancellationToken)
+        {
+            return Frames;
+        }
 
         public IAsyncEnumerable<VisionNodeEntry> EnumeratePipelinesAsync(CancellationToken cancellationToken)
         {

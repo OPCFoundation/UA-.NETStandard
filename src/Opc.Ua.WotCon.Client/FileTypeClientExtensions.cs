@@ -136,9 +136,9 @@ namespace Opc.Ua.WotCon.Client
         /// <exception cref="ArgumentOutOfRangeException">
         /// <paramref name="chunkSize"/> is less than or equal to zero.
         /// </exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="file">The file type client.</param>
         /// <param name="chunkSize">The chunk size.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public static async ValueTask<byte[]> DownloadAllAsync(
             this FileTypeClient file,
             int chunkSize = DefaultChunkSize,
@@ -250,9 +250,9 @@ namespace Opc.Ua.WotCon.Client
         /// <c>FileType.Read</c> result does not imply end-of-file.
         /// </summary>
         /// <param name="destination">The destination stream.</param>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="chunkSize">The chunk size.</param>
         /// <param name="readChunk">The read chunk.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         internal static async ValueTask CopyChunksToStreamAsync(
             this Stream destination,
             int chunkSize,

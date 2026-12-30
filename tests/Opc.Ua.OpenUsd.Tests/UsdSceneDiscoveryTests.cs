@@ -153,7 +153,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void StageAwareTryAuthorBindingTargetNodeIdRejectsANullContext()
         {
             MaterializedScene ms = MaterializationHarness.Materialize(SingleStage());
-            var results = new[] { ms.Result };
+            UsdMaterializationResult[] results = new[] { ms.Result };
 
             Assert.That(
                 () => results.TryAuthorBindingTargetNodeId(
@@ -166,7 +166,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void StageAwareTryAuthorBindingTargetNodeIdRejectsANullBinding()
         {
             MaterializedScene ms = MaterializationHarness.Materialize(SingleStage());
-            var results = new[] { ms.Result };
+            UsdMaterializationResult[] results = new[] { ms.Result };
 
             Assert.That(
                 () => results.TryAuthorBindingTargetNodeId(

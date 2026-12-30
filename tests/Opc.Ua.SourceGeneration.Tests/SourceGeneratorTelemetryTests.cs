@@ -26,7 +26,7 @@ namespace Opc.Ua.SourceGeneration
         [Test]
         public void DirectReportAgainstMultiPlaceholderDescriptorLosesMessage()
         {
-            Diagnostic diagnostic = Diagnostic.Create(
+            var diagnostic = Diagnostic.Create(
                 SourceGenerator.Exception, Location.None, "boom");
 
             string rendered = diagnostic.GetMessage(CultureInfo.InvariantCulture);
@@ -118,7 +118,7 @@ namespace Opc.Ua.SourceGeneration
         [Test]
         public void ExceptionDescriptorWithBothArgumentsRendersTheMessage()
         {
-            Diagnostic diagnostic = Diagnostic.Create(
+            var diagnostic = Diagnostic.Create(
                 SourceGenerator.Exception,
                 Location.None,
                 "TestApp.Config.ServerConfig",

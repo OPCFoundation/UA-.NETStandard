@@ -95,7 +95,6 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void RegisterFor(CryptoPurpose purpose, ICryptoProvider provider)
         {
-
             lock (m_lock)
             {
                 m_byPurpose[purpose] = provider ?? throw new ArgumentNullException(nameof(provider));
@@ -105,7 +104,6 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void RegisterDefault(ICryptoProvider provider)
         {
-
             lock (m_lock)
             {
                 m_default = provider ?? throw new ArgumentNullException(nameof(provider));

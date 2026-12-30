@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.AMB.Client;
 using Opc.Ua.AMB.Server.Assets;
@@ -14,8 +16,6 @@ using Opc.Ua.GranulateDrying.Client;
 using Opc.Ua.GranulateDrying.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.PlasticsRubber;
-using Microsoft.Extensions.DependencyInjection;
-using Moq;
 
 namespace Opc.Ua.GranulateDrying.Tests
 {
@@ -40,13 +40,19 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// Starts the actual endpoint once for this registration route.
         /// </summary>
         [OneTimeSetUp]
-        public Task StartAsync() => m_host.StartAsync();
+        public Task StartAsync()
+        {
+            return m_host.StartAsync();
+        }
 
         /// <summary>
         /// Releases the fixture's sessions and owned server resources.
         /// </summary>
         [OneTimeTearDown]
-        public async Task StopAsync() => await m_host.DisposeAsync().ConfigureAwait(false);
+        public async Task StopAsync()
+        {
+            await m_host.DisposeAsync().ConfigureAwait(false);
+        }
 
         /// <summary>
         /// Proves concrete standard types, mandatory placeholders, namespace ownership, and AMB composition.
@@ -645,7 +651,10 @@ namespace Opc.Ua.GranulateDrying.Tests
         /// <summary>
         /// Creates unique generic device names on the shared fixture endpoint.
         /// </summary>
-        private string Name() => "Dryer" + Interlocked.Increment(ref m_nextDevice);
+        private string Name()
+        {
+            return "Dryer" + Interlocked.Increment(ref m_nextDevice);
+        }
 
         /// <summary>
         /// The public runtime/client test fixture.
@@ -965,11 +974,20 @@ namespace Opc.Ua.GranulateDrying.Tests
             {
                 switch (missing)
                 {
-                    case "Dryer": await device.BinsAsync().ConfigureAwait(false); break;
-                    case "Operation": await device.MaintenanceAsync().ConfigureAwait(false); break;
-                    case "Identification": await device.IdentificationValuesAsync().ConfigureAwait(false); break;
-                    case "MachineConfiguration": await device.ConfigurationAsync().ConfigureAwait(false); break;
-                    default: throw new ArgumentOutOfRangeException(nameof(missing));
+                    case "Dryer":
+                        await device.BinsAsync().ConfigureAwait(false);
+                        break;
+                    case "Operation":
+                        await device.MaintenanceAsync().ConfigureAwait(false);
+                        break;
+                    case "Identification":
+                        await device.IdentificationValuesAsync().ConfigureAwait(false);
+                        break;
+                    case "MachineConfiguration":
+                        await device.ConfigurationAsync().ConfigureAwait(false);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(missing));
                 }
             }, StatusCodes.BadNotSupported);
             Assert.That(peer.Cache.Invocations, Is.Empty);

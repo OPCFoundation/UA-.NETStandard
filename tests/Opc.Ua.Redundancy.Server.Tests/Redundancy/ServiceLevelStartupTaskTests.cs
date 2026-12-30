@@ -92,7 +92,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             provider.ServiceLevelChanged += published.Add;
             Assert.That(serviceLevel.Value, Is.EqualTo(245));
 
-            var session = new Mock<ISession>().Object;
+            ISession session = new Mock<ISession>().Object;
             sessions.AddRange([session, session]);
             clock.Advance(TimeSpan.FromMilliseconds(999));
             Assert.That(serviceLevel.Value, Is.EqualTo(245));

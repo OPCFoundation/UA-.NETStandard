@@ -36,8 +36,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
     /// </summary>
     public sealed partial class RealHttpsListenerIntegrationTests
     {
-        // EndpointConfiguration.Create() => MaxMessageSize = TcpMessageLimits.DefaultMaxMessageSize
-        // = MinBufferSize (8192) * 256 = 2 MiB. The fixture uses EndpointConfiguration.Create().
+        /// <summary>
+        /// EndpointConfiguration.Create() => MaxMessageSize = TcpMessageLimits.DefaultMaxMessageSize
+        /// = MinBufferSize (8192) * 256 = 2 MiB. The fixture uses EndpointConfiguration.Create().
+        /// </summary>
         private const int kMaxMessageSize = 8192 * 256;
         private const int kSmallContentLength = 1024;
 

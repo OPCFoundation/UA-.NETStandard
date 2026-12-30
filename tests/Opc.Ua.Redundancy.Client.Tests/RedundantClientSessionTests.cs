@@ -394,7 +394,7 @@ namespace Opc.Ua.Client.Redundancy.Tests
 
             await using var facade = new RedundantClientSession(coordinator, AccessCurrent);
             Volatile.Write(ref blockNextRefresh, 1);
-            Task staleRefresh = Task.Run(facade.RefreshActiveSessionForTesting);
+            var staleRefresh = Task.Run(facade.RefreshActiveSessionForTesting);
             Assert.That(staleObserved.Wait(TimeSpan.FromSeconds(10)), Is.True);
 
             current = second.Object;

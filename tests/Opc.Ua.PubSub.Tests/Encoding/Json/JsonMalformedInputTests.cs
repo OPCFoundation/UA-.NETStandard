@@ -187,7 +187,7 @@ namespace OpcUaPubSubJsonTests
         {
             // Frame decoding tolerates a malformed field, but the public helper must not
             // silently return an empty set and hide the failure from its own callers.
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 "{\"Broken\":{\"UaType\":1,\"Value\":\"not-a-boolean\"}}");
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
 
@@ -205,7 +205,7 @@ namespace OpcUaPubSubJsonTests
         [Test]
         public void PublicDecodeFieldsDecodesAWellFormedPayload()
         {
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 "{\"Running\":{\"UaType\":1,\"Value\":true}}");
             PubSubNetworkMessageContext ctx = JsonTestUtilities.NewContext();
 

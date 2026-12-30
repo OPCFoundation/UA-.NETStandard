@@ -117,7 +117,7 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             UsdPrim basePrim = UsdTestHelpers.RequirePrim(_stage, R1 + "/Base");
 
-            List<string> schemas = basePrim.ApiSchemas.Select(s => s.SchemaName).ToList();
+            var schemas = basePrim.ApiSchemas.Select(s => s.SchemaName).ToList();
             Assert.That(schemas, Is.EqualTo(s_stringValues1));
 
             UsdApiSchema collection = basePrim.ApiSchemas.First(s => s.SchemaName == "CollectionAPI");
@@ -134,7 +134,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdAttribute surface = UsdTestHelpers.RequireAttribute(green, "outputs:surface");
             Assert.That(surface.Connections, Is.EqualTo(new[]
             {
-                R1 + "/Materials/BaseGreen/Surface.outputs:surface",
+                R1 + "/Materials/BaseGreen/Surface.outputs:surface"
             }));
         }
 

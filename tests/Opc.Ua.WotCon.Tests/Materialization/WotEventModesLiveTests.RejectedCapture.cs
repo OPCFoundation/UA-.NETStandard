@@ -45,7 +45,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeConditionEvents events = await NativeConditionEvents.OpenAsync(
                     destination.Session, ct).ConfigureAwait(false);
-                ByteString acceptedId = ByteString.From(new byte[] { 0xD3, 0xC8, 0x11 });
+                var acceptedId = ByteString.From(new byte[] { 0xD3, 0xC8, 0x11 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", false, true, acceptedId, ct,
                     ConfigurePrivateCoreFields).ConfigureAwait(false);
                 Assert.That((await publisher.ReadAsync(ct).ConfigureAwait(false)).Status, Is.EqualTo(StatusCodes.Good));

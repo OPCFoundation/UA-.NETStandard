@@ -1872,7 +1872,6 @@ namespace Opc.Ua.Server.Tests
             ISystemContext context,
             ByteString certificate)
         {
-
             ServiceResult cancelResult = await m_configNode.CancelChanges!.InvokeOnCallAsync(
                 context,
                 m_configNode.NodeId,

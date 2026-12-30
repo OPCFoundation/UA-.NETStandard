@@ -1874,7 +1874,7 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                NodeId existingTargetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                var existingTargetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
                 if (existingTargetId.IsNull || existingTargetId != targetId)
                 {
                     return true;

@@ -74,7 +74,7 @@ namespace Opc.Ua.Mcp.Tools
                 ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
                 ArgumentNullException.ThrowIfNull(comment);
                 NodeId condition = AmbJson.ParseNodeId(conditionId);
-                ByteString eventToken = ByteString.FromBase64(eventId);
+                var eventToken = ByteString.FromBase64(eventId);
                 AmbClient client = m_accessor.CreateClient(sessionName);
                 await client.AcknowledgeAsync(condition, eventToken, new LocalizedText(locale, comment), token)
                     .ConfigureAwait(false);

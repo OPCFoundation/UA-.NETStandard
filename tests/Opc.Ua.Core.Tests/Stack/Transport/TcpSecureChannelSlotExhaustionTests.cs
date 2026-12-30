@@ -162,7 +162,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 int successes = 0;
                 long firstSuccessMs = -1;
                 string lastStatus = "none";
-                TimeSpan attackWindow = TimeSpan.FromMilliseconds(3 * kChannelLifetime);
+                var attackWindow = TimeSpan.FromMilliseconds(3 * kChannelLifetime);
                 while (sw.Elapsed < attackWindow)
                 {
                     (bool connected, string status) = await ProbeOnceAsync(endpointUrl, ct)
@@ -312,7 +312,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private static EndpointConfiguration CreateConfiguration(int channelLifetime)
         {
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 60000;
             configuration.MaxMessageSize = kMaxMessageSize;
             configuration.MaxBufferSize = 65535;

@@ -134,7 +134,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 document.Information.Name = name;
                 document.Information.LastSaveTimestamp = NextTimestamp();
                 m_files[name] = Copy(document);
-                var next = layer with { Document = document, Modified = false };
+                ProductionDatasetTestLayer next = layer with { Document = document, Modified = false };
                 m_layers[storage] = next;
                 return new ValueTask<ProductionDatasetStatus>(Snapshot(next));
             }

@@ -445,7 +445,8 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
             NodeId expectedParent = new(5001u, (ushort)localContext.NamespaceUris.GetIndex(
                 "http://opcfoundation.org/UA/Elsewhere"));
 
-            Assert.Multiple(() => {
+            Assert.Multiple(() =>
+            {
                 Assert.That(
                     Export.UANodeSet.TryGetUnresolvedParentNodeId(orphan, out NodeId unresolvedParent),
                     Is.True,
@@ -508,7 +509,8 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
 
             foreach (NodeState node in importedNodeStates)
             {
-                Assert.Multiple(() => {
+                Assert.Multiple(() =>
+                {
                     Assert.That(
                         Export.UANodeSet.TryGetUnresolvedParentNodeId(node, out NodeId unresolvedParent),
                         Is.False,
@@ -1150,7 +1152,7 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
             NamespaceMetadataState metadata = nodes.OfType<NamespaceMetadataState>().Single();
             AddressSpaceFileState? file = metadata.NamespaceFile;
             Assert.That(file, Is.Not.Null);
-            BaseInstanceState size = (BaseInstanceState)nodes.Single(
+            var size = (BaseInstanceState)nodes.Single(
                 node => node.NodeId == new NodeId(1004u, 1));
             Assert.That(size.Parent, Is.SameAs(file));
             Assert.That(file!.FindChild(context, QualifiedName.From("Size")), Is.SameAs(size));

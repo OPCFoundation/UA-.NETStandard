@@ -152,8 +152,9 @@ namespace Opc.Ua.Wot
                             DataTypeError("A complete DataType definition contains a duplicate member.", location);
                             return false;
                         }
-                        if ((indexMap || (!WotDocument.IsSemanticBoundary(member.Name) &&
-                                !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
+                        if ((indexMap ||
+                            (!WotDocument.IsSemanticBoundary(member.Name) &&
+                            !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
                             !ValidateDefinitionMembers(member.Value, location,
                                 !indexMap && WotNodeSetConverter.IsSchemaDeclarationMap(member.Name)))
                         {

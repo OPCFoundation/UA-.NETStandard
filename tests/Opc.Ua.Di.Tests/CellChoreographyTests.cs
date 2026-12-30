@@ -24,7 +24,11 @@ namespace Opc.Ua.Di.Tests
     public class CellChoreographyTests
     {
         private const double Step = 0.05;
-        private const int LongRunSteps = 12000; // ten minutes of simulated time
+
+        /// <summary>
+        /// ten minutes of simulated time
+        /// </summary>
+        private const int LongRunSteps = 12000;
 
         [Test]
         public void RobotsNeverOverlap()

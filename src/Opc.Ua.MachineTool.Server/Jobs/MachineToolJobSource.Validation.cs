@@ -43,8 +43,10 @@ namespace Opc.Ua.MachineTool.Server
             ValidateText(descriptor.OrderIdentifier, false);
             ValidateText(descriptor.PartSetKey, false);
             ValidateText(descriptor.PartSetName, false);
-            if (descriptor.RunsPlanned == 0 || descriptor.CustomerOrderIdentifier == null ||
-                descriptor.OrderIdentifier == null || descriptor.PartSetKey == null ||
+            if (descriptor.RunsPlanned == 0 ||
+                descriptor.CustomerOrderIdentifier == null ||
+                descriptor.OrderIdentifier == null ||
+                descriptor.PartSetKey == null ||
                 descriptor.PartSetName == null ||
                 (descriptor.PartSetKey.Length == 0 &&
                     (descriptor.PartsPlannedPerRun != 0 || descriptor.PartSetName.Length != 0)) ||
@@ -95,14 +97,19 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Checks the bounded base-monitoring surface while retaining all raw observation values and metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void ValidateMonitoring(MachineToolSnapshot snapshot)
         {
             if (snapshot == null)
             {
                 throw new ArgumentNullException(nameof(snapshot));
             }
-            if (snapshot.Operation == null || snapshot.Production == null ||
-                snapshot.ActiveProgram != new MachineToolProgram() || snapshot.Production.Jobs.Count != 0)
+            if (snapshot.Operation == null ||
+                snapshot.Production == null ||
+                snapshot.ActiveProgram != new MachineToolProgram() ||
+                snapshot.Production.Jobs.Count != 0)
             {
                 throw Invalid("Monitoring must not replace source-owned jobs, active-program identity or state.");
             }

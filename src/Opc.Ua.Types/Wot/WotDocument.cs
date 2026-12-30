@@ -1678,8 +1678,10 @@ namespace Opc.Ua.Wot
         /// <summary>Original source authority retained only for this live resolution result.</summary>
         private readonly Dictionary<JsonElement, (string Receiver, string Endpoint)> m_sourceCallReceivers = [];
         private readonly Dictionary<JsonElement, string> m_sourceCallComponentOf = [];
+
         private readonly Dictionary<(WotAffordanceKind Kind, JsonElement Affordance), WotPayloadSchema>
             m_payloadSchemas;
+
         private HashSet<(WotAffordanceKind Kind, string Name)>? m_supportOnly;
         private ImmutableDictionary<(WotAffordanceKind Kind, string Name), (string Href, string Name)>?
             m_projectionSelections;

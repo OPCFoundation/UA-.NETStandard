@@ -7,123 +7,124 @@ using System.Security.Cryptography.X509Certificates;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Opc.Ua;
 
-namespace UaLens.Plugins.CertificateManager;
-
-/// <summary>
-/// Logical bucket for each well-known store the Certificate Manager
-/// exposes in its left-hand tree.  <see cref="Custom"/> covers any
-/// additional <c>DirectoryStore</c> roots the user attaches via the
-/// "Add store…" toolbar button.
-/// </summary>
-internal enum CertStoreRole
+namespace UaLens.Plugins.CertificateManager
 {
-    Application,
-    TrustedPeer,
-    TrustedIssuer,
-    Rejected,
-    Custom
-}
-
-/// <summary>
-/// Tree-bound row for one certificate store in the Certificate Manager
-/// plug-in.  Wraps a <see cref="CertificateStoreIdentifier"/> plus a
-/// human-friendly display label and a glyph picked from
-/// <see cref="Role"/>.  Adding/deleting certs in the underlying store
-/// is performed by <see cref="CertificateManagerPlugin"/>; this row is
-/// pure view-state.
-/// </summary>
-internal sealed partial class CertStoreNode : ObservableObject
-{
-    public CertStoreNode(CertStoreRole role, string displayName, CertificateStoreIdentifier identifier)
+    /// <summary>
+    /// Logical bucket for each well-known store the Certificate Manager
+    /// exposes in its left-hand tree.  <see cref="Custom"/> covers any
+    /// additional <c>DirectoryStore</c> roots the user attaches via the
+    /// "Add store…" toolbar button.
+    /// </summary>
+    internal enum CertStoreRole
     {
-        Role = role;
-        DisplayName = displayName ?? throw new ArgumentNullException(nameof(displayName));
-        Identifier = identifier ?? throw new ArgumentNullException(nameof(identifier));
+        Application,
+        TrustedPeer,
+        TrustedIssuer,
+        Rejected,
+        Custom
     }
 
-    /// <summary>Which well-known store this row represents.</summary>
-    public CertStoreRole Role { get; }
-
-    /// <summary>The label shown in the tree row.</summary>
-    public string DisplayName { get; }
-
-    /// <summary>Underlying SDK identifier used to <see cref="CertificateStoreIdentifier.OpenStore"/>.</summary>
-    public CertificateStoreIdentifier Identifier { get; }
-
-    /// <summary>Small leading marker for the tree row.</summary>
-    public string Glyph => Role switch
+    /// <summary>
+    /// Tree-bound row for one certificate store in the Certificate Manager
+    /// plug-in.  Wraps a <see cref="CertificateStoreIdentifier"/> plus a
+    /// human-friendly display label and a glyph picked from
+    /// <see cref="Role"/>.  Adding/deleting certs in the underlying store
+    /// is performed by <see cref="CertificateManagerPlugin"/>; this row is
+    /// pure view-state.
+    /// </summary>
+    internal sealed partial class CertStoreNode : ObservableObject
     {
-        CertStoreRole.Application => "app",
-        CertStoreRole.TrustedPeer => "trust",
-        CertStoreRole.TrustedIssuer => "ca",
-        CertStoreRole.Rejected => "rej",
-        _ => "dir"
-    };
-
-    /// <summary>Tooltip-friendly description: <c>[StoreType]StorePath</c>.</summary>
-    public string Description
-    {
-        get
+        public CertStoreNode(CertStoreRole role, string displayName, CertificateStoreIdentifier identifier)
         {
-            string st = Identifier.StoreType ?? string.Empty;
-            string sp = Identifier.StorePath ?? string.Empty;
-            if (string.IsNullOrEmpty(st))
-            {
-                return sp;
-            }
-            return string.Format(CultureInfo.InvariantCulture, "[{0}]{1}", st, sp);
-        }
-    }
-}
-
-/// <summary>
-/// Right-pane row for a single <see cref="X509Certificate2"/> inside
-/// the currently-selected store.  All values are pre-formatted strings
-/// so the ListBox template stays free of converters.
-/// </summary>
-internal sealed record CertItemRow(
-    string Thumbprint,
-    string Subject,
-    string Issuer,
-    string NotBefore,
-    string NotAfter,
-    string Status,
-    X509Certificate2 Certificate)
-{
-    public static CertItemRow From(X509Certificate2 cert)
-    {
-        if (cert is null)
-        {
-            throw new ArgumentNullException(nameof(cert));
+            Role = role;
+            DisplayName = displayName ?? throw new ArgumentNullException(nameof(displayName));
+            Identifier = identifier ?? throw new ArgumentNullException(nameof(identifier));
         }
 
-        DateTime now = DateTime.UtcNow;
-        DateTime nb = cert.NotBefore.ToUniversalTime();
-        DateTime na = cert.NotAfter.ToUniversalTime();
-        string status =
-            na < now ? "EXPIRED"
-            : nb > now ? "NOT YET VALID"
-            : "OK";
-        return new CertItemRow(
-            cert.Thumbprint,
-            ShortName(cert.Subject),
-            ShortName(cert.Issuer),
-            nb.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            na.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            status,
-            cert);
-    }
+        /// <summary>Which well-known store this row represents.</summary>
+        public CertStoreRole Role { get; }
 
-    private static string ShortName(string distinguished)
-    {
-        foreach (string rdn in distinguished.Split(',',
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        /// <summary>The label shown in the tree row.</summary>
+        public string DisplayName { get; }
+
+        /// <summary>Underlying SDK identifier used to <see cref="CertificateStoreIdentifier.OpenStore"/>.</summary>
+        public CertificateStoreIdentifier Identifier { get; }
+
+        /// <summary>Small leading marker for the tree row.</summary>
+        public string Glyph => Role switch
         {
-            if (rdn.StartsWith("CN=", StringComparison.OrdinalIgnoreCase))
+            CertStoreRole.Application => "app",
+            CertStoreRole.TrustedPeer => "trust",
+            CertStoreRole.TrustedIssuer => "ca",
+            CertStoreRole.Rejected => "rej",
+            _ => "dir"
+        };
+
+        /// <summary>Tooltip-friendly description: <c>[StoreType]StorePath</c>.</summary>
+        public string Description
+        {
+            get
             {
-                return rdn[3..];
+                string st = Identifier.StoreType ?? string.Empty;
+                string sp = Identifier.StorePath ?? string.Empty;
+                if (string.IsNullOrEmpty(st))
+                {
+                    return sp;
+                }
+                return string.Format(CultureInfo.InvariantCulture, "[{0}]{1}", st, sp);
             }
         }
-        return distinguished;
+    }
+
+    /// <summary>
+    /// Right-pane row for a single <see cref="X509Certificate2"/> inside
+    /// the currently-selected store.  All values are pre-formatted strings
+    /// so the ListBox template stays free of converters.
+    /// </summary>
+    internal sealed record CertItemRow(
+        string Thumbprint,
+        string Subject,
+        string Issuer,
+        string NotBefore,
+        string NotAfter,
+        string Status,
+        X509Certificate2 Certificate)
+    {
+        public static CertItemRow From(X509Certificate2 cert)
+        {
+            if (cert is null)
+            {
+                throw new ArgumentNullException(nameof(cert));
+            }
+
+            DateTime now = DateTime.UtcNow;
+            DateTime nb = cert.NotBefore.ToUniversalTime();
+            DateTime na = cert.NotAfter.ToUniversalTime();
+            string status =
+                na < now ? "EXPIRED"
+                : nb > now ? "NOT YET VALID"
+                : "OK";
+            return new CertItemRow(
+                cert.Thumbprint,
+                ShortName(cert.Subject),
+                ShortName(cert.Issuer),
+                nb.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                na.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                status,
+                cert);
+        }
+
+        private static string ShortName(string distinguished)
+        {
+            foreach (string rdn in distinguished.Split(',',
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (rdn.StartsWith("CN=", StringComparison.OrdinalIgnoreCase))
+                {
+                    return rdn[3..];
+                }
+            }
+            return distinguished;
+        }
     }
 }

@@ -55,11 +55,15 @@ namespace Opc.Ua.Client
             }
             // NotificationData and HistoryData are protocol containers even with a vendor
             // encoding. An AdditionalParameters header carries stack control information.
-            bool applicationHeader = fieldName == "AdditionalHeader" && typeId != s_parameters.TypeId &&
-                typeId != s_parameters.BinaryEncodingId && typeId != s_parameters.XmlEncodingId;
+            bool applicationHeader = fieldName == "AdditionalHeader" &&
+                typeId != s_parameters.TypeId &&
+                typeId != s_parameters.BinaryEncodingId &&
+                typeId != s_parameters.XmlEncodingId;
             // Even a registered application codec can fail. Run it after receipt so the
             // original operation results and any issued identifiers remain available.
-            if (!(inVariant || fieldName == "FilterResult" || applicationHeader ||
+            if (!(inVariant ||
+                fieldName == "FilterResult" ||
+                applicationHeader ||
                 context is ServiceMessageContext { IsRetainedDecode: true }))
             {
                 return false;
@@ -68,7 +72,8 @@ namespace Opc.Ua.Client
             // Older envelopes must keep exactly the prefix they were decoded with.
             ComplexValueOrigin latest = Volatile.Read(ref m_latest) ?? this;
             if (latest.m_namespaces.Count == context.NamespaceUris.Count &&
-                latest.m_servers.Count == context.ServerUris.Count && latest.Matches(context))
+                latest.m_servers.Count == context.ServerUris.Count &&
+                latest.Matches(context))
             {
                 selected = latest;
                 return true;
@@ -137,7 +142,8 @@ namespace Opc.Ua.Client
         internal void ValidateDestination(ExpandedNodeId typeId, ExtensionObjectEncoding bodyEncoding,
             EncodingType encoding, IServiceMessageContext target)
         {
-            if (!Matches(target) || ExpandedNodeId.ToNodeId(typeId, target.NamespaceUris).IsNull ||
+            if (!Matches(target) ||
+                ExpandedNodeId.ToNodeId(typeId, target.NamespaceUris).IsNull ||
                 (bodyEncoding == ExtensionObjectEncoding.Json && encoding != EncodingType.Json))
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
@@ -162,7 +168,7 @@ namespace Opc.Ua.Client
             if ((!ReferenceEquals(source.NamespaceUris, destination.NamespaceUris) &&
                 !Matches(destination.NamespaceUris, source.NamespaceUris.ToArrayOf())) ||
                 (!ReferenceEquals(source.ServerUris, destination.ServerUris) &&
-                !Matches(destination.ServerUris, source.ServerUris.ToArrayOf())))
+                    !Matches(destination.ServerUris, source.ServerUris.ToArrayOf())))
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
                     "Resolve the captured value and map its identifiers before sending it to another session.");
@@ -175,7 +181,8 @@ namespace Opc.Ua.Client
         internal bool BelongsTo(ComplexTypeCoordinator owner)
         {
             return m_owner.TryGetTarget(out ComplexTypeCoordinator? current) &&
-                ReferenceEquals(current, owner) && Matches(owner.Source);
+                ReferenceEquals(current, owner) &&
+                Matches(owner.Source);
         }
 
         /// <summary>
@@ -212,8 +219,10 @@ namespace Opc.Ua.Client
         private static bool Matches(StringTable table, WeakReference<StringTable> source, long epoch,
             ArrayOf<string> captured)
         {
-            if (source.TryGetTarget(out StringTable? original) && ReferenceEquals(table, original) &&
-                table.MappingEpoch == epoch && table.Count >= captured.Count)
+            if (source.TryGetTarget(out StringTable? original) &&
+                ReferenceEquals(table, original) &&
+                table.MappingEpoch == epoch &&
+                table.Count >= captured.Count)
             {
                 return true;
             }

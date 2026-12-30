@@ -68,7 +68,8 @@ namespace Opc.Ua.Client.Subscriptions
                     NotificationMessage = message
                 });
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                delivery: policy) { Id = 7 };
+                delivery: policy)
+            { Id = 7 };
             await sut.RecoverTransferredMessagesAsync([1], ct).AsTask().WaitAsync(ct).ConfigureAwait(false);
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             await sut.ResetGenerationAsync().AsTask().WaitAsync(ct).ConfigureAwait(false);
@@ -1962,7 +1963,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                delivery: policy) { Id = 50 };
+                delivery: policy)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -2020,7 +2022,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -2071,7 +2074,8 @@ namespace Opc.Ua.Client.Subscriptions
             SetupRepublishFailingFirst(2, 1, unavailable: true);
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(original, [2, 3], []).ConfigureAwait(false);
@@ -2099,7 +2103,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var result = new TaskCompletionSource<RepublishResponse>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2133,7 +2138,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var result = new TaskCompletionSource<RepublishResponse>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2178,7 +2184,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var result = new TaskCompletionSource<RepublishResponse>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2237,7 +2244,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             if (source == "queued")
             {
@@ -2289,7 +2297,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 10, unavailable);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2319,7 +2328,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 1);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2361,7 +2371,8 @@ namespace Opc.Ua.Client.Subscriptions
                 return message;
             });
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 1);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2399,7 +2410,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 1, alreadyUnavailable);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2437,7 +2449,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             if (buffered)
@@ -2491,7 +2504,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             SetupRepublish();
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2532,7 +2546,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             SetupRepublish();
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(4), [3, 4], []).ConfigureAwait(false);
             await WaitForKeepAliveBarrierAsync(sut, 5).ConfigureAwait(false);
@@ -2565,7 +2580,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
@@ -2591,7 +2607,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
@@ -2619,7 +2636,8 @@ namespace Opc.Ua.Client.Subscriptions
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 1, unavailable: true);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2651,7 +2669,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             var retried = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2690,7 +2709,8 @@ namespace Opc.Ua.Client.Subscriptions
         {
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 10);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2757,7 +2777,8 @@ namespace Opc.Ua.Client.Subscriptions
                     });
             }
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.RecoverTransferredMessagesAsync([3, 4], ct).ConfigureAwait(false);
@@ -2829,7 +2850,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublishFailingFirst(2, 10, unavailable);
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
@@ -2875,7 +2897,8 @@ namespace Opc.Ua.Client.Subscriptions
                     return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
                 });
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.RecoverTransferredMessagesAsync([4], ct).ConfigureAwait(false);
@@ -2910,7 +2933,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
@@ -2933,7 +2957,8 @@ namespace Opc.Ua.Client.Subscriptions
             var queue = new FakeMessageAckQueue { RequireTracking = true };
             var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
             await using var sut = new TestMessageProcessor(m_mockServices.Object, queue, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, 3);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await queue.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
@@ -2984,7 +3009,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             if (retireFirst)
@@ -3035,7 +3061,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             delivery.NotificationRecoveryInProgress = true;
@@ -3084,7 +3111,8 @@ namespace Opc.Ua.Client.Subscriptions
                 Failed = _ => reported.TrySetResult(true)
             };
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             SetupRepublishFailingFirst(2, failures,
                 onLastFailure: signalDuringLastFailure ? sut.RecoverAfterReactivation : null);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
@@ -3139,7 +3167,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublishFailingFirst(2, evicted ? 1 : 0, unavailable: true);
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             sut.RecoverAfterReactivation();
@@ -3185,7 +3214,8 @@ namespace Opc.Ua.Client.Subscriptions
                     });
                 });
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             if (buffered)
@@ -3224,7 +3254,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             for (int i = 0; i < 2; i++)
@@ -3266,7 +3297,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                delivery: policy) { Id = 50 };
+                delivery: policy)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
             await failed.Task.WaitAsync(ct).ConfigureAwait(false);
             if (retired)
@@ -3305,7 +3337,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                delivery: policy) { Id = 50 };
+                delivery: policy)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
             await reported.Task.WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), advertised ? [1] : [], [])
@@ -3351,7 +3384,8 @@ namespace Opc.Ua.Client.Subscriptions
             };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), delivery) { Id = 50 };
+                new FakeTimeProvider(), delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
@@ -3390,7 +3424,8 @@ namespace Opc.Ua.Client.Subscriptions
             SetupRepublish();
             var clock = new FakeTimeProvider();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                clock, delivery) { Id = 50 };
+                clock, delivery)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [1, 2, 3], []).ConfigureAwait(false);
             await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
             try
@@ -3436,7 +3471,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), policy) { Id = 50 };
+                new FakeTimeProvider(), policy)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
@@ -3500,7 +3536,8 @@ namespace Opc.Ua.Client.Subscriptions
             });
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
-                new FakeTimeProvider(), policy) { Id = 50 };
+                new FakeTimeProvider(), policy)
+            { Id = 50 };
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);

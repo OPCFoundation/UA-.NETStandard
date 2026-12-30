@@ -1185,10 +1185,12 @@ namespace Opc.Ua.Client.WebApi
             }
         }
 
-        private static ServiceResultException SubProtocolNegotiationFailed() =>
-            ServiceResultException.Create(
+        private static ServiceResultException SubProtocolNegotiationFailed()
+        {
+            return ServiceResultException.Create(
                 StatusCodes.BadNotConnected,
                 "WSS OpenAPI subprotocol negotiation failed. The server must select an offered subprotocol.");
+        }
 
         private static ServiceResultException BadNotConnected()
         {

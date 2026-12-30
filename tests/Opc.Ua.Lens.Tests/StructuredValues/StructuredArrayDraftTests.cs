@@ -318,7 +318,7 @@ public sealed class StructuredArrayDraftTests
             BuiltInType.ExtensionObject, [Variant.FromStructure(child), Variant.FromStructure(child)], dimensions);
         dimensions[0] = 99;
         Assert.That(source.Dimensions, Is.EqualTo((ArrayOf<int>)[1, 2]));
-        Variant original = source.ToVariant(context.MessageContext);
+        var original = source.ToVariant(context.MessageContext);
         StructuredArrayDraft draft = await context.Service.OpenArrayAsync(
             DataTypeIds.Argument, 2, [], original).ConfigureAwait(false);
         StructuredArrayValue reshaped = draft.Reshape(draft.InitialValue, [2, 1]);
@@ -331,7 +331,7 @@ public sealed class StructuredArrayDraftTests
         Assert.That(unchanged!.Name, Is.EqualTo("Original"));
         Assert.That(child.Name, Is.EqualTo("Original"));
         Assert.That(draft.TryCommit(draft.InitialValue, out Variant retained, out string? error), Is.True, error);
-        StructuredArrayValue roundTrip = StructuredArrayValue.Read(context.RoundTrip(retained), context.MessageContext);
+        var roundTrip = StructuredArrayValue.Read(context.RoundTrip(retained), context.MessageContext);
         Assert.That(roundTrip.Dimensions, Is.EqualTo((ArrayOf<int>)[1, 2]));
         Assert.That(roundTrip.Elements[0].TryGetValue<Argument>(
             out Argument? encoded, context.MessageContext), Is.True);

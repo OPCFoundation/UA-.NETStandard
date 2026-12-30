@@ -513,7 +513,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             NodeId child = harness.Identity("urn:c2:native-views", "Child");
             NodeId left = harness.Identity("urn:c2:native-views", "Left");
             NodeId right = harness.Identity("urn:c2:native-views", "Right");
-            var context = harness.GraphContext(
+            WotCanonicalViewGraphContext context = harness.GraphContext(
                 [new WotCanonicalViewSource(Ua.VariableIds.Server_ServerStatus_StartTime, NodeClass.Variable)]);
             WotCanonicalViewState state = WotProjectionViewBuilder.PrepareCanonicalGraph(
                 context, null,
@@ -550,7 +550,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 leftWrapper, Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(members.ToArray()!.Select(harness.Target),
                 Is.EquivalentTo(new[] { Ua.VariableIds.Server_ServerStatus_StartTime }));
-            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 child, hasProjection, BrowseDirection.Inverse).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target),
@@ -570,7 +570,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             NodeId right = harness.Identity("urn:c2:native-views", "Right");
             NodeId reading = Ua.VariableIds.Server_ServerStatus_StartTime;
             NodeId other = Ua.VariableIds.Server_ServerStatus_BuildInfo_BuildNumber;
-            var context = harness.GraphContext(
+            WotCanonicalViewGraphContext context = harness.GraphContext(
                 [new(reading, NodeClass.Variable), new(other, NodeClass.Variable)]);
             WotCanonicalViewState initial = WotProjectionViewBuilder.PrepareCanonicalGraph(context, null,
                 [
@@ -602,7 +602,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             DataValue sourceAfter = await harness.Session.ReadValueAsync(reading).ConfigureAwait(false);
             Assert.That(sourceAfter.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(sourceAfter.WrappedValue, Is.EqualTo(sourceBefore.WrappedValue));
-            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 harness.ResourceNodeId("child"), hasProjection).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target), Is.EquivalentTo(new[] { child }));
@@ -622,7 +622,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             NodeId reading = Ua.VariableIds.Server_ServerStatus_StartTime;
             NodeId number = Ua.VariableIds.Server_ServerStatus_BuildInfo_BuildNumber;
             NodeId product = Ua.VariableIds.Server_ServerStatus_BuildInfo_ProductName;
-            var context = harness.GraphContext(
+            WotCanonicalViewGraphContext context = harness.GraphContext(
                 [new(reading, NodeClass.Variable), new(number, NodeClass.Variable), new(product, NodeClass.Variable)]);
             WotCanonicalViewState initial = WotProjectionViewBuilder.PrepareCanonicalGraph(context, null,
                 [harness.GraphRequest("child", child, [reading, number, product], [])], []).State;
@@ -780,7 +780,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .ConfigureAwait(false);
                 await using (prepared.ConfigureAwait(false))
                 {
-                    WotCanonicalViewState graph = WotCanonicalViewState.Restore(
+                    var graph = WotCanonicalViewState.Restore(
                         prepared.ViewGraph!.CanonicalViewGraphState,
                         new WotCanonicalViewGraphContext(harness.LogicalServerUri, Namespaces.WotCon,
                             harness.NamespaceUris, [new(reading, NodeClass.Variable), new(other, NodeClass.Variable)]));
@@ -860,7 +860,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotCommittedPublicationState committed = await harness.PublishPreparedGraphAsync(
                 requests.ToArrayOf(), [], new WotCommittedPublicationState(harness.Registry.Current))
                 .ConfigureAwait(false);
-            Dictionary<string, ByteString> digests = WotCanonicalViewState.Parse(
+            var digests = WotCanonicalViewState.Parse(
                 committed.RegistrySnapshot.CanonicalViewGraphState).Views.ToList()
                 .ToDictionary(view => view.ResourceXid, view => view.MembershipDigest, StringComparer.Ordinal);
             ByteString[] expected = resources.Take(viewCount).Select(resource => digests[harness.ResourceXid(resource)])
@@ -878,7 +878,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     ValueReadResult read = await harness.ReadMembershipDigestAsync(resources[i])
                         .ConfigureAwait(false);
-                    if (ServiceResult.IsGood(read.Result) && read.Value.TryGetValue(out ByteString digest) &&
+                    if (ServiceResult.IsGood(read.Result) &&
+                        read.Value.TryGetValue(out ByteString digest) &&
                         digest == expected[i])
                     {
                         matched++;
@@ -911,7 +912,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 new WotCommittedPublicationState(harness.Registry.Current)).ConfigureAwait(false);
             ValueReadResult valid = await harness.ReadMembershipDigestAsync("child").ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(valid.Result), Is.True);
-            ByteString invalid = ByteString.From(Encoding.UTF8.GetBytes(
+            var invalid = ByteString.From(Encoding.UTF8.GetBytes(
                 unsupported ? "{\"schemaVersion\":99}" : "{}"));
             IWotPreparedRegistryPublication metadata = await harness.Registry.PreparePublicationAsync(
                 committed.RegistrySnapshot, [], committed.RefreshGeneration, invalid).ConfigureAwait(false);
@@ -952,7 +953,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     harness.GraphRequest("child", child, [Ua.VariableIds.Server_ServerStatus_StartTime], []),
                     harness.GraphRequest("left", left, [Ua.VariableIds.Server_ServerStatus_CurrentTime], [])
                 ], [], new WotCommittedPublicationState(harness.Registry.Current)).ConfigureAwait(false);
-            Dictionary<string, ByteString> digests = WotCanonicalViewState.Parse(
+            var digests = WotCanonicalViewState.Parse(
                 committed.RegistrySnapshot.CanonicalViewGraphState).Views.ToList()
                 .ToDictionary(view => view.ResourceXid, view => view.MembershipDigest, StringComparer.Ordinal);
             ByteString first = digests[harness.ResourceXid("child")];
@@ -1092,7 +1093,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await using NativeHarness harness = await NativeHarness.CreateAsync(withGraphResources: true)
                 .ConfigureAwait(false);
             NodeId resource = harness.ResourceNodeId("child");
-            ByteString expected = ByteString.From(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
+            var expected = ByteString.From(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
             var factory = new CapturedDigestFactory(
                 resource, expected, separateNamespace ? "urn:c2:custom-views" : Namespaces.WotCon);
             await harness.Lifecycle.ApplyAsync([LifecycleChange.Add(factory)]).ConfigureAwait(false);
@@ -1286,7 +1287,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     ], [], new WotCommittedPublicationState(harness.Registry.Current)).ConfigureAwait(false);
                 var context = new WotCanonicalViewGraphContext(
                     logicalServer, Namespaces.WotCon, harness.NamespaceUris, [new(reading, NodeClass.Variable)]);
-                WotCanonicalViewState graph = WotCanonicalViewState.Restore(
+                var graph = WotCanonicalViewState.Restore(
                     initial.RegistrySnapshot.CanonicalViewGraphState, context);
                 childIdentity = graph.Views.ToList().Single(view =>
                     view.ResourceXid == harness.ResourceXid("child")).ViewNodeId;
@@ -1320,7 +1321,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         .ToArrayOf(), remaining).ConfigureAwait(false);
                 Assert.That(retired.Views.IsEmpty, Is.True);
                 payload = retired.RegistrySnapshot.CanonicalViewGraphState;
-                WotCanonicalViewState history = WotCanonicalViewState.Restore(payload, context);
+                var history = WotCanonicalViewState.Restore(payload, context);
                 Assert.That(history.Views.ToList().Select(view =>
                     (view.ResourceXid, view.Active, view.Requested, view.ViewVersion)),
                     Is.EquivalentTo(new[]
@@ -1340,7 +1341,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(revivedChild.NamespaceIndex, Is.Not.EqualTo(oldNamespace));
             var restoredContext = new WotCanonicalViewGraphContext(logicalServer, Namespaces.WotCon,
                 restarted.NamespaceUris, [new(Ua.VariableIds.Server_ServerStatus_StartTime, NodeClass.Variable)]);
-            WotCanonicalViewState restored = WotCanonicalViewState.Restore(payload, restoredContext);
+            var restored = WotCanonicalViewState.Restore(payload, restoredContext);
             WotCanonicalViewState revived = WotProjectionViewBuilder.PrepareCanonicalGraph(
                 restoredContext, restored,
                 [restarted.GraphRequest("right", revivedRight, [], [new(restarted.ResourceXid("child"), "Group")])],
@@ -1374,7 +1375,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId left = harness.Identity("urn:c2:native-views", "Left");
                 NodeId right = harness.Identity("urn:c2:native-views", "Right");
                 originalNamespace = child.NamespaceIndex;
-                var context = harness.GraphContext(
+                WotCanonicalViewGraphContext context = harness.GraphContext(
                     [new(Ua.VariableIds.Server_ServerStatus_StartTime, NodeClass.Variable)]);
                 WotCanonicalViewState initial = WotProjectionViewBuilder.PrepareCanonicalGraph(context, null,
                     [
@@ -1412,7 +1413,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(visible.ToArray()!.Select(harness.Target), Does.Not.Contain(right));
                 Assert.That(retired.Views, Has.Count.EqualTo(3));
                 Assert.That(retired.Views.ToArray()!.All(view => !view.Active && view.ViewVersion == 1), Is.True);
-                NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+                var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
                 Assert.That(await harness.BrowseAsync(harness.ResourceNodeId("child"), hasProjection)
                     .ConfigureAwait(false), Is.Empty);
                 DataValue source = await harness.Session.ReadValueAsync(Ua.VariableIds.Server_ServerStatus_StartTime)
@@ -1425,9 +1426,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             NodeId restartedChild = restarted.Identity("urn:c2:native-views", "Child");
             NodeId restartedRight = restarted.Identity("urn:c2:native-views", "Right");
             Assert.That(restartedChild.NamespaceIndex, Is.Not.EqualTo(originalNamespace));
-            var restoredContext = restarted.GraphContext(
+            WotCanonicalViewGraphContext restoredContext = restarted.GraphContext(
                 [new(Ua.VariableIds.Server_ServerStatus_StartTime, NodeClass.Variable)]);
-            WotCanonicalViewState restored = WotCanonicalViewState.Restore(payload, restoredContext);
+            var restored = WotCanonicalViewState.Restore(payload, restoredContext);
             WotCanonicalViewState revived = WotProjectionViewBuilder.PrepareCanonicalGraph(restoredContext, restored,
                 [restarted.GraphRequest("right", restartedRight, [], [new(restarted.ResourceXid("child"), "Group")])],
                 []).State;
@@ -1616,7 +1617,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             NodeId child = harness.Identity("urn:c2:native-views", "Child");
             NodeId left = harness.Identity("urn:c2:native-views", "Left");
-            var context = harness.GraphContext([]);
+            WotCanonicalViewGraphContext context = harness.GraphContext([]);
             WotCanonicalViewState initial = WotProjectionViewBuilder.PrepareCanonicalGraph(context, null,
                 [
                     harness.GraphRequest("child", child, [], []),
@@ -2210,7 +2211,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     foreach (string resource in new[] { "child", "left", "right" })
                     {
                         string json = "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\"," +
-                            "\"id\":\"urn:c2:resource:" + resource + "\",\"title\":\"" + resource + "\"}";
+                            "\"id\":\"urn:c2:resource:" +
+                            resource +
+                            "\",\"title\":\"" +
+                            resource +
+                            "\"}";
                         WotRegistryMutationResult created = await m_registry.UpsertResourceAsync(
                             new WotUpsertResourceRequest
                             {

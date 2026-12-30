@@ -211,8 +211,11 @@ namespace Opc.Ua
             }
         }
 
-        // An encodeable can encode to no bytes at all, only the
-        // MaxArrayLength limit applies to its element count.
+        /// <summary>
+        /// An encodeable can encode to no bytes at all, only the
+        /// MaxArrayLength limit applies to its element count.
+        /// </summary>
+        /// <typeparam name="T">The encodeable array element type.</typeparam>
         private readonly struct EncodeableElementReader<T> : IElementReader<T>
             where T : IEncodeable, new()
         {
@@ -224,8 +227,11 @@ namespace Opc.Ua
             }
         }
 
-        // An encodeable can encode to no bytes at all, only the
-        // MaxArrayLength limit applies to its element count.
+        /// <summary>
+        /// An encodeable can encode to no bytes at all, only the
+        /// MaxArrayLength limit applies to its element count.
+        /// </summary>
+        /// <typeparam name="T">The encodeable array element type selected by the type ID.</typeparam>
         private readonly struct EncodeableByTypeIdElementReader<T> : IElementReader<T>
             where T : IEncodeable
         {

@@ -327,6 +327,11 @@ namespace Opc.Ua
             /// <summary>
             /// Initializes the object from a RelativePathElement
             /// </summary>
+            /// <exception cref="ArgumentNullException">
+            /// Any of the following is true:
+            /// <paramref name="element"/> compares equal to <see langword="null"/>;
+            /// <paramref name="typeTree"/> compares equal to <see langword="null"/>.
+            /// </exception>
             public Element(RelativePathElement element, ITypeTable typeTree)
             {
                 if (element == null)

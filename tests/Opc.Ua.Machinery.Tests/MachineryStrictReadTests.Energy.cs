@@ -40,7 +40,7 @@ namespace Opc.Ua.Machinery.Tests
             ReferenceDescription start = Reference(harness, 1, NodeClass.Variable);
             start.BrowseName = harness.Name(IA.BrowseNames.StartTime, IA.Namespaces.IA);
             start.TypeDefinition = VariableTypeIds.PropertyType;
-            NodeId startId = ExpandedNodeId.ToNodeId(start.NodeId, harness.Namespaces);
+            var startId = ExpandedNodeId.ToNodeId(start.NodeId, harness.Namespaces);
             DataValue original = TimedValue(wrongType
                 ? Variant.From("not a timestamp")
                 : Variant.From(new DateTime(2026, 10, 10, 8, 0, 0, DateTimeKind.Utc)), StatusCodes.Good);
@@ -85,7 +85,7 @@ namespace Opc.Ua.Machinery.Tests
             ReferenceDescription measurement = Reference(harness, 1, NodeClass.Variable);
             measurement.BrowseName = harness.Name(
                 phaseToPhase ? ECM.BrowseNames.AcVoltagePp : ECM.BrowseNames.AcCurrentPe, ECM.Namespaces.ECM);
-            NodeId source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
+            var source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
             DataValue original = TimedValue(value, StatusCodes.Good);
             harness.Values[source] = original;
             harness.Declare(source, ExpandedNodeId.ToNodeId(structure.TypeId, harness.Namespaces));
@@ -120,7 +120,7 @@ namespace Opc.Ua.Machinery.Tests
                 _ => Variant.FromStructure(structure)
             };
             ReferenceDescription measurement = Reference(harness, 1, NodeClass.Variable);
-            NodeId source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
+            var source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
             DataValue original = TimedValue(value, StatusCodes.Good);
             harness.Values[source] = original;
             harness.Declare(source, new NodeId(ECM.DataTypes.AcPeDataType, harness.Index(ECM.Namespaces.ECM)));
@@ -152,8 +152,8 @@ namespace Opc.Ua.Machinery.Tests
         {
             ReadHarness harness = CreateMeterHarness();
             ReferenceDescription measurement = Reference(harness, 1, NodeClass.Variable);
-            NodeId source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
-            Variant value = Variant.From(new float[count].ToArrayOf());
+            var source = ExpandedNodeId.ToNodeId(measurement.NodeId, harness.Namespaces);
+            var value = Variant.From(new float[count].ToArrayOf());
             harness.Values[source] = new DataValue(value);
             harness.Declare(source, Ua.DataTypeIds.Float, ValueRanks.OneDimension);
             harness.Browse = _ => Page([measurement]);
@@ -181,7 +181,7 @@ namespace Opc.Ua.Machinery.Tests
             ReadHarness harness = CreateMeterHarness();
             ReferenceDescription metadata = Reference(harness, 1, NodeClass.Variable);
             metadata.TypeDefinition = VariableTypeIds.PropertyType;
-            NodeId source = ExpandedNodeId.ToNodeId(metadata.NodeId, harness.Namespaces);
+            var source = ExpandedNodeId.ToNodeId(metadata.NodeId, harness.Namespaces);
             DataValue original = TimedValue(Variant.From("meter-serial"), StatusCodes.Good);
             harness.Values[source] = original;
             harness.Declare(source, Ua.DataTypeIds.String);

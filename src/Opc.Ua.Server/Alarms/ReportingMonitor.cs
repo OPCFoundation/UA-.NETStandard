@@ -115,10 +115,7 @@ namespace Opc.Ua.Server.Alarms
             }
             WarnIf(full);
 
-            bool IsLast(in T next)
-            {
-                return m_changes.Last is { Value: var last } && IsRepeated(last, next);
-            }
+            bool IsLast(in T next) => m_changes.Last is { Value: var last } && IsRepeated(last, next);
         }
 
         private async Task ReportAsync()

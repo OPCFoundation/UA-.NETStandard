@@ -106,9 +106,14 @@ namespace UaLens.Tests.Companions
             }
         }
 
-        private static ArrayOf<OpenUsdVerifiedAsset> Assets() => [new("cell.usda", OpenUsdViewportTestContext.Content)];
+        private static ArrayOf<OpenUsdVerifiedAsset> Assets()
+        {
+            return [new("cell.usda", OpenUsdViewportTestContext.Content)];
+        }
 
-        private static string NewRoot() =>
-            Path.GetFullPath(Path.Combine("TestResults", "viewport-cache", Guid.NewGuid().ToString("N")));
+        private static string NewRoot()
+        {
+            return Path.GetFullPath(Path.Combine("TestResults", "viewport-cache", Guid.NewGuid().ToString("N")));
+        }
     }
 }

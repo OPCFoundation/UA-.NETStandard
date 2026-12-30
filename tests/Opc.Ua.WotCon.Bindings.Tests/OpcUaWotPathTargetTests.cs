@@ -223,7 +223,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     valueReads++;
                     return new ValueTask<ReadResponse>(Read(new Variant(731)));
                 });
-            var registry = Registry(session);
+            WotProtocolBinderRegistry registry = Registry(session);
             const string document = """
                 {
                   "@context": {
@@ -246,7 +246,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "/things/published-path",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -298,7 +298,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "/things/numeric-root-anchor",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -359,7 +359,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     valueReads++;
                     return new ValueTask<ReadResponse>(Read(new Variant(947)));
                 });
-            var registry = Registry(session);
+            WotProtocolBinderRegistry registry = Registry(session);
             const string document = """
                 {
                   "@context": {
@@ -487,7 +487,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Encoding.UTF8.GetBytes(document),
                 selection: new WotBindingSelectionContext(
                     [], [], WotBindingProcessingMode.PublishedOneZero));
-            using WotDocument parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(document));
+            using var parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(document));
             JsonElement sourceForm = parsed.RootElement
                 .GetProperty("properties")
                 .GetProperty("value")

@@ -150,8 +150,8 @@ namespace Opc.Ua.Server
         internal bool RoutingPinMatchesSnapshot =>
             Volatile.Read(ref m_callbackRequest)?.Execution.RoutingPinMatchesSnapshot ??
             (m_routingSnapshot is { } snapshot &&
-             HasRoutingPin &&
-             ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
+                HasRoutingPin &&
+                ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
 
         /// <summary>
         /// The id of the Session an ActivateSession request is activating, or null.
@@ -757,7 +757,7 @@ namespace Opc.Ua.Server
 
                 if (Volatile.Read(ref m_routingPinState) == kRoutingPinActive &&
                     (Volatile.Read(ref m_cold) is not { } listedCold ||
-                     Volatile.Read(ref listedCold.SystemContextCache) is null))
+                        Volatile.Read(ref listedCold.SystemContextCache) is null))
                 {
                     return GetListedSystemContext(owner, template);
                 }
@@ -1361,7 +1361,10 @@ namespace Opc.Ua.Server
         private const int kRoutingPinReleased = 3;
         private const int kRoutingPinTemporary = 4;
         private const int kRoutingPinDisposedActive = 5;
-        // Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+
+        /// <summary>
+        /// Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+        /// </summary>
         private const int kRoutingPinCohortIdle = 6;
         private const int kRoutingPinCohortOwned = 7;
     }

@@ -121,7 +121,8 @@ namespace Opc.Ua.MachineTool.Server
                 ThrowIfDisposed();
                 RequireCapacity(ChangeKind.None);
                 if (m_monitoring.Operation.PartsProducedInLifetime is ulong previous &&
-                    monitoring.Operation.PartsProducedInLifetime is ulong current && current < previous)
+                    monitoring.Operation.PartsProducedInLifetime is ulong current &&
+                    current < previous)
                 {
                     throw Invalid("The lifetime part count cannot decrease.");
                 }
@@ -158,14 +159,16 @@ namespace Opc.Ua.MachineTool.Server
                 ThrowIfDisposed();
                 RequireCapacity(ChangeKind.None);
                 MachineToolProductionJob job = GetLegacyJob(jobOrderId);
-                if (job.PartSets.Count != 1 || job.Phase is not (
-                    MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
+                if (job.PartSets.Count != 1 ||
+                    job.Phase is not (
+                        MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
                 {
                     throw Invalid("Part observations require a declared part set and an executing job.");
                 }
                 MachineToolProductionPartSet set = job.PartSets[0];
                 if (counts.Completed < set.PartsCompletedPerRun ||
-                    counts.Completed > set.PartsPlannedPerRun || counts.Good > counts.Completed ||
+                    counts.Completed > set.PartsPlannedPerRun ||
+                    counts.Good > counts.Completed ||
                     counts.Good < job.PartsGood - job.PartsGoodBeforeCurrentRun)
                 {
                     throw Invalid("Current-run part counts must be monotonic and within their declared plan.");
@@ -257,6 +260,9 @@ namespace Opc.Ua.MachineTool.Server
         /// No user callback runs under a source gate. Failure retains the head for an idempotent retry.
         /// A callback may read but cannot mutate, drain, or dispose this source recursively.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="publishAsync"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask DrainAsync(
             Func<CancellationToken, ValueTask> publishAsync,
             CancellationToken cancellationToken = default)
@@ -397,8 +403,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Returns a pinned delivery view only while that callback is active.
         /// </summary>
-        private MachineToolJobSourceCapture CurrentCapture() =>
-            m_readView.Value is { Active: true } view ? view.Capture : m_capture;
+        private MachineToolJobSourceCapture CurrentCapture()
+        {
+            return m_readView.Value is { Active: true } view ? view.Capture : m_capture;
+        }
 
         /// <summary>
         /// Commits an immutable cross-model revision after an accepted engine or observation change.
@@ -440,6 +448,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves an accepted job without accepting observations for invented order identities.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="jobOrderId"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private MachineToolProductionJob GetLegacyJob(string jobOrderId)
         {
             if (jobOrderId == null)
@@ -455,7 +466,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private static void RequireCompletedRun(MachineToolProductionJob job)
         {
-            if (job.Phase != MachineToolProductionPhase.Running || job.RunsCompleted >= job.RunsPlanned ||
+            if (job.Phase != MachineToolProductionPhase.Running ||
+                job.RunsCompleted >= job.RunsPlanned ||
                 (job.PartSets.Count != 0 &&
                     job.PartSets[0].PartsCompletedPerRun != job.PartSets[0].PartsPlannedPerRun))
             {
@@ -496,8 +508,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Marks derived reference execution state as substituted, never as a Good hardware measurement.
         /// </summary>
-        private static MachineToolSampleInfo Sample(DateTimeOffset timestamp) =>
-            new(DateTimeUtc.From(timestamp), StatusCodes.UncertainSubstituteValue);
+        private static MachineToolSampleInfo Sample(DateTimeOffset timestamp)
+        {
+            return new(DateTimeUtc.From(timestamp), StatusCodes.UncertainSubstituteValue);
+        }
 
         /// <summary>
         /// Rejects mutation from callbacks rather than deadlocking on their own delivery.
@@ -577,8 +591,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a precise observation/configuration refusal.
         /// </summary>
-        private static ServiceResultException Invalid(string message) =>
-            new(StatusCodes.BadInvalidArgument, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidArgument, message);
+        }
 
         /// <summary>Immutable, bounded configuration.</summary>
         private readonly MachineToolJobSourceOptions m_options;
@@ -670,7 +686,10 @@ namespace Opc.Ua.MachineTool.Server
             public DateTimeOffset UtcNow { get; set; }
 
             /// <inheritdoc/>
-            public override DateTimeOffset GetUtcNow() => UtcNow;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return UtcNow;
+            }
         }
     }
 }

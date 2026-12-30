@@ -208,8 +208,10 @@ namespace Opc.Ua
             ICertificatePasswordProvider? passwordProvider = null,
             string? applicationUri = null,
             ITelemetryContext? telemetry = null,
-            CancellationToken ct = default) =>
-            LoadPrivateKeyCoreAsync(identifier, passwordProvider, applicationUri, telemetry, storeResolver, ct);
+            CancellationToken ct = default)
+        {
+            return LoadPrivateKeyCoreAsync(identifier, passwordProvider, applicationUri, telemetry, storeResolver, ct);
+        }
 
         /// <summary>
         /// Loads a private-key certificate using optional scoped store resolution and rotation fallbacks.

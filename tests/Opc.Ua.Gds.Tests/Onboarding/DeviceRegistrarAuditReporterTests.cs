@@ -199,9 +199,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void RegistrationEventHierarchyIncludingCustomSubtypesAllowsOnlySecurityAdminReceivers()
         {
             (SessionSystemContext context, ArrayOf<NodeState> nodes) = CreateModel();
-            NodeId baseId = ExpandedNodeId.ToNodeId(
+            var baseId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceRegistrationAuditEventType, context.NamespaceUris);
-            NodeId softwareId = ExpandedNodeId.ToNodeId(
+            var softwareId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceSoftwareUpdatedAuditEventType, context.NamespaceUris);
             var customType = new BaseObjectTypeState
             {
@@ -221,7 +221,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ArrayOf<NodeState> extended = extendedNodes.ToArrayOf();
             _ = new DeviceRegistrarAuditReporter(new Mock<IServerInternal>().Object, context, extended);
             BaseObjectTypeState[] restricted = extendedNodes.OfType<BaseObjectTypeState>()
-                .Where(t => t.NodeId == baseId || t.SuperTypeId == baseId ||
+                .Where(t => t.NodeId == baseId ||
+                    t.SuperTypeId == baseId ||
                     t.NodeId == customType.NodeId).ToArray();
             Assert.That(restricted, Has.Length.GreaterThanOrEqualTo(4));
             foreach (BaseObjectTypeState type in restricted)
@@ -246,11 +247,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             [Values(0, 1, 2, 3, 4)] int kind, [Values(true, false)] bool sourceAllowsAdmin)
         {
             (SessionSystemContext context, ArrayOf<NodeState> model) = CreateModel();
-            NodeId baseId = ExpandedNodeId.ToNodeId(
+            var baseId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceRegistrationAuditEventType, context.NamespaceUris);
-            NodeId identityId = ExpandedNodeId.ToNodeId(
+            var identityId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceIdentityAcceptedAuditEventType, context.NamespaceUris);
-            NodeId softwareId = ExpandedNodeId.ToNodeId(
+            var softwareId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceSoftwareUpdatedAuditEventType, context.NamespaceUris);
             ushort onboardingIndex = identityId.NamespaceIndex;
             var customType = new BaseObjectTypeState
@@ -389,7 +390,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceIdentityAcceptedAuditEventType,
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceSoftwareUpdatedAuditEventType
             ];
-            NodeId removedId = ExpandedNodeId.ToNodeId(required[missing], context.NamespaceUris);
+            var removedId = ExpandedNodeId.ToNodeId(required[missing], context.NamespaceUris);
             NodeState[] modelNodes = nodes.ToArray() ?? throw new AssertionException("Missing model nodes.");
             NodeState[] remaining = modelNodes.Where(node => node.NodeId != removedId).ToArray();
             BaseObjectTypeState[] types = remaining.OfType<BaseObjectTypeState>().ToArray();
@@ -442,7 +443,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var server = new Mock<IServerInternal>();
             server.SetupGet(s => s.Auditing).Returns(true);
             var reporter = new DeviceRegistrarAuditReporter(server.Object, context, nodes);
-            NodeId softwareId = ExpandedNodeId.ToNodeId(
+            var softwareId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceSoftwareUpdatedAuditEventType, context.NamespaceUris);
             NodeState[] modelNodes = nodes.ToArray() ?? throw new AssertionException("Missing model nodes.");
             BaseObjectTypeState softwareType = modelNodes.OfType<BaseObjectTypeState>()
@@ -568,7 +569,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         private static (SessionSystemContext Context, ArrayOf<NodeState> Nodes) CreateModel()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             messageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             var context = new SessionSystemContext(telemetry)

@@ -294,9 +294,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .Single(edge => edge.SourceXid == consumer.Xid).TargetHref, Is.EqualTo("d:native-reading-definition"));
             }
             await m_session.FetchNamespaceTablesAsync().ConfigureAwait(false);
-            NodeId property = ExpandedNodeId.ToNodeId(
+            var property = ExpandedNodeId.ToNodeId(
                 ExpandedNodeId.Parse("nsu=urn:r30:native-sensor;s=Reading"), m_session.NamespaceUris);
-            NodeId dataType = ExpandedNodeId.ToNodeId(
+            var dataType = ExpandedNodeId.ToNodeId(
                 ExpandedNodeId.Parse("nsu=urn:r30:native-types;i=3000"), m_session.NamespaceUris);
             ReadResponse read = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [
@@ -312,7 +312,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (peer is not null)
             {
                 Assert.That(m_registry.Current.FindResourceByXid(peer.Xid)!.ActiveVersionId, Is.EqualTo("v1"));
-                NodeId peerProperty = ExpandedNodeId.ToNodeId(
+                var peerProperty = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse("nsu=urn:r30:native-peer;s=Reading"), m_session.NamespaceUris);
                 ReadResponse peerRead = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                     [new ReadValueId { NodeId = peerProperty, AttributeId = Attributes.DataType }],
@@ -404,7 +404,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (legacyIndex)
             {
                 JsonNode manifest = JsonNode.Parse(File.ReadAllText(path))!;
-                void Downgrade(JsonNode? node)
+                static void Downgrade(JsonNode? node)
                 {
                     if (node is JsonObject value)
                     {
@@ -455,11 +455,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             try
             {
-                NodeId property = ExpandedNodeId.ToNodeId(
+                var property = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse("nsu=urn:r30:native-sensor;s=Reading"), session.NamespaceUris);
-                NodeId originalType = ExpandedNodeId.ToNodeId(
+                var originalType = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse("nsu=urn:r30:native-types;i=3000"), session.NamespaceUris);
-                NodeId uncommittedType = ExpandedNodeId.ToNodeId(
+                var uncommittedType = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse("nsu=urn:r30:native-types;i=3001"), session.NamespaceUris);
                 ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                     [

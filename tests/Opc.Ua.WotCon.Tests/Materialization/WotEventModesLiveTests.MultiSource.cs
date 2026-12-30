@@ -92,7 +92,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                         bool retained = branchIndex != 0;
                         bool enabled = (index + branchIndex) % 2 == 0;
-                        ByteString sourceId = ByteString.From(new byte[]
+                        var sourceId = ByteString.From(new byte[]
                         {
                             0xD3, 0xB2, (byte)index, (byte)branchIndex
                         });

@@ -1106,7 +1106,7 @@ namespace Opc.Ua.Features.Tests
             EnsureComment(alarm);
             alarm.Comment!.Value = new LocalizedText("en", "Original comment");
 
-            ByteString eventId = ByteString.FromHexString("090A0B0C");
+            var eventId = ByteString.FromHexString("090A0B0C");
             MakeAcknowledgeable(alarm, eventId);
             ServiceResult result = alarm.CallAcknowledge(
                 m_context,

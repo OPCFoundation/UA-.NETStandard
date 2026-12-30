@@ -81,7 +81,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task RefreshPassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await RegisterTmAsync("tm-a").ConfigureAwait(false);
 
             await m_coordinator.RefreshAsync(new WotRefreshRequest { CallerContext = context })
@@ -111,7 +111,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task DeletePassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await RegisterTmAsync("tm-a").ConfigureAwait(false);
             await m_coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
             ClearObserved();
@@ -146,7 +146,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task SetEnabledFalsePassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await RegisterTmAsync("tm-a").ConfigureAwait(false);
             await m_coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
             ClearObserved();
@@ -165,7 +165,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task RegistrySetEnabledFalsePassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await LoadTmAsync().ConfigureAwait(false);
 
             await m_registry.SetEnabledAsync(
@@ -196,7 +196,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task DeleteGroupPassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await LoadTmAsync().ConfigureAwait(false);
 
             await m_registry.DeleteGroupAsync(WotRegistryGroups.ThingModels, null, context, CancellationToken.None)
@@ -226,7 +226,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public async Task DeleteVersionPassesTheRequestContextToCaptureAdmissionAsync()
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await LoadTmAsync().ConfigureAwait(false);
 
             await m_registry.DeleteVersionAsync(
@@ -259,7 +259,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase(false)]
         public async Task DeleteProjectedEntityPassesTheRequestContextToCaptureAdmissionAsync(bool logical)
         {
-            var context = new Mock<IOperationContext>().Object;
+            IOperationContext context = new Mock<IOperationContext>().Object;
             await LoadTmAsync().ConfigureAwait(false);
 
             await m_registry.DeleteProjectedEntityAsync(

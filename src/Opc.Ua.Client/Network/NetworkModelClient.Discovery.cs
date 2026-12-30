@@ -178,7 +178,7 @@ namespace Opc.Ua.Client.Network
                     AttributeId = Attributes.Value
                 };
             }
-            ArrayOf<ReadValueId> read = ArrayOf.Wrapped(requests);
+            var read = ArrayOf.Wrapped(requests);
             ReadResponse response = await Session.ReadAsync(
                 null, 0, TimestampsToReturn.Both, read, cancellationToken).ConfigureAwait(false);
             ValidateService(response.ResponseHeader);
@@ -342,7 +342,7 @@ namespace Opc.Ua.Client.Network
         /// </summary>
         private NodeId LocalNodeId(ExpandedNodeId id)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(id, Session.MessageContext.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(id, Session.MessageContext.NamespaceUris);
             if (id.ServerIndex != 0 || local.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
@@ -452,7 +452,7 @@ namespace Opc.Ua.Client.Network
         /// </summary>
         private async ValueTask ReleaseBrowseContinuationPointsAsync(List<ByteString> continuationPoints)
         {
-            ArrayOf<ByteString> points = ArrayOf.Wrapped(continuationPoints.ToArray());
+            var points = ArrayOf.Wrapped(continuationPoints.ToArray());
             try
             {
                 BrowseNextResponse release = await Session.BrowseNextAsync(

@@ -173,8 +173,10 @@ namespace Opc.Ua.Client.Historian
             }
         }
 
-        // A missing result leaves the previous point live. An already cleaned response, even
-        // one that reused the same point bytes, must not trigger a second release.
+        /// <summary>
+        /// A missing result leaves the previous point live. An already cleaned response, even
+        /// one that reused the same point bytes, must not trigger a second release.
+        /// </summary>
         private static ByteString GetUndeliveredPoint(
             ComplexTypeDeliveryException failure, HistoryReadResponse response, int index, ByteString previous)
         {

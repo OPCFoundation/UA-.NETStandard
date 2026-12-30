@@ -68,7 +68,7 @@ namespace Opc.Ua.Core.Encoders.Tests
         [Benchmark]
         public double DecodeDataChanges()
         {
-            var response = BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceResponse>(
+            IServiceResponse response = BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceResponse>(
                 new ArraySegment<byte>(m_dataChanges), m_context);
             return ConsumeDataChanges((PublishResponse)response, Recycle);
         }
@@ -80,7 +80,7 @@ namespace Opc.Ua.Core.Encoders.Tests
         [Benchmark]
         public int DecodeEvents()
         {
-            var response = BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceResponse>(
+            IServiceResponse response = BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceResponse>(
                 new ArraySegment<byte>(m_events), m_context);
             return ConsumeEvents((PublishResponse)response, Recycle);
         }

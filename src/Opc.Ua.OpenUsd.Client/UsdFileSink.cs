@@ -32,16 +32,20 @@ namespace Opc.Ua.OpenUsd.Client
         private readonly Lock m_gate = new();
         private readonly Dictionary<string, Variant> m_values = new(StringComparer.Ordinal);
         private readonly List<(string Prim, string Prop)> m_order = [];
+
         private readonly Dictionary<string, TransformComponents> m_transforms =
             new(StringComparer.Ordinal);
+
         private readonly List<string> m_transformOrder = [];
 
         private readonly Dictionary<string, SortedList<double, Variant>> m_timeSamples =
             new(StringComparer.Ordinal);
 
         private readonly List<(string Prim, string Prop)> m_tsOrder = [];
+
         private readonly Dictionary<string, SortedList<double, TransformComponents>>
             m_transformTimeSamples = new(StringComparer.Ordinal);
+
         private readonly List<string> m_transformTsOrder = [];
 
         private readonly Dictionary<string, (OpenUsdCompositionArc Arc, string? Asset, bool Active)> m_prims =

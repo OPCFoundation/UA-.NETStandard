@@ -493,6 +493,7 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         private static readonly bool[] s_pausedTrueFalseSequence = [true, false];
+
         private static readonly PublishState[] s_aggregatePublishStates =
         [
             PublishState.Stopped,

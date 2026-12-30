@@ -273,7 +273,7 @@ namespace Opc.Ua.Server.Tests.Identity
 
         private static async Task AssertAcceptedFromTrustedUserStoreAsync(Certificate certificate)
         {
-            using Certificate publicCertificate = Certificate.FromRawData(certificate.RawData);
+            using var publicCertificate = Certificate.FromRawData(certificate.RawData);
             string usersPath = CreateTempDirectory();
             try
             {

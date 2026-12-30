@@ -313,7 +313,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Content = ByteString.From(SelectiveConverter.ValidTd("generic-event"))
             }).ConfigureAwait(false);
 
-            NodeId resourceCreatedType = ExpandedNodeId.ToNodeId(
+            var resourceCreatedType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.XRegistry.ObjectTypeIds.ResourceCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -354,7 +354,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "v1",
                 WoTDocumentKindEnum.ThingDescription).ConfigureAwait(false);
 
-            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
+            var versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -404,7 +404,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "placeholder-default",
                 "v2",
                 WoTDocumentKindEnum.ThingDescription).ConfigureAwait(false);
-            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
+            var versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? v2Created = await CollectEventAsync(
@@ -439,7 +439,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "v2",
                 before.MetaEpoch).ConfigureAwait(false);
 
-            NodeId resourceUpdatedType = ExpandedNodeId.ToNodeId(
+            var resourceUpdatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.ResourceUpdatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -493,7 +493,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Name = "Old name",
                 Description = "Old description"
             }).ConfigureAwait(false);
-            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
+            var versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? created = await CollectEventAsync(
@@ -528,7 +528,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     Description = "New description"
                 }).ConfigureAwait(false);
 
-            NodeId resourceUpdatedType = ExpandedNodeId.ToNodeId(
+            var resourceUpdatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.ResourceUpdatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(

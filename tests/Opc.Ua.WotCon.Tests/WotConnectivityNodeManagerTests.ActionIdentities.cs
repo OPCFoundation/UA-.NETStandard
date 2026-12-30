@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.WotCon.Server;
 using Opc.Ua.WotCon.Server.Assets;
 using Opc.Ua.WotCon.Server.ThingDescriptions;
 using Opc.Ua.WotCon.Tests.Providers;
@@ -46,7 +47,7 @@ namespace Opc.Ua.WotCon.Tests
             {
                 Assert.That(harness.Manager.Find(node.NodeId), Is.SameAs(node));
             }
-            foreach (var action in entry.Actions.Values)
+            foreach ((MethodState Method, WotActionTag Tag) action in entry.Actions.Values)
             {
                 Assert.That(action.Method.NodeId,
                     Is.EqualTo(harness.Manager.AllocateChildNodeId("removal", "actions", action.Tag.Name)));

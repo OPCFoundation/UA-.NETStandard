@@ -94,7 +94,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
             string peerPath,
             CancellationToken ct)
         {
-            using RSA privateKey = RSA.Create(2048);
+            using var privateKey = RSA.Create(2048);
             var request = new CertificateRequest($"CN=Sample Raft member {id}", privateKey, HashAlgorithmName.SHA256,
                 RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(
@@ -104,8 +104,8 @@ namespace Opc.Ua.Redundancy.Samples.Tests
                 critical: false));
             DateTimeOffset now = DateTimeOffset.UtcNow;
             using X509Certificate2 certificate = request.CreateSelfSigned(now.AddMinutes(-5), now.AddHours(1));
-            using Certificate local = Certificate.From(certificate);
-            using Certificate peer = Certificate.FromRawData(certificate.RawData);
+            using var local = Certificate.From(certificate);
+            using var peer = Certificate.FromRawData(certificate.RawData);
             ITelemetryContext telemetry = DefaultTelemetry.Create(_ => { });
             using var telemetryLifetime = telemetry as IDisposable;
             using ICertificateStore localStore =

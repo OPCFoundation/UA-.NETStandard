@@ -5,8 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Connector;
 using Opc.Ua.OpenUsd.Client;
+using Opc.Ua.OpenUsd.Connector;
 
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
@@ -232,7 +232,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             File.WriteAllText(Path.Combine(m_directory, "leftover.usdc"), "PXR-USDC");
             List<OpenUsdConnector.FetchedAsset> fetched =
             [
-                Fetched("cell.usda", "#usda 1.0\n/* \" */ ( subLayers = [" + assetPath + "] ) /* \" */\n" +
+
+                Fetched("cell.usda", "#usda 1.0\n/* \" */ ( subLayers = [" +
+                    assetPath +
+                    "] ) /* \" */\n" +
                     "def Xform \"World\" {}\n", OpenUsdAssetKind.RootLayer)
             ];
 
@@ -381,8 +384,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(OpenUsdConnectorRunner.TryValidateFetchedClosure(fetched, out _, out _), Is.False);
         }
 
-        // A symbolic link needs developer mode or elevation on Windows; a junction is a
-        // reparse point too and needs neither.
+        /// <summary>
+        /// A symbolic link needs developer mode or elevation on Windows; a junction is a
+        /// reparse point too and needs neither.
+        /// </summary>
         private static bool TryCreateDirectoryLink(string link, string target)
         {
             try

@@ -11,197 +11,198 @@ using Avalonia.Threading;
 using Opc.Ua;
 using UaLens.ViewModels;
 
-namespace UaLens.Views;
-
-/// <summary>
-/// Searchable, grouped catalog for opening a tool document. Returns the chosen
-/// <see cref="PluginKind"/>, or null when cancelled. The catalog is driven by
-/// <see cref="ToolCatalog"/> so it always reflects the plug-in registry.
-/// </summary>
-internal sealed partial class ToolCatalogDialog : Window, IAsyncDisposable
+namespace UaLens.Views
 {
-    public ToolCatalogDialog()
-        : this(null)
+    /// <summary>
+    /// Searchable, grouped catalog for opening a tool document. Returns the chosen
+    /// <see cref="PluginKind"/>, or null when cancelled. The catalog is driven by
+    /// <see cref="ToolCatalog"/> so it always reflects the plug-in registry.
+    /// </summary>
+    internal sealed partial class ToolCatalogDialog : Window, IAsyncDisposable
     {
-    }
-
-    public ToolCatalogDialog(PluginHost? host)
-    {
-        m_host = host;
-        InitializeComponent();
-        m_search = this.RequiredControl<TextBox>("SearchBox");
-        m_groups = this.RequiredControl<ItemsControl>("GroupsList");
-        m_empty = this.RequiredControl<TextBlock>("EmptyLabel");
-        m_check = this.RequiredControl<Button>("CheckButton");
-        this.RequiredControl<Button>("CancelButton").Click += (_, _) => Close(null);
-        m_search.TextChanged += (_, _) => Refresh();
-        m_groups.AddHandler(Button.ClickEvent, OnToolClicked);
-        m_check.Click += async (_, _) =>
+        public ToolCatalogDialog()
+            : this(null)
         {
-            if (!m_checking && !m_closed)
+        }
+
+        public ToolCatalogDialog(PluginHost? host)
+        {
+            m_host = host;
+            InitializeComponent();
+            m_search = this.RequiredControl<TextBox>("SearchBox");
+            m_groups = this.RequiredControl<ItemsControl>("GroupsList");
+            m_empty = this.RequiredControl<TextBlock>("EmptyLabel");
+            m_check = this.RequiredControl<Button>("CheckButton");
+            this.RequiredControl<Button>("CancelButton").Click += (_, _) => Close(null);
+            m_search.TextChanged += (_, _) => Refresh();
+            m_groups.AddHandler(Button.ClickEvent, OnToolClicked);
+            m_check.Click += async (_, _) =>
             {
-                m_probeWork = CheckCapabilitiesAsync(refresh: true);
-                await m_probeWork.ConfigureAwait(true);
-            }
-        };
-        Refresh();
-        Opened += OnOpened;
-        Closed += OnClosed;
-    }
+                if (!m_checking && !m_closed)
+                {
+                    m_probeWork = CheckCapabilitiesAsync(refresh: true);
+                    await m_probeWork.ConfigureAwait(true);
+                }
+            };
+            Refresh();
+            Opened += OnOpened;
+            Closed += OnClosed;
+        }
 
-    public ValueTask DisposeAsync()
-    {
-        if (m_disposal is null)
+        public ValueTask DisposeAsync()
         {
-            m_closed = true;
+            if (m_disposal is null)
+            {
+                m_closed = true;
+                if (m_host is { } host)
+                {
+                    host.Connection.StateChanged -= OnAvailabilityChanged;
+                }
+                m_disposal = DisposeCoreAsync();
+            }
+            return new ValueTask(m_disposal);
+        }
+
+        private void OnToolClicked(object? sender, RoutedEventArgs e)
+        {
+            if (e.Source is Button { Tag: ToolCatalogEntry entry })
+            {
+                Close(entry.Kind);
+                e.Handled = true;
+            }
+        }
+
+        private void OnToolGroupChanged(object? sender, EventArgs e)
+        {
+            if (sender is ItemsControl items)
+            {
+                items.ItemsSource = items.DataContext is ToolCatalogGroup group ? group.Tools.ToList() : null;
+            }
+        }
+
+        private void Refresh()
+        {
+            ArrayOf<ToolCatalogGroup> groups = ToolCatalog.Build(m_search.Text, m_host);
+            m_groups.ItemsSource = groups.ToList();
+            m_empty.IsVisible = groups.Count == 0;
+            bool hasProbe = false;
+            foreach (ToolCatalogGroup group in groups)
+            {
+                foreach (ToolCatalogEntry entry in group.Tools)
+                {
+                    hasProbe |= entry.Capability is not null;
+                }
+            }
+            m_check.IsEnabled = !m_checking && hasProbe && m_host is { Connection.IsConnected: true };
+        }
+
+        private async void OnOpened(object? sender, EventArgs e)
+        {
+            m_host ??= (Owner?.DataContext as MainViewModel)?.CreatePluginHost();
             if (m_host is { } host)
             {
-                host.Connection.StateChanged -= OnAvailabilityChanged;
+                host.Connection.StateChanged += OnAvailabilityChanged;
             }
-            m_disposal = DisposeCoreAsync();
+            m_search.Focus();
+            m_probeWork = CheckCapabilitiesAsync(refresh: false);
+            await m_probeWork.ConfigureAwait(true);
         }
-        return new ValueTask(m_disposal);
-    }
 
-    private void OnToolClicked(object? sender, RoutedEventArgs e)
-    {
-        if (e.Source is Button { Tag: ToolCatalogEntry entry })
+        private async void OnClosed(object? sender, EventArgs e)
         {
-            Close(entry.Kind);
-            e.Handled = true;
+            await DisposeAsync().ConfigureAwait(false);
         }
-    }
 
-    private void OnToolGroupChanged(object? sender, EventArgs e)
-    {
-        if (sender is ItemsControl items)
-        {
-            items.ItemsSource = items.DataContext is ToolCatalogGroup group ? group.Tools.ToList() : null;
-        }
-    }
-
-    private void Refresh()
-    {
-        ArrayOf<ToolCatalogGroup> groups = ToolCatalog.Build(m_search.Text, m_host);
-        m_groups.ItemsSource = groups.ToList();
-        m_empty.IsVisible = groups.Count == 0;
-        bool hasProbe = false;
-        foreach (ToolCatalogGroup group in groups)
-        {
-            foreach (ToolCatalogEntry entry in group.Tools)
-            {
-                hasProbe |= entry.Capability is not null;
-            }
-        }
-        m_check.IsEnabled = !m_checking && hasProbe && m_host is { Connection.IsConnected: true };
-    }
-
-    private async void OnOpened(object? sender, EventArgs e)
-    {
-        m_host ??= (Owner?.DataContext as MainViewModel)?.CreatePluginHost();
-        if (m_host is { } host)
-        {
-            host.Connection.StateChanged += OnAvailabilityChanged;
-        }
-        m_search.Focus();
-        m_probeWork = CheckCapabilitiesAsync(refresh: false);
-        await m_probeWork.ConfigureAwait(true);
-    }
-
-    private async void OnClosed(object? sender, EventArgs e)
-    {
-        await DisposeAsync().ConfigureAwait(false);
-    }
-
-    private async Task DisposeCoreAsync()
-    {
-        try
-        {
-            await m_lifetime.CancelAsync().ConfigureAwait(false);
-        }
-        finally
+        private async Task DisposeCoreAsync()
         {
             try
             {
-                await m_probeWork.ConfigureAwait(false);
+                await m_lifetime.CancelAsync().ConfigureAwait(false);
             }
             finally
             {
-                m_lifetime.Dispose();
+                try
+                {
+                    await m_probeWork.ConfigureAwait(false);
+                }
+                finally
+                {
+                    m_lifetime.Dispose();
+                }
             }
         }
-    }
 
-    private void OnAvailabilityChanged()
-    {
-        Dispatcher.UIThread.Post(() =>
+        private void OnAvailabilityChanged()
         {
-            if (!m_closed)
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!m_closed)
+                {
+                    Refresh();
+                }
+            });
+        }
+
+        private async Task CheckCapabilitiesAsync(bool refresh)
+        {
+            if (m_host is not { Connection.IsConnected: true } host || m_checking)
             {
                 Refresh();
+                return;
             }
-        });
-    }
-
-    private async Task CheckCapabilitiesAsync(bool refresh)
-    {
-        if (m_host is not { Connection.IsConnected: true } host || m_checking)
-        {
-            Refresh();
-            return;
-        }
-        m_checking = true;
-        if (refresh)
-        {
-            host.Capabilities.Invalidate();
-        }
-        Refresh();
-        try
-        {
-            ArrayOf<ToolCatalogGroup> groups = ToolCatalog.Build(m_search.Text, host);
-            for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++)
+            m_checking = true;
+            if (refresh)
             {
-                ArrayOf<ToolCatalogEntry> entries = groups[groupIndex].Tools;
-                for (int entryIndex = 0; entryIndex < entries.Count; entryIndex++)
+                host.Capabilities.Invalidate();
+            }
+            Refresh();
+            try
+            {
+                ArrayOf<ToolCatalogGroup> groups = ToolCatalog.Build(m_search.Text, host);
+                for (int groupIndex = 0; groupIndex < groups.Count; groupIndex++)
                 {
-                    ToolCatalogEntry entry = entries[entryIndex];
-                    if (entry.Capability is { } request)
+                    ArrayOf<ToolCatalogEntry> entries = groups[groupIndex].Tools;
+                    for (int entryIndex = 0; entryIndex < entries.Count; entryIndex++)
                     {
-                        await host.Capabilities.ProbeAsync(request, m_lifetime.Token).ConfigureAwait(true);
-                        if (!m_closed)
+                        ToolCatalogEntry entry = entries[entryIndex];
+                        if (entry.Capability is { } request)
                         {
-                            Refresh();
+                            await host.Capabilities.ProbeAsync(request, m_lifetime.Token).ConfigureAwait(true);
+                            if (!m_closed)
+                            {
+                                Refresh();
+                            }
                         }
                     }
                 }
             }
-        }
-        catch (OperationCanceledException) when (m_lifetime.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            m_checking = false;
-            if (!m_closed)
+            catch (OperationCanceledException) when (m_lifetime.IsCancellationRequested)
             {
-                Refresh();
+            }
+            finally
+            {
+                m_checking = false;
+                if (!m_closed)
+                {
+                    Refresh();
+                }
             }
         }
-    }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
-    }
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
 
-    private readonly TextBox m_search;
-    private readonly ItemsControl m_groups;
-    private readonly TextBlock m_empty;
-    private readonly Button m_check;
-    private readonly CancellationTokenSource m_lifetime = new();
-    private PluginHost? m_host;
-    private Task m_probeWork = Task.CompletedTask;
-    private Task? m_disposal;
-    private bool m_checking;
-    private bool m_closed;
+        private readonly TextBox m_search;
+        private readonly ItemsControl m_groups;
+        private readonly TextBlock m_empty;
+        private readonly Button m_check;
+        private readonly CancellationTokenSource m_lifetime = new();
+        private PluginHost? m_host;
+        private Task m_probeWork = Task.CompletedTask;
+        private Task? m_disposal;
+        private bool m_checking;
+        private bool m_closed;
+    }
 }

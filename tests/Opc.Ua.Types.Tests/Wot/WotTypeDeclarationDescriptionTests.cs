@@ -40,7 +40,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void AThingDescriptionDescribesNoDeclarations()
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(Instance()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(Instance()));
 
             bool described = WotNodeSetConverter.TryDescribeTypeDeclarations(
                 document,
@@ -65,7 +65,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotTypeDeclaration declaration = Single(
                 "\"Speed\":{\"type\":\"number\"," +
-                "\"uav:browseName\":\"nsu=" + OtherNamespace + ";Velocity\"}");
+                "\"uav:browseName\":\"nsu=" +
+                OtherNamespace +
+                ";Velocity\"}");
 
             Assert.Multiple(() =>
             {
@@ -163,7 +165,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotTypeDeclaration declaration = Single(
                 "\"Speed\":{\"type\":\"number\",\"links\":[{\"rel\":\"ua:HasTypeDefinition\"," +
-                "\"href\":\"" + WotVocabulary.PropertyType + "\"}]}");
+                "\"href\":\"" +
+                WotVocabulary.PropertyType +
+                "\"}]}");
 
             Assert.Multiple(() =>
             {
@@ -185,7 +189,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotTypeDeclaration declaration = Single(
                 "\"Speed\":{\"type\":\"number\"" +
-                (terms.Length == 0 ? string.Empty : "," + terms) + "}");
+                (terms.Length == 0 ? string.Empty : "," + terms) +
+                "}");
 
             Assert.That(declaration.DataType, Is.EqualTo(expected));
         }
@@ -206,7 +211,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotTypeDeclaration declaration = Single(
                 "\"Speed\":{\"type\":\"number\",\"uav:valueRank\":1," +
-                "\"uav:arrayDimensions\":" + dimensions + "}");
+                "\"uav:arrayDimensions\":" +
+                dimensions +
+                "}");
 
             Assert.That(declaration.ArrayDimensions.ToArray(), Is.EqualTo(expected).AsCollection);
         }
@@ -293,7 +300,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ATypeWithNoIdentityIsNotIndexed()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(string.Empty, "TankType", "\"Speed\":{\"type\":\"number\"}")));
 
             index.Add(document);
@@ -311,9 +318,9 @@ namespace Opc.Ua.Types.Tests.Wot
         public void TheFirstDocumentClaimingAnIdentityKeepsIt()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument first = WotDocument.Parse(WotTestData.Utf8(
+            using var first = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", "\"Speed\":{\"type\":\"number\"}")));
-            using WotDocument second = WotDocument.Parse(WotTestData.Utf8(
+            using var second = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", "\"Serial\":{\"type\":\"string\"}")));
 
             index.Add(first);
@@ -340,17 +347,17 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AnAliasIsTrimmedOfItsFragmentAndClaimedOnce()
         {
             var index = new WotDocumentDeclarationIndex();
-            using WotDocument super = WotDocument.Parse(WotTestData.Utf8(
+            using var super = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     "nsu=urn:test:declared;i=1000",
                     "BaseType",
                     "\"Serial\":{\"type\":\"string\"}")));
-            using WotDocument other = WotDocument.Parse(WotTestData.Utf8(
+            using var other = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     "nsu=urn:test:declared;i=1001",
                     "OtherType",
                     "\"Colour\":{\"type\":\"string\"}")));
-            using WotDocument sub = WotDocument.Parse(WotTestData.Utf8(
+            using var sub = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(
                     TankTypeId,
                     "TankType",
@@ -397,12 +404,13 @@ namespace Opc.Ua.Types.Tests.Wot
                 {
                     string id = Level(level);
                     string? supertype = level + 1 < depth ? Level(level + 1) : null;
-                    WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+                    var document = WotDocument.Parse(WotTestData.Utf8(
                         TypeModel(
                             id,
                             "Level" + level.ToString(CultureInfo.InvariantCulture),
-                            "\"P" + level.ToString(CultureInfo.InvariantCulture) +
-                                "\":{\"type\":\"number\"}",
+                            "\"P" +
+                            level.ToString(CultureInfo.InvariantCulture) +
+                            "\":{\"type\":\"number\"}",
                             supertype)));
                     documents.Add(document);
                     index.Add(document);
@@ -440,7 +448,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string Level(int level)
         {
-            return "nsu=" + ModelNamespace + ";i=" +
+            return "nsu=" +
+                ModelNamespace +
+                ";i=" +
                 (2000 + level).ToString(CultureInfo.InvariantCulture);
         }
 
@@ -456,7 +466,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static WotTypeDeclaration Single(string properties)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 TypeModel(TankTypeId, "TankType", properties)));
 
             bool described = WotNodeSetConverter.TryDescribeTypeDeclarations(
@@ -483,22 +493,38 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"decl\":\"" + ModelNamespace + "\"," +
-                "\"other\":\"" + OtherNamespace + "\"}]," +
+                "\"decl\":\"" +
+                ModelNamespace +
+                "\"," +
+                "\"other\":\"" +
+                OtherNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
-                "\"title\":\"" + browseName + "\"," +
-                "\"uav:browseName\":\"decl:" + browseName + "\"," +
-                "\"uav:id\":\"" + nodeId + "\"," +
+                "\"title\":\"" +
+                browseName +
+                "\"," +
+                "\"uav:browseName\":\"decl:" +
+                browseName +
+                "\"," +
+                "\"uav:id\":\"" +
+                nodeId +
+                "\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
-                "\"properties\":{" + properties + "}" + links + "}";
+                "\"properties\":{" +
+                properties +
+                "}" +
+                links +
+                "}";
         }
 
         private static string Instance()
         {
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"decl\":\"" + ModelNamespace + "\"}]," +
+                "\"decl\":\"" +
+                ModelNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\"]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"decl:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:declared;i=5001\"," +

@@ -19,6 +19,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates an isolated record store with explicit capacity, report budget and optional receipt-time retention.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public InMemoryWmtpRecordStore(
             ITelemetryContext telemetry,
             int capacity = 1024,

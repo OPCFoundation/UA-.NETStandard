@@ -112,6 +112,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Applies a committed server-side snapshot without invoking an external authority a second time.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishAsync(
             MaterialListSnapshot snapshot,
             CancellationToken cancellationToken = default)

@@ -144,7 +144,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             WotDocument resolvedView = view.Required();
-            List<string> supportOnly = resolvedView.Properties.Keys
+            var supportOnly = resolvedView.Properties.Keys
                 .Where(key => resolvedView.IsSupportOnly(WotAffordanceKind.Property, key))
                 .ToList();
             Assert.That(resolvedView.Properties, Has.Count.EqualTo(2), "The unit dependency stays in the JSON.");

@@ -232,7 +232,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         [Test]
         public async Task TryRequeueFailedItemSucceedsAsync()
         {
-            var options = OptionsFactory.Create<MonitoredItemOptions>();
+            OptionsMonitor<MonitoredItemOptions> options = OptionsFactory.Create<MonitoredItemOptions>();
             var sut = new MonitoredItemManager(m_context, m_telemetry);
             await using (sut.ConfigureAwait(false))
             {

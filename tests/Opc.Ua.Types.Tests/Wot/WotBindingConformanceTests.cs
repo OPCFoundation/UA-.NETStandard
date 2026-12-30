@@ -280,7 +280,8 @@ namespace Opc.Ua.Types.Tests.Wot
                         d.Severity == WotDiagnosticSeverity.Error),
                     Is.False,
                     "Section 4.1 forbids rejecting a document for declaring an unimplemented " +
-                    "revision. " + Describe(permissive));
+                    "revision. " +
+                    Describe(permissive));
                 Assert.That(
                     permissive.Diagnostics.Any(d =>
                         d.Code == WotDiagnosticCode.UnsupportedBindingRevision &&
@@ -389,7 +390,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     consumer.Diagnostics.Any(d => d.Severity == WotDiagnosticSeverity.Error),
                     Is.False,
                     "A later revision defines further units, so a consumer that rejected the " +
-                    "claim would refuse a document it can otherwise read. " + Describe(consumer));
+                    "claim would refuse a document it can otherwise read. " +
+                    Describe(consumer));
                 Assert.That(
                     consumer.Diagnostics.Any(d =>
                         d.Code == WotDiagnosticCode.UnrecognizedConformanceClaim &&
@@ -433,7 +435,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void MissingRequiredClaimIsReportedInStrictMode()
         {
-            var options = Strict();
+            WotNodeSetConverterOptions options = Strict();
             options.RequiredConformance = s_eventMappingRequirement;
 
             WotConversionResult<UANodeSet> missing = Convert("\"uav:profile\":[\"WoT-Reader\"]", options);
@@ -452,7 +454,8 @@ namespace Opc.Ua.Types.Tests.Wot
                         d.Code == WotDiagnosticCode.InvalidConformanceClaim),
                     Is.False,
                     "Claiming WoT-Modeller claims every unit it names, WoT-EventMapping among " +
-                    "them: " + Describe(claimed));
+                    "them: " +
+                    Describe(claimed));
             });
         }
 
@@ -903,7 +906,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return "\"events\":{\"overTemperature\":{\"@type\":\"uav:eventType\"," +
                 "\"uav:browseName\":\"pump:OverTemperatureEventType\"," +
-                "\"uav:eventSelectClauses\":[" + clauses + "]}}";
+                "\"uav:eventSelectClauses\":[" +
+                clauses +
+                "]}}";
         }
 
         private static string Describe(WotConversionResult<UANodeSet> result)
@@ -987,7 +992,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:id\":\"nsu=urn:test:pump;i=1001\"," +
                 members +
                 "}");
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document, options);
         }
 

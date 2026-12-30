@@ -653,7 +653,6 @@ namespace Opc.Ua.Types.Tests.State
             return default;
         }
 
-
         private static ServiceResult NoopAttr<T>(ISystemContext context, NodeState node, ref T value)
         {
             return ServiceResult.Good;
@@ -696,8 +695,10 @@ namespace Opc.Ua.Types.Tests.State
             ?? throw new MissingFieldException(typeof(NodeState).FullName, "EventReported");
 
         private static readonly NodeStateChangedAsyncHandler s_noopChangedAsync = NoopChangedAsync;
+
         private static readonly CallbackValueSource s_noopValueSource =
             new(NoopReadValueAsync, NoopWriteValueAsync);
+
         private readonly List<string> m_rows = [];
     }
 

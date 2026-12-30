@@ -48,7 +48,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdStage parsed = TestAssets.Load(asset);
             MaterializedScene ms = MaterializationHarness.Materialize(parsed);
 
-            List<UsdPrim> parsedPrims = parsed.AllPrims().ToList();
+            var parsedPrims = parsed.AllPrims().ToList();
             Assert.That(ms.Result.PrimsByPath, Has.Count.EqualTo(parsedPrims.Count));
 
             foreach (UsdPrim prim in parsedPrims)

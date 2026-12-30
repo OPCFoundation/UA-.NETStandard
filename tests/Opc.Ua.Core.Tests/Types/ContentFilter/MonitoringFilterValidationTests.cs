@@ -41,7 +41,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
 
             Assert.That(ServiceResult.IsGood(result.Status), Is.True);
             Assert.That(result.HasSelectClauseErrors, Is.True);
-            EventFilterResult filterResult = result.ToEventFilterResult(
+            var filterResult = result.ToEventFilterResult(
                 DiagnosticsMasks.None, new StringTable(), m_telemetry.CreateLogger<MonitoringFilterValidationTests>());
             Assert.That(filterResult.SelectClauseResults.Count, Is.EqualTo(3));
             Assert.That(filterResult.SelectClauseResults[0], Is.EqualTo(StatusCodes.Good));
@@ -101,11 +101,11 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             EventFilter.Result result = filter.Validate(m_filterContext);
             ILogger logger = m_telemetry.CreateLogger<MonitoringFilterValidationTests>();
 
-            EventFilterResult withoutDiagnostics = result.ToEventFilterResult(
+            var withoutDiagnostics = result.ToEventFilterResult(
                 DiagnosticsMasks.None, new StringTable(), logger);
             Assert.That(withoutDiagnostics.SelectClauseDiagnosticInfos.Count, Is.Zero);
 
-            EventFilterResult withDiagnostics = result.ToEventFilterResult(
+            var withDiagnostics = result.ToEventFilterResult(
                 DiagnosticsMasks.OperationAll, new StringTable(), logger);
             Assert.That(withDiagnostics.SelectClauseDiagnosticInfos.Count, Is.EqualTo(3));
             Assert.That(withDiagnostics.SelectClauseDiagnosticInfos[2], Is.Not.Null);
@@ -127,7 +127,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             EventFilter.Result result = filter.Validate(m_filterContext);
             Assert.That(result.Status.StatusCode, Is.EqualTo(StatusCodes.BadEventFilterInvalid));
 
-            EventFilterResult filterResult = result.ToEventFilterResult(
+            var filterResult = result.ToEventFilterResult(
                 DiagnosticsMasks.None,
                 new StringTable(),
                 m_telemetry.CreateLogger<MonitoringFilterValidationTests>());

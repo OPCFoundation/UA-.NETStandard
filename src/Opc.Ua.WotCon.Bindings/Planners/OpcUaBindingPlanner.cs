@@ -955,7 +955,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 WotBindingDiagnosticCode.MissingRequiredField,
                 (form.SourceCallError ??
                     "An OPC UA action requires a captured original source Thing Object.") +
-                    " Otherwise, author a form-scoped uav:callObjectId; local containment does not identify it.",
+                " Otherwise, author a form-scoped uav:callObjectId; local containment does not identify it.",
                 form.Pointer(term), term));
             return false;
         }
@@ -997,7 +997,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             List<string> candidates = [];
             try
             {
-                using JsonDocument json = JsonDocument.Parse(declaration);
+                using var json = JsonDocument.Parse(declaration);
                 JsonElement array = json.RootElement;
                 if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() == 0)
                 {

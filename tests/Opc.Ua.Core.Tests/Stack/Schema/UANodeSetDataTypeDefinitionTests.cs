@@ -303,7 +303,8 @@ namespace Opc.Ua.Core.Tests.Stack.Schema
             return $"<UADataType NodeId=\"ns=1;i={id}\" BrowseName=\"1:{name}\"{abstractAttribute}>" +
                 $"<DisplayName>{name}</DisplayName>" +
                 $"<References><Reference ReferenceType=\"HasSubtype\" IsForward=\"false\">{superType}</Reference>" +
-                references + "</References>" +
+                references +
+                "</References>" +
                 definition +
                 "</UADataType>";
         }

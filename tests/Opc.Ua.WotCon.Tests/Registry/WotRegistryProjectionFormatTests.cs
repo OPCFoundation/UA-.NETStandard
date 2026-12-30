@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
 using Opc.Ua.WotCon.Tests.Materialization;
@@ -283,7 +284,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 File.WriteAllText(manifestPath, manifest.ToJsonString());
 
                 await using PreparedWotTestRuntime runtime = await PreparedWotTestRuntime.StartAsync().ConfigureAwait(false);
-                var registrations = runtime.Lifecycle.Registrations;
+                ArrayOf<NodeManagerRegistration> registrations = runtime.Lifecycle.Registrations;
                 using FileWotRegistryStore restoredStore = storage.OpenStore();
                 using var service = new WotRegistryService(restoredStore);
                 if (storedKind != WoTDocumentKindEnum.ThingDescription)
@@ -540,7 +541,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
 
                 await using PreparedWotTestRuntime runtime =
                     await PreparedWotTestRuntime.StartAsync().ConfigureAwait(false);
-                var registrations = runtime.Lifecycle.Registrations;
+                ArrayOf<NodeManagerRegistration> registrations = runtime.Lifecycle.Registrations;
                 using FileWotRegistryStore restoredStore = storage.OpenStore();
                 using var service = new WotRegistryService(restoredStore);
 

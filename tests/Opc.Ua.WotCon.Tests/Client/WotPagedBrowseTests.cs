@@ -145,7 +145,7 @@ namespace Opc.Ua.WotCon.Tests.Client
         [TestCase("actions", true)]
         public async Task PagedWrapperRejectsUnresolvableOrRemoteReferenceAndReleasesToken(string kind, bool remote)
         {
-            ByteString point = ByteString.From([91, 92]);
+            var point = ByteString.From([91, 92]);
             ExpandedNodeId target = remote
                 ? new ExpandedNodeId(new NodeId("foreign", m_namespace), null, 4)
                 : new ExpandedNodeId("foreign", "urn:unresolvable:wot");
@@ -171,7 +171,7 @@ namespace Opc.Ua.WotCon.Tests.Client
         [TestCase("actions")]
         public async Task PagedWrapperEarlyStopReleasesOutstandingTokenAsync(string kind)
         {
-            ByteString point = ByteString.From([93]);
+            var point = ByteString.From([93]);
             m_pages.Enqueue(Page(point,
                 new ReferenceDescription { NodeId = new ExpandedNodeId("one", m_namespace) },
                 new ReferenceDescription { NodeId = new ExpandedNodeId("two", m_namespace) }));
@@ -192,7 +192,7 @@ namespace Opc.Ua.WotCon.Tests.Client
         [TestCase("actions")]
         public async Task PagedWrapperCancellationStopsBeforeNextReferenceAndReleasesTokenAsync(string kind)
         {
-            ByteString point = ByteString.From([94]);
+            var point = ByteString.From([94]);
             using var cancellation = new CancellationTokenSource();
             m_pages.Enqueue(Page(point,
                 new ReferenceDescription { NodeId = new ExpandedNodeId("one", m_namespace) },

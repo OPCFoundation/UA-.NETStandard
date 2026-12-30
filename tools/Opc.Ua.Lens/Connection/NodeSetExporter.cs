@@ -56,7 +56,7 @@ internal sealed class NodeSetExporter
             throw new ArgumentException("Path required.", nameof(filePath));
         }
 
-        Stopwatch sw = Stopwatch.StartNew();
+        var sw = Stopwatch.StartNew();
         IList<INode> nodes = await BrowseAllAsync(
                 session,
                 startingNode ?? ObjectIds.RootFolder,
@@ -120,7 +120,7 @@ internal sealed class NodeSetExporter
         ArrayOf<NodeId> referenceTypes = [ReferenceTypeIds.HierarchicalReferences];
 
         // Seed the type tree so the NodeCache can resolve subtypes correctly.
-        ArrayOf<ExpandedNodeId> seed = ReferenceTypeIds.Identifiers
+        var seed = ReferenceTypeIds.Identifiers
             .Select(id => NodeId.ToExpandedNodeId(id, session.NamespaceUris))
             .ToArrayOf();
         await session.FetchTypeTreeAsync(seed, ct).ConfigureAwait(false);

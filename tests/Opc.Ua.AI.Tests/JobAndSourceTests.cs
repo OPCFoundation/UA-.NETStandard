@@ -39,7 +39,7 @@ namespace Opc.Ua.AI.Tests
                     })
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             try
             {
@@ -55,7 +55,7 @@ namespace Opc.Ua.AI.Tests
 
                 Assert.That(started.Job, Is.Not.EqualTo(NodeId.Null));
 
-                var job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
+                InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
                 await backend.Entered.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
 
                 // Running before Halted: the caller has a NodeId to watch, and the
@@ -96,7 +96,7 @@ namespace Opc.Ua.AI.Tests
                     })
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             InvokeAsyncMethodStateResult started =
                 await deployment.InvokeAsync!.OnCall!(
@@ -108,7 +108,7 @@ namespace Opc.Ua.AI.Tests
                     "application/json",
                     ArrayOf<Opc.Ua.KeyValuePair>.Empty).ConfigureAwait(false);
 
-            var job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
+            InferenceJobState job = nm.FindPredefinedNode<InferenceJobState>(started.Job);
             await WaitForHaltedAsync(job).ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -256,7 +256,7 @@ namespace Opc.Ua.AI.Tests
 
         private static ModelSourceState FindSource(AINodeManager nm)
         {
-            var root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
+            AiRootState root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
             var children = new System.Collections.Generic.List<BaseInstanceState>();
             root.Sources!.GetChildren(nm.SystemContext, children);
 
@@ -341,8 +341,10 @@ namespace Opc.Ua.AI.Tests
         private sealed class BlockingInferenceBackend : IInferenceBackend
         {
             private readonly FakeInferenceBackend m_inner = new("primary");
+
             private readonly TaskCompletionSource m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

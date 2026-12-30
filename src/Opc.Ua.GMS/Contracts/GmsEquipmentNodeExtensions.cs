@@ -15,6 +15,11 @@ namespace Opc.Ua.GMS
         /// Selects the exact Double Qualified instance without materializing unspecified optional life thresholds.
         /// The containing runtime must supply its remaining-time sample and IsCountingUp=false observation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="sensor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static SensorState AddQualified(this SensorState sensor, ISystemContext context)
         {
             if (sensor == null)
@@ -25,8 +30,9 @@ namespace Opc.Ua.GMS
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            BaseObjectState parent = sensor.ToolLife ?? throw new ServiceResultException(
-                StatusCodes.BadTypeDefinitionInvalid, "A native sensor must contain ToolLife.");
+            BaseObjectState parent = sensor.ToolLife ??
+                throw new ServiceResultException(
+                    StatusCodes.BadTypeDefinitionInvalid, "A native sensor must contain ToolLife.");
             var name = new QualifiedName(BrowseNames.Qualified,
                 (ushort)context.NamespaceUris.GetIndex(GmsModel.NamespaceUri));
             BaseInstanceState? existing = parent.FindChild(context, name);

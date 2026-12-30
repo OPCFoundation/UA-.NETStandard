@@ -85,6 +85,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Atomically publishes operating state and other values from the same authoritative commit.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplyAsync(
             ExtrusionOperatingSnapshot snapshot,
             ArrayOf<ExtrusionValue> additionalValues,
@@ -94,8 +97,10 @@ namespace Opc.Ua.Extrusion.Server
             {
                 throw new ArgumentNullException(nameof(snapshot));
             }
-            if ((uint)snapshot.ItemState > 3 || (uint)snapshot.OperationMode > 3 ||
-                (uint)snapshot.ExecutingState > 2 || snapshot.SourceTimestamp == DateTimeUtc.MinValue)
+            if ((uint)snapshot.ItemState > 3 ||
+                (uint)snapshot.OperationMode > 3 ||
+                (uint)snapshot.ExecutingState > 2 ||
+                snapshot.SourceTimestamp == DateTimeUtc.MinValue)
             {
                 throw new ArgumentOutOfRangeException(nameof(snapshot));
             }
@@ -156,7 +161,7 @@ namespace Opc.Ua.Extrusion.Server
             var actual = ExtrusionNodeAccess.Find(m_runtime.SystemContext, root, path) as FiniteStateMachineState
                 ?? throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError, "Required extrusion state machine '{0}' is missing.", path);
-            var staged = m_runtime.SystemContext.NodeStateFactory.CreateInstance(
+            FiniteStateMachineState staged = m_runtime.SystemContext.NodeStateFactory.CreateInstance(
                 m_runtime.SystemContext, null, NodeClass.Object, actual.BrowseName,
                 actual.ReferenceTypeId, actual.TypeDefinitionId) as FiniteStateMachineState
                 ?? throw ServiceResultException.Create(StatusCodes.BadConfigurationError, "State factory is missing.");

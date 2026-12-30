@@ -29,10 +29,13 @@ namespace UaLens.Tests.PubSub
         [Test]
         public void TypedNullCollectionIsNormalizedToTheReviewedMatrixType()
         {
-            var context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
+            ServiceMessageContext context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
             var field = new PubSubFieldConfiguration
             {
-                Name = "Matrix", Type = BuiltInType.Int32, ValueRank = 2, ArrayDimensions = [2u, 3u]
+                Name = "Matrix",
+                Type = BuiltInType.Int32,
+                ValueRank = 2,
+                ArrayDimensions = [2u, 3u]
             };
             Variant captured = PubSubFieldSchema.ValidateAndSnapshot(field, Variant.From(MatrixOf<int>.Null), context);
             Assert.That(captured.TryGetValue(out MatrixOf<int> matrix), Is.True);
@@ -46,14 +49,17 @@ namespace UaLens.Tests.PubSub
         [TestCase(1)]
         public void TheEncodedFieldBudgetIsExactRatherThanAnElementCountApproximation(int excess)
         {
-            var context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
+            ServiceMessageContext context = PubSubFieldSchema.CreateContext(DefaultTelemetry.Create(static _ => { }));
             var field = new PubSubFieldConfiguration
             {
-                Name = "Text", Type = BuiltInType.String, ValueRank = 1, ArrayDimensions = [32u]
+                Name = "Text",
+                Type = BuiltInType.String,
+                ValueRank = 1,
+                ArrayDimensions = [32u]
             };
             string[] elements = [.. Enumerable.Repeat(new string('x', 508), 32)];
             elements[^1] = new string('x', 503 + excess);
-            Variant payload = Variant.From(elements.ToArrayOf());
+            var payload = Variant.From(elements.ToArrayOf());
             if (excess == 0)
             {
                 Variant captured = PubSubFieldSchema.ValidateAndSnapshot(field, payload, context);
@@ -76,7 +82,8 @@ namespace UaLens.Tests.PubSub
             PubSubConfiguration configuration = StructureConfiguration();
             PubSubStructureConfiguration child = configuration.Structures[0] with
             {
-                Name = "Child", DataTypeId = "nsu=urn:ualens:test:pubsub-model;i=6001",
+                Name = "Child",
+                DataTypeId = "nsu=urn:ualens:test:pubsub-model;i=6001",
                 BinaryEncodingId = "nsu=urn:ualens:test:pubsub-model;i=6002"
             };
             configuration = configuration with
@@ -105,7 +112,7 @@ namespace UaLens.Tests.PubSub
                 out Variant first, out string? error), Is.True, error);
             Assert.That(childDraft.TryCommit([new("Temperature", Variant.From(21.25))],
                 out Variant second, out error), Is.True, error);
-            Variant array = new StructuredArrayValue(BuiltInType.ExtensionObject, [first, second])
+            var array = new StructuredArrayValue(BuiltInType.ExtensionObject, [first, second])
                 .ToVariant(values.MessageContext);
             var rootType = new NodeId(5001u, 1);
             DataTypeDefinition rootDefinition = await values.ResolveAsync(rootType).ConfigureAwait(false) ??
@@ -257,16 +264,16 @@ namespace UaLens.Tests.PubSub
             ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
             PubSubConfiguration configuration =
                 (custom ? StructureConfiguration() : PubSubTestRuntime.Configuration) with
-            {
-                Endpoint = $"opc.udp://127.0.0.1:{port}",
-                NetworkInterface = "127.0.0.1",
-                LocalPublisherId = 2,
-                PublisherFilter = 2,
-                DurationSeconds = 5,
-                PublishingIntervalMs = 150,
-                MaxPublishedMessages = 4,
-                FieldContentMask = custom ? DataSetFieldContentMask.None : DataSetFieldContentMask.RawData
-            };
+                {
+                    Endpoint = $"opc.udp://127.0.0.1:{port}",
+                    NetworkInterface = "127.0.0.1",
+                    LocalPublisherId = 2,
+                    PublisherFilter = 2,
+                    DurationSeconds = 5,
+                    PublishingIntervalMs = 150,
+                    MaxPublishedMessages = 4,
+                    FieldContentMask = custom ? DataSetFieldContentMask.None : DataSetFieldContentMask.RawData
+                };
             if (custom)
             {
                 var editor = new PubSubConfiguredValueService(configuration, telemetry);

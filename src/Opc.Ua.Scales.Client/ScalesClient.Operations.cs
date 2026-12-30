@@ -271,8 +271,8 @@ namespace Opc.Ua.Scales.Client
             {
                 PackMLCommand.Abort or PackMLCommand.Clear => [root],
                 PackMLCommand.Stop => [root, machine],
-                PackMLCommand.Reset => await ReadPackMLStateAsync(owner, cancellationToken).ConfigureAwait(false)
-                    == PackMLStateNumbers.Complete
+                PackMLCommand.Reset => await ReadPackMLStateAsync(owner, cancellationToken).ConfigureAwait(false) ==
+                    PackMLStateNumbers.Complete
                         ? [root, machine, execute]
                         : [root, machine],
                 _ => [root, machine, execute]
@@ -637,6 +637,9 @@ namespace Opc.Ua.Scales.Client
         /// </param>
         /// <param name="cancellationToken">Cancels the operation.</param>
         /// <exception cref="ArgumentException">The entry is a scale system.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="scale"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleSnapshot> ReadSnapshotAsync(ScaleEntry scale, CancellationToken cancellationToken = default)
         {
             if (scale == null)

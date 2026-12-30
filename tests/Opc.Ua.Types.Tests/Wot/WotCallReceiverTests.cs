@@ -254,7 +254,7 @@ namespace Opc.Ua.Types.Tests.Wot
             out string endpoint,
             out string error)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             JsonElement action = document.RootElement.GetProperty("actions").GetProperty("run");
             return WotCallReceiver.TryCaptureSourceObject(
                 document, action, out receiver, out endpoint, out error);

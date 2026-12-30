@@ -102,7 +102,8 @@ namespace Opc.Ua.Client.Tests.Historian
                     return new ValueTask<IServiceResponse>(Page(0, 1, point));
                 }
                 throw new ComplexTypeDeliveryException(Page(0, 1, point), ["Results[0]"],
-                    new ServiceResultException(StatusCodes.BadDecodingError)) { CleanupResult = ServiceResult.Good };
+                    new ServiceResultException(StatusCodes.BadDecodingError))
+                { CleanupResult = ServiceResult.Good };
             };
             var client = new HistoryClient(fixture.ManagedSession);
             await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>

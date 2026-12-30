@@ -212,7 +212,6 @@ namespace Opc.Ua.Pcap.KeyLog
             {
                 m_logger.WorkerTerminatedUnexpectedly(ex);
             }
-
         }
     }
 
@@ -240,5 +239,4 @@ namespace Opc.Ua.Pcap.KeyLog
             Message = "Stand-alone keylog observer worker terminated unexpectedly.")]
         public static partial void WorkerTerminatedUnexpectedly(this ILogger logger, Exception exception);
     }
-
 }

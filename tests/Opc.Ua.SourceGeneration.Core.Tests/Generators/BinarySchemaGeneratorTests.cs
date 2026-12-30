@@ -323,7 +323,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         [Test]
         public void Emit_StructureWithMoreThan32OptionalFields_Fails()
         {
-            Parameter[] fields = new Parameter[33];
+            var fields = new Parameter[33];
             for (int ii = 0; ii < fields.Length; ii++)
             {
                 fields[ii] = CreateField(
@@ -345,7 +345,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         [Test]
         public void Emit_StructureWith32OptionalFields_WritesNoPadding()
         {
-            Parameter[] fields = new Parameter[32];
+            var fields = new Parameter[32];
             for (int ii = 0; ii < fields.Length; ii++)
             {
                 fields[ii] = CreateField(

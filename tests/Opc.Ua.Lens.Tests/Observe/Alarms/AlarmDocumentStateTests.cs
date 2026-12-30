@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,7 @@ public sealed class AlarmDocumentStateTests
     public async Task TypedFactoryCreatesFreshOfflineDocuments()
     {
         var host = new ObserveTestHost();
-        await using var hostLifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable hostLifetime = host.ConfigureAwait(false);
         var backend = new Mock<IAlarmBackend>(MockBehavior.Strict);
         int created = 0;
         var factory = new AlarmsPluginFactory(_ =>
@@ -29,9 +30,9 @@ public sealed class AlarmDocumentStateTests
             return backend.Object;
         });
         AlarmsPlugin first = factory.Create(host.Host);
-        await using var firstLifetime = first.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable firstLifetime = first.ConfigureAwait(false);
         AlarmsPlugin second = factory.Create(host.Host);
-        await using var secondLifetime = second.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable secondLifetime = second.ConfigureAwait(false);
 
         Assert.That(first, Is.Not.SameAs(second));
         Assert.That(created, Is.EqualTo(2));
@@ -47,12 +48,12 @@ public sealed class AlarmDocumentStateTests
     public async Task ConstructionSeedsSelectedObjectOrViewWithoutObservation(NodeClass nodeClass)
     {
         var host = new ObserveTestHost();
-        await using var hostLifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable hostLifetime = host.ConfigureAwait(false);
         PluginHost context = SelectedHost(host, nodeClass, new NodeId(500u));
-        await using var contextLifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable contextLifetime = context.ConfigureAwait(false);
         var backend = new Mock<IAlarmBackend>(MockBehavior.Strict);
         var plugin = new AlarmsPlugin(context, backend.Object);
-        await using var pluginLifetime = plugin.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable pluginLifetime = plugin.ConfigureAwait(false);
 
         Assert.That(plugin.SourceId, Is.EqualTo("i=500"));
         Assert.That(plugin.SourceName, Is.EqualTo("Boiler events"));
@@ -71,13 +72,13 @@ public sealed class AlarmDocumentStateTests
     public async Task ConstructionKeepsServerForIneligibleOrUnresolvedSelection(NodeClass nodeClass, string sourceId)
     {
         var host = new ObserveTestHost();
-        await using var hostLifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable hostLifetime = host.ConfigureAwait(false);
         Assert.That(NodeId.TryParse(sourceId, out NodeId nodeId), Is.True);
         PluginHost context = SelectedHost(host, nodeClass, nodeId);
-        await using var contextLifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable contextLifetime = context.ConfigureAwait(false);
         var backend = new Mock<IAlarmBackend>(MockBehavior.Strict);
         var plugin = new AlarmsPlugin(context, backend.Object);
-        await using var pluginLifetime = plugin.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable pluginLifetime = plugin.ConfigureAwait(false);
 
         Assert.That(plugin.SourceId, Is.EqualTo("i=2253"));
         Assert.That(plugin.SourceName, Is.EqualTo("Server"));
@@ -90,7 +91,7 @@ public sealed class AlarmDocumentStateTests
     public async Task OpensAndRestoresOfflineWithoutListenersOrCommands()
     {
         var host = new ObserveTestHost();
-        await using var lifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = host.ConfigureAwait(false);
         var backend = new Mock<IAlarmBackend>(MockBehavior.Strict);
         var plugin = new AlarmsPlugin(host.Host, backend.Object);
         await using (plugin.ConfigureAwait(false))
@@ -121,7 +122,7 @@ public sealed class AlarmDocumentStateTests
     public async Task PersistenceExcludesCommandTextEventIdsAndLiveState()
     {
         var host = new ObserveTestHost();
-        await using var lifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = host.ConfigureAwait(false);
         var plugin = new AlarmsPlugin(host.Host)
         {
             Comment = "An unsent operator note",
@@ -148,12 +149,12 @@ public sealed class AlarmDocumentStateTests
     public async Task InvalidRestoreDoesNotMutateExistingConfiguration()
     {
         var host = new ObserveTestHost();
-        await using var lifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = host.ConfigureAwait(false);
         var plugin = new AlarmsPlugin(host.Host);
         await using (plugin.ConfigureAwait(false))
         {
             JsonElement before = plugin.CaptureState();
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 """{"version":99,"title":"Wrong","sourceId":"i=2253","sourceName":"Bad","publishingInterval":500}""");
 
             await Assert.ThatAsync(() => plugin.RestoreStateAsync(document.RootElement),
@@ -189,7 +190,7 @@ public sealed class AlarmDocumentStateTests
     public async Task SelectingServerOfflineDoesNotCreateObservation()
     {
         var host = new ObserveTestHost();
-        await using var lifetime = host.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = host.ConfigureAwait(false);
         var backend = new Mock<IAlarmBackend>(MockBehavior.Strict);
         var plugin = new AlarmsPlugin(host.Host, backend.Object);
         await using (plugin.ConfigureAwait(false))

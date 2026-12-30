@@ -238,6 +238,7 @@ namespace Opc.Ua.WotCon.Tests
         }
 
         private const string ModelUri = "urn:test:legacy-bound-type";
+
         private const string s_model = """
             <?xml version="1.0" encoding="utf-8"?>
             <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">

@@ -929,7 +929,7 @@ namespace Opc.Ua.Schema.Model.Tests
                     Assert.That(node.SymbolicId.Name, Is.EqualTo(reported[id]), $"node {id}");
                     Assert.That(
                         settings.NodesByQName!.TryGetValue(node.SymbolicId, out NodeDesign? registered) &&
-                            ReferenceEquals(registered, node),
+                        ReferenceEquals(registered, node),
                         Is.True,
                         $"node {id} must be registered under its emitted id");
                 }

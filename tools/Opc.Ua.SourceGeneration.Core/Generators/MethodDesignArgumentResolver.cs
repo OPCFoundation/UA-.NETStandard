@@ -32,6 +32,9 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Resolves the effective input and output arguments for a method design.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static (Parameter[] Inputs, Parameter[] Outputs) ResolveMethodArguments(
             MethodDesign method)
         {
@@ -55,6 +58,9 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Returns whether a method or one of its declaration/type links defines arguments.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool HasMethodArguments(MethodDesign method)
         {
             if (method == null)
@@ -71,6 +77,9 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Returns whether the method directly declares any arguments.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool HasDeclaredArguments(MethodDesign method)
         {
             if (method == null)
@@ -86,6 +95,9 @@ namespace Opc.Ua.SourceGeneration
         /// Resolves the method design that owns the effective method state and
         /// argument metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static MethodDesign ResolveMethodDefinition(MethodDesign method)
         {
             if (method == null)
@@ -100,6 +112,9 @@ namespace Opc.Ua.SourceGeneration
         /// Resolves the qualified identity used to name the generated method
         /// state class.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static XmlQualifiedName ResolveMethodStateIdentity(MethodDesign method)
         {
             if (method == null)
@@ -125,6 +140,9 @@ namespace Opc.Ua.SourceGeneration
         /// is declared by a method type, rather than the base
         /// <c>MethodState</c>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Typed method-state classes are only generated for method type
         /// declarations. A method that declares its own arguments inline,
@@ -157,6 +175,11 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Returns whether two methods have identical effective signatures.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="first"/> compares equal to <see langword="null"/>;
+        /// <paramref name="second"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool HaveSameMethodSignature(
             MethodDesign first,
             MethodDesign second)
@@ -180,6 +203,11 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Returns whether two methods directly declare identical signatures.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="first"/> compares equal to <see langword="null"/>;
+        /// <paramref name="second"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool HaveSameDeclaredSignature(
             MethodDesign first,
             MethodDesign second)

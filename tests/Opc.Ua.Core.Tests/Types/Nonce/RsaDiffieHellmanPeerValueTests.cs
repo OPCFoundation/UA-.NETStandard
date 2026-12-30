@@ -141,8 +141,8 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
         [Test]
         public void PeersDeriveTheSameSecretAgreement()
         {
-            RSADiffieHellman local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
-            RSADiffieHellman remote = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
+            var local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
+            var remote = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
 
             byte[] fromLocal = local.DeriveRawSecretAgreement(
                 RSADiffieHellman.Create(remote.GetNonce()));
@@ -161,8 +161,8 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
         [Test]
         public void DeriveRawSecretAgreementRejectsRemoteKeyFromAnotherGroup()
         {
-            RSADiffieHellman local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
-            RSADiffieHellman remote = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE3072);
+            var local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
+            var remote = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE3072);
 
             Assert.That(
                 () => local.DeriveRawSecretAgreement(
@@ -173,7 +173,7 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
         [Test]
         public void DeriveRawSecretAgreementRejectsNullRemoteKey()
         {
-            RSADiffieHellman local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
+            var local = RSADiffieHellman.Create(RSADiffieHellmanGroup.FFDHE2048);
 
             Assert.That(
                 () => local.DeriveRawSecretAgreement(null!),

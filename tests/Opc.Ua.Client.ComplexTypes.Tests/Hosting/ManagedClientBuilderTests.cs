@@ -120,7 +120,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             });
             using ServiceProvider sp = services.BuildServiceProvider();
             using var source = SessionMock.Create();
-            var factory = sp.GetRequiredService<ManagedSessionFactory>();
+            ManagedSessionFactory factory = sp.GetRequiredService<ManagedSessionFactory>();
             ISession Create() => factory.Create(source.TransportChannel, CreateConfig(), source.ConfiguredEndpoint);
             if (mode.HasValue)
             {

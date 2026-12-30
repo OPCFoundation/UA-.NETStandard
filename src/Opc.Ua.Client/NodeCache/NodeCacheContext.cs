@@ -970,14 +970,16 @@ namespace Opc.Ua.Client
 
             // RolePermissions Attribute
             if (attributes.TryGetValue(Attributes.RolePermissions, out value) &&
-                !value.IsNull && value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
+                !value.IsNull &&
+                value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
             {
                 node.RolePermissions = rolePermissions.ConvertAll(ReadRolePermission);
             }
 
             // UserRolePermissions Attribute
             if (attributes.TryGetValue(Attributes.UserRolePermissions, out value) &&
-                !value.IsNull && value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
+                !value.IsNull &&
+                value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
             {
                 node.UserRolePermissions = userRolePermissions.ConvertAll(ReadRolePermission);
             }
@@ -1011,11 +1013,11 @@ namespace Opc.Ua.Client
             // A vendor-defined subtype remains an application value. Only replay standard metadata.
             if (body.CapturePolicy != null &&
                 (body.TypeId == DataTypeIds.StructureDefinition ||
-                body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultBinary ||
-                body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultXml ||
-                body.TypeId == DataTypeIds.EnumDefinition ||
-                body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultBinary ||
-                body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultXml) &&
+                    body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultBinary ||
+                    body.TypeId == ObjectIds.StructureDefinition_Encoding_DefaultXml ||
+                    body.TypeId == DataTypeIds.EnumDefinition ||
+                    body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultBinary ||
+                    body.TypeId == ObjectIds.EnumDefinition_Encoding_DefaultXml) &&
                 body.TryGetOrDecodeRegisteredValue(out DataTypeDefinition? definition))
             {
                 return new ExtensionObject(body.TypeId, definition);

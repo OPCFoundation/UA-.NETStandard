@@ -256,7 +256,7 @@ namespace Opc.Ua.Client.Tests
         private static SessionMock CreateSession(string url, MessageSecurityMode mode, bool allowUnencrypted)
         {
             // created unsecured, so that the fixture needs no application certificate.
-            SessionMock session = SessionMock.Create(
+            var session = SessionMock.Create(
                 CreateEndpoint(url, MessageSecurityMode.None, SecurityPolicies.None));
             session.ConfiguredEndpoint.Description.SecurityMode = mode;
             session.ApplicationConfiguration.SecurityConfiguration.AllowUnencryptedUserNameTokens = allowUnencrypted;

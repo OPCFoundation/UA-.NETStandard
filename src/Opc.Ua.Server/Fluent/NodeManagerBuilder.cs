@@ -961,7 +961,8 @@ namespace Opc.Ua.Server.Fluent
             return m_monitoredItemsCreated?.Invoke(
                 context,
                 monitoredItems,
-                cancellationToken) ?? default;
+                cancellationToken) ??
+                default;
         }
 
         /// <inheritdoc/>
@@ -973,7 +974,8 @@ namespace Opc.Ua.Server.Fluent
             return m_monitoredItemsDeleted?.Invoke(
                 context,
                 monitoredItems,
-                cancellationToken) ?? default;
+                cancellationToken) ??
+                default;
         }
 
         /// <inheritdoc/>
@@ -1291,6 +1293,9 @@ namespace Opc.Ua.Server.Fluent
         /// Records that the user's <c>Configure</c> pass wired a node, so a
         /// NodeSet import cannot silently discard that configuration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         internal void MarkConfigured(NodeState node)
         {
             if (node is null)
@@ -1304,6 +1309,12 @@ namespace Opc.Ua.Server.Fluent
         /// Links the import batch collected during <c>Configure</c> and
         /// registers the imported nodes with the owning node manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="addNodeAsync"/> is <see langword="null"/>;
+        /// <paramref name="existingNodes"/> is <see langword="null"/>;
+        /// <paramref name="removeNodeAsync"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Linking happens exactly once for the whole batch, so a child may
         /// declare a parent from another document or a node the manager
@@ -1540,7 +1551,8 @@ namespace Opc.Ua.Server.Fluent
                     m_nodeAdded.ContainsKey(node.NodeId) ||
                     m_nodeRemoved.ContainsKey(node.NodeId));
 
-            bool configured = m_configuredNodes.Contains(node) || keyedConfiguration ||
+            bool configured = m_configuredNodes.Contains(node) ||
+                keyedConfiguration ||
                 node.Middleware.Count != 0;
             if (!configured && node is BaseVariableState variable)
             {
@@ -1607,7 +1619,6 @@ namespace Opc.Ua.Server.Fluent
                 ReferenceEquals(importedParent, parent);
         }
 
-
         /// <summary>
         /// Gets whether a node the manager owns today occupies a generated slot
         /// which an imported node is going to take over.
@@ -1622,10 +1633,10 @@ namespace Opc.Ua.Server.Fluent
                         candidate.NodeId,
                         out NodeState? imported) &&
                     !ReferenceEquals(candidate, imported)) ||
-                m_nodeSetImporter.TryGetTypedReplacement(
-                    candidate,
-                    node => !IsImportedNode(node),
-                    out _));
+                    m_nodeSetImporter.TryGetTypedReplacement(
+                        candidate,
+                        node => !IsImportedNode(node),
+                        out _));
         }
 
         private bool IsImportedNode(NodeState node)
@@ -1736,8 +1747,10 @@ namespace Opc.Ua.Server.Fluent
         private bool m_monitoredSourceLifecycleRegistered;
         private MonitoredItemsBatchHandler? m_monitoredItemsCreated;
         private MonitoredItemsBatchHandler? m_monitoredItemsDeleted;
+
         private readonly HashSet<NodeState> m_configuredNodes = new(
             NodeStateReferenceComparer.Instance);
+
         private INodeSetImportFactoryProvider? m_importFactoryProvider;
         private NodeSetImporter? m_nodeSetImporter;
         private bool m_importsCompleted;

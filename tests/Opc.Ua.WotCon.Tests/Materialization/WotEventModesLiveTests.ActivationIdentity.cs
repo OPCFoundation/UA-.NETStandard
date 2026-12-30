@@ -6,6 +6,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Server.Materialization;
 
@@ -53,8 +54,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     active = null;
                 }
 
-                var context = destination.Server.CurrentInstance.DefaultSystemContext;
-                ByteString eventId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x05, 0x01 });
+                ServerSystemContext context = destination.Server.CurrentInstance.DefaultSystemContext;
+                var eventId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x05, 0x01 });
                 BaseEventState first = NativeActivationEvent(eventId, 612);
                 await destination.Server.CurrentInstance.ReportEventAsync(context, first, ct).ConfigureAwait(false);
                 Assert.That(destination.Server.CurrentInstance.EventManager.EventIdentityAdmissionStatus,

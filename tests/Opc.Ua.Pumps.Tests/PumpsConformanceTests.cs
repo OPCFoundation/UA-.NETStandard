@@ -209,7 +209,7 @@ namespace Opc.Ua.Pumps.Tests
             provider.Register(variable.NodeId);
             await m_fixture.Manager.Runtime.HistorizeAsync(pump, [variable], provider, autoCapture: false);
             Assert.That(Has("Historizing"), Is.True);
-            var registry = ((IHistorianRegistryProvider)m_fixture.Server).HistorianRegistry;
+            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)m_fixture.Server).HistorianRegistry;
             registry.UnregisterForNode(variable.NodeId);
             Assert.That(Has("Historizing"), Is.False);
             registry.RegisterForNode(variable.NodeId, provider);
@@ -270,7 +270,7 @@ namespace Opc.Ua.Pumps.Tests
                     $"Pump Base must require {missingProfile}.");
             }
 
-            BaseVariableState location = (BaseVariableState)pump.Identification.Child(
+            var location = (BaseVariableState)pump.Identification.Child(
                 Opc.Ua.Machinery.BrowseNames.Location)!;
             byte originalAccessLevel = location.AccessLevel;
             location.AccessLevel &= unchecked((byte)~AccessLevels.CurrentRead);

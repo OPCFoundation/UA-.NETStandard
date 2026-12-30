@@ -361,8 +361,11 @@ namespace Opc.Ua.CranesHoists.Server
         /// </summary>
         private void ValidateDefinition()
         {
-            if (Provider == null || Identification == null || Devices.Count == 0 ||
-                Controllers.Count == 0 || SafetyStates.Count == 0)
+            if (Provider == null ||
+                Identification == null ||
+                Devices.Count == 0 ||
+                Controllers.Count == 0 ||
+                SafetyStates.Count == 0)
             {
                 throw ServiceResultException.Create(StatusCodes.BadConfigurationError,
                     "A crane requires a data provider, identity, device, controller and safety state.");

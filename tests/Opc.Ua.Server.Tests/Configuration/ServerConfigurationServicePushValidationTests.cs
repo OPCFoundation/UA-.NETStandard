@@ -248,7 +248,7 @@ namespace Opc.Ua.Server.Tests
             // must be reported in their original configured order.
             Assert.That(types.ToList(), Is.EqualTo(new[] { rsaType, httpsType }));
             Assert.That(certificates.Count, Is.EqualTo(2));
-            using Certificate roundTrippedRsa = Certificate.FromRawData(certificates[0]);
+            using var roundTrippedRsa = Certificate.FromRawData(certificates[0]);
             Assert.That(roundTrippedRsa.Thumbprint, Is.EqualTo(rsaCert.Thumbprint));
         }
 
@@ -483,7 +483,7 @@ namespace Opc.Ua.Server.Tests
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
 
-            ArrayOf<EndpointDescription> endpoints = ArrayOf.Wrapped(new[]
+            var endpoints = ArrayOf.Wrapped(new[]
             {
                 new EndpointDescription
                 {
@@ -543,7 +543,7 @@ namespace Opc.Ua.Server.Tests
                 .CreateForRSA();
 
             // The endpoint still advertises the stale previous-certificate blob.
-            ArrayOf<EndpointDescription> endpoints = ArrayOf.Wrapped(new[]
+            var endpoints = ArrayOf.Wrapped(new[]
             {
                 new EndpointDescription
                 {
@@ -585,7 +585,7 @@ namespace Opc.Ua.Server.Tests
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
 
-            ArrayOf<EndpointDescription> endpoints = ArrayOf.Wrapped(new[]
+            var endpoints = ArrayOf.Wrapped(new[]
             {
                 new EndpointDescription
                 {

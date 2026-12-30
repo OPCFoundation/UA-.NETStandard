@@ -828,8 +828,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <param name="operation">The wo t binding capability enum.</param>
         /// <param name="mapping">The WoT target mapping descriptor.</param>
         /// <param name="affordanceName">The affordance name.</param>
-        /// <param name="formIndex">The form index.</param>
         /// <param name="executable">The executable flag supplied by the caller.</param>
+        /// <param name="formIndex">The form index.</param>
         public static WotCompiledForm Form(
             WoTBindingCapabilityEnum operation,
             WotTargetMappingDescriptor mapping,
@@ -849,8 +849,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 new WotBindingIdentity("test", "1.0", "urn:test"),
                 WotAffordanceKind.Property,
                 affordanceName,
-                "/properties/" + affordanceName + "/forms/" +
-                    formIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "/properties/" +
+                affordanceName +
+                "/forms/" +
+                formIndex.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 operation,
                 opToken,
                 new WotEndpointDescriptor("test", null, -1, "test://x"),

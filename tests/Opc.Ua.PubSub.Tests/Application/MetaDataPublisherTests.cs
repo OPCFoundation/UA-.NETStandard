@@ -509,7 +509,7 @@ namespace Opc.Ua.PubSub.Tests.Application
                     }
                 }
             };
-            var builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
+            PubSubApplicationBuilder builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
                 .WithApplicationId("metadata-tests")
                 .UseConfiguration(new PubSubConfigurationDataType
                 {

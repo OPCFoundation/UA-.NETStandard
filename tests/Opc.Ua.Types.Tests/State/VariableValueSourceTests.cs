@@ -498,7 +498,7 @@ namespace Opc.Ua.Types.Tests.State
         public void OnReadAndOnWriteRejectAnExternalSourceAndNullArguments()
         {
             BaseDataVariableState variable = CreateVariable(new Variant(1.0));
-            var external = VariableValueSource.External(new RecordingProvider());
+            ExternalValueSource external = VariableValueSource.External(new RecordingProvider());
             variable.ValueSource = external;
 
             Assert.Throws<InvalidOperationException>(() => variable.OnRead((_, _, ref value) => ServiceResult.Good));

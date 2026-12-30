@@ -88,7 +88,7 @@ namespace Opc.Ua.Redundancy
             {
                 throw new ArgumentOutOfRangeException(nameof(status));
             }
-            if ((status == LeaseAcquisitionStatus.Acquired) != (token != null))
+            if (status == LeaseAcquisitionStatus.Acquired != (token != null))
             {
                 throw new ArgumentException("Only an acquired lease must include a token.", nameof(token));
             }

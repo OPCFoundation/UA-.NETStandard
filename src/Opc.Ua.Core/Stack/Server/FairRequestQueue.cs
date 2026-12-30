@@ -121,6 +121,9 @@ namespace Opc.Ua
         /// <see cref="RequestParkSink.ReleasesPayload"/>). This is a conservative admission
         /// cost, not an estimate of managed heap bytes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public bool TryEnqueue(
             IEndpointIncomingRequest request,
             CancellationToken cancellationToken,
@@ -1038,7 +1041,8 @@ namespace Opc.Ua
         /// </remarks>
         private void Pulse()
         {
-            if (Volatile.Read(ref m_hot.Count) > 0 && Volatile.Read(ref m_stopped) == 0 &&
+            if (Volatile.Read(ref m_hot.Count) > 0 &&
+                Volatile.Read(ref m_stopped) == 0 &&
                 Volatile.Read(ref m_hot.Spinning) == 0 &&
                 m_wake.TryIssue())
             {

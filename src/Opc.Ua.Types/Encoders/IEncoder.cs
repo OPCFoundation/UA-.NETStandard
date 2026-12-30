@@ -488,6 +488,9 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">with
         /// StatusCode BadEncodingError for a non empty value
         /// with fewer than two dimensions.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="encoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void WriteInlineMatrixValue(
             this IEncoder encoder,
             string? fieldName,

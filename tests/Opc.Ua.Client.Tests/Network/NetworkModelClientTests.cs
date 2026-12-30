@@ -32,7 +32,7 @@ namespace Opc.Ua.Client.Tests.Network
         public void ConstructorRejectsMissingSessionAndTelemetry()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var session = new Mock<ISessionClient>().Object;
+            ISessionClient session = new Mock<ISessionClient>().Object;
 
             Assert.That(
                 () => new NetworkModelClient(null!, telemetry),
@@ -51,7 +51,7 @@ namespace Opc.Ua.Client.Tests.Network
         public void FactoryCreatesClientBoundToCallerOwnedSession()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var session = new Mock<ISessionClient>().Object;
+            ISessionClient session = new Mock<ISessionClient>().Object;
             var factory = new NetworkModelClientFactory(telemetry);
 
             NetworkModelClient client = factory.Create(session);
@@ -67,7 +67,7 @@ namespace Opc.Ua.Client.Tests.Network
         public void FactoryAndDirectConstructionRejectMissingInputs()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var session = new Mock<ISessionClient>().Object;
+            ISessionClient session = new Mock<ISessionClient>().Object;
 
             Assert.That(
                 () => new NetworkModelClientFactory(null!),
@@ -106,7 +106,7 @@ namespace Opc.Ua.Client.Tests.Network
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var client = new NetworkModelClient(new Mock<ISessionClient>().Object, telemetry);
             var subscription = new Mock<IStreamingSubscription>(MockBehavior.Strict);
-            var changes = new Mock<IAsyncEnumerable<DataValueChange>>().Object;
+            IAsyncEnumerable<DataValueChange> changes = new Mock<IAsyncEnumerable<DataValueChange>>().Object;
             NodeId variable = new("speed", 2);
             var options = new MonitoringOptions { SamplingInterval = TimeSpan.FromMilliseconds(100) };
             using var cancellation = new CancellationTokenSource();

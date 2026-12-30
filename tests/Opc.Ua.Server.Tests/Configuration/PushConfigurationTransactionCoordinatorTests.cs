@@ -25,8 +25,10 @@ namespace Opc.Ua.Server.Tests
     {
         private static readonly int[] s_expectedCommitOrder = [1, 2];
         private static readonly int[] s_expectedRollbackOrder = [2, 1];
+
         private static readonly string[] s_expectedPrepareCommitOrder =
             ["prepare-1", "prepare-2", "commit-1", "commit-2"];
+
         private static readonly string[] s_expectedStoreCompletionOrder = ["store", "checkpoint"];
 
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();

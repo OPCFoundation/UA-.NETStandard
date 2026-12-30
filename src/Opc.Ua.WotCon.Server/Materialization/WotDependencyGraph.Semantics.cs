@@ -36,7 +36,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             string error = string.Empty;
             try
             {
-                using WotDocument document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
+                using var document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
                 {
                     MaxJsonDepth = maxJsonDepth,
                     MaxJsonDocumentSize = Math.Max(content.Length, 1)
@@ -113,7 +113,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                 }
-                if (!explicitIdentity && declaredName is not null &&
+                if (!explicitIdentity &&
+                    declaredName is not null &&
                     WotNodeSetConverter.TryDeriveDataTypeNodeId(
                         document, declaredName, out ExpandedNodeId derived, element))
                 {
@@ -133,7 +134,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     (document.TryGetContextTerm(property.Name, out JsonElement definition, element) &&
                         definition.ValueKind == JsonValueKind.Object &&
                         definition.TryGetProperty("@type", out JsonElement type) &&
-                        type.ValueKind == JsonValueKind.String && type.GetString() == "@json"))
+                        type.ValueKind == JsonValueKind.String &&
+                        type.GetString() == "@json"))
                 {
                     continue;
                 }
@@ -317,7 +319,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 string term = SemanticTerm(document, relation.GetString()!, link);
                 if (term is "type" or "collection" or "item" or "tm:extends" or "tm:submodel" ||
-                    term.StartsWith("ua:", StringComparison.Ordinal) || IsContainmentRelation(term) ||
+                    term.StartsWith("ua:", StringComparison.Ordinal) ||
+                    IsContainmentRelation(term) ||
                     Uri.TryCreate(term, UriKind.Absolute, out _) ||
                     link.EnumerateObject().Any(member => SemanticTerm(document, member.Name, link) == "uav:refId"))
                 {
@@ -405,7 +408,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         : definition.ValueKind == JsonValueKind.Object &&
                             definition.TryGetProperty("@id", out JsonElement id) &&
                             id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-                    if (identity is null && definition.ValueKind == JsonValueKind.Object &&
+                    if (identity is null &&
+                        definition.ValueKind == JsonValueKind.Object &&
                         !definition.TryGetProperty("@id", out _))
                     {
                         return value;
@@ -450,7 +454,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static string ExpandReference(WotDocument document, string value, JsonElement carryingNode)
         {
             string expanded = ExpandTerm(document, value, carryingNode);
-            if (expanded.Length == 0 || expanded[0] is '#' or '/' ||
+            if (expanded.Length == 0 ||
+                expanded[0] is '#' or '/' ||
                 ExpandedNodeId.TryParse(expanded, out _) ||
                 Uri.TryCreate(expanded, UriKind.Absolute, out _))
             {

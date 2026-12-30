@@ -98,8 +98,10 @@ namespace Opc.Ua.Mcp.Tools
             };
             if (selected is CraneSignal.SpeedLimitDirMinusSetpoint or CraneSignal.SpeedLimitDirPlusSetpoint)
             {
-                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double number) ||
-                    !double.IsFinite(number) || number is < 0 or > 100)
+                if (value.ValueKind != JsonValueKind.Number ||
+                    !value.TryGetDouble(out double number) ||
+                    !double.IsFinite(number) ||
+                    number is < 0 or > 100)
                 {
                     throw new ArgumentOutOfRangeException(nameof(value),
                         "A setpoint must be a finite JSON number in the inclusive range 0-100.");

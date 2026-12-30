@@ -200,8 +200,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// Verifies that imported contexts invalidate earlier prefix authority.
         /// </summary>
         /// <param name="sameObject">The same-object flag for this test case.</param>
-        /// <param name="namespaceKind">The namespace kind used by this test case.</param>
         /// <param name="restored">The restored flag for this test case.</param>
+        /// <param name="namespaceKind">The namespace kind used by this test case.</param>
         [Test]
         public async Task ImportedContextsInvalidateEarlierPrefixAuthority(
             [Values] bool restored, [Values] bool sameObject,

@@ -83,8 +83,10 @@ namespace Opc.Ua.Vision.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 TimeProvider timeProvider,
-                Func<string, Certificate?> serverCertificateProvider) =>
-                new DirectSessionManager(server, configuration, timeProvider);
+                Func<string, Certificate?> serverCertificateProvider)
+            {
+                return new DirectSessionManager(server, configuration, timeProvider);
+            }
         }
 
         /// <summary>

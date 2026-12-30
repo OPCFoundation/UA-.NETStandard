@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Server.Scene;
 
 namespace Opc.Ua.OpenUsd.Tests

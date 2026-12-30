@@ -366,7 +366,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         {
             MethodInfo method = typeof(Generators).GetMethod(
                 nameof(Generators.GenerateCode),
-                parameterTypes) ?? throw new AssertionException("GenerateCode signature not found.");
+                parameterTypes) ??
+                throw new AssertionException("GenerateCode signature not found.");
 
             Assert.Multiple(() =>
             {

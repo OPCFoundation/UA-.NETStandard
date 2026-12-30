@@ -130,7 +130,7 @@ namespace Opc.Ua.LADS.Server
                     "The application namespace must not be the OPC UA namespace.",
                     nameof(InstanceNamespaceUri));
             }
-            if ((LeasePublicationGroupIdentity == null) != (LeasePublicationTokenProvider == null))
+            if (LeasePublicationGroupIdentity == null != (LeasePublicationTokenProvider == null))
             {
                 throw new InvalidOperationException(
                     "Lease publication selection requires both a group and a token provider.");

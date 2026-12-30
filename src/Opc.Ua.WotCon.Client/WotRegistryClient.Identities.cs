@@ -27,9 +27,9 @@ namespace Opc.Ua.WotCon.Client
         /// The generated Method is discovered and its complete argument and executable contract verified.
         /// No inherited-Method fallback discards source authority.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="kind">The wo t document kind enum.</param>
         /// <param name="catalogUri">The catalog URI.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<WotRegistryGroupClient> CreateDocumentGroupAsync(
             WoTDocumentKindEnum kind,
             string catalogUri,
@@ -46,9 +46,9 @@ namespace Opc.Ua.WotCon.Client
         /// <summary>
         /// Atomically resolves or creates a typed document group by exact kind and catalogue URI.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="kind">The wo t document kind enum.</param>
         /// <param name="catalogUri">The catalog URI.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<(WotRegistryGroupClient Group, bool Created)> GetOrCreateDocumentGroupAsync(
             WoTDocumentKindEnum kind,
             string catalogUri,

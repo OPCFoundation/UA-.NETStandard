@@ -51,10 +51,10 @@ internal sealed partial class WhereClauseDialog : Window
         m_status = this.RequiredControl<TextBlock>("ValidationStatus");
         m_editor.Initialize(initial, session);
 
-        var clear = this.RequiredControl<Button>("ClearButton");
-        var validate = this.RequiredControl<Button>("ValidateButton");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        Button clear = this.RequiredControl<Button>("ClearButton");
+        Button validate = this.RequiredControl<Button>("ValidateButton");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         clear.Click += (_, _) =>
         {

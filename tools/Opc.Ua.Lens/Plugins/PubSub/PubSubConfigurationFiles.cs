@@ -46,7 +46,7 @@ internal static class PubSubConfigurationFiles
         {
             throw new JsonException("The PubSub configuration exceeds the document limit.");
         }
-        using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
+        using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 16 });
         PubSubConfiguration configuration = document.RootElement.ValueKind == JsonValueKind.Object &&
             document.RootElement.TryGetProperty("version", out _)
             ? PubSubStateCodec.Restore(document.RootElement)

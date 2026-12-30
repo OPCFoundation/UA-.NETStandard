@@ -81,19 +81,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         VariableIds.Server_ServerCapabilities_ServerProfileArray);
                 Assert.That(
                     publishedUnits.Value.TryGetValue(out ArrayOf<QualifiedName> initialUnits) &&
-                        initialUnits.ToArray()!.Any(unit => unit == retainedContributor.ConformanceUnit),
+                    initialUnits.ToArray()!.Any(unit => unit == retainedContributor.ConformanceUnit),
                     Is.True);
                 Assert.That(
                     publishedProfiles.Value.TryGetValue(out ArrayOf<string> initialProfiles) &&
-                        initialProfiles.ToArray()!.Contains(retainedContributor.ServerProfile),
+                    initialProfiles.ToArray()!.Contains(retainedContributor.ServerProfile),
                     Is.True);
                 Assert.That(
                     publishedUnits.Value.TryGetValue(out ArrayOf<QualifiedName> initialUnitsWithManager) &&
-                        initialUnitsWithManager.ToArray()!.Any(unit => unit == manager.ConformanceUnit),
+                    initialUnitsWithManager.ToArray()!.Any(unit => unit == manager.ConformanceUnit),
                     Is.True);
                 Assert.That(
                     publishedProfiles.Value.TryGetValue(out ArrayOf<string> initialProfilesWithManager) &&
-                        initialProfilesWithManager.ToArray()!.Contains(manager.ServerProfile),
+                    initialProfilesWithManager.ToArray()!.Contains(manager.ServerProfile),
                     Is.True);
 
                 INodeManagerLifecycle lifecycle = server.NodeManagerLifecycle;
@@ -156,19 +156,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(manager.PostDisposalConformanceReadCount, Is.EqualTo(postDisposalReads));
                 Assert.That(
                     publishedUnits.Value.TryGetValue(out ArrayOf<QualifiedName> units) &&
-                        units.ToArray()!.Any(unit => unit == retainedContributor.ConformanceUnit),
+                    units.ToArray()!.Any(unit => unit == retainedContributor.ConformanceUnit),
                     Is.True);
                 Assert.That(
                     publishedProfiles.Value.TryGetValue(out ArrayOf<string> profiles) &&
-                        profiles.ToArray()!.Contains(retainedContributor.ServerProfile),
+                    profiles.ToArray()!.Contains(retainedContributor.ServerProfile),
                     Is.True);
                 Assert.That(
                     publishedUnits.Value.TryGetValue(out ArrayOf<QualifiedName> unitsAfterRetirement) &&
-                        !unitsAfterRetirement.ToArray()!.Any(unit => unit == manager.ConformanceUnit),
+                    !unitsAfterRetirement.ToArray()!.Any(unit => unit == manager.ConformanceUnit),
                     Is.True);
                 Assert.That(
                     publishedProfiles.Value.TryGetValue(out ArrayOf<string> profilesAfterRetirement) &&
-                        !profilesAfterRetirement.ToArray()!.Contains(manager.ServerProfile),
+                    !profilesAfterRetirement.ToArray()!.Contains(manager.ServerProfile),
                     Is.True);
             }
             finally

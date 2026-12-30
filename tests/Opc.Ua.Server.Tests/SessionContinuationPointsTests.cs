@@ -1924,7 +1924,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(await restored.Task.ConfigureAwait(false), Is.SameAs(held));
 
             // request B starts a new read while A is in flight and stays in flight itself.
-            Task requestB = Task.Run(async () =>
+            var requestB = Task.Run(async () =>
             {
                 using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))
                 {
@@ -2018,7 +2018,7 @@ namespace Opc.Ua.Server.Tests
 
             // request B saves a point between the failed persistence and the restoration and
             // stays in flight, so its point is pinned.
-            Task requestB = Task.Run(async () =>
+            var requestB = Task.Run(async () =>
             {
                 _ = await successorFailed.Task.ConfigureAwait(false);
                 using (IDisposable request = holder.BeginHistoryRequest([new HistoryReadValueId()]))

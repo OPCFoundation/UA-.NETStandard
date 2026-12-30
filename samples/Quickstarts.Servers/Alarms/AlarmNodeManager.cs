@@ -11,7 +11,6 @@ using Opc.Ua;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Alarms;
 using Opc.Ua.Server.Fluent;
-using Quickstarts.Servers;
 
 namespace Alarms
 {
@@ -193,10 +192,7 @@ namespace Alarms
             }
 
             IAlarmBuilder<TState> AddAlarm<TState>(string typeName, TState alarm)
-                where TState : AlarmConditionState
-            {
-                return this.AddAlarm(builder, group, typeName, alarm);
-            }
+                where TState : AlarmConditionState => this.AddAlarm(builder, group, typeName, alarm);
 
             IAlarmBuilder<TState> AddLevelAlarm<TState>(string typeName, TState alarm)
                 where TState : LimitAlarmState

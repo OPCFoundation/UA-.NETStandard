@@ -119,11 +119,12 @@ namespace Opc.Ua.ECM.Server
                 return Variant.FromStructure(
                     new AcPpDataType { L1L2 = lines.L1L2, L2L3 = lines.L2L3, L3L1 = lines.L3L1 });
             }
-            if (value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType is
-                BuiltInType.Boolean or BuiltInType.SByte or BuiltInType.Byte or BuiltInType.Int16 or
-                BuiltInType.UInt16 or BuiltInType.Int32 or BuiltInType.UInt32 or BuiltInType.Int64 or
-                BuiltInType.UInt64 or BuiltInType.Float or BuiltInType.Double or BuiltInType.String or
-                BuiltInType.DateTime or BuiltInType.Guid or BuiltInType.StatusCode)
+            if (value.TypeInfo.IsScalar &&
+                value.TypeInfo.BuiltInType is
+                    BuiltInType.Boolean or BuiltInType.SByte or BuiltInType.Byte or BuiltInType.Int16 or
+                    BuiltInType.UInt16 or BuiltInType.Int32 or BuiltInType.UInt32 or BuiltInType.Int64 or
+                    BuiltInType.UInt64 or BuiltInType.Float or BuiltInType.Double or BuiltInType.String or
+                    BuiltInType.DateTime or BuiltInType.Guid or BuiltInType.StatusCode)
             {
                 return value;
             }

@@ -96,7 +96,8 @@ internal sealed record ConnectionProfile
 
     public void Validate()
     {
-        if (EndpointUrl is null || EndpointUrl.Length > 2048 ||
+        if (EndpointUrl is null ||
+            EndpointUrl.Length > 2048 ||
             !Uri.TryCreate(EndpointUrl, UriKind.Absolute, out Uri? uri) ||
             string.IsNullOrEmpty(uri.Host) ||
             !string.IsNullOrEmpty(uri.UserInfo) ||
@@ -108,7 +109,7 @@ internal sealed record ConnectionProfile
         if (SecurityMode is not (MessageSecurityMode.None or
             MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt) ||
             string.IsNullOrWhiteSpace(SecurityPolicyUri) ||
-            (SecurityMode == MessageSecurityMode.None) != (SecurityPolicyUri == SecurityPolicies.None))
+            SecurityMode == MessageSecurityMode.None != (SecurityPolicyUri == SecurityPolicies.None))
         {
             throw new ArgumentException("The connection profile has an inconsistent security mode and policy.");
         }

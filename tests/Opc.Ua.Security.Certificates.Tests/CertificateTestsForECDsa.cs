@@ -120,7 +120,7 @@ namespace Opc.Ua.Security.Certificates.Tests
                 384 => ECCurve.NamedCurves.nistP384,
                 _ => ECCurve.NamedCurves.nistP521
             };
-            using ECDsa key = ECDsa.Create(curve);
+            using var key = ECDsa.Create(curve);
             var request = new CertificateRequest("CN=Native signature width", key, HashAlgorithmName.SHA512);
             using X509Certificate2 certificate = request.CreateSelfSigned(
                 new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),

@@ -52,12 +52,15 @@ namespace Opc.Ua.Server.TestFramework
         /// <param name="timeProvider">The clock of the session.</param>
         /// <param name="secureChannelId">The id of the secure channel the session is bound to.</param>
         /// <param name="clientApplicationUri">The client application URI.</param>
-        /// <param name="localeIds">The locales the session is activated with.</param>
         /// <param name="serverCertificate">
         /// The server certificate, for tests that need the session to sign; the session takes its own
         /// reference. By default the session has none.
         /// </param>
+        /// <param name="localeIds">The locales the session is activated with.</param>
         /// <returns>The session. A session with a server certificate must be disposed.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Session Create(
             IServerInternal server,
             IUserIdentity? identity = null,
@@ -133,6 +136,9 @@ namespace Opc.Ua.Server.TestFramework
         /// <param name="effectiveIdentity">The effective identity, by default <paramref name="identity"/>.</param>
         /// <param name="endpoint">The endpoint of the channel, by default the session's current one.</param>
         /// <param name="secureChannelId">The id of the channel, by default the session's current one.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void Reactivate(
             Session session,
             IUserIdentity? identity = null,

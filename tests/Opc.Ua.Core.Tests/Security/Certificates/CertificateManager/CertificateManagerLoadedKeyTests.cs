@@ -341,7 +341,6 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Assert.That(loadedEcc.Certificate.Thumbprint, Is.EqualTo(ecc.Thumbprint));
         }
 
-
         [Test]
         public async Task KeysLoadedBeforeCertificateUpdateAreNotRememberedAsync()
         {
@@ -644,7 +643,6 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 return [];
             }
         }
-
 
         private ITelemetryContext m_telemetry = null!;
         private readonly List<string> m_tempDirs = [];

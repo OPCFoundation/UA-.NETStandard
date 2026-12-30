@@ -19,7 +19,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class RoleDialogWorkflowTests
 {
-
     [TestCase("  urn:roles:factory  ", "urn:roles:factory")]
     [TestCase("  ", null)]
     [Platform("Win,Linux")]

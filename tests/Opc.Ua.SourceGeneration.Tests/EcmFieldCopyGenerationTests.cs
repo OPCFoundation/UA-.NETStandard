@@ -181,7 +181,7 @@ namespace Opc.Ua.SourceGeneration
             SyntaxTree types = result.Output.SyntaxTrees.Single(
                 tree => tree.FilePath.EndsWith("Opc.Ua.ECM.DataTypes.g.cs", StringComparison.Ordinal));
             SyntaxNode root = await types.GetRootAsync().ConfigureAwait(false);
-            var property = root.DescendantNodes().OfType<PropertyDeclarationSyntax>()
+            PropertyDeclarationSyntax property = root.DescendantNodes().OfType<PropertyDeclarationSyntax>()
                 .Single(node => node.Identifier.ValueText == "L1");
             SyntaxNode changed = root.ReplaceNode(property, property.WithModifiers(
                 property.Modifiers.Add(SyntaxFactory.Token(SyntaxKind.VirtualKeyword))));

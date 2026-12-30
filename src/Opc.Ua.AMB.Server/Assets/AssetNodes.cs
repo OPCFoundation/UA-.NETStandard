@@ -39,7 +39,7 @@ namespace Opc.Ua.AMB.Server.Assets
         /// <param name="interfaceId">The interface type.</param>
         public static void AddInterface(AssetHandle handle, ExpandedNodeId interfaceId)
         {
-            NodeId id = ExpandedNodeId.ToNodeId(interfaceId, handle.Context.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(interfaceId, handle.Context.NamespaceUris);
             if (!handle.Asset.ReferenceExists(Ua.ReferenceTypeIds.HasInterface, false, id))
             {
                 handle.Asset.AddReference(Ua.ReferenceTypeIds.HasInterface, false, id);

@@ -273,7 +273,7 @@ namespace Opc.Ua
                     ChannelState.Faulted,
                     new ServiceResult(ex),
                     attempt: 0);
-                ServiceResultException failure = ServiceResultException.Create(
+                var failure = ServiceResultException.Create(
                     StatusCodes.BadSecureChannelClosed,
                     ex,
                     "The shared channel failed during initial opening.");

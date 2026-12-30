@@ -374,7 +374,8 @@ namespace Opc.Ua.Wot
                 int index = 0;
                 foreach (JsonElement entry in value.EnumerateArray())
                 {
-                    string entryPointer = pointer + "/" +
+                    string entryPointer = pointer +
+                        "/" +
                         index.ToString(CultureInfo.InvariantCulture);
                     index++;
                     string? name = entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
@@ -450,7 +451,9 @@ namespace Opc.Ua.Wot
                 {
                     continue;
                 }
-                string pointer = "/events/" + EscapeJsonPointerToken(affordance.Key) + "/" +
+                string pointer = "/events/" +
+                    EscapeJsonPointerToken(affordance.Key) +
+                    "/" +
                     WotEventSelectClauses.Term;
                 if (!WotEventSelectClauses.TryParse(
                     value,
@@ -524,7 +527,8 @@ namespace Opc.Ua.Wot
                     "a property affordance projects and belongs only directly on a member " +
                     "of the root 'properties' map (WoT Binding Sections 6.4, 6.4.1 and 7).",
                     WotLocation.FromPointer(
-                        (pointer.Length == 0 ? string.Empty : pointer) + "/" +
+                        (pointer.Length == 0 ? string.Empty : pointer) +
+                        "/" +
                         EscapeJsonPointerToken(term))));
             }
         }
@@ -563,7 +567,8 @@ namespace Opc.Ua.Wot
                 $"'{(pointer.Length == 0 ? "/" : pointer)}'. It belongs only directly " +
                 "on an event affordance (WoT Binding Sections 6.1 and 7).",
                 WotLocation.FromPointer(
-                    (pointer.Length == 0 ? string.Empty : pointer) + "/" +
+                    (pointer.Length == 0 ? string.Empty : pointer) +
+                    "/" +
                     WotEventSelectClauses.Term)));
         }
 
@@ -586,7 +591,8 @@ namespace Opc.Ua.Wot
                         $"The select-clause browse path element '{element}' uses a numeric " +
                         "namespace index; a readable path element uses a context-bound prefix " +
                         "or NamespaceUri qualification (WoT Binding Sections 5.1.3 and 7).",
-                        WotLocation.FromPointer(pointer + "/" +
+                        WotLocation.FromPointer(pointer +
+                            "/" +
                             WotEventSelectClauses.BrowsePathTerm)));
                     return;
                 }
@@ -748,7 +754,8 @@ namespace Opc.Ua.Wot
                     continue;
                 }
                 string pointer = "/securityDefinitions/" +
-                    EscapeJsonPointerToken(definition.Key) + "/" +
+                    EscapeJsonPointerToken(definition.Key) +
+                    "/" +
                     WotBindingConformance.MinimumSecurityTerm;
                 string? scheme = GetElementString(definition.Value, "scheme");
                 if (!string.Equals(
@@ -798,7 +805,8 @@ namespace Opc.Ua.Wot
                 $"'{(pointer.Length == 0 ? "/" : pointer)}'. It belongs only on an " +
                 "'auto' security scheme definition (WoT Binding Sections 5.7.1 and 7).",
                 WotLocation.FromPointer(
-                    (pointer.Length == 0 ? string.Empty : pointer) + "/" +
+                    (pointer.Length == 0 ? string.Empty : pointer) +
+                    "/" +
                     WotBindingConformance.MinimumSecurityTerm)));
         }
 

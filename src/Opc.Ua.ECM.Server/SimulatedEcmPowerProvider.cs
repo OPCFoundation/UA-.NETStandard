@@ -126,7 +126,8 @@ namespace Opc.Ua.ECM.Server
                 {
                     EcmEnergySavingMode mode = m_modes[ii];
                     double stay = pauseTime - mode.TimeToPause - mode.RegularTimeToOperate;
-                    if (pauseTime >= mode.TimeMinPause && stay >= mode.TimeMinLengthOfStay &&
+                    if (pauseTime >= mode.TimeMinPause &&
+                        stay >= mode.TimeMinLengthOfStay &&
                         stay <= mode.TimeMaxLengthOfStay &&
                         (selected == null || mode.ModePowerConsumption < selected.ModePowerConsumption))
                     {
@@ -378,7 +379,9 @@ namespace Opc.Ua.ECM.Server
         /// </summary>
         private static void ValidateDuration(double value, string parameter)
         {
-            if (double.IsNaN(value) || double.IsInfinity(value) || value < 0 ||
+            if (double.IsNaN(value) ||
+                double.IsInfinity(value) ||
+                value < 0 ||
                 value > TimeSpan.MaxValue.TotalMilliseconds)
             {
                 throw new ArgumentOutOfRangeException(parameter);

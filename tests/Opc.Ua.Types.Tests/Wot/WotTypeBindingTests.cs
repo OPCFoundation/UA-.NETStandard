@@ -25,7 +25,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("nsu=http%3A%2F%2Fopcfoundation.org%2FUA%2F;i=68")]
         public void APortablePropertyTypeBindingIsNotReplaced(string typeId)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -196,9 +196,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}" +
-                (string.IsNullOrEmpty(members) ? string.Empty : "," + members) + "}");
+                (string.IsNullOrEmpty(members) ? string.Empty : "," + members) +
+                "}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
     }

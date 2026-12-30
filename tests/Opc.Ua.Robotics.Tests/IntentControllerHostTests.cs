@@ -125,7 +125,7 @@ namespace Opc.Ua.Robotics.Tests
             var second = new NodeId("s2", 1);
 
             Assert.That(host.RequestControl(m_context, first, out _), Is.True);
-            Assert.That(host.RequestControl(m_context, second, out var owner), Is.False);
+            Assert.That(host.RequestControl(m_context, second, out NodeId? owner), Is.False);
             Assert.That(owner, Is.EqualTo(first));
 
             host.OnSessionClosed(m_context, first);
@@ -1088,7 +1088,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             using IntentControllerHost host = NewHost(Options(requireAuthority: true));
 
-            bool granted = host.RequestControl(m_context, null, out var owner);
+            bool granted = host.RequestControl(m_context, null, out NodeId? owner);
 
             Assert.Multiple(() =>
             {
@@ -1701,7 +1701,7 @@ namespace Opc.Ua.Robotics.Tests
 
         private IntentResultDataType ReadFinalResult(IntentOperationState node)
         {
-            BaseDataVariableState result = (BaseDataVariableState)node.FinalResultData!.FindChild(
+            var result = (BaseDataVariableState)node.FinalResultData!.FindChild(
                 m_context,
                 new QualifiedName(nameof(IntentOperationState.Result), node.BrowseName.NamespaceIndex))!;
             Assert.That(result.Value.TryGetValue(out ExtensionObject extension), Is.True);

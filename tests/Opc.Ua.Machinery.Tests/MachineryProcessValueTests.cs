@@ -153,7 +153,7 @@ namespace Opc.Ua.Machinery.Tests
             }
 
             Assert.That(
-                ((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value,
+                handle.State.LimitAlarm!.ActiveState!.Id!.Value,
                 Is.True);
             Assert.That(events, Has.Count.EqualTo(1));
         }
@@ -373,8 +373,8 @@ namespace Opc.Ua.Machinery.Tests
         public async Task OverlappingWritesEvaluateTheirOwnValuesAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
-            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
-            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            var limit = handle.State.LimitAlarm!;
+            var deviation = handle.State.DeviationAlarm!;
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int delivered = 0;
             handle.State.OnReportEventAsync = async (_, _, _, _) =>
@@ -403,7 +403,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task EventSinkMayWriteTheProcessValueAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
-            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            var limit = handle.State.LimitAlarm!;
             int delivered = 0;
             handle.State.OnReportEventAsync = async (_, _, _, ct) =>
             {
@@ -414,7 +414,7 @@ namespace Opc.Ua.Machinery.Tests
                 }
             };
 
-            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+            var write = Task.Run(async () => await handle.SetValueAsync(70.0));
 
             Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
             await write;
@@ -459,7 +459,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task ValueWhoseHandlerFailedIsEvaluatedAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
-            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            var limit = handle.State.LimitAlarm!;
             List<IFilterTarget> events = CaptureEvents(handle.State);
             handle.Signal.StateChanged += (_, _, _) => throw new InvalidOperationException("sink");
 
@@ -474,7 +474,7 @@ namespace Opc.Ua.Machinery.Tests
         {
             IProcessValueHandle handle = await BuildAsync();
             BaseVariableState setpoint = handle.State.ProcessValueSetpoint!;
-            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            var deviation = handle.State.DeviationAlarm!;
             DateTimeUtc before = setpoint.Timestamp;
             Assert.That(before, Is.GreaterThan(DateTimeUtc.MinValue));
             await Task.Delay(20);
@@ -503,14 +503,14 @@ namespace Opc.Ua.Machinery.Tests
                 }
             };
 
-            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+            var write = Task.Run(async () => await handle.SetValueAsync(70.0));
 
             Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
             await write;
             Assert.That(seen, Is.EqualTo(70.0));
-            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(handle.State.LimitAlarm!.ActiveState!.Id!.Value, Is.True);
             Assert.That(
-                ((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value,
+                handle.State.DeviationAlarm!.ActiveState!.Id!.Value,
                 Is.False,
                 "evaluated with the reading before the new setpoint and with both after it");
             Assert.That(events, Has.Count.EqualTo(3), "the deviation alarm became active and normal again");
@@ -522,7 +522,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task HandlerMayWriteTheSignalItGetsAsync(bool fails)
         {
             IProcessValueHandle handle = await BuildAsync();
-            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            var limit = handle.State.LimitAlarm!;
             List<IFilterTarget> events = CaptureEvents(handle.State);
             var readings = new List<Variant>();
             handle.Signal.StateChanged += (_, _, changes) =>
@@ -552,7 +552,7 @@ namespace Opc.Ua.Machinery.Tests
             else
             {
                 await handle.SetValueAsync(70.0);
-                Assert.That(readings, Is.EqualTo(new[] { new Variant(70.0), new Variant(45.0) }));
+                Assert.That(readings, Is.EqualTo([new Variant(70.0), new Variant(45.0)]));
             }
             Assert.That(events, Has.Count.EqualTo(4), "each reading causes one event of each alarm");
             Assert.That(limit.ActiveState!.Id!.Value, Is.False);
@@ -570,8 +570,8 @@ namespace Opc.Ua.Machinery.Tests
 
             await handle.SetValueAsync(double.NaN);
 
-            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
-            Assert.That(((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(handle.State.LimitAlarm!.ActiveState!.Id!.Value, Is.True);
+            Assert.That(handle.State.DeviationAlarm!.ActiveState!.Id!.Value, Is.True);
             Assert.That(events, Is.Empty);
         }
 
@@ -633,7 +633,7 @@ namespace Opc.Ua.Machinery.Tests
             await first;
             await second;
 
-            Assert.That(published, Is.EqualTo(new[] { new Variant(50.0), new Variant(51.0) }));
+            Assert.That(published, Is.EqualTo([new Variant(50.0), new Variant(51.0)]));
         }
 
         [Test]

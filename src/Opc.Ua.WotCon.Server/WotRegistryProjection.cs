@@ -61,8 +61,8 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Binds the projection to the well-known registry Object.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="registryNode">The registry node.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask AttachAsync(BaseObjectState registryNode, CancellationToken ct)
         {
             WireTypedRegistryMethods(registryNode);
@@ -134,8 +134,8 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Discards the closing Session's Version handles and logical Resource pins without committing writes.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="sessionId">The session identifier.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask DiscardSessionAsync(NodeId sessionId, CancellationToken ct)
         {
             return m_engine.DiscardSessionAsync(sessionId, ct);
@@ -446,7 +446,7 @@ namespace Opc.Ua.WotCon.Server
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsGood(permission))
                     {
-                        var handle = await m_manager.GetManagerHandleAsync(
+                        NodeHandle? handle = await m_manager.GetManagerHandleAsync(
                             nodeId, cancellationToken).ConfigureAwait(false);
                         if (handle is null)
                         {
@@ -520,9 +520,9 @@ namespace Opc.Ua.WotCon.Server
                     continue;
                 }
 
-                NodeId originNodeId = ExpandedNodeId.ToNodeId(
+                var originNodeId = ExpandedNodeId.ToNodeId(
                     origin.RegistryNodeId, m_manager.Server.NamespaceUris);
-                NodeId targetVersionNodeId = ExpandedNodeId.ToNodeId(
+                var targetVersionNodeId = ExpandedNodeId.ToNodeId(
                     target.VersionNodeId, m_manager.Server.NamespaceUris);
                 if (originNodeId.IsNull ||
                     targetVersionNodeId.IsNull ||
@@ -2026,6 +2026,7 @@ namespace Opc.Ua.WotCon.Server
         private readonly ushort m_modelNs;
         private readonly Strategy m_strategy;
         private readonly XRegistryProjectionEngine m_engine;
+
         private readonly ConditionalWeakTable<WotRegistrySnapshot, Lazy<ImmutableDictionary<string, ByteString>>>
             m_membershipDigests = new();
     }

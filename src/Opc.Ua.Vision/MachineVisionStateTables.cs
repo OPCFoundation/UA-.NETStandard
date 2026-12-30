@@ -74,8 +74,10 @@ namespace Opc.Ua.Vision.MachineVision
                 Control.TransitionNumbers.PreoperationalToOperationalAuto)
         ];
 
-        // Cross-level Initialized transitions enter Operational in this machine.
-        // The runtime initializes its automatic-mode child in the same operation.
+        /// <summary>
+        /// Cross-level Initialized transitions enter Operational in this machine.
+        /// The runtime initializes its automatic-mode child in the same operation.
+        /// </summary>
         private static readonly uint[,] s_mappings =
         {
             { Control.TransitionIds.ErrorToHalted, Control.StateIds.Error, Control.StateIds.Halted, 1 },

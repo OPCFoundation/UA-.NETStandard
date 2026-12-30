@@ -135,6 +135,9 @@ namespace Opc.Ua.Wot
         /// <param name="affordance">The action declaration.</param>
         /// <param name="json">The captured array JSON, when present.</param>
         /// <returns><see langword="true"/> when source action ownership was captured.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="document"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryCaptureActionComponentOf(
             WotDocument document, JsonElement affordance, out string json)
         {

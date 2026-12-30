@@ -552,5 +552,4 @@ namespace Opc.Ua.PubSub.Configuration
             this ILogger logger,
             [FilePath] string path);
     }
-
 }

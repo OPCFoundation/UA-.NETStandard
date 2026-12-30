@@ -18,13 +18,13 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that host prefix namespace is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
         public async Task HostPrefixNamespaceIsBoundWhenDefined([Values] bool before, [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 DefinitionTimePrefix("a", "https://first.test/ns/", objectForm));
             if (before)
             {
@@ -50,13 +50,13 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that host term alias is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
         public async Task HostTermAliasIsBoundWhenDefined([Values] bool before, [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 new JsonObject { ["Kind"] = "https://first.test/ns/Signal" });
             var alias = new JsonObject
             {
@@ -93,7 +93,7 @@ namespace Opc.Ua.Types.Tests.Wot
             [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts();
+            JsonArray contexts = DefinitionTimeContexts();
             if (ordering == "after-rebind")
             {
                 contexts.Add(DefinitionTimePrefix("urn", "https://second.test/ns/", objectForm));
@@ -235,7 +235,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task SelfRestatedTermRetainsDefinitionTimePrefix([Values] bool rebind)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 new JsonObject { ["h"] = "https://first.test/ns/" },
                 new JsonObject { ["h:Signal"] = new JsonObject { ["@id"] = "h:Signal" } });
             if (rebind)
@@ -309,7 +309,7 @@ namespace Opc.Ua.Types.Tests.Wot
             [Values("none", "absolute", "null")] string term)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(new JsonObject { ["Signal"] = "https://earlier.test/Signal" });
+            JsonArray contexts = DefinitionTimeContexts(new JsonObject { ["Signal"] = "https://earlier.test/Signal" });
             contexts.Add(barrier == "context"
                 ? JsonValue.Create("https://unacquired.test/context.jsonld")
                 : new JsonObject { ["@import"] = "https://unacquired.test/context.jsonld" });

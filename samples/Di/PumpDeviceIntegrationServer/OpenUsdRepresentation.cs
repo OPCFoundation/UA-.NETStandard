@@ -112,8 +112,10 @@ namespace Pumps
             public bool AlarmActiveState => Simulation?.AlarmActive ?? false;
         }
 
-        // Written while the address space is built and while a pump is added at
-        // runtime; read by the 250 ms simulation tick.
+        /// <summary>
+        /// Written while the address space is built and while a pump is added at
+        /// runtime; read by the 250 ms simulation tick.
+        /// </summary>
         private readonly ConcurrentDictionary<NodeId, PumpTwin> m_twins = new();
 
         /// <summary>
@@ -230,9 +232,11 @@ namespace Pumps
 
         private OpenUsdRepresentationState? m_stagedPlantRepresentation;
 
-        // Call before AddressSpace.AddNodeAsync(pump), so the binding source
-        // NodeIds captured here are the per-instance ones the generated
-        // CreateOrReplace/AddXxx helpers assigned.
+        /// <summary>
+        /// Call before AddressSpace.AddNodeAsync(pump), so the binding source
+        /// NodeIds captured here are the per-instance ones the generated
+        /// CreateOrReplace/AddXxx helpers assigned.
+        /// </summary>
         private void AttachOpenUsdRepresentation(PumpState pump, int pumpNumber)
         {
             if (m_plantStage == null)
@@ -338,7 +342,9 @@ namespace Pumps
                 GuidFor("BearingTempNeedle"),
                 bearingTemp, primPath + "/PowerEnd/TempGauge/Needle", "xformOp:rotateZ", "double",
                 OpenUsdRenderTargetKindEnum.Rotation,
-                GaugeSweepDegrees / (PumpDatasheet.Ranges.BearingTemperatureMax -
+
+                GaugeSweepDegrees /
+                (PumpDatasheet.Ranges.BearingTemperatureMax -
                     PumpDatasheet.Ranges.BearingTemperatureMin),
                 offset: -GaugeSweepDegrees * PumpDatasheet.Ranges.BearingTemperatureMin /
                     (PumpDatasheet.Ranges.BearingTemperatureMax -
@@ -604,9 +610,11 @@ namespace Pumps
             }
         }
 
-        // Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
-        // plant stage and forwards. The binding-authoring logic lives in the SDK
-        // (OpenUsdRepresentationAuthoring.AddLiveBinding), not in this sample.
+        /// <summary>
+        /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
+        /// plant stage and forwards. The binding-authoring logic lives in the SDK
+        /// (OpenUsdRepresentationAuthoring.AddLiveBinding), not in this sample.
+        /// </summary>
         private void CreateBinding(
             OpenUsdRepresentationState rep, ushort ns, string name,
             Guid bindingDefinitionId, NodeId sourceNodeId, string targetPrimPath,

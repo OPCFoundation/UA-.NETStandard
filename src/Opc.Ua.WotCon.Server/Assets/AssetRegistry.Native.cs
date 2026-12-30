@@ -85,7 +85,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 MaxResolverDocumentBytes = m_options.MaxThingDescriptionSize,
                 MaxJsonDepth = m_options.MaxThingDescriptionJsonDepth
             };
-            using WotDocument document = WotDocument.Parse(content.Memory, options);
+            using var document = WotDocument.Parse(content.Memory, options);
             bool preserveIdentities = document.TryGetEnvelope(out _) || document.TryGetNativeProjection(out _);
             var addressSpace = new AddressSpaceWotNodeResolver(m_manager.Server);
             bool native = await WotNodeSetConverter.RequiresNativeMappingAsync(
@@ -142,9 +142,9 @@ namespace Opc.Ua.WotCon.Server.Assets
             };
             if (document.TryGetUav("id", out JsonElement authoredId) &&
                 (authoredId.ValueKind != JsonValueKind.String ||
-                 authoredId.GetString() is not { } rootText ||
-                 !ExpandedNodeId.TryParse(rootText, out ExpandedNodeId explicitId) ||
-                 ExpandedNodeId.ToNodeId(explicitId, context.NamespaceUris) != entry.Asset.NodeId))
+                    authoredId.GetString() is not { } rootText ||
+                    !ExpandedNodeId.TryParse(rootText, out ExpandedNodeId explicitId) ||
+                    ExpandedNodeId.ToNodeId(explicitId, context.NamespaceUris) != entry.Asset.NodeId))
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid,
                     "An authored root identity conflicts with the existing legacy asset.");
@@ -152,7 +152,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             var nodes = new NodeStateCollection();
             converted.NodeSet.Import(context, nodes);
             UANodeSet.LinkParentChildRelationships(context, nodes, new NodeSetImportLinkOptions());
-            NodeId rootId = ExpandedNodeId.ToNodeId(converted.RootNodeId, context.NamespaceUris);
+            var rootId = ExpandedNodeId.ToNodeId(converted.RootNodeId, context.NamespaceUris);
             if (preserveIdentities && rootId != entry.Asset.NodeId)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid,
@@ -180,9 +180,9 @@ namespace Opc.Ua.WotCon.Server.Assets
                     "A legacy asset requires one converter-selected Object root.");
             if (rootNameAuthored &&
                 (authoredName.ValueKind != JsonValueKind.String ||
-                 root.BrowseName.Name != entry.Name ||
-                 (authoredName.GetString()!.Contains(':', StringComparison.Ordinal) &&
-                  root.BrowseName.NamespaceIndex != m_manager.AssetNamespaceIndex)))
+                    root.BrowseName.Name != entry.Name ||
+                    (authoredName.GetString()!.Contains(':', StringComparison.Ordinal) &&
+                        root.BrowseName.NamespaceIndex != m_manager.AssetNamespaceIndex)))
             {
                 throw new ServiceResultException(StatusCodes.BadBrowseNameInvalid,
                     "An authored root BrowseName conflicts with the existing legacy asset.");
@@ -197,7 +197,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                     throw new ServiceResultException(StatusCodes.BadInvalidArgument,
                         "A native interaction has an invalid legacy child name.");
                 }
-                NodeId nodeId = ExpandedNodeId.ToNodeId(
+                var nodeId = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse(affordance.NodeId), context.NamespaceUris);
                 if (affordance.Kind == WotAffordanceKind.Property)
                 {
@@ -226,7 +226,8 @@ namespace Opc.Ua.WotCon.Server.Assets
             var assignedIds = new HashSet<NodeId>(assigned.Values);
             foreach (IGrouping<string, BaseDataVariableState> propertyGroup in nodes.OfType<BaseDataVariableState>()
                 .Where(variable => ReferenceEquals(variable.Parent, root) &&
-                    !assigned.ContainsKey(variable.NodeId) && !string.IsNullOrEmpty(variable.BrowseName.Name))
+                    !assigned.ContainsKey(variable.NodeId) &&
+                    !string.IsNullOrEmpty(variable.BrowseName.Name))
                 .GroupBy(variable => variable.BrowseName.Name!, StringComparer.Ordinal))
             {
                 NodeId localId = m_manager.AllocateChildNodeId(entry.Name, "props", propertyGroup.Key);
@@ -308,15 +309,17 @@ namespace Opc.Ua.WotCon.Server.Assets
                         "A native identity belongs to a fixed legacy asset node.");
                 }
                 NodeState? existing = m_manager.FindPredefinedNode<NodeState>(node.NodeId);
-                if (existing is not null && !ReferenceEquals(existing, entry.Asset) &&
-                    !entry.Properties.ContainsKey(node.NodeId) && !entry.Actions.ContainsKey(node.NodeId) &&
+                if (existing is not null &&
+                    !ReferenceEquals(existing, entry.Asset) &&
+                    !entry.Properties.ContainsKey(node.NodeId) &&
+                    !entry.Actions.ContainsKey(node.NodeId) &&
                     entry.NativeGraph?.Nodes.Contains(old => old.NodeId == node.NodeId) != true)
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdExists,
                         "A native identity belongs to another published node.");
                 }
             }
-            NodeId hasWotComponent = ExpandedNodeId.ToNodeId(
+            var hasWotComponent = ExpandedNodeId.ToNodeId(
                 ReferenceTypeIds.HasWoTComponent, context.NamespaceUris);
             foreach (BaseDataVariableState variable in nodes.OfType<BaseDataVariableState>())
             {
@@ -325,11 +328,12 @@ namespace Opc.Ua.WotCon.Server.Assets
             }
             var rootReferences = new List<IReference>();
             root.GetReferences(context, rootReferences);
-            Dictionary<NodeId, ReferenceTypeState> referenceTypes = nodes.OfType<ReferenceTypeState>()
+            var referenceTypes = nodes.OfType<ReferenceTypeState>()
                 .ToDictionary(node => node.NodeId);
             foreach (IReference reference in rootReferences)
             {
-                if (reference.IsInverse && IsHierarchicalNativeReference(reference.ReferenceTypeId, referenceTypes) &&
+                if (reference.IsInverse &&
+                    IsHierarchicalNativeReference(reference.ReferenceTypeId, referenceTypes) &&
                     !m_manager.IsAssetParentReference(reference))
                 {
                     throw new ServiceResultException(StatusCodes.BadReferenceNotAllowed,
@@ -374,7 +378,7 @@ namespace Opc.Ua.WotCon.Server.Assets
         private async ValueTask PublishNativeGraphAsync(
             AssetEntry entry, WotLegacyPreparedGraph graph, ThingDescription td, CancellationToken ct)
         {
-            var context = m_manager.SystemContext;
+            ServerSystemContext context = m_manager.SystemContext;
             var references = new List<IReference>();
             graph.Root.GetReferences(context, references);
             foreach (IReference reference in references)
@@ -440,8 +444,9 @@ namespace Opc.Ua.WotCon.Server.Assets
             foreach (NodeState node in graph.Nodes.ToList())
             {
                 if (!ReferenceEquals(node, graph.Root) &&
-                    (node is not BaseInstanceState instance || instance.Parent is null ||
-                     ReferenceEquals(instance.Parent, entry.Asset)))
+                    (node is not BaseInstanceState instance ||
+                        instance.Parent is null ||
+                        ReferenceEquals(instance.Parent, entry.Asset)))
                 {
                     await m_manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false);
                 }
@@ -478,9 +483,10 @@ namespace Opc.Ua.WotCon.Server.Assets
                 {
                     continue;
                 }
-                NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, m_manager.SystemContext.NamespaceUris);
+                var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, m_manager.SystemContext.NamespaceUris);
                 IAsyncNodeManager targetManager = await ResolveNativeReferenceManagerAsync(targetId, ct)
-                    .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadTargetNodeIdInvalid,
+                    .ConfigureAwait(false) ??
+                    throw new ServiceResultException(StatusCodes.BadTargetNodeIdInvalid,
                         "A native reference requires a loaded local target.");
                 ServiceResult result = await targetManager.AddReferenceAsync(context, new AddReferencesItem
                 {

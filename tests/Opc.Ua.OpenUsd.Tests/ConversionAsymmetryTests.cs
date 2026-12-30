@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -213,7 +213,7 @@ namespace Opc.Ua.OpenUsd.Tests
             var prim = new UsdPrim("P", "Xform");
             prim.Attributes.Add(new UsdAttribute("inputs:files", "asset[]")
             {
-                Value = UsdTestHelpers.AssetArray("./a.usda", "./b.usda"),
+                Value = UsdTestHelpers.AssetArray("./a.usda", "./b.usda")
             });
             stage.AddRootPrim(prim);
 

@@ -49,7 +49,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(result.Value, Is.Null);
                 Assert.That(result.Diagnostics.Any(diagnostic =>
                     diagnostic.Code == WotDiagnosticCode.NativeProjectionConflict &&
-                    diagnostic.Location?.NodeId == "ns=1;i=1" && diagnostic.Location.Reference == "b"),
+                    diagnostic.Location?.NodeId == "ns=1;i=1" &&
+                    diagnostic.Location.Reference == "b"),
                     Is.True, Describe(result));
             }
             else
@@ -87,7 +88,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Value, Is.Null, Describe(result));
             Assert.That(result.Diagnostics.Any(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.NativeProjectionConflict &&
-                diagnostic.Location?.NodeId == "ns=1;i=1" && diagnostic.Location.Reference == "b"),
+                diagnostic.Location?.NodeId == "ns=1;i=1" &&
+                diagnostic.Location.Reference == "b"),
                 Is.True, Describe(result));
         }
 
@@ -127,7 +129,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(parent.BrowseName, Is.EqualTo("1:Root"));
             Assert.That(child.ParentNodeId, Is.EqualTo("ns=1;i=1"));
             Assert.That(child.References!.Any(reference => !reference.IsForward &&
-                reference.ReferenceType == "i=47" && reference.Value == "ns=1;i=1"), Is.True);
+                reference.ReferenceType == "i=47" &&
+                reference.Value == "ns=1;i=1"), Is.True);
         }
 
         /// <summary>
@@ -432,7 +435,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Value, Is.Null);
             Assert.That(result.Diagnostics.Any(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.NamespaceRebaseUnsupported &&
-                diagnostic.Location?.NodeId == "ns=1;i=10" && diagnostic.Location.Reference == "b"),
+                diagnostic.Location?.NodeId == "ns=1;i=10" &&
+                diagnostic.Location.Reference == "b"),
                 Is.True, Describe(result));
         }
 

@@ -79,7 +79,7 @@ namespace UaLens.Tests.Samples
                 {
                     capture = new DiagnosticCaptureWorkspace(DefaultTelemetry.Create(static _ => { }),
                         connection.ConfiguredBackend?.Transports.CaptureRegistry
-                            ?? throw new AssertionException("The default UA-TCP binding is not capture-aware."),
+                        ?? throw new AssertionException("The default UA-TCP binding is not capture-aware."),
                         connection, newFolder: () => Path.Combine(root, Guid.NewGuid().ToString("N")));
                     await capture.StartAsync("client",
                         new DiagnosticCaptureLimits(30, 512, 2 * 1024 * 1024), true, token).ConfigureAwait(false);

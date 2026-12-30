@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -94,7 +95,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WotRefreshRequest request,
             CancellationToken cancellationToken = default)
         {
-            WotCapturedRefreshRequest invocation = WotCapturedRefreshRequest.Capture(request);
+            var invocation = WotCapturedRefreshRequest.Capture(request);
             if (!TryBeginOperation(allowDisposed: false))
             {
                 throw new ObjectDisposedException(nameof(WotMaterializationCoordinator));
@@ -128,8 +129,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         /// <exception cref="ObjectDisposedException"></exception>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="request">The WoT refresh request.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRefreshResult> RefreshAsync(
             WotRefreshRequest request,
             CancellationToken cancellationToken = default)
@@ -142,7 +143,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             NodeManagerReadinessContext? readiness,
             CancellationToken cancellationToken)
         {
-            WotCapturedRefreshRequest invocation = WotCapturedRefreshRequest.Capture(request);
+            var invocation = WotCapturedRefreshRequest.Capture(request);
             m_converterOptions.Validate();
             using CancellationTokenSource? budget = invocation.Timeout == 0
                 ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -211,7 +212,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             await using var publicationLifetime = publication.ConfigureAwait(false);
                             if (!ReferenceEquals(expectedRegistry, registryPublication.Current) ||
                                 capture.PreparationGeneration != registryPublication.Current.RefreshGeneration ||
-                                !publication.IsCurrent || !IsCurrentCapture(capture))
+                                !publication.IsCurrent ||
+                                !IsCurrentCapture(capture))
                             {
                                 continue;
                             }
@@ -650,16 +652,18 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         {
                             foreach (WoTBindingCapabilityDataType capability in plan.Capabilities)
                             {
-                                string uri = capability.BindingUri ?? throw new InvalidOperationException(
-                                    "A selected binding has no BindingUri.");
+                                string uri = capability.BindingUri ??
+                                    throw new InvalidOperationException(
+                                        "A selected binding has no BindingUri.");
                                 selected[(uri, capability.ProfileVersion)] = capability;
                             }
                         }
                     }
                     return selected.OrderBy(pair => pair.Key.Uri, StringComparer.Ordinal)
                         .ThenBy(pair => pair.Key.Version, StringComparer.Ordinal)
-                        .Select(pair => CoreUtils.Clone(pair.Value) ?? throw new InvalidOperationException(
-                            "A selected binding capability could not be copied.")).ToArrayOf();
+                        .Select(pair => CoreUtils.Clone(pair.Value) ??
+                            throw new InvalidOperationException(
+                                "A selected binding capability could not be copied.")).ToArrayOf();
                 }
                 finally
                 {
@@ -756,7 +760,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             string binderRevision = BinderVersion;
             bool strictBindings = StrictBindings;
             WotProjectionRetirementPolicy retirementPolicy = RetirementPolicy;
-            var versionNodeIdResolver = VersionNodeIdResolver;
+            Func<WotResource, WotResourceVersion, ExpandedNodeId>? versionNodeIdResolver = VersionNodeIdResolver;
             ArrayOf<ArrayOf<string>> replacementClosures =
                 m_sourceHost is IWotPreparedProjectionHost { SupportsPreparedPublication: true }
                     ? m_closures.Values.Select(closure => closure.MemberXids.ToArrayOf()).ToArrayOf()
@@ -791,7 +795,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             uint generation)
         {
             string requestId = capture.Request.RequestId;
-            ArrayOf<WotDependency> edges = closure.Dependencies.ToArrayOf();
+            var edges = closure.Dependencies.ToArrayOf();
             ArrayOf<WotDependencyTargetPin> pins = capture.GetDependencyTargets(closure);
             DateTime resolvedAt = DateTime.UtcNow;
             foreach (WoTResourceLoadResultDataType result in outcome.Results)
@@ -969,7 +973,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             var degradationReasons = new List<string>();
             var requiredNamespaces = new HashSet<string>(StringComparer.Ordinal);
             var ownedNamespaces = new HashSet<string>(StringComparer.Ordinal);
-            ArrayOf<WotResource> conversionMembers = members.ToArrayOf();
+            var conversionMembers = members.ToArrayOf();
             bool declarationOwnerAssigned = false;
 
             foreach (WotResource member in members)
@@ -1034,7 +1038,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     memberContent = localContent;
                 }
                 bool ownsResolutionDefinitions = emitsDeclarations &&
-                    activeXids.Contains(member.Xid) && !declarationOwnerAssigned;
+                    activeXids.Contains(member.Xid) &&
+                    !declarationOwnerAssigned;
                 declarationOwnerAssigned |= ownsResolutionDefinitions;
 
                 (UANodeSet? nodeSet, ExpandedNodeId root, string? conversionError, WoTPhaseEnum failurePhase,
@@ -1112,7 +1117,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (!root.IsNull)
                 {
                     perMemberRoot[member.Xid] = root;
-                    if (activeXids.Contains(member.Xid) && ServerNamespaceUris is not null &&
+                    if (activeXids.Contains(member.Xid) &&
+                        ServerNamespaceUris is not null &&
                         m_preparing is { } preparing)
                     {
                         preparing.SourceRoots[member.Xid] = root;
@@ -1438,16 +1444,16 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IWotProjectionPublicationCapture capture = source.CapturePublication();
             IWotProjectionPublication writer = await capture.BeginAsync(cancellationToken)
                 .ConfigureAwait(false);
-            await using var writerLifetime = writer.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable writerLifetime = writer.ConfigureAwait(false);
             IWotPreparedViewPublication retirement = await views.PrepareRetirementAsync(
                 CommittedPublication, cancellationToken).ConfigureAwait(false);
-            await using var retirementLifetime = retirement.ConfigureAwait(false);
-            ArrayOf<WotProjectionChange> changes = m_closures.Values
+            await using ConfiguredAsyncDisposable retirementLifetime = retirement.ConfigureAwait(false);
+            var changes = m_closures.Values
                 .Where(state => state.Handle is not null)
                 .Select(state => WotProjectionChange.Remove(state.Handle!)).ToArrayOf();
             IWotPreparedProjectionPublication prepared = await writer.PrepareAsync(
                 changes, retirement, cancellationToken).ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
             foreach (ClosureState state in m_closures.Values)
             {
                 foreach (WotBindingPlan plan in state.BindingPlans)
@@ -1588,7 +1594,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
 
             var diagnostics = new List<WotDiagnostic>();
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             if (projection is null ||
                 diagnostics.Any(diagnostic => diagnostic.Severity == WotDiagnosticSeverity.Error))
             {
@@ -1746,7 +1752,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (KeyValuePair<string, ExpandedNodeId> entry in perMemberRoot)
             {
-                NodeId nodeId = ExpandedNodeId.ToNodeId(entry.Value, namespaces);
+                var nodeId = ExpandedNodeId.ToNodeId(entry.Value, namespaces);
                 if (!nodeId.IsNull)
                 {
                     sourceRoots[entry.Key] = nodeId;
@@ -1931,7 +1937,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid, "A canonical View requires a portable authored NodeId.");
                 }
-                ExpandedNodeId authored = ExpandedNodeId.Parse(identity.GetString()!);
+                var authored = ExpandedNodeId.Parse(identity.GetString()!);
                 NamespaceTable namespaces = ServerNamespaceUris ?? new NamespaceTable();
                 if (!string.IsNullOrEmpty(authored.NamespaceUri) &&
                     namespaces.GetIndex(authored.NamespaceUri) < 0)
@@ -1940,7 +1946,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         StatusCodes.BadNodeIdInvalid,
                         "The authored View namespace is not present in the current source image.");
                 }
-                NodeId nodeId = ExpandedNodeId.ToNodeId(authored, namespaces);
+                var nodeId = ExpandedNodeId.ToNodeId(authored, namespaces);
                 if (nodeId.IsNull)
                 {
                     throw new ServiceResultException(

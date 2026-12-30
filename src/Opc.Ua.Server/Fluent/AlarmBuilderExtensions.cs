@@ -276,7 +276,8 @@ namespace Opc.Ua.Server.Fluent
         /// Continues with an alarm that is already part of the address space, for example one of an imported
         /// model or one added with <see cref="INodeManagerBuilder.Add{TState}(TState, NodeId)"/>. The alarm
         /// keeps its identity and its place. It is enabled, its parent becomes its <c>SourceNode</c> and
-        /// <c>SourceName</c> and its type the <c>EventType</c> unless they are set, and the Objects above it become event notifiers. A fluent
+        /// <c>SourceName</c> and its type the <c>EventType</c> unless they are set, and the Objects above it
+        /// become event notifiers. A fluent
         /// node manager releases all of that again on teardown.
         /// </summary>
         /// <typeparam name="TState">The condition type.</typeparam>
@@ -297,10 +298,11 @@ namespace Opc.Ua.Server.Fluent
                 throw new ArgumentNullException(nameof(alarm));
             }
             TState state = alarm.Node;
-            NodeState parent = state.Parent ?? throw ServiceResultException.Create(
-                StatusCodes.BadInvalidState,
-                "Alarm '{0}' has no parent that could report its events.",
-                state.BrowseName);
+            NodeState parent = state.Parent ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInvalidState,
+                    "Alarm '{0}' has no parent that could report its events.",
+                    state.BrowseName);
             UseTimeProvider(alarm.Builder, state);
             bool enabledByUs = Enable(alarm.Builder, state);
             InitializeAlarmSource(parent, state);
@@ -435,7 +437,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         private static void UseTimeProvider(INodeManagerBuilder builder, ConditionState alarm)
         {
-            if (((builder.Context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider is { } clock)
+            if ((builder.Context as ServerSystemContext)?.Server is ITimeProviderProvider { TimeProvider: { } clock })
             {
                 alarm.UseTimeProvider(clock);
             }

@@ -1088,7 +1088,7 @@ namespace Opc.Ua.Server.Tests
 
             private PersistentDataQueue? ReadDataChangeQueue(uint monitoredItemId)
             {
-                if (!m_data.TryGetValue(monitoredItemId, out var saved))
+                if (!m_data.TryGetValue(monitoredItemId, out (uint Size, DataValue[] Values) saved))
                 {
                     return null;
                 }
@@ -1121,9 +1121,15 @@ namespace Opc.Ua.Server.Tests
                     }
                 }
 
-                public void BeginRestore() => m_suspendWrites = true;
+                public void BeginRestore()
+                {
+                    m_suspendWrites = true;
+                }
 
-                public void AbortRestore() => m_suspendWrites = true;
+                public void AbortRestore()
+                {
+                    m_suspendWrites = true;
+                }
 
                 public void CommitRestore()
                 {
@@ -1184,9 +1190,15 @@ namespace Opc.Ua.Server.Tests
                     }
                 }
 
-                public void BeginRestore() => m_suspendWrites = true;
+                public void BeginRestore()
+                {
+                    m_suspendWrites = true;
+                }
 
-                public void AbortRestore() => m_suspendWrites = true;
+                public void AbortRestore()
+                {
+                    m_suspendWrites = true;
+                }
 
                 public void CommitRestore()
                 {

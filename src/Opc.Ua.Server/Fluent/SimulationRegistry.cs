@@ -464,5 +464,4 @@ namespace Opc.Ua.Server.Fluent
             Message = "Simulation tick handler threw; loop continues.")]
         public static partial void SimulationTickHandlerThrewLoopContinues(this ILogger logger, Exception ex);
     }
-
 }

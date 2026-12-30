@@ -31,8 +31,10 @@ namespace Pumps
             public const string TypeOfProduct = "Centrifugal pump, end-suction";
             public const string Supplier = "SimPump Corp";
             public const string CountryOfOrigin = "DE";
+
             public const string ProductInstanceUriPrefix =
                 "urn:simdevice:SimPump:PumpX-2000:";
+
             public const ushort YearOfConstruction = 2025;
             public const byte MonthOfConstruction = 4;
             public const int DayOfConstruction = 17;
@@ -102,8 +104,11 @@ namespace Pumps
             /// Shaft power at the best efficiency point in W.
             /// </summary>
             public const double RatedShaftPower =
-                FluidDensity * GravitationalAcceleration * (RatedFlow / 3600.0) *
-                RatedHead / (RatedEfficiency / 100.0);
+                FluidDensity *
+                GravitationalAcceleration *
+                (RatedFlow / 3600.0) *
+                RatedHead /
+                (RatedEfficiency / 100.0);
         }
 
         /// <summary>

@@ -106,7 +106,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new PushRegistrarCheckpointFiles(m_directory);
             (DevicePullJournal firstJournal, PullDcaSigningBinding binding) = await StartJournalAsync(files)
                 .ConfigureAwait(false);
-            var secondJournal = CreateJournal(files);
+            DevicePullJournal secondJournal = CreateJournal(files);
             await secondJournal.ResolveAsync(
                 binding.Registrar, binding.ApplicationId, binding.RequestId, binding.NamespaceUris)
                 .ConfigureAwait(false);
@@ -155,7 +155,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType);
             (DevicePullJournal firstJournal, PullDcaSigningBinding binding) = await StartJournalAsync(files, profile)
                 .ConfigureAwait(false);
-            var secondJournal = CreateJournal(files);
+            DevicePullJournal secondJournal = CreateJournal(files);
             await secondJournal.ResolveAsync(
                 binding.Registrar, binding.ApplicationId, binding.RequestId, binding.NamespaceUris)
                 .ConfigureAwait(false);
@@ -258,7 +258,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             PushRegistrarCheckpointFiles files,
             PullDcaCertificateProfile? profile = null)
         {
-            var journal = CreateJournal(files);
+            DevicePullJournal journal = CreateJournal(files);
             var registrar = new PullDcaRegistrar(
                 new Uri("opc.tcp://registrar.example:4840/"), new NodeId(10u, 1), new NodeId(11u, 1));
             profile ??= new PullDcaCertificateProfile(

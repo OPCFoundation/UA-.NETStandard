@@ -154,11 +154,15 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        // OnStarting runs in reverse order. Register before host startup filters so their
-        // callbacks cannot run after the final credential check.
+        /// <summary>
+        /// OnStarting runs in reverse order. Register before host startup filters so their
+        /// callbacks cannot run after the final credential check.
+        /// </summary>
         private sealed class WssHandshakeFilter : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 app.Use((context, invoke) =>
                 {
@@ -176,10 +180,13 @@ namespace Opc.Ua.Bindings.WebApi
                 });
                 next(new WssMiddlewareBuilder(app));
             };
+            }
         }
 
-        // The outcome of a middleware challenge is not known until it invokes next or
-        // returns. Restore the host response before the next middleware can write to it.
+        /// <summary>
+        /// The outcome of a middleware challenge is not known until it invokes next or
+        /// returns. Restore the host response before the next middleware can write to it.
+        /// </summary>
         private sealed class WssMiddlewareBuilder(IApplicationBuilder inner) : IApplicationBuilder
         {
             public IServiceProvider ApplicationServices
@@ -201,8 +208,15 @@ namespace Opc.Ua.Bindings.WebApi
                 return this;
             }
 
-            public IApplicationBuilder New() => new WssMiddlewareBuilder(inner.New());
-            public RequestDelegate Build() => inner.Build();
+            public IApplicationBuilder New()
+            {
+                return new WssMiddlewareBuilder(inner.New());
+            }
+
+            public RequestDelegate Build()
+            {
+                return inner.Build();
+            }
         }
 
         private static void DecorateAuthenticationService<TService>(
@@ -505,7 +519,7 @@ namespace Opc.Ua.Bindings.WebApi
             // earlier by UseAuthentication() on the request's scoped
             // IAuthenticationHandlerProvider cannot mask or override accessToken.
             var scopes = new ConcurrentStack<AsyncServiceScope>();
-            var scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
+            IServiceScopeFactory scopeFactory = context.RequestServices.GetRequiredService<IServiceScopeFactory>();
             IServiceProvider CreateScope()
             {
                 AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
@@ -547,7 +561,8 @@ namespace Opc.Ua.Bindings.WebApi
                         "Use the listener-managed accessor or register IWssRequestContextIsolation.");
                 }
                 IDisposable EnterContext(HttpContext current) =>
-                    isolation.Enter(current) ?? throw new InvalidOperationException(
+                    isolation.Enter(current) ??
+                    throw new InvalidOperationException(
                         "WSS bearer authentication could not isolate the ambient HTTP context. " +
                         "Use the listener-managed accessor for authentication and authorization callbacks.");
 
@@ -685,23 +700,28 @@ namespace Opc.Ua.Bindings.WebApi
             return copy;
         }
 
-        private static object? CopyAuthorizationValue(object? value) => value switch
+        private static object? CopyAuthorizationValue(object? value)
         {
-            JwtProof proof => proof,
-            List<string> values => new List<string>(values),
-            HashSet<string> values => new HashSet<string>(values, values.Comparer),
-            Dictionary<string, string> values => new Dictionary<string, string>(values, values.Comparer),
-            string[] values => (string[])values.Clone(),
-            byte[] bytes => (byte[])bytes.Clone(),
-            StringValues values => new StringValues([.. values]),
-            _ when WssRequestItemsSnapshot.IsImmutable(value) => value,
-            _ => throw new InvalidOperationException(
-                "A WSS authentication value cannot be safely copied.")
-        };
+            return value switch
+            {
+                JwtProof proof => proof,
+                List<string> values => new List<string>(values),
+                HashSet<string> values => new HashSet<string>(values, values.Comparer),
+                Dictionary<string, string> values => new Dictionary<string, string>(values, values.Comparer),
+                string[] values => (string[])values.Clone(),
+                byte[] bytes => (byte[])bytes.Clone(),
+                StringValues values => new StringValues([.. values]),
+                _ when WssRequestItemsSnapshot.IsImmutable(value) => value,
+                _ => throw new InvalidOperationException(
+                    "A WSS authentication value cannot be safely copied.")
+            };
+        }
 
-        private static AuthenticationTicket CopyTicket(AuthenticationTicket ticket) =>
-            new(new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
+        private static AuthenticationTicket CopyTicket(AuthenticationTicket ticket)
+        {
+            return new(new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
                 CopyProperties(ticket.Properties), ticket.AuthenticationScheme);
+        }
 
         private sealed record JwtProof(string? Scheme);
 
@@ -740,7 +760,7 @@ namespace Opc.Ua.Bindings.WebApi
             IAuthorizationPolicyProvider provider = services.GetRequiredService<IAuthorizationPolicyProvider>();
             IPolicyEvaluator? evaluator = null;
             AuthorizationPolicy policy = await provider.GetDefaultPolicyAsync().ConfigureAwait(false);
-            PolicyAuthorizationResult authorization = PolicyAuthorizationResult.Forbid();
+            var authorization = PolicyAuthorizationResult.Forbid();
             // A custom provider may change schemes based on the verified identity. Never authorize an unstable cycle.
             const int maxPolicyPasses = 8;
             for (int pass = 0; pass < maxPolicyPasses; pass++)
@@ -949,15 +969,19 @@ namespace Opc.Ua.Bindings.WebApi
                 return AuthenticateResult.Success(copy);
             }
 
-            public void StopTracking() => issued = null;
+            public void StopTracking()
+            {
+                issued = null;
+            }
 
             public static bool ContainsOnlyVerifiedIdentities(
                 ClaimsPrincipal principal,
                 HashSet<ClaimsIdentity> verifiedIdentities)
             {
-                return principal.Identities.Any() && principal.Identities.All(identity =>
-                    verifiedIdentities.Contains(identity) ||
-                    verifiedIdentities.Any(verified => IsEquivalentIdentity(identity, verified)));
+                return principal.Identities.Any() &&
+                    principal.Identities.All(identity =>
+                        verifiedIdentities.Contains(identity) ||
+                        verifiedIdentities.Any(verified => IsEquivalentIdentity(identity, verified)));
             }
 
             private static bool IsEquivalentIdentity(ClaimsIdentity candidate, ClaimsIdentity verified)
@@ -971,7 +995,8 @@ namespace Opc.Ua.Bindings.WebApi
                     !string.Equals(candidate.RoleClaimType, verified.RoleClaimType, StringComparison.Ordinal) ||
                     !string.Equals(candidate.Label, verified.Label, StringComparison.Ordinal) ||
                     (!ReferenceEquals(candidate.BootstrapContext, verified.BootstrapContext) &&
-                        !(candidate.BootstrapContext is string text && verified.BootstrapContext is string original &&
+                        !(candidate.BootstrapContext is string text &&
+                            verified.BootstrapContext is string original &&
                             string.Equals(text, original, StringComparison.Ordinal))))
                 {
                     return false;
@@ -1007,7 +1032,6 @@ namespace Opc.Ua.Bindings.WebApi
                         verified.Properties.TryGetValue(property.Key, out string? value) &&
                         string.Equals(property.Value, value, StringComparison.Ordinal));
             }
-
         }
 
         private sealed class WssAuthenticationHandlerProvider(IAuthenticationHandlerProvider inner) :
@@ -1063,8 +1087,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        // A failed middleware policy can terminate the request before the listener is reached.
-        // Its challenge or forbid is the response, not a preliminary header authentication effect.
+        /// <summary>
+        /// A failed middleware policy can terminate the request before the listener is reached.
+        /// Its challenge or forbid is the response, not a preliminary header authentication effect.
+        /// </summary>
         private sealed class WssAuthorizationResultHandler(IAuthorizationMiddlewareResultHandler inner) :
             IAuthorizationMiddlewareResultHandler
         {
@@ -1121,35 +1147,48 @@ namespace Opc.Ua.Bindings.WebApi
             IAuthenticationHandlerProvider provider) :
             WssBoundHandler(scheme, request, provider), IAuthenticationRequestHandler
         {
-            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+            public Task<bool> HandleRequestAsync()
+            {
+                return HandleRequestCoreAsync();
+            }
         }
 
         private sealed class WssSignInRequestHandler(
             string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
             WssSignInHandler(scheme, request, provider), IAuthenticationRequestHandler
         {
-            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+            public Task<bool> HandleRequestAsync()
+            {
+                return HandleRequestCoreAsync();
+            }
         }
 
         private sealed class WssSignOutRequestHandler(
             string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
             WssSignOutHandler(scheme, request, provider), IAuthenticationRequestHandler
         {
-            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+            public Task<bool> HandleRequestAsync()
+            {
+                return HandleRequestCoreAsync();
+            }
         }
 
         private class WssSignInHandler(string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
             WssSignOutHandler(scheme, request, provider), IAuthenticationSignInHandler
         {
-            public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) =>
-                DispatchAsync(handler => ((IAuthenticationSignInHandler)handler).SignInAsync(user, properties));
+            public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties)
+            {
+                return DispatchAsync(handler => ((IAuthenticationSignInHandler)handler).SignInAsync(user, properties));
+            }
         }
 
         private class WssSignOutHandler(string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
             WssBoundHandler(scheme, request, provider), IAuthenticationSignOutHandler
         {
-            public Task SignOutAsync(AuthenticationProperties? properties) =>
-                DispatchAsync(handler => ((IAuthenticationSignOutHandler)handler).SignOutAsync(properties));
+            public Task SignOutAsync(AuthenticationProperties? properties)
+            {
+                return DispatchAsync(handler => ((IAuthenticationSignOutHandler)handler).SignOutAsync(properties));
+            }
         }
 
         private class WssBoundHandler(
@@ -1157,18 +1196,30 @@ namespace Opc.Ua.Bindings.WebApi
             HttpContext request,
             IAuthenticationHandlerProvider inner) : IAuthenticationHandler
         {
-            public Task InitializeAsync(AuthenticationScheme scheme, HttpContext context) => Task.CompletedTask;
+            public Task InitializeAsync(AuthenticationScheme scheme, HttpContext context)
+            {
+                return Task.CompletedTask;
+            }
 
-            public Task<AuthenticateResult> AuthenticateAsync() => request.AuthenticateAsync(scheme);
+            public Task<AuthenticateResult> AuthenticateAsync()
+            {
+                return request.AuthenticateAsync(scheme);
+            }
 
-            public Task ChallengeAsync(AuthenticationProperties? properties) =>
-                DispatchAsync(handler => handler.ChallengeAsync(properties), denial: true);
+            public Task ChallengeAsync(AuthenticationProperties? properties)
+            {
+                return DispatchAsync(handler => handler.ChallengeAsync(properties), denial: true);
+            }
 
-            public Task ForbidAsync(AuthenticationProperties? properties) =>
-                DispatchAsync(handler => handler.ForbidAsync(properties), denial: true);
+            public Task ForbidAsync(AuthenticationProperties? properties)
+            {
+                return DispatchAsync(handler => handler.ForbidAsync(properties), denial: true);
+            }
 
-            protected Task<bool> HandleRequestCoreAsync() =>
-                WssValidationResponses.HandleRequestAsync(request, inner, scheme);
+            protected Task<bool> HandleRequestCoreAsync()
+            {
+                return WssValidationResponses.HandleRequestAsync(request, inner, scheme);
+            }
 
             protected async Task DispatchAsync(Func<IAuthenticationHandler, Task> dispatch, bool denial = false)
             {
@@ -1202,8 +1253,10 @@ namespace Opc.Ua.Bindings.WebApi
 
         private sealed class WssAuthenticationService(IAuthenticationService inner) : IAuthenticationService
         {
-            public Task<AuthenticateResult> AuthenticateAttemptAsync(HttpContext context, string scheme) =>
-                inner.AuthenticateAsync(context, scheme);
+            public Task<AuthenticateResult> AuthenticateAttemptAsync(HttpContext context, string scheme)
+            {
+                return inner.AuthenticateAsync(context, scheme);
+            }
 
             public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
             {
@@ -1222,11 +1275,15 @@ namespace Opc.Ua.Bindings.WebApi
                     : inner.AuthenticateAsync(context, scheme);
             }
 
-            public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-                DenyAsync(context, scheme, properties, challenge: true);
+            public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            {
+                return DenyAsync(context, scheme, properties, challenge: true);
+            }
 
-            public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-                DenyAsync(context, scheme, properties, challenge: false);
+            public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            {
+                return DenyAsync(context, scheme, properties, challenge: false);
+            }
 
             public async Task SignInAsync(
                 HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties)
@@ -1363,7 +1420,8 @@ namespace Opc.Ua.Bindings.WebApi
                     }
                     // Scoped services cannot be copied. Keep them out of speculative policy
                     // passes and release them to the identity mapper only after authorization.
-                    if (item.Key is Type type && item.Value is IDisposable or IAsyncDisposable &&
+                    if (item.Key is Type type &&
+                        item.Value is IDisposable or IAsyncDisposable &&
                         type.IsInstanceOfType(item.Value))
                     {
                         (m_resources ??= [])[type] = item.Value;
@@ -1432,11 +1490,14 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly System.Threading.Lock m_pathLock = new();
             private readonly Dictionary<string, AuthenticationPath> m_activePaths = new(StringComparer.Ordinal);
+
             private readonly ConcurrentDictionary<string, VerifiedWssAuthentication?> m_attempts =
                 new(StringComparer.Ordinal);
+
             private readonly ConcurrentDictionary<string,
                 (IAuthenticationHandler Handler, HttpContext Context, IFeatureCollection Features)>
                 m_handlers = new(StringComparer.Ordinal);
+
             private long m_validatedJwtExpiry = long.MaxValue;
 
             public bool IsAuthenticating { get; private set; }
@@ -1510,9 +1571,15 @@ namespace Opc.Ua.Bindings.WebApi
                 return ReferenceEquals(caller, current) ? null : responses.EnterContext!(current);
             }
 
-            public Dictionary<object, object?> CreateIsolatedItems() => new(initialItems);
+            public Dictionary<object, object?> CreateIsolatedItems()
+            {
+                return new(initialItems);
+            }
 
-            public WssValidationResponses.ScratchResponse BeginResponse() => responses.Begin();
+            public WssValidationResponses.ScratchResponse BeginResponse()
+            {
+                return responses.Begin();
+            }
 
             public void PublishResources(IEnumerable<string> schemes, IDictionary<object, object?> items)
             {
@@ -1544,7 +1611,8 @@ namespace Opc.Ua.Bindings.WebApi
                 foreach (string root in verified.Keys)
                 {
                     string? target = m_attempts[root]?.ForwardedScheme;
-                    while (target != null && m_attempts.GetValueOrDefault(target) is { } forwarded &&
+                    while (target != null &&
+                        m_attempts.GetValueOrDefault(target) is { } forwarded &&
                         published.TryAdd(target, forwarded.Ticket))
                     {
                         target = forwarded.ForwardedScheme;
@@ -1683,10 +1751,12 @@ namespace Opc.Ua.Bindings.WebApi
                 }
             }
 
-            private static AuthenticateResult CopyResult(VerifiedWssAuthentication? authentication) =>
-                authentication == null
+            private static AuthenticateResult CopyResult(VerifiedWssAuthentication? authentication)
+            {
+                return authentication == null
                     ? AuthenticateResult.NoResult()
                     : AuthenticateResult.Success(CopyTicket(authentication.TrackedTicket));
+            }
 
             private async Task<AuthenticateResult> CompleteAuthenticationPathAsync(
                 HttpContext context,
@@ -1708,12 +1778,13 @@ namespace Opc.Ua.Bindings.WebApi
                     JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
                     DateTimeOffset customExpiry = default;
                     // Cookies and other tickets can carry saved tokens that were not validated on this request.
-                    var path = context.Features.GetRequiredFeature<AuthenticationPath>();
-                    if (proof != null || (!path.ObservedJwtHandler &&
-                        m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
-                        string.Equals(
-                            properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
-                        handler.TryGetValidatedTokenExpiry(expectedToken, out customExpiry)))
+                    AuthenticationPath path = context.Features.GetRequiredFeature<AuthenticationPath>();
+                    if (proof != null ||
+                        (!path.ObservedJwtHandler &&
+                            m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
+                            string.Equals(
+                                properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
+                            handler.TryGetValidatedTokenExpiry(expectedToken, out customExpiry)))
                     {
                         VerifiedWssAuthentication? forwarded = proof?.Scheme is { } target
                             ? m_attempts.GetValueOrDefault(target)
@@ -1781,7 +1852,6 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 return forwarded == null ? [current] : [.. forwarded.Responses, current];
             }
-
         }
 
         /// <summary>
@@ -1872,14 +1942,20 @@ namespace Opc.Ua.Bindings.WebApi
                 m_tracker = tracker;
             }
 
-            public override Task AuthenticationFailed(AuthenticationFailedContext context) =>
-                m_inner.AuthenticationFailed(context);
+            public override Task AuthenticationFailed(AuthenticationFailedContext context)
+            {
+                return m_inner.AuthenticationFailed(context);
+            }
 
-            public override Task Forbidden(ForbiddenContext context) =>
-                m_inner.Forbidden(context);
+            public override Task Forbidden(ForbiddenContext context)
+            {
+                return m_inner.Forbidden(context);
+            }
 
-            public override Task Challenge(JwtBearerChallengeContext context) =>
-                m_inner.Challenge(context);
+            public override Task Challenge(JwtBearerChallengeContext context)
+            {
+                return m_inner.Challenge(context);
+            }
 
             public override async Task MessageReceived(MessageReceivedContext context)
             {
@@ -1924,7 +2000,10 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Isolates request metadata while retaining middleware's own principal, items and services.
         /// </summary>
-        internal static IDisposable IsolateHeaderRequest(HttpContext context) => new HeaderRequestScope(context);
+        internal static IDisposable IsolateHeaderRequest(HttpContext context)
+        {
+            return new HeaderRequestScope(context);
+        }
 
         private sealed class HeaderRequestScope : IDisposable
         {
@@ -1940,7 +2019,7 @@ namespace Opc.Ua.Bindings.WebApi
                 m_handshake = m_features.Get<ITlsHandshakeFeature>();
 
                 DefaultHttpContext isolated = CreateIsolatedTokenContext(context, context.RequestServices);
-                var request = isolated.Features.GetRequiredFeature<IHttpRequestFeature>();
+                IHttpRequestFeature request = isolated.Features.GetRequiredFeature<IHttpRequestFeature>();
                 request.Body = m_request.Body;
                 m_features.Set(request);
                 m_features.Set<IQueryFeature>(null);
@@ -2081,7 +2160,9 @@ namespace Opc.Ua.Bindings.WebApi
             return clone;
         }
 
-        // Kestrel implements handshake, certificate and stream access on a single object.
+        /// <summary>
+        /// Kestrel implements handshake, certificate and stream access on a single object.
+        /// </summary>
         private sealed class HandshakeView(ITlsHandshakeFeature handshake) : ITlsHandshakeFeature
         {
             public SslProtocols Protocol => handshake.Protocol;
@@ -2106,8 +2187,10 @@ namespace Opc.Ua.Bindings.WebApi
             [Obsolete("Use NegotiatedCipherSuite instead.")]
             public int KeyExchangeStrength => throw LegacyAlgorithmNotSupported();
 
-            private static NotSupportedException LegacyAlgorithmNotSupported() =>
-                new("Use ITlsHandshakeFeature.NegotiatedCipherSuite for the negotiated TLS algorithms.");
+            private static NotSupportedException LegacyAlgorithmNotSupported()
+            {
+                return new("Use ITlsHandshakeFeature.NegotiatedCipherSuite for the negotiated TLS algorithms.");
+            }
         }
 
         /// <summary>
@@ -2145,10 +2228,15 @@ namespace Opc.Ua.Bindings.WebApi
                     : CopyCertificate(await m_inner.GetClientCertificateAsync(cancellationToken).ConfigureAwait(false));
             }
 
-            public void Dispose() => m_copy?.Dispose();
+            public void Dispose()
+            {
+                m_copy?.Dispose();
+            }
 
-            private X509Certificate2? CopyCertificate(X509Certificate2? certificate) =>
-                certificate == null ? null : m_copy ??= new X509Certificate2(certificate);
+            private X509Certificate2? CopyCertificate(X509Certificate2? certificate)
+            {
+                return certificate == null ? null : m_copy ??= new X509Certificate2(certificate);
+            }
         }
 
         /// <summary>

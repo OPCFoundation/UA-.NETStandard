@@ -30,6 +30,12 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Resolves properties of a variable through the same managed browse path.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="browseName"/> compares equal to <see langword="null"/>;
+        /// <paramref name="namespaceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<NodeId> ResolveAsync(
             ISession session,
             NodeId parent,
@@ -67,7 +73,7 @@ namespace Opc.Ua.Client
                 {
                     continue;
                 }
-                NodeId candidate = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var candidate = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 bool sameTarget = found.IsNull || candidate.IsNull
                     ? foundTarget == reference.NodeId
                     : found == candidate;
@@ -92,6 +98,9 @@ namespace Opc.Ua.Client
         /// Enumerates typed real placeholder instances, including conforming vendor subtypes.
         /// </summary>
         /// <typeparam name="TProxy">The generated client proxy for each concrete instance.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="create"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<TProxy> EnumerateAsync<TProxy>(
             ObjectTypeClient parent,
             ExpandedNodeId expectedType,
@@ -109,7 +118,7 @@ namespace Opc.Ua.Client
             async IAsyncEnumerable<TProxy> EnumerateCoreAsync(
                 [EnumeratorCancellation] CancellationToken ct)
             {
-                NodeId type = ExpandedNodeId.ToNodeId(expectedType, session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(expectedType, session.NamespaceUris);
                 if (type.IsNull)
                 {
                     yield break;
@@ -120,9 +129,11 @@ namespace Opc.Ua.Client
                 for (int index = 0; index < references.Count; index++)
                 {
                     ReferenceDescription reference = references[index];
-                    NodeId actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
-                    if (!node.IsNull && !actualType.IsNull && seen.Add(node) &&
+                    var actualType = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                    if (!node.IsNull &&
+                        !actualType.IsNull &&
+                        seen.Add(node) &&
                         await session.NodeCache.IsTypeOfAsync(actualType, type, ct).ConfigureAwait(false))
                     {
                         yield return create(session, node, parent.Telemetry);
@@ -134,6 +145,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Uses ManagedBrowse so continuation-point lifetime remains owned by the existing client infrastructure.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ArrayOf<ReferenceDescription>> BrowseAsync(
             ISession session,
             NodeId node,
@@ -163,6 +177,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Requires a real session, rather than using reflection or a service-identity stand-in.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ISession RequireSession(ObjectTypeClient proxy)
         {
             if (proxy == null)

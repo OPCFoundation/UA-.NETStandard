@@ -122,7 +122,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// through, so a populated member is reached the same way. A Server
         /// that does not name the ReferenceType leaves the merge with nothing
         /// to write, and <c>HasComponent</c> - the ReferenceType a component is
-        /// reached by by default - is what it falls back to; a name that is
+        /// reached by default - is what it falls back to; a name that is
         /// present but empty is no name either.
         /// </summary>
         [TestCase(ReferenceNaming.Named, "HasProperty")]

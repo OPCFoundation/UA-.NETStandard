@@ -161,7 +161,8 @@ namespace Opc.Ua.Client.Tests.Perf
                     await client.LoadClientConfigurationAsync(pkiRoot).ConfigureAwait(false);
                     times[2] = Lap(sw);
                     var url = new Uri(
-                        Utils.UriSchemeOpcTcp + "://localhost:" +
+                        Utils.UriSchemeOpcTcp +
+                        "://localhost:" +
                         server.Port.ToString(CultureInfo.InvariantCulture));
                     ISession session = await client
                         .ConnectAsync(url, SecurityPolicies.Basic256Sha256)

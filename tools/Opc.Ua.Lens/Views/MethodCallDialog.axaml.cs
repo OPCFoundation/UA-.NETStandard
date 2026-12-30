@@ -111,7 +111,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
 
     private async Task LoadArgumentsAsync()
     {
-        var parentLbl = this.RequiredControl<TextBlock>("ParentLabel");
+        TextBlock parentLbl = this.RequiredControl<TextBlock>("ParentLabel");
         m_argumentsLoaded = false;
         try
         {
@@ -133,8 +133,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
             // Step 2: browse the method for HasProperty.InputArguments.
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = m_method.NodeId,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.HasProperty,
@@ -246,8 +245,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = m_method.NodeId,
                     BrowseDirection = BrowseDirection.Inverse,
                     ReferenceTypeId = ReferenceTypeIds.HasComponent,
@@ -274,7 +272,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
 
     private async Task OnCallAsync()
     {
-        var statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
+        TextBlock statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
         statusLbl.Foreground = (Application.Current?.FindResource("TextPrimary") as IBrush)
             ?? Brushes.Transparent;
         Outputs.Clear();
@@ -371,7 +369,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
 
     private async Task OnImportArgAsync(MethodArgRow row)
     {
-        var statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
+        TextBlock statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
         try
         {
             (byte[] bytes, UaLens.Connection.EncodingFormat fmt, string name) =
@@ -399,7 +397,7 @@ internal sealed partial class MethodCallDialog : Window, IAsyncDisposable
 
     private async Task OnEditComplexArgAsync(MethodArgRow row)
     {
-        var statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
+        TextBlock statusLbl = this.RequiredControl<TextBlock>("ResultStatus");
         if (!row.IsComplex)
         {
             throw new InvalidOperationException("No typed editor is available for this argument.");

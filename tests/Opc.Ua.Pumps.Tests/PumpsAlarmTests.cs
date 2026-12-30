@@ -530,7 +530,7 @@ namespace Opc.Ua.Pumps.Tests
             finally
             {
                 release.TrySetResult(true);
-                Task drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
+                var drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
                 Task finished = await Task.WhenAny(drain, Task.Delay(TimeSpan.FromSeconds(10)));
                 Assert.That(finished, Is.SameAs(drain), "all admitted evaluations and disposal must finish");
                 await drain;
@@ -652,9 +652,9 @@ namespace Opc.Ua.Pumps.Tests
                 m_fixture.Manager.SystemContext, alarm.NodeId, [Variant.From(1_000d)], errors, output);
             Assert.That(ServiceResult.IsGood(shelving), Is.True, shelving.ToString());
             Assert.That(alarm.ShelvingState.CurrentState!.Id!.Value,
-                Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_TimedShelved));
+                Is.EqualTo(Ua.ObjectIds.ShelvedStateMachineType_TimedShelved));
             Assert.That(() => alarm.ShelvingState.CurrentState.Id.Value,
-                Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_Unshelved).After(30_000, 20));
+                Is.EqualTo(Ua.ObjectIds.ShelvedStateMachineType_Unshelved).After(30_000, 20));
             Assert.Multiple(() =>
             {
                 Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.Zero);

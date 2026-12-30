@@ -21,11 +21,11 @@ using Opc.Ua.PubSub.Tests.Security;
 using Opc.Ua.PubSub.Transcoding;
 using Opc.Ua.PubSub.Transports;
 using Opc.Ua.Tests;
+using static Opc.Ua.PubSub.Tests.Transcoding.TranscodingTestUtilities;
 using JsonDataSetMessageV2 = Opc.Ua.PubSub.Encoding.Json.JsonDataSetMessage;
 using JsonNetworkMessageV2 = Opc.Ua.PubSub.Encoding.Json.JsonNetworkMessage;
 using UadpDecoder = Opc.Ua.PubSub.Encoding.Uadp.UadpDecoder;
 using UadpEncoder = Opc.Ua.PubSub.Encoding.Uadp.UadpEncoder;
-using static Opc.Ua.PubSub.Tests.Transcoding.TranscodingTestUtilities;
 
 namespace Opc.Ua.PubSub.Tests.Transcoding
 {
@@ -158,7 +158,7 @@ namespace Opc.Ua.PubSub.Tests.Transcoding
             var transport = new CapturingTransport();
             await using PubSubConnection target = NewTarget(transport, wrapper, maxFrameSize: 64);
             await target.EnableAsync().ConfigureAwait(false);
-            var message = NewUadpMessage(
+            PubSub.Encoding.Uadp.UadpNetworkMessage message = NewUadpMessage(
                 PublisherId.FromByte(1), 8, 12, Field("value", new Variant(new string('x', 256))));
             ReadOnlyMemory<byte> encoded = UadpEncoder.EncodeWithSecurityBoundary(
                 message, NewContext().EncodingContext, out int boundary);
@@ -266,6 +266,8 @@ namespace Opc.Ua.PubSub.Tests.Transcoding
             public string TransportProfileUri => Profiles.PubSubUdpUadpTransport;
             public PubSubTransportDirection Direction => PubSubTransportDirection.SendReceive;
             public bool IsConnected { get; private set; }
+
+
             public event EventHandler<PubSubTransportStateChangedEventArgs>? StateChanged
             {
                 add { }

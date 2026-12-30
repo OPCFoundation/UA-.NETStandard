@@ -264,5 +264,4 @@ namespace Opc.Ua.Redundancy.Server
             this ILogger logger,
             Exception exception);
     }
-
 }

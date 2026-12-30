@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer();
             server.Object.NamespaceUris.Append(kBaseNamespaceUri);
             server.Object.ServerUris.Append(kBaseServerUri);
-            EncodeableFactory originalFactory = (EncodeableFactory)server.Object.Factory;
+            var originalFactory = (EncodeableFactory)server.Object.Factory;
             Assert.That(originalFactory.TryGetEncodeableType(
                 DataTypeIds.Range, out IEncodeableType? rangeType), Is.True);
 
@@ -164,7 +164,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer();
             server.Object.NamespaceUris.Append(kBaseNamespaceUri);
             server.Object.ServerUris.Append(kBaseServerUri);
-            EncodeableFactory originalFactory = (EncodeableFactory)server.Object.Factory;
+            var originalFactory = (EncodeableFactory)server.Object.Factory;
             Assert.That(originalFactory.TryGetEncodeableType(
                 DataTypeIds.Range, out IEncodeableType? rangeType), Is.True);
 
@@ -624,7 +624,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer();
             server.Object.NamespaceUris.Append(kBaseNamespaceUri);
             server.Object.ServerUris.Append(kBaseServerUri);
-            EncodeableFactory originalFactory = (EncodeableFactory)server.Object.Factory;
+            var originalFactory = (EncodeableFactory)server.Object.Factory;
             Assert.That(originalFactory.TryGetEncodeableType(
                 DataTypeIds.Range, out IEncodeableType? rangeType), Is.True);
             var preparation = new ChangePreparer(server.Object);
@@ -716,7 +716,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
             var typeTree = new TypeTable(namespaces);
-            EncodeableFactory factory = (EncodeableFactory)EncodeableFactory.Create();
+            var factory = (EncodeableFactory)EncodeableFactory.Create();
             ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);

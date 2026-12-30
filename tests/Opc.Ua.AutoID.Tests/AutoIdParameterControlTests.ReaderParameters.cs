@@ -263,7 +263,7 @@ namespace Opc.Ua.AutoID.Tests
                 .WithRuntimeParameters().BuildAsync().ConfigureAwait(false);
             BaseVariableState tags = ReaderParameter(reader, "TagTypes");
             DateTimeUtc timestamp = tags.Timestamp;
-            Variant selection = Variant.From(new uint[] { 1 }.ToArrayOf());
+            var selection = Variant.From(new uint[] { 1 }.ToArrayOf());
             AttributeWriteResult range = await tags.InvokeWriteAsync(
                 m_fixture.Context, tags, new NumericRange(0), selection, default).ConfigureAwait(false);
             tags.UserAccessLevel = AccessLevels.CurrentRead;

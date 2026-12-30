@@ -45,7 +45,7 @@ namespace Opc.Ua.Mcp
                             ? "Patch identifiers; an empty array means no patches."
                             : "Local server-side File object NodeIds, not host filesystem paths."
                     };
-                    using JsonDocument document = JsonDocument.Parse(schema.ToJsonString());
+                    using var document = JsonDocument.Parse(schema.ToJsonString());
                     tool.InputSchema = document.RootElement.Clone();
                 }
                 return result;

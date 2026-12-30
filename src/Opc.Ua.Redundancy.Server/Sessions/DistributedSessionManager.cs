@@ -135,8 +135,11 @@ namespace Opc.Ua.Redundancy.Server
                 throw new ServiceResultException(status, "The committed session state could not be verified.");
             }
 
-            if (current == null || !MatchesLocalOwner(current, session) ||
-                localNonce.IsNull || current.ServerNonce != localNonce ||
+
+            if (current == null ||
+                !MatchesLocalOwner(current, session) ||
+                localNonce.IsNull ||
+                current.ServerNonce != localNonce ||
                 (localActivation == null
                     ? session.Activated || current.HasActivatedUserIdentity
                     : !IsSameActivation(localActivation, current)))
@@ -1048,7 +1051,10 @@ namespace Opc.Ua.Redundancy.Server
             {
                 SharedSessionEntry? current = await m_sessionStore.TryGetAsync(authenticationToken, cancellationToken)
                     .ConfigureAwait(false);
-                if (current == null || current.SessionId != sessionId || !IsOwnedByThisReplica(current) ||
+
+                if (current == null ||
+                    current.SessionId != sessionId ||
+                    !IsOwnedByThisReplica(current) ||
                     (authoritative && (current.OwnerId == null || current.ServerNonce != committedNonce)))
                 {
                     return;
@@ -1097,10 +1103,10 @@ namespace Opc.Ua.Redundancy.Server
         private static bool IsSameActivation(SharedSessionEntry original, SharedSessionEntry current)
         {
             return (original with
-                {
-                    LastContactAt = current.LastContactAt,
-                    ClientDescription = current.ClientDescription
-                }) == current &&
+            {
+                LastContactAt = current.LastContactAt,
+                ClientDescription = current.ClientDescription
+            }) == current &&
                 original.ClientDescription.IsEqual(current.ClientDescription);
         }
 
@@ -1112,7 +1118,9 @@ namespace Opc.Ua.Redundancy.Server
 
         private bool UsesAuthoritativeActivation(EndpointDescription? endpoint)
         {
-            return m_fastReconnectEnabled && endpoint != null &&
+
+            return m_fastReconnectEnabled &&
+                endpoint != null &&
                 IsSignedChannel(endpoint.SecurityPolicyUri, endpoint.SecurityMode);
         }
 
@@ -1654,5 +1662,4 @@ namespace Opc.Ua.Redundancy.Server
             Message = "Failed to verify committed session request admission.")]
         public static partial void FailedToVerifySessionRequestAdmission(this ILogger logger, Exception exception);
     }
-
 }

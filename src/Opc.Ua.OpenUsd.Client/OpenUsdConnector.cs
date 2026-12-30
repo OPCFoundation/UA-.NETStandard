@@ -1688,8 +1688,7 @@ namespace Opc.Ua.OpenUsd.Client
                     };
                     var toRead = new HistoryReadValueId[]
                     {
-                        new HistoryReadValueId
-                        {
+                        new() {
                             NodeId = b.SourceNodeId,
                             ContinuationPoint = continuationPoint
                         }
@@ -1853,7 +1852,7 @@ namespace Opc.Ua.OpenUsd.Client
                     // session namespace table (unresolved external server references).
                     continue;
                 }
-                NodeId typeDef = ExpandedNodeId.ToNodeId(r.TypeDefinition, m_session.NamespaceUris);
+                var typeDef = ExpandedNodeId.ToNodeId(r.TypeDefinition, m_session.NamespaceUris);
                 list.Add((id, typeDef));
             }
             return list;

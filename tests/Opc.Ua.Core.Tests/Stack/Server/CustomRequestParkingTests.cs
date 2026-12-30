@@ -511,7 +511,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var server = new Mock<IServerBase>();
             server.SetupGet(value => value.MessageContext).Returns(
                 ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
-            var policy = CustomPolicy();
+            DelegateRequestParkingPolicy policy = CustomPolicy();
             if (supplyPolicy)
             {
                 server.As<IRequestParkingPolicySource>().SetupGet(value => value.RequestParkingPolicy).Returns(policy);
@@ -806,6 +806,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_completionCount;
         }
 

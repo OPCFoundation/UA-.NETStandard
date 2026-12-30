@@ -98,7 +98,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static List<WotSpecRequirement> Load(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             var requirements = new List<WotSpecRequirement>();
             foreach (JsonElement entry in
                 document.RootElement.GetProperty("requirements").EnumerateArray())
@@ -126,7 +126,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static IReadOnlyList<string> ReadTargetFrameworks(Assembly assembly, string test)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             if (!document.RootElement.TryGetProperty("testTargetFrameworks", out JsonElement targets) ||
                 !targets.TryGetProperty(test, out JsonElement frameworks))
             {
@@ -141,7 +141,7 @@ namespace Opc.Ua.SpecTraceability
         public static (string Commit, string Repository, string Revision, int PendingCount)
             ReadHeader(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             JsonElement root = document.RootElement;
             JsonElement pinned = root.GetProperty("pinnedTo");
             return (
@@ -157,7 +157,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static List<string> ReadLedgerPaths(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             return [.. document.RootElement
                 .GetProperty("pinnedTo")
                 .GetProperty("ledgers")
@@ -171,7 +171,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static (string Path, string Sha256) ReadInventoryPin(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             JsonElement pin = document.RootElement
                 .GetProperty("pinnedTo")
                 .GetProperty("statementInventory");
@@ -185,7 +185,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static List<WotSpecStatement> LoadStatements(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(ReadInventory(assembly));
+            using var document = JsonDocument.Parse(ReadInventory(assembly));
             var statements = new List<WotSpecStatement>();
             foreach (JsonElement entry in
                 document.RootElement.GetProperty("statements").EnumerateArray())
@@ -213,7 +213,7 @@ namespace Opc.Ua.SpecTraceability
         /// </summary>
         public static WotSpecInventoryHeader ReadInventoryHeader(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(ReadInventory(assembly));
+            using var document = JsonDocument.Parse(ReadInventory(assembly));
             JsonElement root = document.RootElement;
             JsonElement pinned = root.GetProperty("pinnedTo");
             var sources = new List<WotSpecInventorySource>();

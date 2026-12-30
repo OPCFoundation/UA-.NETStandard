@@ -1041,7 +1041,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(
                 contentType?.Parameters,
                 Has.Some.Matches<NameValueHeaderValue>(p =>
-                    p is not null && p.Name == WebApiMediaType.EncodingParameter &&
+                    p is not null &&
+                    p.Name == WebApiMediaType.EncodingParameter &&
                     p.Value == expectedEncoding));
         }
 
@@ -1076,6 +1077,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         {
             public IServiceRequest? LastRequest { get; private set; }
             public SecureChannelContext? LastChannelContext { get; private set; }
+
             /// <summary>
             /// Gets or sets the string table returned in the response header to exercise decoder limits.
             /// </summary>

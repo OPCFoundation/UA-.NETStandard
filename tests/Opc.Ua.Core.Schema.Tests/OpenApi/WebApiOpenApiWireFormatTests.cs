@@ -313,7 +313,7 @@ namespace Opc.Ua.Schema.Tests.OpenApi
             // The encoder writes a field of a fixed rank of two or more as
             // an inline matrix (Part 6, 5.4.5), also for a structure.
             JsonObject document = new WebApiOpenApiGenerator(new ProbeFieldsResolver()).Generate(includeSchemas: true);
-            ServiceMessageContext context = ServiceMessageContext.Create(null);
+            var context = ServiceMessageContext.Create(null);
             using var memory = new MemoryStream();
             using (var encoder = new JsonEncoder(memory, context, JsonEncoderOptions.Compact))
             {
@@ -347,7 +347,7 @@ namespace Opc.Ua.Schema.Tests.OpenApi
             var request = new ReadRequest { MaxAge = double.NaN };
             JsonNode requestBody = Encode(request);
             JsonObject document = new WebApiOpenApiGenerator(new ProbeFieldsResolver()).Generate(includeSchemas: true);
-            ServiceMessageContext context = ServiceMessageContext.Create(null);
+            var context = ServiceMessageContext.Create(null);
             using var memory = new MemoryStream();
             using (var encoder = new JsonEncoder(memory, context, JsonEncoderOptions.Compact))
             {
@@ -416,7 +416,7 @@ namespace Opc.Ua.Schema.Tests.OpenApi
 
         private static JsonNode Encode(IEncodeable message)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(null);
+            var context = ServiceMessageContext.Create(null);
             byte[] json = WebApiBodyCodec.EncodeBody(message, context, JsonEncoderOptions.Compact);
             return JsonNode.Parse(json)!;
         }

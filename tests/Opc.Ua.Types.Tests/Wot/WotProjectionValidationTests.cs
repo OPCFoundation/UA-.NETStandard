@@ -400,7 +400,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument document = Parse(Projection());
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
 
             Assert.Multiple(() =>
             {
@@ -424,7 +424,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             using WotDocument document = Parse(json);
             var diagnostics = new List<WotDiagnostic>();
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             WotDiagnostic? error = diagnostics.Find(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
                 diagnostic.Severity == WotDiagnosticSeverity.Error);

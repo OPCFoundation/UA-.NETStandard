@@ -873,6 +873,11 @@ namespace Opc.Ua
         /// <see cref="NodeState.ReportEventAsync"/> and
         /// <see cref="NodeState.ClearChangeMasksAsync"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="outputArguments"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Uses the protected cause mapping and virtual <see cref="DoTransitionAsync"/>,
         /// not synchronous cause or transition overrides. Subclasses must customize the
@@ -1261,6 +1266,11 @@ namespace Opc.Ua
         /// publication of its transition event and live state changes with
         /// <see cref="NodeState.ReportEventAsync"/> and <see cref="NodeState.ClearChangeMasksAsync"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="outputArguments"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The state remains live and unchanged until notification delivery completes.
         /// Concurrent asynchronous invocations wait for admission; synchronous writes
@@ -1361,7 +1371,8 @@ namespace Opc.Ua
                         {
                             result = prepared.After?.Invoke(
                                 context, this, prepared.TransitionId, prepared.CauseId,
-                                prepared.InputArguments, prepared.OutputArguments) ?? ServiceResult.Good;
+                                prepared.InputArguments, prepared.OutputArguments) ??
+                                ServiceResult.Good;
                         }
                     }
                     catch (Exception ex)
@@ -1454,7 +1465,8 @@ namespace Opc.Ua
                     lock (machine.m_transitionLock)
                     {
                         if (machine.m_asyncTransitionActive ||
-                            machine.m_synchronousAdmissions != 0 || machine.m_dispatchingCompletions)
+                            machine.m_synchronousAdmissions != 0 ||
+                            machine.m_dispatchingCompletions)
                         {
                             // Waiting here can deadlock an already-admitted child's callback against its parent.
                             throw new ServiceResultException(StatusCodes.BadInvalidState);
@@ -1940,7 +1952,8 @@ namespace Opc.Ua
             }
             ServiceResult result = nativeAsync
                 ? before?.Invoke(
-                    context, this, transitionId, causeId, inputArguments, outputArguments) ?? ServiceResult.Good
+                    context, this, transitionId, causeId, inputArguments, outputArguments) ??
+                    ServiceResult.Good
                 : InvokeCallback(
                     before, context, this, transitionId, causeId, inputArguments, outputArguments);
 
@@ -1966,7 +1979,8 @@ namespace Opc.Ua
             bool suppressEvents)
         {
             if (!ReferenceEquals(prepared.Machine, this) ||
-                m_stateRevision != prepared.Revision || GetCurrentStateId() != prepared.FromState)
+                m_stateRevision != prepared.Revision ||
+                GetCurrentStateId() != prepared.FromState)
             {
                 return StatusCodes.BadInvalidState;
             }

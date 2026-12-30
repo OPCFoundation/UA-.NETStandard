@@ -2460,9 +2460,9 @@ namespace Opc.Ua.Wot
             var encoded = new StringBuilder();
             foreach (byte value in Encoding.UTF8.GetBytes(name))
             {
-                if (value is >= (byte)'A' and <= (byte)'Z' or
-                    >= (byte)'a' and <= (byte)'z' or
-                    >= (byte)'0' and <= (byte)'9' or
+                if (value is (>= (byte)'A' and <= (byte)'Z') or
+                    (>= (byte)'a' and <= (byte)'z') or
+                    (>= (byte)'0' and <= (byte)'9') or
                     (byte)'-' or (byte)'.' or (byte)'_' or (byte)'~')
                 {
                     encoded.Append((char)value);
@@ -2903,8 +2903,8 @@ namespace Opc.Ua.Wot
             /// <param name="sourceName">The source name.</param>
             /// <param name="definition">The JSON element.</param>
             /// <param name="supporting">The supporting flag supplied by the caller.</param>
-            /// <param name="enumerated">The enumerated flag supplied by the caller.</param>
             /// <param name="name">The unique affordance name within its kind.</param>
+            /// <param name="enumerated">The enumerated flag supplied by the caller.</param>
             public ResolvedAffordance Add(
                 WotAffordanceKind kind, string name, JsonObject value,
                 ResolvedSource source, string sourceName, JsonElement definition,
@@ -2932,8 +2932,8 @@ namespace Opc.Ua.Wot
             /// Attempts to locate the affordance resolved for a source pointer.
             /// </summary>
             /// <param name="source">The resolved source.</param>
-            /// <param name="member">The resolved affordance.</param>
             /// <param name="pointer">The JSON pointer that identifies the affordance within the source.</param>
+            /// <param name="member">The resolved affordance.</param>
             public bool TryLocate(ResolvedSource source, string pointer, out ResolvedAffordance? member)
             {
                 return m_locations.TryGetValue((source.DocumentHref, pointer), out member);
@@ -2954,7 +2954,9 @@ namespace Opc.Ua.Wot
                     return name;
                 }
                 string stem = "q:d:" +
-                    EncodeDependencyName(source.Source.SourceName) + ":" + EncodeDependencyName(pointer);
+                    EncodeDependencyName(source.Source.SourceName) +
+                    ":" +
+                    EncodeDependencyName(pointer);
                 string candidate = stem;
                 for (int suffix = 1; !Claim(kind, candidate); suffix++)
                 {

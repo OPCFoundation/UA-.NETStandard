@@ -44,6 +44,9 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// <summary>
         /// Imports a document without linking its parent-child relationships.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeSet"/> is <see langword="null"/>.
+        /// </exception>
         public ArrayOf<NodeState> Import(UANodeSet nodeSet)
         {
             if (nodeSet is null)
@@ -274,6 +277,9 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// Additional staged nodes which are not yet part of the address space.
         /// </param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask CompleteDataTypeDefinitionsAsync(
             IServerInternal server,
             IReadOnlyDictionary<NodeId, NodeState>? availableNodes,
@@ -418,8 +424,10 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         private readonly NodeSetImportFactoryRegistry m_factoryRegistry;
         private readonly NodeStateCollection m_importedNodes = [];
         private readonly Dictionary<NodeId, NodeState> m_nodesById = [];
+
         private readonly Dictionary<BaseInstanceState, NodeId> m_parentNodeIds =
             new(BaseInstanceStateReferenceComparer.Instance);
+
         private bool m_completed;
 
         private sealed class BaseInstanceStateReferenceComparer :
@@ -486,9 +494,10 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                         $"NodeSet import factory discriminator '{factory.Discriminator}' " +
                         $"is not valid for node class '{factory.NodeClass}'.")
                 };
-                if (!added && !ContainsSameFactory(
-                    factory,
-                    discriminatorId))
+                if (!added &&
+                    !ContainsSameFactory(
+                        factory,
+                        discriminatorId))
                 {
                     throw new InvalidOperationException(
                         $"A NodeSet import factory is already registered for " +
@@ -702,14 +711,18 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         }
 
         private readonly ISystemContext m_context;
+
         private readonly Dictionary<
             (NodeClass NodeClass, NodeId DiscriminatorId),
             INodeSetImportFactory> m_instanceFactories = [];
+
         private readonly Dictionary<NodeId, INodeSetImportFactory>
             m_methodFactories = [];
+
         private readonly Dictionary<
             (NodeClass NodeClass, NodeId DiscriminatorId),
             INodeSetImportFactory> m_declarationFactories = [];
+
         private readonly HashSet<NodeState> m_factoryCreatedStates =
             new(NodeStateReferenceComparer.Instance);
 

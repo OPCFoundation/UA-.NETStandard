@@ -256,7 +256,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             byte[] document,
             Dictionary<string, ByteString>? contents = null)
         {
-            ByteString bytes = ByteString.From(document);
+            var bytes = ByteString.From(document);
             contents?.Add(WotContentDigest.ToHex(WotContentDigest.Compute(bytes)), bytes);
             await registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
@@ -274,10 +274,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\",\"uav:browseName\":\"pump:PumpType\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=1042\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=1042\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"uav:dataTypeDefinitions\":[" +
@@ -300,10 +304,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"BrokenType\",\"uav:browseName\":\"pump:BrokenType\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=1099\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=1099\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Reading\":{\"type\":\"number\"," +
@@ -317,11 +325,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             return Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\"]," +
                 "\"id\":\"urn:test:plant\"," +
                 "\"title\":\"Plant\",\"uav:browseName\":\"pump:Plant\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=2001\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=2001\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}}");
         }
@@ -331,15 +343,20 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             return Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
                 "\"@type\":[\"Thing\",\"uav:object\"]," +
                 "\"id\":\"urn:test:pump-instance\"," +
                 "\"title\":\"Pump\",\"uav:browseName\":\"pump:Pump\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=2002\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=2002\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"links\":[{\"rel\":\"uav:componentOf\",\"href\":\"" +
-                parentHref + "\"}]}");
+                parentHref +
+                "\"}]}");
         }
 
         private static readonly string[] s_isolatedResourceIds = ["tm-broken", "tm-good"];

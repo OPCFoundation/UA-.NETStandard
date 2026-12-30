@@ -64,7 +64,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         ITaskControlBuilder BindTaskProgramName(
             Func<CancellationToken, ValueTask<DataValue>> read);
 
-
         /// <summary>
         /// Adds the optional standard TaskControlOperation facet.
         /// </summary>
@@ -78,7 +77,6 @@ namespace Opc.Ua.Robotics.Server.Builders
             string browseName,
             Action<ITaskModuleBuilder>? configure = null);
 
-
         /// <summary>
         /// Adds a task module to the optional TaskModules folder.
         /// </summary>
@@ -91,7 +89,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// </summary>
         ITaskControlBuilder Controls(IMotionDeviceBuilder motionDevice);
     }
-
 
     /// <summary>
     /// Builds the standard TaskControlType TaskControlOperation facet.

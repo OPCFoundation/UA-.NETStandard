@@ -267,8 +267,11 @@ internal sealed class CapabilityService : ICapabilityService
         }
         ArrayOf<string> namespaces = session.NamespaceUris is { } table ? table.ToArrayOf() : default;
         NodeId sessionId = session.SessionId;
-        if (m_context is null || !ReferenceEquals(m_context.Session, session) || m_context.Snapshot != snapshot
-            || m_context.SessionId != sessionId || !m_context.Namespaces.Span.SequenceEqual(namespaces.Span))
+        if (m_context is null ||
+            !ReferenceEquals(m_context.Session, session) ||
+            m_context.Snapshot != snapshot ||
+            m_context.SessionId != sessionId ||
+            !m_context.Namespaces.Span.SequenceEqual(namespaces.Span))
         {
             InvalidateCore();
             m_context = new SessionContext(session, snapshot, sessionId, namespaces);
@@ -302,8 +305,8 @@ internal sealed class CapabilityService : ICapabilityService
 
     private CapabilityResult RequiresTarget(SessionContext? context)
     {
-        if (context is null
-            && m_connection.Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.Reconnecting)
+        if (context is null &&
+            m_connection.Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.Reconnecting)
         {
             return new CapabilityResult(CapabilityState.Unknown,
                 "The primary session is temporarily unavailable. Wait for connection recovery and retry.");

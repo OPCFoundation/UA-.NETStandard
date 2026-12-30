@@ -133,7 +133,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
                     environment.m_serverOptions,
                     static services => services.AddLogging(
                         static logging => logging.SetMinimumLevel(LogLevel.Warning)));
-                var builder = Host.CreateApplicationBuilder();
+                HostApplicationBuilder builder = Host.CreateApplicationBuilder();
                 builder.Logging.ClearProviders();
                 builder.Services.AddOpcUa()
                     .AddClient(client =>
@@ -158,7 +158,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 {
                     foreach (Certificate certificate in certificates)
                     {
-                        using Certificate publicCertificate = Certificate.FromRawData(certificate.RawData);
+                        using var publicCertificate = Certificate.FromRawData(certificate.RawData);
                         await userTrust.AddAsync(publicCertificate, ct: cancellationToken).ConfigureAwait(false);
                     }
                 }
@@ -294,7 +294,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             string name = startView
                 ? "RecyclingTestView" + process
                 : "Recycling-" + m_serverOptions.LineId + "-" + ProcessArgument(process);
-            var options = m_serverOptions with
+            RecyclingHostOptions options = m_serverOptions with
             {
                 Role = RecyclingHostRole.ProcessView,
                 Process = process,
@@ -501,12 +501,12 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 client.SecurityConfiguration.TrustedPeerCertificates.OpenStore(telemetry);
             foreach (CertificateEntry certificate in serverCertificates)
             {
-                using Certificate publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
+                using var publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
                 await clientTrust.AddAsync(publicCertificate, ct: cancellationToken).ConfigureAwait(false);
             }
             foreach (CertificateEntry certificate in clientCertificates)
             {
-                using Certificate publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
+                using var publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
                 await serverTrust.AddAsync(publicCertificate, ct: cancellationToken).ConfigureAwait(false);
             }
         }

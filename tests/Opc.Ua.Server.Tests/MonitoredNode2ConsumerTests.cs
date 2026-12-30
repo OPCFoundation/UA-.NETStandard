@@ -106,18 +106,19 @@ namespace Opc.Ua.Server.Tests
             BaseDataVariableState node = CreateNode();
             node.UserAccessLevel = accessLevel;
             node.ValueSource = VariableValueSource.Callback(
-                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                (_, _, ref value) =>
                 {
                     value = new Variant(1);
                     return ServiceResult.Good;
-                }),
+                },
                 null);
             var observer = new Observer();
             node.AddValueObserver(observer);
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             // An unknown session, such as a mock, gets no values.
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(
+                CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -132,7 +133,7 @@ namespace Opc.Ua.Server.Tests
 
             var queued = (DataValue)item.Invocations
                 .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(1) }));
+            Assert.That(observer.Values, Is.EqualTo([new Variant(1)]));
             if (accessLevel == AccessLevels.CurrentRead)
             {
                 Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(1)));
@@ -217,14 +218,14 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             node.ValueSource = VariableValueSource.Callback(
-                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                (_, _, ref value) =>
                 {
                     value = new Variant(7);
                     return ServiceResult.Good;
-                }),
+                },
                 null);
             var observer = new Observer();
-            node.OnReadUserAccessLevel = (ISystemContext context, NodeState _, ref byte value) =>
+            node.OnReadUserAccessLevel = (context, _, ref value) =>
             {
                 value = ReferenceEquals(context, observer.Context) ? AccessLevels.None : AccessLevels.CurrentRead;
                 return ServiceResult.Good;
@@ -233,7 +234,8 @@ namespace Opc.Ua.Server.Tests
             node.AddValueObserver(observer);
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(
+                CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -255,7 +257,7 @@ namespace Opc.Ua.Server.Tests
 
             var queued = (DataValue)item.Invocations
                 .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(7) }));
+            Assert.That(observer.Values, Is.EqualTo([new Variant(7)]));
             if (denies)
             {
                 Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
@@ -284,7 +286,8 @@ namespace Opc.Ua.Server.Tests
                 .Callback(() => thrown++)
                 .Throws(new InvalidOperationException("item"));
             Mock<ISampledDataChangeMonitoredItem> other = CreateItem(2);
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(
+                CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
             try
             {
                 monitoredNode.Add(failing.Object);
@@ -300,7 +303,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             Assert.That(thrown, Is.EqualTo(1));
-            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(7) }));
+            Assert.That(observer.Values, Is.EqualTo([new Variant(7)]));
             foreach (Mock<ISampledDataChangeMonitoredItem> item in new[] { failing, other })
             {
                 Assert.That(

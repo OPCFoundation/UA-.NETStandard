@@ -241,29 +241,37 @@ namespace Opc.Ua.GranulateDrying.Client
         /// Gets the generated mandatory temperature-parameter proxy for ResetMonitoring and common child access.
         /// </summary>
         public ValueTask<MonitoredParameterTypeClient?> TemperatureParametersAsync(
-            CancellationToken cancellationToken = default) =>
-            Proxy.GetTemperatureAsync(m_context.Telemetry, cancellationToken);
+            CancellationToken cancellationToken = default)
+        {
+            return Proxy.GetTemperatureAsync(m_context.Telemetry, cancellationToken);
+        }
 
         /// <summary>
         /// Creates a typed GDD variable.
         /// </summary>
         /// <typeparam name="T">The declared variable value type.</typeparam>
         private GranulateDryingVariable<T> Value<T>(string name, GranulateDryingCodec<T> codec,
-            bool writable = false) =>
-            m_context.Variable(Proxy.ObjectId, codec, writable, Gdd(name));
+            bool writable = false)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, writable, Gdd(name));
+        }
 
         /// <summary>
         /// Creates a typed FunctionStatus response.
         /// </summary>
-        private GranulateDryingVariable<FunctionStatusEnumeration> FunctionStatus(string name) =>
-            Value(name, GranulateDryingCodecs.Enumeration<FunctionStatusEnumeration>());
+        private GranulateDryingVariable<FunctionStatusEnumeration> FunctionStatus(string name)
+        {
+            return Value(name, GranulateDryingCodecs.Enumeration<FunctionStatusEnumeration>());
+        }
 
         /// <summary>
         /// Resolves a common ActualValue under a GDD-named monitored parameter.
         /// </summary>
-        private GranulateDryingVariable<double> Measurement(string parameter) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false,
+        private GranulateDryingVariable<double> Measurement(string parameter)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false,
                 Gdd(parameter), Common("ActualValue"));
+        }
 
         /// <summary>
         /// The connected-session context.
@@ -359,9 +367,11 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Resolves a common ActualValue beneath its GDD declaration.
         /// </summary>
-        private GranulateDryingVariable<double> Measurement(string parameter) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false,
+        private GranulateDryingVariable<double> Measurement(string parameter)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false,
                 Gdd(parameter), Common("ActualValue"));
+        }
 
         /// <summary>
         /// The connected-session context.

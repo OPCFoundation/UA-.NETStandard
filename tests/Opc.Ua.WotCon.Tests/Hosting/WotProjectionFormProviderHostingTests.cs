@@ -133,7 +133,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
 
             private static JsonElement CreateForm(string href)
             {
-                using JsonDocument document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
+                using var document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
                 return document.RootElement.Clone();
             }
         }
@@ -166,6 +166,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
               ]
             }
             """;
+
         private const string Source = /*lang=json,strict*/ """
             {
               "@context":"https://www.w3.org/2022/wot/td/v1.1",
@@ -179,6 +180,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
               }
             }
             """;
+
         private static readonly string[] s_hostSecurity = ["q:p:host"];
     }
 }

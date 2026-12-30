@@ -122,7 +122,7 @@ namespace Opc.Ua.Lds.Tests
             string[] hosts = ["localhost", "127.0.0.1", Utils.GetHostName()];
             foreach (string host in hosts)
             {
-                var url = new UriBuilder(ServerUrl) { Host = host }.Uri;
+                Uri url = new UriBuilder(ServerUrl) { Host = host }.Uri;
                 var configuration = EndpointConfiguration.Create(ClientFixture.Config);
                 using DiscoveryClient client = await DiscoveryClient
                     .CreateAsync(url, configuration, Telemetry, ct: CancellationToken.None)

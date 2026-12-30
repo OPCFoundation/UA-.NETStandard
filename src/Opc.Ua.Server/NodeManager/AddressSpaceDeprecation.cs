@@ -48,7 +48,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public const string AddNodeAsync =
             "Use AddressSpace.AddNodeAsync(instance, new AddNodeOptions { ParentId = parentId, " +
-            "NodeIds = NodeIdAssignment.Assign }, cancellationToken)." + kSee;
+            "NodeIds = NodeIdAssignment.Assign }, cancellationToken)." +
+            kSee;
 
         /// <summary>
         /// Message for <c>CreateNodeAsync</c>.
@@ -62,21 +63,24 @@ namespace Opc.Ua.Server
         /// </summary>
         public const string DeleteNodeAsync =
             "Use AddressSpace.RemoveNodeAsync(nodeId, cancellationToken); pass " +
-            "new RemoveNodeOptions { EmitModelChange = false } to suppress the model change event." + kSee;
+            "new RemoveNodeOptions { EmitModelChange = false } to suppress the model change event." +
+            kSee;
 
         /// <summary>
         /// Message for <c>ReplacePredefinedInstanceSubtypeAsync</c> and <see cref="IPredefinedNodeSubtypeReplacer"/>.
         /// </summary>
         public const string ReplacePredefinedInstanceSubtypeAsync =
             "Use AddressSpace.ReplaceInstanceAsync(existing, replacement, new ReplaceInstanceOptions { ... }, " +
-            "cancellationToken); resolve managers through IAddressSpaceEditorProvider." + kSee;
+            "cancellationToken); resolve managers through IAddressSpaceEditorProvider." +
+            kSee;
 
         /// <summary>
         /// Message for <c>AddReferenceFromNodeAsync</c> and <c>AddExternalReferenceAsync</c>.
         /// </summary>
         public const string AddReferenceAsync =
             "Use AddressSpace.AddReferenceAsync(sourceId, referenceTypeId, isInverse, target.NodeId, " +
-            "cancellationToken), which also emits a model change event after activation." + kSee;
+            "cancellationToken), which also emits a model change event after activation." +
+            kSee;
 
         /// <summary>
         /// Message for <c>SetNamespaces</c>, <c>SetNamespaceIndexes</c> and the <c>NamespaceUris</c> setter.

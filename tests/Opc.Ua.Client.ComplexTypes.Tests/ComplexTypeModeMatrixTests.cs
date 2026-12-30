@@ -214,7 +214,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
             Assert.That(bridge.DictionaryBrowses, Is.Zero);
-            NodeId node = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             if (definitionStatus == StatusCodes.BadUserAccessDenied || maxTypes == 1)
             {
                 StatusCode expected = maxTypes == 1 ? StatusCodes.BadEncodingLimitsExceeded : definitionStatus;
@@ -299,7 +299,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
             await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             bridge.ApplicationNodes = [id];
             Assert.That(builds, Is.Zero);
             IEncodeable? previous = null;
@@ -356,7 +356,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 channel, m_client.Config, new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
             await session.OpenAsync(mode.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             bridge.ApplicationNodes = [id];
             int metadataAttempts = 0;
             bridge.BeforeDispatch = request =>
@@ -460,7 +460,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
             await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
                 .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
             DataValue first = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
             ExtensionObject body = first.WrappedValue.GetExtensionObject();
             Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
@@ -510,56 +510,74 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// <summary>
         /// Creates the reference option set with a selectable high byte and the server's valid-bit mask.
         /// </summary>
-        private static ReferenceFeaturesOptionSet Features(byte high) => new()
+        private static ReferenceFeaturesOptionSet Features(byte high)
         {
-            Value = ByteString.From(0x05, high),
-            ValidBits = ByteString.From(0xFF, 0x03)
-        };
+            return new()
+            {
+                Value = ByteString.From(0x05, high),
+                ValidBits = ByteString.From(0xFF, 0x03)
+            };
+        }
 
         /// <summary>
         /// Creates the vector used to check fractional and negative coordinates.
         /// </summary>
-        private static TestData.Vector FirstVector() => new() { X = 1.25, Y = -2.5, Z = 8 };
+        private static TestData.Vector FirstVector()
+        {
+            return new() { X = 1.25, Y = -2.5, Z = 8 };
+        }
 
         /// <summary>
         /// Creates a distinct vector with a zero coordinate to check array order and default values.
         /// </summary>
-        private static TestData.Vector SecondVector() => new() { X = -9, Y = 0, Z = 3.5 };
+        private static TestData.Vector SecondVector()
+        {
+            return new() { X = -9, Y = 0, Z = 3.5 };
+        }
 
         /// <summary>
         /// Selects the active coordinate of a union, including the case with no active field.
         /// </summary>
-        private static VectorUnion Union(uint selector) => new()
+        private static VectorUnion Union(uint selector)
         {
-            SwitchField = (VectorUnionFields)selector,
-            X = -4.5,
-            Y = 0,
-            Z = 9.75
-        };
+            return new()
+            {
+                SwitchField = (VectorUnionFields)selector,
+                X = -4.5,
+                Y = 0,
+                Z = 9.75
+            };
+        }
 
         /// <summary>
         /// Applies a presence mask to distinguish absent coordinates from present zero values.
         /// </summary>
-        private static VectorWithOptionalFields Optional(uint mask) => new()
+        private static VectorWithOptionalFields Optional(uint mask)
         {
-            EncodingMask = mask,
-            X = -11.25,
-            Y = 6.5,
-            Z = 0
-        };
+            return new()
+            {
+                EncodingMask = mask,
+                X = -11.25,
+                Y = 6.5,
+                Z = 0
+            };
+        }
 
         /// <summary>
         /// Builds scalar and array fields for each member of the vector family.
         /// </summary>
-        private static MultipleVectors Nested() => new()
+        private static MultipleVectors Nested()
         {
-            Vector = FirstVector(),
-            VectorUnion = Union(3),
-            VectorWithOptionalFields = Optional(5),
-            VectorArray = [SecondVector(), FirstVector()],
-            VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
-            VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
-        };
+            return new()
+            {
+                Vector = FirstVector(),
+                VectorUnion = Union(3),
+                VectorWithOptionalFields = Optional(5),
+                VectorArray = [SecondVector(), FirstVector()],
+                VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
+                VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
+            };
+        }
 
         /// <summary>
         /// Pairs a server variable and its declared type with the value expected on both reads.
@@ -700,7 +718,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         private ArrayOf<ReadValueId> PrepareNodes(NamespaceTable namespaces, Sample[] samples,
             List<(BaseVariableState Node, Variant Value, VariableValueSource Source)> saved)
         {
-            var manager = m_host.Server.CurrentInstance.NodeManager.AsyncNodeManagers
+            TestDataNodeManager manager = m_host.Server.CurrentInstance.NodeManager.AsyncNodeManagers
                 .OfType<TestDataNodeManager>().Single();
             NamespaceTable uris = m_host.Server.MessageContext.NamespaceUris;
             var items = new ReadValueId[samples.Length];
@@ -1026,8 +1044,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                         Assert.That(fields["VariantValue"].TryGetStructure(out MatrixOf<IEncodeable> cells),
                             Is.True, path);
                         Assert.That(cells.Dimensions, Is.EqualTo(s_matrixDimensions), path);
-                        ArrayOf<IEncodeable> values = cells.ToArrayOf();
-                        ArrayOf<IEncodeable> models = scalar.VariantValue.GetStructureMatrix<IEncodeable>().ToArrayOf();
+                        var values = cells.ToArrayOf();
+                        var models = scalar.VariantValue.GetStructureMatrix<IEncodeable>().ToArrayOf();
                         Assert.That(values.Count, Is.EqualTo(6), path);
                         for (int i = 0; i < models.Count; i++)
                         {
@@ -1092,32 +1110,39 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         /// Isolated directory for the client and server certificate stores.
         /// </summary>
         private readonly string m_pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+
         /// <summary>
         /// Reference server fixture shared by the delivery modes.
         /// </summary>
         private ServerFixture<InMemoryServer> m_host = null!;
+
         /// <summary>
         /// Client configuration used to open a fresh session for each case.
         /// </summary>
         private ClientFixture m_client = null!;
+
         /// <summary>
         /// Telemetry shared by the server, client and in-memory transport.
         /// </summary>
         private ITelemetryContext m_telemetry = null!;
+
         /// <summary>
         /// Anonymous binary endpoint advertised by the reference server.
         /// </summary>
         private EndpointDescription m_endpoint = null!;
+
         /// <summary>
         /// Reference server variable containing the feature flags.
         /// </summary>
         private static readonly ExpandedNodeId s_features =
             new("DataAccess_OptionSet_Features", ReferenceNamespaces.ReferenceServer);
+
         /// <summary>
         /// Data type identifier expected for the feature flags.
         /// </summary>
         private static readonly ExpandedNodeId s_optionSetType =
             new("ReferenceFeaturesOptionSet", ReferenceNamespaces.ReferenceServer);
+
         /// <summary>
         /// Feature names in the order of their bit positions.
         /// </summary>
@@ -1126,22 +1151,27 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             "Reading", "Writing", "Subscribing", "Browsing", "Calling",
             "History", "Events", "Alarms", "Diagnostics", "Redundancy"
         ];
+
         /// <summary>
         /// Features enabled in the server's original value.
         /// </summary>
         private static readonly string[] s_setFeatures = ["Reading", "Subscribing", "Diagnostics"];
+
         /// <summary>
         /// Features expected after setting the redundancy bit.
         /// </summary>
         private static readonly string[] s_editedFeatures = [.. s_setFeatures, "Redundancy"];
+
         /// <summary>
         /// Shape of the vector matrix nested in a Variant.
         /// </summary>
         private static readonly int[] s_matrixDimensions = [2, 3];
+
         /// <summary>
         /// Coordinate names used to inspect dynamic vector fields.
         /// </summary>
         private static readonly string[] s_coordinates = ["X", "Y", "Z"];
+
         /// <summary>
         /// Scalar and array fields expected in a multiple-vector structure.
         /// </summary>
@@ -1201,34 +1231,42 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// Gets the status substituted for DataTypeDefinition reads to exercise dictionary fallback.
             /// </summary>
             public StatusCode DefinitionStatus { get; init; }
+
             /// <summary>
             /// Invoked after decoding the request and before the in-memory server handles it.
             /// </summary>
             public Action<IServiceRequest>? BeforeDispatch { get; set; }
+
             /// <summary>
             /// Gets or sets the nodes counted as application reads, or an empty list to count all timestamped reads.
             /// </summary>
             public ArrayOf<NodeId> ApplicationNodes { get; set; }
+
             /// <summary>
             /// Gets the number of browse requests for the OPC Binary Schema type system.
             /// </summary>
             public int DictionaryBrowses => Volatile.Read(ref m_dictionaryBrowses);
+
             /// <summary>
             /// Gets the number of matching application read requests, regardless of batch size.
             /// </summary>
             public int Reads => Volatile.Read(ref m_reads);
+
             /// <summary>
             /// Gets attribute reads issued by type discovery, excluding value reads such as keep-alive.
             /// </summary>
             public int MetadataReads => Volatile.Read(ref m_metadataReads);
+
             /// <summary>
             /// Gets the combined number of Browse and BrowseNext requests.
             /// </summary>
             public int Browses => Volatile.Read(ref m_browses);
+
             /// <summary>
             /// Gets a value indicating whether a CreateSession request reached the handler.
             /// </summary>
             public bool SessionCreated { get; private set; }
+
             /// <summary>
             /// Gets the HTTP client created for the in-memory channel, if any.
             /// </summary>
@@ -1237,7 +1275,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// <summary>
             /// Reuses one HTTP client so every request passes through this handler.
             /// </summary>
-            public HttpClient CreateClient(string name) => Client ??= new HttpClient(this, disposeHandler: false);
+            public HttpClient CreateClient(string name)
+            {
+                return Client ??= new HttpClient(this, disposeHandler: false);
+            }
 
             /// <summary>
             /// Dispatches binary requests and optionally substitutes errors for DataTypeDefinition results.
@@ -1262,8 +1303,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Interlocked.Increment(ref m_metadataReads);
                 }
                 if (service is ReadRequest { TimestampsToReturn: TimestampsToReturn.Both } values &&
-                    (ApplicationNodes.IsEmpty || values.NodesToRead.Contains(
-                        item => item.AttributeId == Attributes.Value && ApplicationNodes.Contains(item.NodeId))))
+                    (ApplicationNodes.IsEmpty ||
+                        values.NodesToRead.Contains(
+                            item => item.AttributeId == Attributes.Value && ApplicationNodes.Contains(item.NodeId))))
                 {
                     Interlocked.Increment(ref m_reads);
                 }
@@ -1278,7 +1320,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 }
                 IServiceResponse response = await m_server.Endpoint
                     .ProcessRequestAsync(m_channel, service, cancellationToken).ConfigureAwait(false);
-                if (DefinitionStatus != StatusCodes.Good && service is ReadRequest read &&
+                if (DefinitionStatus != StatusCodes.Good &&
+                    service is ReadRequest read &&
                     response is ReadResponse results)
                 {
                     for (int i = 0; i < read.NodesToRead.Count; i++)
@@ -1312,20 +1355,25 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             /// Server whose message context and dispatcher handle each request.
             /// </summary>
             private readonly InMemoryServer m_server;
+
             /// <summary>
             /// Channel identity supplied to the service dispatcher across requests.
             /// </summary>
             private readonly SecureChannelContext m_channel;
+
             /// <summary>
             /// Count of matching read requests received by the handler.
             /// </summary>
             private int m_reads;
+
             /// <summary>Count of metadata reads.</summary>
             private int m_metadataReads;
+
             /// <summary>
             /// Count of initial and continuation browse requests.
             /// </summary>
             private int m_browses;
+
             /// <summary>
             /// Count of browse requests targeting the binary dictionary root.
             /// </summary>

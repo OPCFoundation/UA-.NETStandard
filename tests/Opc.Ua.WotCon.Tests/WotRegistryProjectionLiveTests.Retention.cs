@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("pinned-read", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "session-leased"));
+            var original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "session-leased"));
             await first.Proxy.UploadAsync(original, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("pinned-read", "v2", ct)
                 .ConfigureAwait(false);
@@ -120,7 +120,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("pinned-read", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "created-writer"));
+            var original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "created-writer"));
             await first.Proxy.UploadAsync(original, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("pinned-read", "v2", ct)
                 .ConfigureAwait(false);
@@ -201,7 +201,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("pinned-read", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString firstBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pending-leased"));
+            var firstBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pending-leased"));
             await first.Proxy.UploadAsync(firstBytes, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("pinned-read", "v2", ct)
                 .ConfigureAwait(false);
@@ -215,7 +215,7 @@ namespace Opc.Ua.WotCon.Tests
             await WaitForPublishedDefaultAsync(logical, "v1").ConfigureAwait(false);
             uint exactHandle = await first.Proxy.OpenAsync(1, ct).ConfigureAwait(false);
             uint logicalHandle = await logical.Proxy.OpenAsync(1, ct).ConfigureAwait(false);
-            ByteString thirdBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pending-third"));
+            var thirdBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pending-third"));
             try
             {
                 await second.SetDefaultVersionAsync("v2", 0, ct).ConfigureAwait(false);
@@ -284,7 +284,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("pinned-read", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "writer-original"));
+            var original = ByteString.From(TestMaterialization.Td("urn:pinned-read", "writer-original"));
             await first.Proxy.UploadAsync(original, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("pinned-read", "v2", ct)
                 .ConfigureAwait(false);
@@ -296,7 +296,7 @@ namespace Opc.Ua.WotCon.Tests
             await WaitForPublishedDefaultAsync(logical, "v1").ConfigureAwait(false);
             WotRegistryResourceClient writer = logicalAlias ? logical : first;
             uint handle = await writer.Proxy.OpenAsync(6, ct).ConfigureAwait(false);
-            ByteString replacement = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pinned-commit"));
+            var replacement = ByteString.From(TestMaterialization.Td("urn:pinned-read", "pinned-commit"));
             try
             {
                 await writer.Proxy.WriteAsync(handle, replacement, ct).ConfigureAwait(false);
@@ -363,7 +363,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("pinned-read", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString firstBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "leased-first"));
+            var firstBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "leased-first"));
             await first.Proxy.UploadAsync(firstBytes, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("pinned-read", "v2", ct)
                 .ConfigureAwait(false);
@@ -424,7 +424,7 @@ namespace Opc.Ua.WotCon.Tests
             (WotRegistryResourceClient third, string assigned) = await group
                 .CreateResourceAsync("pinned-read", "v3", ct).ConfigureAwait(false);
             Assert.That(assigned, Is.EqualTo("v3"));
-            ByteString thirdBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "eligible-third"));
+            var thirdBytes = ByteString.From(TestMaterialization.Td("urn:pinned-read", "eligible-third"));
             await third.Proxy.UploadAsync(thirdBytes, ct: ct).ConfigureAwait(false);
             WotResource after = FindResource(WotRegistryGroups.ThingDescriptions, "pinned-read")!;
             Assert.Multiple(() =>

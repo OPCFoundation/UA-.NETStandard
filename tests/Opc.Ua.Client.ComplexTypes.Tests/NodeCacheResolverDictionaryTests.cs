@@ -33,7 +33,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await using var session = SessionMock.Create();
             var model = new LegacyModel(session);
             model.AddOtherDictionary(failure);
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
             using var system = new ComplexTypeSystem(resolver, model.Telemetry);
 
             await system.LoadOnDemandAsync([model.Type], 2, allowDictionaryFallback: true, default)
@@ -53,7 +53,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await using var session = SessionMock.Create();
             var model = new LegacyModel(session);
             model.Values[model.Dictionary] = () => new DataValue(ByteString.Empty);
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
             using var system = new ComplexTypeSystem(resolver, model.Telemetry);
 
             await Assert.ThrowsAsync<DataTypeNotSupportedException>(() =>
@@ -71,7 +71,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await using var session = SessionMock.Create();
             var model = new LegacyModel(session);
             model.AddOtherDictionary(failure);
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
 
             ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                 () => resolver.LoadDataTypeSystem());
@@ -91,7 +91,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             model.Values[model.Dictionary] = () => chunked && ++reads == 1
                 ? DataValue.FromStatusCode(StatusCodes.BadEncodingLimitsExceeded)
                 : throw new OperationCanceledException();
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
 
             await Assert.CatchAsync<OperationCanceledException>(() => resolver.LoadDataTypeSystem());
         }
@@ -108,7 +108,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             model.Values[model.Dictionary] = () => chunked && ++reads == 1
                 ? DataValue.FromStatusCode(StatusCodes.BadEncodingLimitsExceeded)
                 : throw new ServiceResultException(status);
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
 
             ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                 () => resolver.LoadDataTypeSystem());
@@ -125,7 +125,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await using var session = SessionMock.Create();
             var model = new LegacyModel(session);
             model.AddSharedDescription(sharedEncoding, count);
-            using var resolver = model.CreateResolver();
+            using NodeCacheResolver resolver = model.CreateResolver();
             using var system = new ComplexTypeSystem(resolver, model.Telemetry);
 
             await system.LoadOnDemandAsync([model.Type], 2, allowDictionaryFallback: true, default)
@@ -346,6 +346,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             private readonly NodeId m_system = ObjectIds.OPCBinarySchema_TypeSystem;
             private readonly NodeId m_type;
             private readonly Dictionary<NodeId, List<ReferenceDescription>> m_edges = [];
+
             private static readonly ByteString s_schema = ByteString.From("""
                 <opc:TypeDictionary xmlns:opc="http://opcfoundation.org/BinarySchema/"
                     TargetNamespace="urn:test:legacy" DefaultByteOrder="LittleEndian">

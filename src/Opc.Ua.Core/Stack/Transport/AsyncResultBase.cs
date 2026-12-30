@@ -470,5 +470,4 @@ namespace Opc.Ua
             Message = "Unexpected error handling timeout for ChannelAsyncResult operation.")]
         public static partial void AsyncResultBaseLogMessage3(this ILogger logger, global::System.Exception? exception);
     }
-
 }

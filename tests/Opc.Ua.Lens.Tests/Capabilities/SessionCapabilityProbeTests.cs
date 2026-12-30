@@ -35,9 +35,11 @@ public sealed class SessionCapabilityProbeTests
         Assert.That(result.Reason, Does.Contain("advertises"));
         session.Verify(value => value.ReadAsync(
             null, 0, TimestampsToReturn.Neither,
-            It.Is<ArrayOf<ReadValueId>>(attributes => attributes.Count == 2
-                && attributes[0].NodeId == s_target && attributes[0].AttributeId == Attributes.AccessLevel
-                && attributes[1].NodeId == s_target && attributes[1].AttributeId == Attributes.UserAccessLevel),
+            It.Is<ArrayOf<ReadValueId>>(attributes => attributes.Count == 2 &&
+                attributes[0].NodeId == s_target &&
+                attributes[0].AttributeId == Attributes.AccessLevel &&
+                attributes[1].NodeId == s_target &&
+                attributes[1].AttributeId == Attributes.UserAccessLevel),
             CancellationToken.None), Times.Once);
         session.VerifyNoOtherCalls();
     }
@@ -80,9 +82,9 @@ public sealed class SessionCapabilityProbeTests
         Assert.That(result.State, Is.EqualTo((CapabilityState)expected));
         session.Verify(value => value.ReadAsync(
             null, 0, TimestampsToReturn.Neither,
-            It.Is<ArrayOf<ReadValueId>>(attributes => attributes.Count == 2
-                && attributes[0].AttributeId == Attributes.Executable
-                && attributes[1].AttributeId == Attributes.UserExecutable),
+            It.Is<ArrayOf<ReadValueId>>(attributes => attributes.Count == 2 &&
+                attributes[0].AttributeId == Attributes.Executable &&
+                attributes[1].AttributeId == Attributes.UserExecutable),
             CancellationToken.None), Times.Once);
         session.VerifyNoOtherCalls();
     }
@@ -199,8 +201,9 @@ public sealed class SessionCapabilityProbeTests
         Assert.That(result.Reason, Does.Contain("Browsing this target succeeded"));
         session.Verify(value => value.BrowseAsync(
             null, null, 1,
-            It.Is<ArrayOf<BrowseDescription>>(descriptions => descriptions.Count == 1
-                && descriptions[0].NodeId == s_target && descriptions[0].IncludeSubtypes),
+            It.Is<ArrayOf<BrowseDescription>>(descriptions => descriptions.Count == 1 &&
+                descriptions[0].NodeId == s_target &&
+                descriptions[0].IncludeSubtypes),
             CancellationToken.None), Times.Once);
         session.Verify(value => value.BrowseNextAsync(
             null, true,
@@ -357,12 +360,14 @@ public sealed class SessionCapabilityProbeTests
     }
 
     private static readonly NodeId s_target = new("target", 0);
+
     private static readonly TestCaseData[] s_attributeCases =
     [
         new(StatusCodes.BadUserAccessDenied, (int)CapabilityState.Denied),
         new(StatusCodes.BadNodeIdUnknown, (int)CapabilityState.Unsupported),
         new(StatusCodes.BadTimeout, (int)CapabilityState.Unknown)
     ];
+
     private static readonly TestCaseData[] s_browseCases =
     [
         new(StatusCodes.Good, (int)CapabilityState.Supported),
@@ -370,5 +375,6 @@ public sealed class SessionCapabilityProbeTests
         new(StatusCodes.BadNodeIdUnknown, (int)CapabilityState.Unsupported),
         new(StatusCodes.BadCommunicationError, (int)CapabilityState.Unknown)
     ];
+
     private static readonly StatusCode[] s_cleanupCases = [StatusCodes.BadTimeout, StatusCodes.BadServiceUnsupported];
 }

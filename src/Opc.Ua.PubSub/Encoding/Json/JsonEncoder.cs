@@ -520,7 +520,8 @@ namespace Opc.Ua.PubSub.Encoding.Json
                 default:
                     throw new ArgumentException(
                         "Part 14 §7.2.5.5 defines no JSON discovery message for " +
-                        message.DiscoveryType.ToString() + ".",
+                        message.DiscoveryType.ToString() +
+                        ".",
                         nameof(message));
             }
         }
@@ -608,6 +609,7 @@ namespace Opc.Ua.PubSub.Encoding.Json
                 ApplicationType = info.ApplicationType
             };
         }
+
         private static void WriteStringArray(
             Utf8JsonWriter writer,
             ArrayOf<string> values)

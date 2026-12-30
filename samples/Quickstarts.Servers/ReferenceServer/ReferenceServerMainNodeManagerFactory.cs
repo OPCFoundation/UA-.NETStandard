@@ -31,7 +31,6 @@ namespace Quickstarts.ReferenceServer
                 m_server.AsNodeProviderContext(), m_applicationConfiguration, m_serverConfigurationOptions);
         }
 
-
         private readonly ApplicationConfiguration m_applicationConfiguration;
         private readonly IServerInternal m_server;
         private readonly ServerConfigurationOptions? m_serverConfigurationOptions;

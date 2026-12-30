@@ -103,5 +103,4 @@ namespace Opc.Ua.Redundancy
             Message = "Raft consensus replica failed to start for leader election.")]
         public static partial void RaftConsensusReplicaFailedToStart(this ILogger logger, Exception exception);
     }
-
 }

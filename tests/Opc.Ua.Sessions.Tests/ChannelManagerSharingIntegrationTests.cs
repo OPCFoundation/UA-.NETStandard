@@ -313,7 +313,7 @@ namespace Opc.Ua.Sessions.Tests
             {
                 SubscriptionEngineFactory = DefaultSubscriptionEngineFactory.Instance
             };
-            var builder = new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
                 .UseEndpoint(endpoint)
                 .UseSessionFactory(factory)
                 .WithReconnectPolicy(p => p with { MaxRetries = 2, InitialDelay = TimeSpan.FromMilliseconds(10) })

@@ -625,7 +625,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Argument argument = CreateArgument(name);
             using var encoder = new JsonEncoder(context);
             encoder.WriteEncodeable("UaBody", argument, argument.TypeId);
-            using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
             string body = document.RootElement.GetProperty("UaBody").GetRawText();
             return new ExtensionObject(argument.TypeId, body);
         }

@@ -79,7 +79,7 @@ namespace Opc.Ua.CranesHoists.Client
             {
                 return new ValueTask<ArrayOf<CraneEntry>>(ArrayOf<CraneEntry>.Empty);
             }
-            NodeId deviceSet = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
+            var deviceSet = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
             return DiscoverAsync(deviceSet, cancellationToken);
         }
 
@@ -104,9 +104,11 @@ namespace Opc.Ua.CranesHoists.Client
             for (int i = 0; i < references.Count; i++)
             {
                 ReferenceDescription reference = references[i];
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
-                if (!node.IsNull && seen.Add(node) &&
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+
+                if (!node.IsNull &&
+                    seen.Add(node) &&
                     await IsTypeAsync(type, CraneElementKind.System, cancellationToken).ConfigureAwait(false))
                 {
                     entries.Add(new CraneEntry(node, reference.BrowseName, reference.DisplayName, type,
@@ -142,7 +144,7 @@ namespace Opc.Ua.CranesHoists.Client
                 for (int i = 0; i < children.Count; i++)
                 {
                     ReferenceDescription child = children[i];
-                    NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                    var id = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                     if (id.IsNull || !visited.Add(id))
                     {
                         continue;
@@ -153,7 +155,7 @@ namespace Opc.Ua.CranesHoists.Client
                             StatusCodes.BadTooManyOperations,
                             "The crane inventory exceeds the configured object bound.");
                     }
-                    NodeId type = ExpandedNodeId.ToNodeId(child.TypeDefinition, Session.NamespaceUris);
+                    var type = ExpandedNodeId.ToNodeId(child.TypeDefinition, Session.NamespaceUris);
                     CraneElementKind? kind = await ClassifyAsync(type, cancellationToken).ConfigureAwait(false);
                     if (kind == CraneElementKind.System)
                     {
@@ -231,7 +233,7 @@ namespace Opc.Ua.CranesHoists.Client
         {
             RequireNodeId(nodeId);
             INode node = await Session.NodeCache.GetNodeAsync(nodeId, cancellationToken).ConfigureAwait(false);
-            NodeId type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
             CraneElementKind? kind = await ClassifyAsync(type, cancellationToken).ConfigureAwait(false);
             return kind.HasValue
                 ? new CraneEntry(nodeId, node.BrowseName, node.DisplayName, type, kind.Value)
@@ -319,7 +321,7 @@ namespace Opc.Ua.CranesHoists.Client
                     entry.NodeId, relationship, (uint)NodeClass.Object, cancellationToken).ConfigureAwait(false);
                 foreach (ReferenceDescription reference in references)
                 {
-                    NodeId target = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                     if (!target.IsNull)
                     {
                         relationships.Add(new CraneRelationship(entry.NodeId, reference.ReferenceTypeId, target));
@@ -358,7 +360,9 @@ namespace Opc.Ua.CranesHoists.Client
                 [new QualifiedName(Di.BrowseNames.Model, ns)],
                 [new QualifiedName(Di.BrowseNames.ProductCode, ns)]
             ], cancellationToken).ConfigureAwait(false);
-            if (fields[0].IsNull || fields[1].IsNull ||
+
+            if (fields[0].IsNull ||
+                fields[1].IsNull ||
                 (entry.Kind is CraneElementKind.System or CraneElementKind.MotionDevice && fields[2].IsNull))
             {
                 throw ServiceResultException.Create(StatusCodes.BadNoData, "A required nameplate field is absent.");
@@ -442,7 +446,7 @@ namespace Opc.Ua.CranesHoists.Client
         /// </summary>
         private ValueTask<bool> IsTypeAsync(NodeId type, CraneElementKind kind, CancellationToken cancellationToken)
         {
-            NodeId expected = NodeId.Create(
+            var expected = NodeId.Create(
                 CraneSignals.TypeId(kind), CranesHoistsModel.NamespaceUri, Session.NamespaceUris);
             return type.IsNull
                 ? new ValueTask<bool>(false)
@@ -470,10 +474,14 @@ namespace Opc.Ua.CranesHoists.Client
                         IncludeSubtypes = true
                     });
                 }
-                requests.Add(new BrowsePath { StartingNode = root, RelativePath = new RelativePath
+                requests.Add(new BrowsePath
                 {
-                    Elements = elements.ToArrayOf()
-                } });
+                    StartingNode = root,
+                    RelativePath = new RelativePath
+                    {
+                        Elements = elements.ToArrayOf()
+                    }
+                });
             }
             TranslateBrowsePathsToNodeIdsResponse response = await Session.TranslateBrowsePathsToNodeIdsAsync(
                 null, requests.ToArrayOf(), cancellationToken).ConfigureAwait(false);
@@ -495,7 +503,7 @@ namespace Opc.Ua.CranesHoists.Client
                         root, paths[result.Count][^1], path.Targets.Count,
                         path.Targets.Count == 0 ? uint.MaxValue : path.Targets[0].RemainingPathIndex);
                 }
-                NodeId id = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, Session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, Session.NamespaceUris);
                 if (id.IsNull)
                 {
                     throw ServiceResultException.Create(

@@ -81,6 +81,7 @@ namespace Opc.Ua.GMS.Tests
         /// <summary>
         /// Requires a child with both the expected CLR type and exact namespace-qualified browse name.
         /// </summary>
+        /// <typeparam name="T">The expected CLR type of the child node.</typeparam>
         public static T RequireChild<T>(
             SystemContext context,
             NodeState parent,

@@ -70,7 +70,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         [TestCase(ValueRanks.TwoDimensions, 1, false)]
         public void BinaryStructureRoundTripPreservesEnumerationSymbols(int valueRank, int numericValue, bool registerType)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(Telemetry);
+            var context = ServiceMessageContext.Create(Telemetry);
             const string namespaceUri = "urn:enum-symbol-regression";
             ushort namespaceIndex = context.NamespaceUris.GetIndexOrAppend(namespaceUri);
             var enumId = new NodeId(1, namespaceIndex);
@@ -122,7 +122,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
 
             using var jsonEncoder = new JsonEncoder(context, JsonEncoderOptions.RawData);
             jsonEncoder.WriteEncodeable("Machine", decoded, ExpandedNodeId.Null);
-            using JsonDocument json = JsonDocument.Parse(jsonEncoder.CloseAndReturnText());
+            using var json = JsonDocument.Parse(jsonEncoder.CloseAndReturnText());
             JsonElement state = json.RootElement.GetProperty("Machine").GetProperty("State");
             string expected = registerType && numericValue == 1 ? "On_1" : numericValue.ToString(CultureInfo.InvariantCulture);
             if (valueRank == ValueRanks.Scalar)
@@ -144,7 +144,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             [Values] bool isNull,
             [Values] bool registerType)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(Telemetry);
+            var context = ServiceMessageContext.Create(Telemetry);
             const string namespaceUri = "urn:enum-array-null-regression";
             ushort namespaceIndex = context.NamespaceUris.GetIndexOrAppend(namespaceUri);
             var enumId = new NodeId(1, namespaceIndex);
@@ -201,7 +201,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             [Values] bool useParser,
             [Values("Missing", "Null", "Value", "Unknown")] string valueKind)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(Telemetry);
+            var context = ServiceMessageContext.Create(Telemetry);
             const string namespaceUri = "urn:xml-enum-regression";
             ushort namespaceIndex = context.NamespaceUris.GetIndexOrAppend(namespaceUri);
             var enumId = new NodeId(1, namespaceIndex);

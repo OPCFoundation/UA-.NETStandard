@@ -301,5 +301,4 @@ namespace Quickstarts.ReferenceServer
             Message = "Invalid reverse connect URL: {Url}")]
         public static partial void InvalidReverseConnectUrl(this ILogger logger, UriFormatException ex, string url);
     }
-
 }

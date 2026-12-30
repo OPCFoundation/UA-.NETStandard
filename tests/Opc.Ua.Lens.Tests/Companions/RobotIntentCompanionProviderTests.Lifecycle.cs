@@ -304,7 +304,7 @@ public sealed partial class RobotIntentCompanionProviderTests
         var test = new RoboticsTaskTestContext();
         test.Services.TranslateHandler = (path, _) =>
             path.StartingNode == test.LeaseChannel &&
-                path.RelativePath.Elements[^1].TargetName.Name == "LeaseExpiry"
+            path.RelativePath.Elements[^1].TargetName.Name == "LeaseExpiry"
                 ? new BrowsePathResult { StatusCode = StatusCodes.BadNoMatch }
                 : test.Services.Translate(path);
         test.Services.SetValue(test.LeaseHolder, Variant.From(test.SessionId));

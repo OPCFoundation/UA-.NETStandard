@@ -293,7 +293,7 @@ namespace Opc.Ua.OpenUsd.Connector.Viewer
         [SupportedOSPlatform("windows")]
         private BoundedCompositionViewportPresenter CreateD3D12Presenter()
         {
-            D3D12SilkGraphicsDevice device = D3D12SilkGraphicsDevice.Create(useWarp: false);
+            var device = D3D12SilkGraphicsDevice.Create(useWarp: false);
             UsdViewportRenderer? renderer = null;
             try
             {

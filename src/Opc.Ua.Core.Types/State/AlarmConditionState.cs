@@ -164,7 +164,8 @@ namespace Opc.Ua
             }
             UpdateShelvingState(context, false, false, 0);
             NotifyStateChange(context);
-            if (AutoReportStateChanges && EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
+            // Condition states always have EnabledState and Id after construction.
+            if (AutoReportStateChanges && EnabledState!.Id!.Value)
             {
                 Message!.Value = message; // ConditionState.Initialize creates Message
                 ReportStateChange(context, false);
@@ -1107,7 +1108,8 @@ namespace Opc.Ua
                 t_expiring = (this, shelving);
                 try
                 {
-                    OnTimedUnshelve?.Invoke((ISystemContext)state!, this); // Timer state is the system context passed at construction
+                    // Timer state is the system context passed at construction.
+                    OnTimedUnshelve?.Invoke((ISystemContext)state!, this);
                 }
                 finally
                 {

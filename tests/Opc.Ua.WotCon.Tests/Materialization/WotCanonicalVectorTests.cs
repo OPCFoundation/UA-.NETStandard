@@ -71,9 +71,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 var namespaces = new NamespaceTable();
                 string allocation = test.GetProperty("namespaceUri").GetString()!;
                 ushort ns = namespaces.GetIndexOrAppend(allocation);
-                NodeId childId = ExpandedNodeId.ToNodeId(
+                var childId = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse(test.GetProperty("projectionId").GetString()!), namespaces);
-                NodeId parentId = ExpandedNodeId.ToNodeId(
+                var parentId = ExpandedNodeId.ToNodeId(
                     ExpandedNodeId.Parse(test.GetProperty("parentId").GetString()!), namespaces);
                 var context = new WotCanonicalViewGraphContext("urn:vectors:server", allocation, namespaces, []);
                 WotCanonicalViewState state = WotProjectionViewBuilder.PrepareCanonicalGraph(context, null,
@@ -107,7 +107,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             return members.EnumerateArray().Select(member =>
             {
-                ExpandedNodeId identity = ExpandedNodeId.Parse(member.GetString()!);
+                var identity = ExpandedNodeId.Parse(member.GetString()!);
                 if (!string.IsNullOrEmpty(identity.NamespaceUri))
                 {
                     namespaces.GetIndexOrAppend(identity.NamespaceUri);

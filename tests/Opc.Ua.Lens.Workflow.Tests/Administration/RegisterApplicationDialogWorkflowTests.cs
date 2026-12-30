@@ -227,23 +227,26 @@ public sealed class RegisterApplicationDialogWorkflowTests
     private static readonly string[] s_eachRegistrationModeReturnsAcceptedIntentAndKeepsBothCertificExpected =
     [
         "opc.tcp://assembly.example.test:4840",
-        "https://assembly.test",
+        "https://assembly.test"
     ];
+
     private static readonly string[] s_eachRegistrationModeReturnsAcceptedIntentAndKeepsBothCertificExpected2 =
     [
         "DA",
-        "HA",
+        "HA"
     ];
+
     private static readonly string[] s_listInputUsesDocumentedDelimitersAndOptionalWhitespaceBecomesExpected =
     [
         "opc.tcp://first.test",
         "opc.tcp://second.test",
-        "opc.tcp://first.test",
+        "opc.tcp://first.test"
     ];
+
     private static readonly string[] s_listInputUsesDocumentedDelimitersAndOptionalWhitespaceBecomesExpected2 =
     [
         "DA",
         "HA",
-        "DA",
+        "DA"
     ];
 }

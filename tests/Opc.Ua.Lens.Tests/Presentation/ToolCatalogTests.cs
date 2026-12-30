@@ -31,7 +31,7 @@ public sealed class ToolCatalogTests
     {
         List<PluginKind> registered = PluginRegistry.All.ToList().ConvertAll(registration => registration.Kind);
 
-        List<PluginKind> catalogued = ToolCatalog.Build().ToList()
+        var catalogued = ToolCatalog.Build().ToList()
             .SelectMany(group => group.Tools.ToList())
             .Select(entry => entry.Kind)
             .ToList();
@@ -64,7 +64,7 @@ public sealed class ToolCatalogTests
     {
         ArrayOf<ToolCatalogGroup> groups = ToolCatalog.Build(query);
 
-        List<PluginKind> kinds = groups.ToList()
+        var kinds = groups.ToList()
             .SelectMany(group => group.Tools.ToList()).Select(entry => entry.Kind).ToList();
         Assert.That(kinds, Does.Contain(PluginKind.Subscription));
         Assert.That(groups.ToList().All(group => group.Tools.Count > 0), Is.True);
@@ -107,7 +107,7 @@ public sealed class ToolCatalogTests
     [Test]
     public void OfflineCatalogRetainsEveryDocumentAndDistinguishesLocalFromLiveOperations()
     {
-        List<ToolCatalogEntry> entries = ToolCatalog.Build().ToList()
+        var entries = ToolCatalog.Build().ToList()
             .SelectMany(group => group.Tools.ToList()).ToList();
 
         Assert.That(entries, Has.Count.EqualTo(PluginRegistry.All.Count));

@@ -53,6 +53,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Encodes the deterministic canonical ReadRequest corpus message.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="encoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void ReadRequest(IEncoder encoder)
         {
             if (encoder == null)
@@ -65,6 +68,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Encodes the deterministic canonical ReadResponse corpus message.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="encoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void ReadResponse(IEncoder encoder)
         {
             if (encoder == null)
@@ -77,6 +83,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Encodes the deterministic canonical PublishResponse corpus message.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="encoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void PublishResponse(IEncoder encoder)
         {
             if (encoder == null)
@@ -89,6 +98,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Encodes the deterministic canonical WriteRequest corpus message.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="encoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void WriteRequest(IEncoder encoder)
         {
             if (encoder == null)

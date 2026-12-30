@@ -389,7 +389,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Encoding.UTF8.GetBytes(Projection(annotation)));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
 
             Assert.Multiple(() =>
             {

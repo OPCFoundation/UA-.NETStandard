@@ -84,7 +84,7 @@ namespace Opc.Ua.AutoID.Server
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!m_images.TryGetValue(name, out var image))
+                if (!m_images.TryGetValue(name, out (IFileTypeBinding Binding, int MaximumBytes) image))
                 {
                     throw ServiceResultException.Create(StatusCodes.BadNotFound, "The image slot is not configured.");
                 }

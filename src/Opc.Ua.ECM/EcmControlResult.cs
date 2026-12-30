@@ -25,8 +25,12 @@ namespace Opc.Ua.ECM
         {
             if (StatusCode.IsBad(status))
             {
-                if (returnCode.HasValue || modeId != 0 || currentTimeToDestination != 0 ||
-                    regularTimeToOperate != 0 || timeMinLengthOfStay != 0 || currentTimeToOperate != 0)
+                if (returnCode.HasValue ||
+                    modeId != 0 ||
+                    currentTimeToDestination != 0 ||
+                    regularTimeToOperate != 0 ||
+                    timeMinLengthOfStay != 0 ||
+                    currentTimeToOperate != 0)
                 {
                     throw new ArgumentException("Bad Call status has no interpretable device outputs.");
                 }
@@ -42,8 +46,11 @@ namespace Opc.Ua.ECM
             ValidateDuration(regularTimeToOperate, nameof(regularTimeToOperate));
             ValidateDuration(timeMinLengthOfStay, nameof(timeMinLengthOfStay));
             ValidateDuration(currentTimeToOperate, nameof(currentTimeToOperate));
-            if (StatusCode.IsUncertain(status) && (currentTimeToDestination != 0 ||
-                regularTimeToOperate != 0 || timeMinLengthOfStay != 0 || currentTimeToOperate != 0))
+            if (StatusCode.IsUncertain(status) &&
+                (currentTimeToDestination != 0 ||
+                    regularTimeToOperate != 0 ||
+                timeMinLengthOfStay != 0 ||
+                currentTimeToOperate != 0))
             {
                 throw new ArgumentException("Rejected device commands require zero timing outputs.");
             }

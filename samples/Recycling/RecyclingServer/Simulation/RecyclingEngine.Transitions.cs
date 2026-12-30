@@ -95,15 +95,19 @@ namespace Opc.Ua.Recycling
                     ElectricalDemandWatts = 0,
                     ThermalDemandWatts = 0,
                     JamAlarm = faults.Any(window => window.Kind == RecyclingEquipmentFault.Jam &&
-                        window.StartTick <= m_tick && m_tick < window.EndTick),
-                    JamEvents = checked(m_stages[stage].JamEvents + faults.Count(window =>
-                        window.Kind == RecyclingEquipmentFault.Jam && window.StartTick == m_tick)),
+                        window.StartTick <= m_tick &&
+                        m_tick < window.EndTick),
+                    JamEvents = checked(m_stages[stage].JamEvents +
+                        faults.Count(window =>
+                            window.Kind == RecyclingEquipmentFault.Jam && window.StartTick == m_tick)),
                     StrandBreakAlarm = faults.Any(window => window.Kind == RecyclingEquipmentFault.StrandBreak &&
-                        window.StartTick <= m_tick && m_tick < window.EndTick),
-                    StrandBreakEvents = checked(m_stages[stage].StrandBreakEvents + faults.Count(window =>
-                        window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick == m_tick))
+                        window.StartTick <= m_tick &&
+                        m_tick < window.EndTick),
+                    StrandBreakEvents = checked(m_stages[stage].StrandBreakEvents +
+                        faults.Count(window =>
+                            window.Kind == RecyclingEquipmentFault.StrandBreak && window.StartTick == m_tick))
                 };
-                List<MaterialParcel> queue = m_parcels.Where(parcel => parcel.Stage == stage)
+                var queue = m_parcels.Where(parcel => parcel.Stage == stage)
                     .OrderBy(static parcel => parcel.Id).ToList();
                 if (!m_available.Contains(recipe.Process))
                 {
@@ -261,7 +265,7 @@ namespace Opc.Ua.Recycling
                 bool evaporation = stage is 14 or 16;
                 if (removal.Total > 0)
                 {
-                    var waste = parcel with
+                    MaterialParcel waste = parcel with
                     {
                         Id = Id(),
                         Contributions = removed,
@@ -335,7 +339,7 @@ namespace Opc.Ua.Recycling
                     }
                     ArrayOf<SourceContribution> merged = MaterialLedger.Merge(contributions);
                     MaterialMass mass = MaterialLedger.Sum(merged.Span.ToArray().Select(static source => source.Mass));
-                    ArrayOf<long> holdIds = holds.Order().ToArrayOf();
+                    var holdIds = holds.Order().ToArrayOf();
                     if (AboveLimit(mass.ColoredPolymer, mass.Dry, m_configuration.ColorLimitPpm))
                     {
                         holdIds = AddHold(holdIds, stage, "color");
@@ -381,7 +385,8 @@ namespace Opc.Ua.Recycling
             private void AdmitSource()
             {
                 if (m_sourceBatches >= m_configuration.PlannedSourceBatches ||
-                    !m_available.Contains(RecyclingProcess.Collection) || !m_stages[0].Enabled)
+                    !m_available.Contains(RecyclingProcess.Collection) ||
+                    !m_stages[0].Enabled)
                 {
                     return;
                 }

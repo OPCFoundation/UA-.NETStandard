@@ -14,15 +14,18 @@ using NUnit.Framework;
 namespace Opc.Ua.Tools.Tests
 {
     /// <summary>
+    /// <para>
     /// Contract tests for .github/scripts/get-path-relevance.ps1, which decides
     /// whether a pull request's changes are worth building.
-    ///
+    /// </para>
+    /// <para>
     /// This rule fails dangerously in one direction only. Calling a real change
     /// irrelevant skips the build, test and NativeAOT jobs while the required
     /// 'build-and-test summary' still reports success, so a broken change merges
     /// behind a green check. Calling an irrelevant change relevant only wastes
     /// runner time. The cases below therefore concentrate on inputs that are
     /// easy to forget: generator inputs, test fixtures and build configuration.
+    /// </para>
     /// </summary>
     [TestFixture]
     public sealed class CiPathRelevanceTests

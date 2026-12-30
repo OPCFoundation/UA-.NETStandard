@@ -451,7 +451,8 @@ namespace Opc.Ua.SourceGeneration
                     modelUri,
                     prefix ?? string.Empty,
                     path ?? string.Empty,
-                    "referenced assembly '" + accessorProvider.AssemblyName +
+                    "referenced assembly '" +
+                    accessorProvider.AssemblyName +
                     "' already provides generated fluent accessors.");
                 return false;
             }
@@ -477,7 +478,8 @@ namespace Opc.Ua.SourceGeneration
                         modelUri,
                         prefix ?? string.Empty,
                         path ?? string.Empty,
-                        "model producer '" + reference.AssemblyName +
+                        "model producer '" +
+                        reference.AssemblyName +
                         "' has a malformed model dependency payload.");
                     return false;
                 }
@@ -493,8 +495,11 @@ namespace Opc.Ua.SourceGeneration
             if (matchingProducers.Count == 0)
             {
                 string reason = producers.Count > 0
-                    ? "model producer '" + producers[0].Reference.AssemblyName +
-                        "' supplies prefix '" + producers[0].Reference.Prefix + "'."
+                    ? "model producer '" +
+                        producers[0].Reference.AssemblyName +
+                        "' supplies prefix '" +
+                        producers[0].Reference.Prefix +
+                        "'."
                     : "no payload-bearing referenced model producer supplies the target model.";
                 reportDiagnostic?.Invoke(
                     modelUri,
@@ -513,7 +518,8 @@ namespace Opc.Ua.SourceGeneration
                         modelUri,
                         prefix ?? string.Empty,
                         path ?? string.Empty,
-                        "model producer '" + reference.AssemblyName +
+                        "model producer '" +
+                        reference.AssemblyName +
                         "' has unknown legacy fluent-accessor capability.");
                     return false;
                 }
@@ -523,7 +529,8 @@ namespace Opc.Ua.SourceGeneration
                         modelUri,
                         prefix ?? string.Empty,
                         path ?? string.Empty,
-                        "model producer '" + reference.AssemblyName +
+                        "model producer '" +
+                        reference.AssemblyName +
                         "' already contains fluent accessors.");
                     return false;
                 }

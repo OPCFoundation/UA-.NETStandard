@@ -109,8 +109,8 @@ namespace Opc.Ua.Redundancy.Server.Tests
             await using var behind = new ReplicatedSharedKeyValueStore(
                 ReplicaId.FromUInt64(2), network.CreateTransport(), time, CrdtReaderOptions.Default);
             const string key = "session/clock";
-            ByteString original = ByteString.From(new byte[] { 1 });
-            ByteString update = ByteString.From(new byte[] { 2 });
+            var original = ByteString.From(new byte[] { 1 });
+            var update = ByteString.From(new byte[] { 2 });
             _ = await behind.TryGetAsync(key).ConfigureAwait(false);
 
             await ahead.SetAsync(key, original).ConfigureAwait(false);

@@ -604,7 +604,7 @@ namespace Opc.Ua.Core.Tests.Redundancy
         {
             var time = new FakeTimeProvider();
             using var store = new InMemorySharedKeyValueStore();
-            ByteString unrelatedRecord = ByteString.From(new byte[] { 1, 2 });
+            var unrelatedRecord = ByteString.From(new byte[] { 1, 2 });
             await store.SetAsync(LeaseKey, unrelatedRecord).ConfigureAwait(false);
             await using SharedStoreLeaseElection election = CreateElection(store, "A", time);
 
@@ -631,7 +631,7 @@ namespace Opc.Ua.Core.Tests.Redundancy
             await using var election = new SharedStoreLeaseElection(
                 store, LeaseKey, "A", ["A", "B"], s_leaseDuration, s_renewInterval, time);
             Assert.That(await other.TryAcquireOrRenewAsync().ConfigureAwait(false), Is.True);
-            var original = await store.TryGetAsync(LeaseKey).ConfigureAwait(false);
+            (bool Found, ByteString Value) original = await store.TryGetAsync(LeaseKey).ConfigureAwait(false);
 
             Assert.That(await election.TryAcquireOrRenewAsync().ConfigureAwait(false), Is.False);
             if (clockAheadSeconds == 0)

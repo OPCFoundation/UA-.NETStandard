@@ -21,6 +21,9 @@ namespace OnboardingRegistrar
         /// <summary>
         /// Exclusively leases the checkpoint directory for this process; filesystem replacement must be atomic.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="directory"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PushRegistrarCheckpointFiles(string directory, IFileSystem? fileSystem = null)
         {
             if (directory == null)
@@ -78,6 +81,9 @@ namespace OnboardingRegistrar
         /// <summary>
         /// Atomically replaces a checkpoint only when its current bytes match the expected value.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="replacement"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<bool> CompareExchangeAsync(
             string key,
             byte[]? expected,

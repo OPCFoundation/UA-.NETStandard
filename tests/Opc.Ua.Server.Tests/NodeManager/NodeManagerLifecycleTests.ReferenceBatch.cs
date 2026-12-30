@@ -649,7 +649,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var rescue = new CancellationTokenSource();
             using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(
                 timeout.Token, rescue.Token);
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var callbackEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var nestedCreated = new TaskCompletionSource<TrackingLifecycleNodeManager>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -748,7 +748,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var rescue = new CancellationTokenSource();
             CancellationToken rescueToken = rescue.Token;
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var callbackEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var nestedCreated = new TaskCompletionSource<TrackingLifecycleNodeManager>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -979,7 +979,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var rescue = new CancellationTokenSource();
             CancellationToken rescueToken = rescue.Token;
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             int callbacksEnabled = 1;
             var addNodeEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseAddNode = new TaskCompletionSource<bool>(
@@ -1216,7 +1216,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var rescue = new CancellationTokenSource();
             CancellationToken rescueToken = rescue.Token;
             int callbacksEnabled = 1;
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var callbackEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var allowNested = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var nestedAdded = new TaskCompletionSource<NodeManagerRegistration>(
@@ -1379,7 +1379,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var rescue = new CancellationTokenSource();
             const string namespaceUri = kModelNamespaceUri + ":SessionClosingNodeManagement";
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var nodeManagementResult = new TaskCompletionSource<StatusCode>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             NodeManagerRegistration? registration = null;
@@ -1483,7 +1483,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             using var rescue = new CancellationTokenSource();
-            var lifecycle = m_server.NodeManagerLifecycle;
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var decisionEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseDecision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var sessionClosingEntered = new TaskCompletionSource<bool>(

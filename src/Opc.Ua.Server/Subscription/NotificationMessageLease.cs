@@ -90,7 +90,6 @@ namespace Opc.Ua.Server
             }
         }
 
-
         /// <summary>
         /// Returns the pooled objects of a notification message to their activator pools and
         /// the rented arrays that hold its notifications to their array pools. The message

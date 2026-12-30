@@ -2765,7 +2765,8 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await CloseAndUpdateWithAsync(node, context, new TrustListDataType
             {
                 SpecifiedLists = (uint)(TrustListMasks.TrustedCertificates |
-                    TrustListMasks.IssuerCertificates | TrustListMasks.IssuerCrls),
+                    TrustListMasks.IssuerCertificates |
+                    TrustListMasks.IssuerCrls),
                 TrustedCertificates = [leaf.RawData.ToByteString()],
                 IssuerCertificates = [caCert.RawData.ToByteString()],
                 IssuerCrls = [crl.RawData.ToByteString()]

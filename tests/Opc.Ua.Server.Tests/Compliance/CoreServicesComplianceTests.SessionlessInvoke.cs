@@ -1274,6 +1274,7 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             private readonly TaskCompletionSource<bool> m_held =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }

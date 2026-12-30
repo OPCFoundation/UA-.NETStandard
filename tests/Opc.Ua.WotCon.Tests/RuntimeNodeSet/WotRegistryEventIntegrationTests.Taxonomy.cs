@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,7 +43,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [SetUp]
         public void RecordEventExecutionRuntime()
         {
-            using Process process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             TestContext.Out.WriteLine(
                 $"WOT-R34-RUNTIME;pid={process.Id};framework={RuntimeInformation.FrameworkDescription};" +
                 $"clr={Environment.Version};entry={typeof(WotRegistryEventIntegrationTests).Assembly.Location};" +
@@ -56,10 +57,10 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         public async Task ActivationNeverEmitsAbstractWotResourceEvent()
         {
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-            NodeId completedType = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+            var completedType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTRefreshCompletedEventType, namespaces);
-            NodeId abstractType = ExpandedNodeId.ToNodeId(
+            var abstractType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTResourceEventType, namespaces);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             uint subscriptionId = await CreateEventSubscriptionAsync(services, registryId).ConfigureAwait(false);
@@ -102,10 +103,10 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         public async Task ValidationFailureUsesExactVersionAsSourceNode()
         {
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+            var versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-            NodeId failureType = ExpandedNodeId.ToNodeId(
+            var failureType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter filter = BuildWotEventFilterWithSourceNode();
@@ -173,10 +174,10 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         {
             const string ResourceId = "versioned-failure";
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-            NodeId createdType = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+            var createdType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-            NodeId failureType = ExpandedNodeId.ToNodeId(
+            var failureType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
             await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
@@ -195,7 +196,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 .ConfigureAwait(false);
             try
             {
-                ByteString rejected = ByteString.From(
+                var rejected = ByteString.From(
                     SelectiveConverter.ValidTd(ResourceId, "Rejected candidate"));
                 m_failureConverter.RejectedContent = rejected;
                 await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
@@ -251,14 +252,14 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Assert.That(session.ConfiguredEndpoint.Description.SecurityMode,
                     Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
                 NamespaceTable namespaces = session.NamespaceUris;
-                NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-                NodeId createdType = ExpandedNodeId.ToNodeId(
+                var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+                var createdType = ExpandedNodeId.ToNodeId(
                     XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-                NodeId failureType = ExpandedNodeId.ToNodeId(
+                var failureType = ExpandedNodeId.ToNodeId(
                     WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
-                NodeId completedType = ExpandedNodeId.ToNodeId(
+                var completedType = ExpandedNodeId.ToNodeId(
                     WotConModel.ObjectTypeIds.WoTRefreshCompletedEventType, namespaces);
-                NodeId abstractType = ExpandedNodeId.ToNodeId(
+                var abstractType = ExpandedNodeId.ToNodeId(
                     WotConModel.ObjectTypeIds.WoTResourceEventType, namespaces);
                 var services = new ClientTestServices(session, telemetry);
                 var requestHeader = new RequestHeader();
@@ -290,7 +291,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     Assert.That(completed, Is.Not.Null);
                     Assert.That(observed, Does.Not.Contain(abstractType));
 
-                    ByteString rejected = ByteString.From(
+                    var rejected = ByteString.From(
                         SelectiveConverter.ValidTd(ResourceId, "Rejected version"));
                     m_failureConverter.RejectedContent = rejected;
                     await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
@@ -352,12 +353,12 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         {
             const string ResourceId = "bad-pending-events";
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-            NodeId createdType = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+            var createdType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-            NodeId failureType = ExpandedNodeId.ToNodeId(
+            var failureType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
-            NodeId completedType = ExpandedNodeId.ToNodeId(
+            var completedType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTRefreshCompletedEventType, namespaces);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter filter = BuildWotEventFilterWithSourceNode();
@@ -428,12 +429,12 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         {
             const string ResourceId = "bad-delete-after-failure";
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-            NodeId createdType = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+            var createdType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-            NodeId deletedType = ExpandedNodeId.ToNodeId(
+            var deletedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionDeletedEventType, namespaces);
-            NodeId failureType = ExpandedNodeId.ToNodeId(
+            var failureType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter filter = BuildWotEventFilterWithSourceNode();
@@ -572,11 +573,11 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 current => ReferenceEquals(current, registration)), Is.True);
             IPreparedChanges removal = await writer
                 .PrepareAsync([LifecycleChange.Remove(registration.Slot)]).ConfigureAwait(false);
-            await using var removalLifetime = removal.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable removalLifetime = removal.ConfigureAwait(false);
             LifecycleResult result = await removal.CommitAsync(static _ => default).ConfigureAwait(false);
             Assert.That(result.CleanupFailure, Is.Null);
             await result.Retired.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            NodeId registryId = ExpandedNodeId.ToNodeId(
+            var registryId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
             Assert.That(m_eventManager.Find(registryId), Is.Null);
         }
@@ -600,12 +601,12 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Assert.That(session.ConfiguredEndpoint.Description.SecurityMode,
                     Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
                 NamespaceTable namespaces = session.NamespaceUris;
-                NodeId registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
-                NodeId createdType = ExpandedNodeId.ToNodeId(
+                var registryId = ExpandedNodeId.ToNodeId(WotConModel.ObjectIds.WoTRegistry, namespaces);
+                var createdType = ExpandedNodeId.ToNodeId(
                     XRegistryModel.ObjectTypeIds.VersionCreatedEventType, namespaces);
-                NodeId deletedType = ExpandedNodeId.ToNodeId(
+                var deletedType = ExpandedNodeId.ToNodeId(
                     XRegistryModel.ObjectTypeIds.VersionDeletedEventType, namespaces);
-                NodeId failureType = ExpandedNodeId.ToNodeId(
+                var failureType = ExpandedNodeId.ToNodeId(
                     WotConModel.ObjectTypeIds.WoTValidationFailureEventType, namespaces);
                 var services = new ClientTestServices(session, telemetry);
                 var header = new RequestHeader();
@@ -642,7 +643,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     FieldInfo field = typeof(WotRegistryNodeManager).GetField(
                         "m_reconcileQueue", BindingFlags.Instance | BindingFlags.NonPublic)
                         ?? throw new InvalidOperationException("The existing reconciliation queue was not found.");
-                    var queue = field.GetValue(m_eventManager) as WotRegistryReconcileQueue
+                    WotRegistryReconcileQueue queue = field.GetValue(m_eventManager) as WotRegistryReconcileQueue
                         ?? throw new InvalidOperationException("The existing reconciliation queue was unavailable.");
                     queue.Enqueue(async () =>
                     {
@@ -704,7 +705,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         private EventFilter BuildWotEventFilterWithSourceNode()
         {
             EventFilter filter = BuildWotEventFilter();
-            List<SimpleAttributeOperand> clauses = filter.SelectClauses.ToList();
+            var clauses = filter.SelectClauses.ToList();
             clauses.Add(new SimpleAttributeOperand
             {
                 AttributeId = Attributes.Value,

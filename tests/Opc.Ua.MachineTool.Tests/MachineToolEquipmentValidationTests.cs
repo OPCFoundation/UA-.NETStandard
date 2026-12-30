@@ -30,7 +30,10 @@ namespace Opc.Ua.MachineTool.Tests
         /// Releases the server and its stores.
         /// </summary>
         [OneTimeTearDown]
-        public async Task StopAsync() => await m_fixture.DisposeAsync().ConfigureAwait(false);
+        public async Task StopAsync()
+        {
+            await m_fixture.DisposeAsync().ConfigureAwait(false);
+        }
 
         /// <summary>
         /// Invalid snapshots must not change any accepted tool identity, lifetime number, or revision.
@@ -93,7 +96,8 @@ namespace Opc.Ua.MachineTool.Tests
             await using var controller = new MachineToolEquipmentController(m_fixture.Context, state,
                 new MachineToolEquipmentOptions
                 {
-                    Features = MachineToolFeatures.Tools | MachineToolFeatures.ToolLife |
+                    Features = MachineToolFeatures.Tools |
+                        MachineToolFeatures.ToolLife |
                         (violation == "StaticRemoval" ? MachineToolFeatures.None : MachineToolFeatures.DynamicTools),
                     PublishFinalObservationsAsync = m_fixture.Context.Manager.WaitForValuePublicationAsync,
                     MaximumTextLength = 64,
@@ -157,7 +161,7 @@ namespace Opc.Ua.MachineTool.Tests
                 WarningValue = MachineToolEquipmentTests.Sample(Variant.From(10.5), tool.Sample),
                 LimitValue = MachineToolEquipmentTests.Sample(Variant.From(12ul), tool.Sample)
             };
-            var snapshot = example with
+            MachineToolSnapshot snapshot = example with
             {
                 Equipment = example.Equipment with { Tools = [tool with { Life = [observation] }] }
             };
@@ -264,9 +268,12 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates a fresh generated root for each test, without registering unrelated observations.
         /// </summary>
-        private MachineToolState CreateMachine() => m_fixture.Context.Context.CreateInstanceOfMachineToolType(
+        private MachineToolState CreateMachine()
+        {
+            return m_fixture.Context.Context.CreateInstanceOfMachineToolType(
             m_fixture.Context.MachinesFolder,
             new QualifiedName("Validation" + ++m_index, m_fixture.Context.InstanceNamespaceIndex));
+        }
 
         /// <summary>
         /// Changes exactly the independent condition named by the test case.
@@ -277,7 +284,7 @@ namespace Opc.Ua.MachineTool.Tests
             MachineToolToolLife life = tool.Life[0];
             MachineToolToolControl control = tool.Control!;
             MachineToolSampleInfo sample = tool.Sample;
-            var next = original with { Revision = 1 };
+            MachineToolSnapshot next = original with { Revision = 1 };
             switch (violation)
             {
                 case "MissingInventory":

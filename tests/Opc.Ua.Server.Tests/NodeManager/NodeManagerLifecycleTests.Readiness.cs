@@ -1916,7 +1916,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IHistorianProviderRegistry serving)
         {
             IServerInternal stagingServer = manager.SystemContext.Server;
-            var localRegistry =
+            IHistorianProviderRegistry localRegistry =
                 ((IHistorianRegistryProvider)stagingServer).HistorianRegistry;
             ushort namespaceIndex = manager.NamespaceIndexes[0];
             var exactNode = new NodeId("historian-exact", namespaceIndex);
@@ -1934,7 +1934,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ValueRank = ValueRanks.Scalar
             };
 
-            var nodeBuilder = new HistorianBuilder(stagingServer).UseProvider(nodeProvider);
+            HistorianBuilder nodeBuilder = new HistorianBuilder(stagingServer).UseProvider(nodeProvider);
             nodeBuilder.RegisterForNode(exactNode);
             nodeBuilder.Historize(
                 variable,
@@ -2216,6 +2216,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private readonly TaskCompletionSource<bool> m_disposed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_readinessCount;
             private int m_readinessCompletedCount;
             private int m_deleteAddressSpaceCount;

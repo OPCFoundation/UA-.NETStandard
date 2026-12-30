@@ -71,13 +71,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static Certificate CreateDetachedKeyCertificate()
         {
-            RSA softwareKey = RSA.Create(2048);
+            var softwareKey = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=NonExportable", softwareKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             return publicOnly.CopyWithDetachedPrivateKey(
                 new NonExportableRsa(softwareKey, ownsKey: true));
         }

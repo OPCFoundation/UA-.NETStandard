@@ -27,7 +27,6 @@ namespace Opc.Ua.InformationModel.Tests
     [NonParallelizable]
     public class BaseInfoDiagnosticsComplianceTests : BaseInfoComplianceTestBase
     {
-
         // ----------------------------------------------------------------
         // Base Info Diagnostics
         // ----------------------------------------------------------------

@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -19,7 +20,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task TypedAcknowledgeUsesActualConditionAndExactEventId()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         AlarmCondition condition = AlarmTestData.Condition(7, branch: 42);
 
         await context.Adapter.ExecuteAsync(
@@ -40,7 +41,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task ShelvingUsesResolvedShelvingStateObjectRatherThanCondition()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
 
         await context.Adapter.ExecuteAsync(
             new AlarmCommand(AlarmTestData.Condition(), AlarmOperationKind.TimedShelve, ShelvingMilliseconds: 90000),
@@ -57,7 +58,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task DeniedUserExecutableNeverSendsAnOperatorCall()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.UserExecutable = false;
 
         ArrayOf<AlarmOperation> operations = await context.Adapter.InspectAsync(
@@ -80,7 +81,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task UnexposedConditionAllowsExplicitMandatoryPartNineCallAsUnknown()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.ExposeMethods = false;
 
         ArrayOf<AlarmOperation> operations = await context.Adapter.InspectAsync(
@@ -102,7 +103,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task MissingAdvancedMethodIsUnsupportedAndNeverCalled()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.ExposeMethods = false;
 
         ArrayOf<AlarmOperation> operations = await context.Adapter.InspectAsync(
@@ -125,7 +126,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task WholeConditionMutationRequiresCurrentBranch()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         AlarmCondition retainedBranch = AlarmTestData.Condition(branch: 42);
 
         ArrayOf<AlarmOperation> operations = await context.Adapter.InspectAsync(
@@ -142,7 +143,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task DialogResponseUsesTypedProxyAndReportedOptionIndex()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         AlarmCondition dialog = AlarmTestData.Condition() with
         {
             Kind = AlarmConditionKind.Dialog,
@@ -164,7 +165,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task PermissionEvidenceIsNotCachedAcrossCommands()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         var command = new AlarmCommand(AlarmTestData.Condition(), AlarmOperationKind.AddComment, "Checked");
         await context.Adapter.ExecuteAsync(command, CancellationToken.None).ConfigureAwait(false);
         context.LastCall = null;
@@ -184,7 +185,7 @@ public sealed class AlarmCommandAdapterTests
     public async Task CancellationBeforeDiscoveryDoesNotSendRequests()
     {
         var context = new CommandContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync().ConfigureAwait(false);
 

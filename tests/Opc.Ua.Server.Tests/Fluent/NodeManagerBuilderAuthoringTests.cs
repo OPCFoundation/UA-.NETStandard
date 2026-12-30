@@ -403,7 +403,6 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(manager.PredefinedNodeCount, Is.Zero);
         }
 
-
         [Test]
         public async Task QualifiedNameOverloadsCreateInTheGivenNamespaceAsync()
         {
@@ -900,7 +899,6 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
         }
 
-
         [Test]
         public async Task ASubtreeMaterialisedFromATypeModelIsRebasedOffTheDeclarationIdsAsync()
         {
@@ -1145,6 +1143,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             {
                 SystemContext.NodeIdFactory = new NullNodeIdFactory();
             }
+
             public bool ContainsPredefined(NodeId nodeId)
             {
                 return PredefinedNodes.ContainsKey(nodeId);

@@ -273,5 +273,4 @@ namespace Opc.Ua.Redundancy.Kubernetes
             Message = "Kubernetes readiness request handlers did not drain before the shutdown timeout.")]
         public static partial void KubernetesReadinessDrainTimedOut(this ILogger logger);
     }
-
 }

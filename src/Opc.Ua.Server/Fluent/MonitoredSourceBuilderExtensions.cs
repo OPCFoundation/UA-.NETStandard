@@ -280,6 +280,11 @@ namespace Opc.Ua.Server.Fluent
         /// <typeparam name="TValue">
         /// CLR value type carried by the variable.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="sample"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IVariableBuilder<TValue> PollWhileMonitored<TValue>(
             this IVariableBuilder<TValue> builder,
             TimeSpan minimumPeriod,
@@ -308,6 +313,9 @@ namespace Opc.Ua.Server.Fluent
         /// <typeparam name="TValue">
         /// CLR value type carried by the variable.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="sample"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IVariableBuilder<TValue> PollWhileMonitored<TValue>(
             this IVariableBuilder<TValue> builder,
             TimeSpan minimumPeriod,
@@ -330,6 +338,9 @@ namespace Opc.Ua.Server.Fluent
         /// <typeparam name="TValue">
         /// CLR value type returned by the source.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="sample"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IVirtualNodeBuilder PollWhileMonitored<TValue>(
             this IVirtualNodeBuilder builder,
             TimeSpan minimumPeriod,
@@ -353,6 +364,11 @@ namespace Opc.Ua.Server.Fluent
         /// Acquires a resource while the node has at least one subscriber, and releases
         /// it on the last subscriber — and at server shutdown.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="acquire"/> compares equal to <see langword="null"/>;
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// This is the demand verb: it replaces writing
         /// <c>OnFirstSubscriber</c>/<c>OnLastSubscriber</c> by hand and storing the
@@ -488,6 +504,9 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// Registers a virtual monitored source and ensures its owning manager participates in lifecycle cleanup.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static MonitoredSourceRegistration GetRegistration(
             IVirtualNodeBuilder builder)
         {

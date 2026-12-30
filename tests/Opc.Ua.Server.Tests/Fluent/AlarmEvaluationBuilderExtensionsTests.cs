@@ -41,12 +41,12 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.That(
                 manager.Events.Select(e => (e.Active, e.Severity)),
-                Is.EqualTo(new[]
-                {
+                Is.EqualTo(
+                [
                     (true, (ushort)EventSeverity.High),
                     (true, (ushort)EventSeverity.Max),
                     (false, (ushort)EventSeverity.Low)
-                }));
+                ]));
             Assert.That(manager.Events[0].Message, Is.EqualTo("Alarm is High at 75."));
             Assert.That(alarm.InputNode!.Value, Is.EqualTo(manager.Input.NodeId));
             await manager.DeleteAddressSpaceAsync();
@@ -450,13 +450,13 @@ namespace Opc.Ua.Server.Tests.Fluent
                 }));
             Assert.That(
                 current,
-                Is.EqualTo(new[]
-                {
+                Is.EqualTo(
+                [
                     LimitAlarmStates.Inactive,
                     LimitAlarmStates.Inactive,
                     LimitAlarmStates.High,
                     LimitAlarmStates.LowLow
-                }));
+                ]));
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -612,7 +612,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             Assert.That(
                 manager.Events.Select(e => e.Severity),
-                Is.EqualTo(new[] { (ushort)EventSeverity.Medium, (ushort)EventSeverity.Max }));
+                Is.EqualTo([(ushort)EventSeverity.Medium, (ushort)EventSeverity.Max]));
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -882,12 +882,12 @@ namespace Opc.Ua.Server.Tests.Fluent
             double current = 100;
             int reads = 0;
             manager.Input.ValueSource = VariableValueSource.Callback(
-                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                (_, _, ref value) =>
                 {
                     reads++;
                     value = new Variant(current);
                     return ServiceResult.Good;
-                }),
+                },
                 null);
             ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager).EvaluateLimits().Alarm;
 
@@ -964,11 +964,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             using var manager = new AlarmTestManager(new FakeTimeProvider());
             double reads = 0;
             manager.Input.ValueSource = VariableValueSource.Callback(
-                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                (_, _, ref value) =>
                 {
                     value = new Variant(++reads);
                     return ServiceResult.Good;
-                }),
+                },
                 null);
             OffNormalAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
                 .CreateOffNormalAlarm(new QualifiedName("Alarm", 1))
@@ -1224,7 +1224,8 @@ namespace Opc.Ua.Server.Tests.Fluent
                 shelving.Value,
                 Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved),
                 "the shelving timer is stopped");
-            Assert.That(manager.TryReserveEvaluation(alarm, manager.Input), Is.True, "the alarm can be evaluated again");
+            Assert.That(
+                manager.TryReserveEvaluation(alarm, manager.Input), Is.True, "the alarm can be evaluated again");
             await manager.DeleteAddressSpaceAsync();
         }
 

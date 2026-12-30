@@ -40,7 +40,8 @@ namespace Opc.Ua.SourceGeneration
                     {
                         analysis.ReportDiagnostic(Diagnostic.Create(
                             EcmFieldCopyGeneration.InvalidShape, type?.Locations.FirstOrDefault() ?? Location.None,
-                            name + " requires only its generated data and pooling declarations, " +
+                            name +
+                            " requires only its generated data and pooling declarations, " +
                             "no added state or base class, " +
                             "and only its three nonvirtual scalar Float properties and backing fields."));
                     }

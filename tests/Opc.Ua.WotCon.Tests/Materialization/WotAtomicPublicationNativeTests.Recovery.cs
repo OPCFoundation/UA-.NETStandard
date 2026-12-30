@@ -225,7 +225,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(registry.Current.CanonicalViewGraphState, Is.EqualTo(expected.CanonicalViewGraphState));
             Assert.That(coordinator.CommittedPublication.Views.IsEmpty, Is.True);
             Assert.That(events, Is.Empty);
-            NodeId root = ExpandedNodeId.ToNodeId(
+            var root = ExpandedNodeId.ToNodeId(
                 new ExpandedNodeId(5000u, ModelUri(resource)), restarted.Namespaces);
             Assert.That(registry.Current.FindResourceByXid(resource.Xid)!.RootNodeId, Is.EqualTo(root));
             using ISession session = await m_client.ConnectAsync(
@@ -390,7 +390,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     : [new ExpandedNodeId(reading)];
                 Assert.That(browsed.Results[0].References.ToList().Select(reference => reference.NodeId),
                     Is.EquivalentTo(expectedMembers));
-                WotCanonicalViewState restored = WotCanonicalViewState.Parse(
+                var restored = WotCanonicalViewState.Parse(
                     restoredCoordinator.CommittedPublication.RegistrySnapshot.CanonicalViewGraphState);
                 Assert.That(restored.Views.ToList().Single().MembershipDigest, Is.EqualTo(expectedDigest));
                 WotRefreshResult next = await restoredCoordinator.RefreshAsync(new WotRefreshRequest

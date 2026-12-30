@@ -38,7 +38,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [TestCase("5.", 0, "5")]
         public void ParseRetainsTheAuthoredScale(string lexical, int scale, string unscaled)
         {
-            Opc.Ua.Decimal value = Opc.Ua.Decimal.Parse(lexical);
+            var value = Opc.Ua.Decimal.Parse(lexical);
 
             Assert.Multiple(() =>
             {
@@ -150,10 +150,10 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [TestCase("-123456789012345678901234567890.0001")]
         public void TheLittleEndianOctetsRoundTrip(string lexical)
         {
-            Opc.Ua.Decimal value = Opc.Ua.Decimal.Parse(lexical);
+            var value = Opc.Ua.Decimal.Parse(lexical);
 
             byte[] octets = value.ToLittleEndian();
-            Opc.Ua.Decimal restored = Opc.Ua.Decimal.FromLittleEndian(value.Scale, octets);
+            var restored = Opc.Ua.Decimal.FromLittleEndian(value.Scale, octets);
 
             Assert.Multiple(() =>
             {
@@ -184,7 +184,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [Test]
         public void EmptyOctetsAreTheValueZero()
         {
-            Opc.Ua.Decimal value = Opc.Ua.Decimal.FromLittleEndian(3, ReadOnlySpan<byte>.Empty);
+            var value = Opc.Ua.Decimal.FromLittleEndian(3, ReadOnlySpan<byte>.Empty);
 
             Assert.Multiple(() =>
             {
@@ -196,9 +196,9 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [Test]
         public void EqualityIsOnTheNumberNotTheSpelling()
         {
-            Opc.Ua.Decimal scaled = Opc.Ua.Decimal.Parse("1.50");
-            Opc.Ua.Decimal terse = Opc.Ua.Decimal.Parse("1.5");
-            Opc.Ua.Decimal different = Opc.Ua.Decimal.Parse("1.55");
+            var scaled = Opc.Ua.Decimal.Parse("1.50");
+            var terse = Opc.Ua.Decimal.Parse("1.5");
+            var different = Opc.Ua.Decimal.Parse("1.55");
 
             bool equalOperator = scaled == terse;
             bool notEqualOperator = scaled != different;

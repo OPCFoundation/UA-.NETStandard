@@ -34,6 +34,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Another registration already owns the Device Integration or ISA-95
         /// address space.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddMachinery(
             this IOpcUaServerBuilder builder,
             Action<MachineryServerOptions>? configure = null)
@@ -98,6 +101,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Configures the result-server options.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddMachineryResults(
             this IOpcUaServerBuilder builder,
             Action<MachineryResultServerOptions>? configure = null)
@@ -133,6 +139,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers an additional compiled Machinery model provider.
         /// </summary>
         /// <typeparam name="TProvider">The compiled model provider type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddMachineryModel<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProvider>(
                 this IOpcUaServerBuilder builder)
@@ -187,7 +196,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TConfigurator">The Machinery configurator type.</typeparam>
         public static IOpcUaServerBuilder ConfigureMachinery<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TConfigurator : class, IMachineryConfigurator
         {
@@ -197,6 +206,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers a synchronous configurator for an exact custom manager type.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The DI owner releases the resources of the machines it hosts automatically.
         /// </remarks>
@@ -222,6 +234,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// custom manager type.
         /// </summary>
         /// <typeparam name="TNodeManager">The exact custom DI node manager type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureMachineryFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IMachineryBuildContext, ValueTask> configure)
@@ -240,6 +255,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// type.
         /// </summary>
         /// <typeparam name="TNodeManager">The exact custom DI node manager type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureMachineryFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IMachineryBuildContext, CancellationToken, ValueTask> configure)
@@ -266,10 +286,13 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <typeparam name="TNodeManager">The exact custom DI node manager type.</typeparam>
         /// <typeparam name="TConfigurator">The Machinery configurator type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureMachineryFor<
             TNodeManager,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TNodeManager : DiNodeManager
             where TConfigurator : class, IMachineryConfigurator

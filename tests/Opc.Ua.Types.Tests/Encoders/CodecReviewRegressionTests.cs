@@ -192,7 +192,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     Is.EqualTo("urn:test:remote"));
             }
 
-            using var parser = CreateXmlParser(xml, context);
+            using XmlParser parser = CreateXmlParser(xml, context);
             parser.SetMappingTables(streamNamespaces, null);
             parser.PushNamespace(kNs);
             Assert.That(
@@ -231,7 +231,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 Assert.That(decoder.ReadInt32("After"), Is.EqualTo(42));
             }
 
-            using var parser = CreateXmlParser(xml, context);
+            using XmlParser parser = CreateXmlParser(xml, context);
             parser.PushNamespace(kCompanionNs);
             ExtensionObject parsed = parser.ReadExtensionObject("F");
             Assert.That(parsed.TypeId, Is.EqualTo(typeId));
@@ -259,7 +259,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 AssertDiagnostics(decoder.ReadDiagnosticInfoArray("D"));
             }
 
-            using var parser = CreateXmlParser(xml, context);
+            using XmlParser parser = CreateXmlParser(xml, context);
             parser.PushNamespace(kNs);
             AssertDiagnostics(parser.ReadDiagnosticInfoArray("D"));
 
@@ -291,7 +291,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 AssertDataValues(decoder.ReadDataValueArray("D"));
             }
 
-            using var parser = CreateXmlParser(xml, context);
+            using XmlParser parser = CreateXmlParser(xml, context);
             parser.PushNamespace(kNs);
             AssertDataValues(parser.ReadDataValueArray("D"));
 
@@ -350,7 +350,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 Assert.That(decoder.ReadNodeId("N"), Is.EqualTo(nodeId));
             }
 
-            using var parser = CreateXmlParser(xml, context);
+            using XmlParser parser = CreateXmlParser(xml, context);
             parser.PushNamespace(kNs);
             Assert.That(parser.ReadString("S"), Is.EqualTo(value));
             Assert.That(parser.ReadNodeId("N"), Is.EqualTo(nodeId));
@@ -580,7 +580,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void VariantDefaultOfAbstractNumberArrayKeepsTheValueRank()
         {
-            Variant value = Variant.CreateDefault(
+            var value = Variant.CreateDefault(
                 TypeInfo.Create(BuiltInType.Integer, ValueRanks.OneOrMoreDimensions));
 
             Assert.That(

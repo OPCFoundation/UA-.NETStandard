@@ -22,7 +22,7 @@ namespace Opc.Ua.GMS.Client
         {
             ValidateCharacteristicSelection(characteristics);
             QualifiedName[][] standard = IntermediateResultEventTypeRecord.Decoder.GetStandardFields(Session.NamespaceUris);
-            NodeId typeId = NodeId.Create(ObjectTypes.IntermediateResultEventType,
+            var typeId = NodeId.Create(ObjectTypes.IntermediateResultEventType,
                 GmsModel.NamespaceUri, Session.NamespaceUris);
             EventFilter filter = IntermediateResultEventTypeRecord.EventFilters.Build(Session.NamespaceUris);
             var clauses = new List<SimpleAttributeOperand>();
@@ -72,7 +72,8 @@ namespace Opc.Ua.GMS.Client
             int standardCount = IntermediateResultEventTypeRecord.Decoder.GetStandardFields(Session.NamespaceUris).Length;
             RequireCount(fields.Count, standardCount + characteristics.Count * s_characteristicPaths.Length);
             m_limits.Measure(Variant.From(fields), Session.MessageContext);
-            if (!fields[1].TryGetValue(out NodeId eventType) || eventType.IsNull ||
+            if (!fields[1].TryGetValue(out NodeId eventType) ||
+                eventType.IsNull ||
                 !await Session.NodeCache.IsTypeOfAsync(eventType,
                     NodeId.Create(ObjectTypes.IntermediateResultEventType, GmsModel.NamespaceUri, Session.NamespaceUris),
                     cancellationToken).ConfigureAwait(false))
@@ -102,6 +103,9 @@ namespace Opc.Ua.GMS.Client
         /// Collects a bounded number of intermediate notifications using the existing streaming-subscription lifetime.
         /// Disposing the enumerator removes only its monitored item; the caller still owns the shared subscription.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<GmsIntermediateResultNotification> ObserveIntermediateResultsAsync(
             IStreamingSubscription streaming,
             int maximumEvents,
@@ -126,6 +130,11 @@ namespace Opc.Ua.GMS.Client
         /// A deadline before this callback is setup failure, not an empty successful result window.
         /// It preserves the existing metadata budget, decoder and caller-owned subscription lifetime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="onReady"/> compares equal to <see langword="null"/>;
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<GmsIntermediateResultNotification> ObserveIntermediateResultsAsync(
             IStreamingSubscription streaming,
             int maximumEvents,

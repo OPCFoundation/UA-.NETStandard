@@ -38,6 +38,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initializes the manager with a decorator for the real subscription-publish worker task.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal SubscriptionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
@@ -247,10 +250,11 @@ namespace Opc.Ua.Server
         /// </exception>
         internal static SubscriptionManager Require(ISubscriptionManager? manager)
         {
-            return Resolve(manager) ?? throw ServiceResultException.Create(
-                StatusCodes.BadInternalError,
-                "The subscription manager {0} does not derive from SubscriptionManager.",
-                manager?.GetType().Name ?? "null");
+            return Resolve(manager) ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInternalError,
+                    "The subscription manager {0} does not derive from SubscriptionManager.",
+                    manager?.GetType().Name ?? "null");
         }
 
         /// <inheritdoc/>
@@ -1327,7 +1331,6 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-
                     bool moreNotifications = false;
 
                     // publish notifications.
@@ -2241,7 +2244,9 @@ namespace Opc.Ua.Server
             private readonly IEventMonitoredItemQueue? m_restoredEventQueue;
         }
 
-        // Locking: see SubscriptionRegistry for the gate, the lock order and the invariants.
+        /// <summary>
+        /// Locking: see SubscriptionRegistry for the gate, the lock order and the invariants.
+        /// </summary>
         private readonly SubscriptionRegistry m_registry = new();
         private uint m_lastSubscriptionId;
         private readonly ILogger m_logger;
@@ -2272,7 +2277,6 @@ namespace Opc.Ua.Server
         private readonly Lock m_eventLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;
-
     }
 
     /// <summary>

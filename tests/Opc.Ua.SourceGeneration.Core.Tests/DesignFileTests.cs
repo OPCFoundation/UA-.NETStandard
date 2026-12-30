@@ -316,7 +316,7 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
                 IdentifierFilePath = "fallback.csv"
             };
 
-            List<DesignFileCollection> result = collection
+            var result = collection
                 .Group([identifier1, identifier2])
                 .ToList();
 

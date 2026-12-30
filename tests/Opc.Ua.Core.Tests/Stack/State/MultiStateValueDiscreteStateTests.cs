@@ -19,7 +19,9 @@ namespace Opc.Ua.Core.Tests.Stack.State
     [Parallelizable]
     public partial class MultiStateValueDiscreteStateTests
     {
-        // Deliberately sparse / non-zero-based to exercise the EnumValues lookup.
+        /// <summary>
+        /// Deliberately sparse / non-zero-based to exercise the EnumValues lookup.
+        /// </summary>
         private static readonly (long Value, string Name)[] s_states =
             [(1, "one"), (2, "two"), (4, "four"), (8, "eight")];
 
@@ -166,7 +168,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 node.ValueAsText!.Value = LocalizedText.From("eight");
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context, Attributes.Value, NumericRange.Null, new DataValue(Variant.From(4u)))
@@ -193,7 +196,8 @@ namespace Opc.Ua.Core.Tests.Stack.State
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await node.WriteAttributeAsync(
                 m_context,
@@ -370,7 +374,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 var values = new EnumValueType[states.Length];
                 for (int ii = 0; ii < states.Length; ii++)
                 {
-                    LocalizedText text = LocalizedText.From(states[ii].Name);
+                    var text = LocalizedText.From(states[ii].Name);
                     values[ii] = new EnumValueType
                     {
                         Value = states[ii].Value,

@@ -40,7 +40,7 @@ namespace Opc.Ua.Redundancy.Kubernetes.Tests
             using X509Certificate2 firstCertificate = CreateCertificate();
             using X509Certificate2 secondCertificate = CreateCertificate();
             (int firstPort, int secondPort) = ReservePorts();
-            var certificates = new[] { firstCertificate, secondCertificate };
+            X509Certificate2[] certificates = new[] { firstCertificate, secondCertificate };
             int resolutions = 0;
             string? oldPodIp = Environment.GetEnvironmentVariable("POD_IP");
             Environment.SetEnvironmentVariable("POD_IP", "127.0.0.1");
@@ -264,7 +264,7 @@ namespace Opc.Ua.Redundancy.Kubernetes.Tests
 
         private static X509Certificate2 CreateCertificate()
         {
-            using RSA key = RSA.Create(2048);
+            using var key = RSA.Create(2048);
             var request = new CertificateRequest("CN=Raft Test", key, HashAlgorithmName.SHA256,
                 RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(

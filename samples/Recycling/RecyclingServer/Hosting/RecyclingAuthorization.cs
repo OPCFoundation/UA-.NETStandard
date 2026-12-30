@@ -27,10 +27,13 @@ namespace Opc.Ua.Recycling
             var processes = new HashSet<RecyclingProcess>();
             foreach (RecyclingIdentityBinding binding in bindings)
             {
-                if (string.IsNullOrEmpty(binding.CertificateSha256) || binding.CertificateSha256.Length != 64 ||
+                if (string.IsNullOrEmpty(binding.CertificateSha256) ||
+                    binding.CertificateSha256.Length != 64 ||
                     !binding.CertificateSha256.All(Uri.IsHexDigit) ||
-                    string.IsNullOrWhiteSpace(binding.Identity) || binding.Identity.Length > 128 ||
-                    !Enum.IsDefined(binding.Access) || !Enum.IsDefined(binding.Process) ||
+                    string.IsNullOrWhiteSpace(binding.Identity) ||
+                    binding.Identity.Length > 128 ||
+                    !Enum.IsDefined(binding.Access) ||
+                    !Enum.IsDefined(binding.Process) ||
                     !names.Add(binding.Identity) ||
                     !m_bindings.TryAdd(binding.CertificateSha256, binding) ||
                     (binding.Access == RecyclingAccess.ProcessView && !processes.Add(binding.Process)))
@@ -47,7 +50,8 @@ namespace Opc.Ua.Recycling
         public RecyclingPrincipal Resolve(ISystemContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
-            if (context is not ISessionSystemContext session || session.UserIdentity == null ||
+            if (context is not ISessionSystemContext session ||
+                session.UserIdentity == null ||
                 session.SessionId.GetValueOrDefault().IsNull)
             {
                 throw new ServiceResultException(
@@ -71,7 +75,8 @@ namespace Opc.Ua.Recycling
         {
             ArgumentNullException.ThrowIfNull(identity);
             if (identity.TokenType != UserTokenType.Certificate ||
-                identity.TokenHandler.Token is not X509IdentityToken token || token.CertificateData.IsEmpty)
+                identity.TokenHandler.Token is not X509IdentityToken token ||
+                token.CertificateData.IsEmpty)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadUserAccessDenied, "A trusted X.509 user identity is required.");

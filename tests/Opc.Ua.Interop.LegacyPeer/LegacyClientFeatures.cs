@@ -563,7 +563,8 @@ namespace Opc.Ua.Interop.LegacyPeer
                     .CreateForRSA()
                 : X509CertificateLoader.LoadPkcs12FromFile(
                     certificatePath,
-                    string.Empty);
+                    string.Empty,
+                    X509KeyStorageFlags.DefaultKeySet);
             ISession session = await c.NewSessionAsync(new UserIdentity(user)).ConfigureAwait(false);
             try
             {

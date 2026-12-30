@@ -10,8 +10,9 @@ using NUnit.Framework;
 using Opc.Ua;
 using UaLens.Views;
 
-namespace UaLens.Tests.Desktop;
-
-public sealed partial class ViewNodeStateDialogWorkflowTests
+namespace UaLens.Tests.Desktop
 {
+    public sealed partial class ViewNodeStateDialogWorkflowTests
+    {
+    }
 }

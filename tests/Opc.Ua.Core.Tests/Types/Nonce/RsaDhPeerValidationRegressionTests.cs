@@ -25,7 +25,7 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
             [Values("zero", "one", "pMinusOne", "p", "pPlusOne", "empty", "short", "long", "wrongGroup")]
             string invalid)
         {
-            RSADiffieHellman local = RSADiffieHellman.Create(group);
+            var local = RSADiffieHellman.Create(group);
             int length = local.GetNonce().Length;
             BigInteger prime = GetPrime(length);
             BigInteger value = invalid switch
@@ -48,7 +48,7 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
             byte[] encoded = Encode(value, peerLength);
             Assert.That(() =>
             {
-                RSADiffieHellman remote = RSADiffieHellman.Create(encoded);
+                var remote = RSADiffieHellman.Create(encoded);
                 local.DeriveRawSecretAgreement(remote);
             }, Throws.ArgumentException);
         }
@@ -61,8 +61,8 @@ namespace Opc.Ua.Core.Tests.Types.Nonce
         [TestCase(RSADiffieHellmanGroup.FFDHE4096)]
         public void ValidPeerAgreementAndZeroPaddedBoundsRemainSupported(RSADiffieHellmanGroup group)
         {
-            RSADiffieHellman first = RSADiffieHellman.Create(group);
-            RSADiffieHellman second = RSADiffieHellman.Create(group);
+            var first = RSADiffieHellman.Create(group);
+            var second = RSADiffieHellman.Create(group);
             int length = first.GetNonce().Length;
             byte[] left = first.DeriveRawSecretAgreement(RSADiffieHellman.Create(second.GetNonce()));
             byte[] right = second.DeriveRawSecretAgreement(RSADiffieHellman.Create(first.GetNonce()));

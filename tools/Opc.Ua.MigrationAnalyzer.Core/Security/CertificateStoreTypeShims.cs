@@ -57,6 +57,9 @@ namespace Opc.Ua
             /// <param name="storeTypeName">The name of the store type.</param>
             /// <returns>Always <see langword="null"/>: 2.1 has no store-type
             /// registry.</returns>
+            /// <exception cref="ArgumentNullException">
+            /// <paramref name="storeTypeName"/> compares equal to <see langword="null"/>.
+            /// </exception>
             [Obsolete(MigrationShim.Removed +
                 "Custom store types are ICertificateStoreProvider instances; the CertificateManager resolves them." +
                 MigrationShim.CertificateStoreGuide)]

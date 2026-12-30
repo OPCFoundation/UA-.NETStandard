@@ -170,7 +170,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             while (pending.Count > 0)
             {
                 ExpandedNodeId current = pending.Pop();
-                if (!seen.Add(current) || !m_nodes.TryGetValue(current, out NodeEvidence? node) ||
+                if (!seen.Add(current) ||
+                    !m_nodes.TryGetValue(current, out NodeEvidence? node) ||
                     node.NodeClass is not (NodeClass.Object or NodeClass.ObjectType))
                 {
                     continue;
@@ -332,7 +333,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     return standard;
                 }
-                ExpandedNodeId expanded = ExpandedNodeId.Parse(identifier);
+                var expanded = ExpandedNodeId.Parse(identifier);
                 if (expanded.ServerIndex != 0 ||
                     (string.IsNullOrEmpty(expanded.NamespaceUri) && expanded.NamespaceIndex >= m_namespaces.Count))
                 {
@@ -343,7 +344,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     return expanded;
                 }
-                NodeId local = ExpandedNodeId.ToNodeId(expanded, m_namespaces);
+                var local = ExpandedNodeId.ToNodeId(expanded, m_namespaces);
                 return local.NamespaceIndex == 0
                     ? new ExpandedNodeId(local)
                     : new ExpandedNodeId(local, m_namespaces.GetString(local.NamespaceIndex));
@@ -351,6 +352,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
             private readonly NamespaceTable m_namespaces = new();
             private readonly Dictionary<string, string> m_aliases = new(StringComparer.Ordinal);
+
             private static readonly Dictionary<string, NodeId> s_referenceAliases = new(StringComparer.Ordinal)
             {
                 ["HasComponent"] = Ua.ReferenceTypeIds.HasComponent,

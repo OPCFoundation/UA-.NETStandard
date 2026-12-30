@@ -198,7 +198,7 @@ namespace Opc.Ua.Types.Tests.State
                             QualifiedName.From("Child" + random.Next(300));
                         break;
                     default:
-                        QualifiedName name = QualifiedName.From("Child" + random.Next(300));
+                        var name = QualifiedName.From("Child" + random.Next(300));
                         BaseInstanceState expected = children.Find(c => c.BrowseName == name)!;
                         Assert.That(parent.FindChild(m_context, name), Is.SameAs(expected), $"step {step}");
                         break;
@@ -224,7 +224,7 @@ namespace Opc.Ua.Types.Tests.State
 
             BaseInstanceState probe = parent.FindChild(m_context, Name(childCount / 2))!;
             Assert.That(probe, Is.Not.Null);
-            QualifiedName probeName = QualifiedName.From("OnlyInTheList");
+            var probeName = QualifiedName.From("OnlyInTheList");
             Assert.That(parent.FindChild(m_context, probeName), Is.Null);
 
             // the BrowseName setter would drop the index of the parent, the field does not.

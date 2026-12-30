@@ -697,7 +697,9 @@ namespace Opc.Ua.Interop.LegacyPeer
                     e.EventFields[6].Value is NodeId && Equals(e.EventFields[7].Value, false) &&
                     Equals(e.EventFields[8].Value, true) &&
                     (!confirmable || e.EventFields[9].Value is bool), TimeSpan.FromSeconds(20)).ConfigureAwait(false);
-                Require(unacked != null, $"no matching unacknowledged condition in 20 s; received {events.Count} events");
+                Require(
+                    unacked != null,
+                    $"no matching unacknowledged condition in 20 s; received {events.Count} events");
                 await action(unacked, events).ConfigureAwait(false);
             }
             finally

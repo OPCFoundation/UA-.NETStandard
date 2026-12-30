@@ -351,7 +351,7 @@ namespace Opc.Ua.Robotics.Tests
             });
             Assert.That(admission.Accepted, Is.True);
 
-            var unrelated = MoveWithId("late-collision");
+            LinearMoveIntentDataType unrelated = MoveWithId("late-collision");
             unrelated.BufferMode = BufferModeEnum.Buffered;
             IntentAdmission collision = m_host.SubmitIntent(m_context, null, unrelated);
             Assert.That(collision.Accepted, Is.True);
@@ -1601,7 +1601,7 @@ namespace Opc.Ua.Robotics.Tests
 
         private static LinearMoveIntentDataType MoveWithId(string intentId)
         {
-            var intent = Move();
+            LinearMoveIntentDataType intent = Move();
             intent.IntentId = intentId;
             return intent;
         }

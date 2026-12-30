@@ -3,6 +3,7 @@
 
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -91,13 +92,13 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void QualifiedNameParsingUsesTheCarryingContext()
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes("""
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes("""
                 {
                   "@context": {"t":"urn:outer"},
                   "properties": {"Reading":{"@context":{"t":"urn:inner"},"uav:dataTypeName":"t:Reading"}}
                 }
                 """));
-            var owner = document.RootElement.GetProperty("properties").GetProperty("Reading");
+            JsonElement owner = document.RootElement.GetProperty("properties").GetProperty("Reading");
 
             bool parsed = WotNodeSetConverter.TrySplitCompactName(
                 document, "t:Reading", out string namespaceUri, out string name, owner);
@@ -143,7 +144,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("99.0", false)]
         public void NativePathClassificationDoesNotReadRecordsOfAnUnsupportedProfile(string profile, bool restores)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes($$$"""
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes($$$"""
                 {
                   "title":"Readable",
                   "uav:nodes":{"@type":"uav:NodeModel","profileVersion":"{{{profile}}}","nodes":{}}

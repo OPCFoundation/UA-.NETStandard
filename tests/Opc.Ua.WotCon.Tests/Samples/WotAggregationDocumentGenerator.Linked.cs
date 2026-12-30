@@ -23,8 +23,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
         /// Produces the entire demo closure in memory. Nothing is written until
         /// conversion, source binding and dependency validation have succeeded.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="repositoryRoot">The repository root.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static async Task<ArrayOf<SampleDocument>> GenerateAggregationDocumentsAsync(
             string repositoryRoot,
             CancellationToken cancellationToken = default)
@@ -93,11 +93,11 @@ namespace Opc.Ua.WotCon.Tests.Samples
         /// them. A failed proof never writes a partial set of demo artifacts.
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="source">The UA node set.</param>
         /// <param name="resourcePrefix">The resource prefix.</param>
         /// <param name="title">The title of the generated document set.</param>
         /// <param name="nodeResolver">The node resolver.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static async Task<ArrayOf<SampleDocument>> GenerateVerifiedDocumentSetAsync(
             UANodeSet source,
             string resourcePrefix,
@@ -251,9 +251,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
         /// <summary>
         /// Restores linked pump documents with their complete native/readable context.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="documents">The sample documents to read.</param>
         /// <param name="nodeResolver">The node resolver.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static async Task<UANodeSet> ReadPumpDocumentSetAsync(
             ArrayOf<SampleDocument> documents,
             IWotNodeResolver? nodeResolver = null,

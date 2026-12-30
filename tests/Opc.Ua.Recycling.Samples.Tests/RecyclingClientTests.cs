@@ -249,7 +249,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         {
             using var telemetry = (DefaultTelemetry)DefaultTelemetry.Create(
                 static logging => logging.ClearProviders());
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var snapshot = new CommittedSnapshot { RunId = "run", Revision = 23 };
             CommittedSnapshot? last = snapshot;
             var value = new DataValue(
@@ -275,7 +275,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         {
             using var telemetry = (DefaultTelemetry)DefaultTelemetry.Create(
                 static logging => logging.ClearProviders());
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             CommittedSnapshot? last = null;
             var value = new DataValue(Variant.Null, StatusCodes.UncertainInitialValue);
             CoordinatorNotification? notification =
@@ -295,7 +295,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         {
             using var telemetry = (DefaultTelemetry)DefaultTelemetry.Create(
                 static logging => logging.ClearProviders());
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             CommittedSnapshot? last = null;
             var snapshot = new CommittedSnapshot
             {
@@ -333,7 +333,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         {
             using var telemetry = (DefaultTelemetry)DefaultTelemetry.Create(
                 static logging => logging.ClearProviders());
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var original = new CommittedSnapshot { RunId = "run", Revision = 10 };
             CommittedSnapshot? last = original;
             var snapshot = new CommittedSnapshot
@@ -368,7 +368,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         {
             using var telemetry = (DefaultTelemetry)DefaultTelemetry.Create(
                 static logging => logging.ClearProviders());
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var original = new CommittedSnapshot { RunId = "run", Revision = 10 };
             CommittedSnapshot? last = original;
             var value = new DataValue(Variant.From("not a snapshot"), StatusCodes.Good);

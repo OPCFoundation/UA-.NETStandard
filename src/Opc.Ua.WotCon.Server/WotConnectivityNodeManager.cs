@@ -209,8 +209,8 @@ namespace Opc.Ua.WotCon.Server
         /// <summary>
         /// Creates an asset object below the management node.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="assetName">The asset name.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         internal async ValueTask<AssetEntry> CreateAssetNodeAsync(
             string assetName,
             CancellationToken ct)

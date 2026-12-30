@@ -87,7 +87,9 @@ namespace Opc.Ua.MachineTool.Tests
                 m_reordered = reordered;
                 var options = new MachineryServerOptions
                 {
-                    Parts = MachineryParts.BuildingBlocks | MachineryParts.ProcessValues |
+
+                    Parts = MachineryParts.BuildingBlocks |
+                        MachineryParts.ProcessValues |
                         ((parts & MachineToolParts.MachineTool) != 0 ? MachineryParts.Jobs : MachineryParts.None)
                 };
                 AddNodeManager(new MachineryNodeManagerFactory(
@@ -241,16 +243,23 @@ namespace Opc.Ua.MachineTool.Tests
             };
             return new WmtpMeasurementDefinition
             {
-                Name = kind.ToString(), Kind = kind, Features = features,
+                Name = kind.ToString(),
+                Kind = kind,
+                Features = features,
                 EngineeringUnits = new EUInformation
                 {
                     NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-                    UnitId = id, DisplayName = new LocalizedText(symbol)
+                    UnitId = id,
+                    DisplayName = new LocalizedText(symbol)
                 },
                 EURange = new Range { Low = 0, High = 100 },
                 InstrumentRange = new Range { Low = -100, High = 200 },
-                ValuePrecision = 0.125, InternalUpdateInterval = 25, RelativeUncertainty = 0.5,
-                AbsoluteUncertainty = 0.25, High = 80, HighHigh = 90
+                ValuePrecision = 0.125,
+                InternalUpdateInterval = 25,
+                RelativeUncertainty = 0.5,
+                AbsoluteUncertainty = 0.25,
+                High = 80,
+                HighHigh = 90
             };
         }
 
@@ -261,7 +270,9 @@ namespace Opc.Ua.MachineTool.Tests
         {
             return new WmtpMeasurementSample
             {
-                Value = new DataValue(value, status, Clock.GetUtcNow()), Index = index, MeasurementPeriod = 50
+                Value = new DataValue(value, status, Clock.GetUtcNow()),
+                Index = index,
+                MeasurementPeriod = 50
             };
         }
 
@@ -272,11 +283,14 @@ namespace Opc.Ua.MachineTool.Tests
         {
             var life = new WmtpLifetime
             {
-                Remaining = Variant.From(80d), Start = Variant.From(100d), Limit = Variant.From(0d),
+                Remaining = Variant.From(80d),
+                Start = Variant.From(100d),
+                Limit = Variant.From(0d),
                 EngineeringUnits = new EUInformation
                 {
                     NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-                    UnitId = 4740434, DisplayName = new LocalizedText("h")
+                    UnitId = 4740434,
+                    DisplayName = new LocalizedText("h")
                 }
             };
             WmtpLifetime cycles = life with
@@ -284,17 +298,25 @@ namespace Opc.Ua.MachineTool.Tests
                 EngineeringUnits = new EUInformation
                 {
                     NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-                    UnitId = 4404786, DisplayName = new LocalizedText("cycle")
+                    UnitId = 4404786,
+                    DisplayName = new LocalizedText("cycle")
                 }
             };
             Snapshot = new WmtpDeviceSnapshot
             {
                 Observation = new DataValue(Variant.From(1u), StatusCodes.Good, Clock.GetUtcNow()),
-                CalibrationMode = false, Battery = Sample(Variant.From(75d)).Value,
-                LicenseInformation = "test authorization description", LicenseValidity = life,
-                LastService = Clock.GetUtcNow(), NextServiceDate = Clock.GetUtcNow().AddDays(30),
-                LifeCycleStatus = 1, RemainingLifetime = life, RemainingCycles = cycles, NextService = life,
-                OperationHours = 72, OperationSinceService = 5000
+                CalibrationMode = false,
+                Battery = Sample(Variant.From(75d)).Value,
+                LicenseInformation = "test authorization description",
+                LicenseValidity = life,
+                LastService = Clock.GetUtcNow(),
+                NextServiceDate = Clock.GetUtcNow().AddDays(30),
+                LifeCycleStatus = 1,
+                RemainingLifetime = life,
+                RemainingCycles = cycles,
+                NextService = life,
+                OperationHours = 72,
+                OperationSinceService = 5000
             };
         }
     }

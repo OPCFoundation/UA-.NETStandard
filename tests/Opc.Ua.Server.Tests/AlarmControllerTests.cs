@@ -86,7 +86,7 @@ namespace Opc.Ua.Server.Tests
 
             var errors = new List<ServiceResult>();
             Task<ServiceResult> call = Task.Run(async () => await start.CallAsync(
-                manager.SystemContext, start.Parent!.NodeId, [new Variant(10u)], errors, new List<Variant>()));
+                manager.SystemContext, start.Parent!.NodeId, [new Variant(10u)], errors, []));
 
             Assert.That(await Task.WhenAny(call, Task.Delay(10_000)), Is.SameAs(call), "deadlock");
             Assert.That(ServiceResult.IsGood(await call), Is.True);
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Tests
                 }
             };
 
-            Task high = Task.Run(() => PublishAsync(manager, source, AlarmDefines.HIGH_ALARM));
+            var high = Task.Run(() => PublishAsync(manager, source, AlarmDefines.HIGH_ALARM));
 
             Assert.That(await Task.WhenAny(high, Task.Delay(10_000)), Is.SameAs(high), "deadlock");
             await high;
@@ -200,8 +200,8 @@ namespace Opc.Ua.Server.Tests
                     manager.SystemContext,
                     method.Parent!.NodeId,
                     arguments,
-                    new List<ServiceResult>(),
-                    new List<Variant>()).AsTask();
+                    [],
+                    []).AsTask();
             }
 
             using var entered = new ManualResetEventSlim();

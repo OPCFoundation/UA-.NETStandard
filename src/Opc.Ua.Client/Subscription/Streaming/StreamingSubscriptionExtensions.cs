@@ -52,6 +52,11 @@ namespace Opc.Ua.Client.Subscriptions.Streaming
         /// <param name="timeProvider">The clock used while awaiting server-side creation.</param>
         /// <param name="ct">Cancels creation, the callback and event enumeration.</param>
         /// <returns>The existing bounded event stream with verified creation readiness.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="onReady"/> compares equal to <see langword="null"/>;
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<EventNotification> SubscribeEventsWhenReadyAsync(
             this IStreamingSubscription streaming,
             NodeId notifierId,
@@ -127,6 +132,9 @@ namespace Opc.Ua.Client.Subscriptions.Streaming
         /// <summary>
         /// Waits for verified creation with the caller-selected clock and propagates terminal creation errors.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="item"/> is <see langword="null"/>.
+        /// </exception>
         private static async ValueTask WaitForMonitoredItemCreatedCoreAsync(
             IMonitoredItem item,
             TimeProvider clock,

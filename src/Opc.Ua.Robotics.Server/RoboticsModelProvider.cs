@@ -142,6 +142,9 @@ namespace Opc.Ua.Robotics.Server
         /// <summary>
         /// Validates the configured Robotics instance namespace.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static RoboticsServerOptions ValidateOptions(RoboticsServerOptions options)
         {
             if (options == null)

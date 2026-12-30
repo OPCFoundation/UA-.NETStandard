@@ -265,7 +265,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
             using Certificate certificate = CreateEcdsaCertificate(profile.CertificateCurve);
             Mock<ICertificateValidatorEx> validator = CreateSuccessfulValidator();
             var network = new RoutedDtlsNetwork();
-            IPAddress stallingHost = IPAddress.Parse("192.0.2.1");
+            var stallingHost = IPAddress.Parse("192.0.2.1");
             var publisherEndpoint = new IPEndPoint(IPAddress.Parse("192.0.2.2"), 4840);
             using DtlsHandshakeContext server = CreateContext(
                 profile, DtlsEndpointRole.Server, NewOptions(), validator.Object);

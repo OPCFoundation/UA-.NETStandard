@@ -184,7 +184,8 @@ namespace Opc.Ua.LADS.Server
         {
             lock (m_lock)
             {
-                if (name != null && m_functions.TryGetValue(name, out LadsFunction? found) &&
+                if (name != null &&
+                    m_functions.TryGetValue(name, out LadsFunction? found) &&
                     found is TFunction typed)
                 {
                     function = typed;
@@ -454,7 +455,8 @@ namespace Opc.Ua.LADS.Server
                     }
                     Device.RequireOperate();
                     Functional.Require(LadsFunctionalStateValue.Running);
-                    if (!CompleteLifecycle || m_programs?.ActiveRun is not LadsProgramRun activeRun ||
+                    if (!CompleteLifecycle ||
+                        m_programs?.ActiveRun is not LadsProgramRun activeRun ||
                         m_programs.Executor is not ILadsControlledProgramExecutor)
                     {
                         throw ServiceResultException.Create(
@@ -608,7 +610,8 @@ namespace Opc.Ua.LADS.Server
             }
             RunningStateMachineState node = Node.FunctionalUnitState!.RunningStateMachine!;
             bool running = State == LadsFunctionalStateValue.Running;
-            bool controlled = running && m_programs?.HasActiveRun == true &&
+            bool controlled = running &&
+                m_programs?.HasActiveRun == true &&
                 m_programs.Executor is ILadsControlledProgramExecutor;
             if (node.CurrentState != null)
             {
@@ -624,11 +627,14 @@ namespace Opc.Ua.LADS.Server
             Set(node.Suspend, controlled && Running.CanTransitionTo(LadsRunningStateValue.Suspending));
             Set(node.Unsuspend, controlled && Running.CanTransitionTo(LadsRunningStateValue.Unsuspending));
             Set(node.ToComplete, controlled && Running.CanTransitionTo(LadsRunningStateValue.Completing));
-            Set(node.Reset, running && m_pendingExecutionCommands == 0 && m_programs?.HasActiveRun != true &&
+            Set(node.Reset, running &&
+                m_pendingExecutionCommands == 0 &&
+                m_programs?.HasActiveRun != true &&
                 RunningState == LadsRunningStateValue.Complete);
             FunctionalUnitStateMachineState functional = Node.FunctionalUnitState!;
-            bool canStart = m_pendingExecutionCommands == 0 && (State == LadsFunctionalStateValue.Stopped ||
-                (running && RunningState == LadsRunningStateValue.Idle && m_programs?.HasActiveRun != true));
+            bool canStart = m_pendingExecutionCommands == 0 &&
+                (State == LadsFunctionalStateValue.Stopped ||
+                    (running && RunningState == LadsRunningStateValue.Idle && m_programs?.HasActiveRun != true));
             Set(functional.Start, canStart);
             Set(functional.StartProgram, canStart);
             Set(functional.Stop, running);
@@ -657,7 +663,8 @@ namespace Opc.Ua.LADS.Server
             }
             RunningStateMachineState node = Node.FunctionalUnitState!.RunningStateMachine!;
             bool running = State == LadsFunctionalStateValue.Running;
-            bool controlled = running && m_programs?.HasActiveRun == true &&
+            bool controlled = running &&
+                m_programs?.HasActiveRun == true &&
                 m_programs.Executor is ILadsControlledProgramExecutor;
             if (node.CurrentState != null)
             {
@@ -679,12 +686,15 @@ namespace Opc.Ua.LADS.Server
                 .ConfigureAwait(false);
             await SetAsync(node.ToComplete, controlled && Running.CanTransitionTo(LadsRunningStateValue.Completing))
                 .ConfigureAwait(false);
-            await SetAsync(node.Reset, running && m_pendingExecutionCommands == 0 &&
-                m_programs?.HasActiveRun != true && RunningState == LadsRunningStateValue.Complete)
+            await SetAsync(node.Reset, running &&
+                m_pendingExecutionCommands == 0 &&
+                m_programs?.HasActiveRun != true &&
+                RunningState == LadsRunningStateValue.Complete)
                 .ConfigureAwait(false);
             FunctionalUnitStateMachineState functional = Node.FunctionalUnitState!;
-            bool canStart = m_pendingExecutionCommands == 0 && (State == LadsFunctionalStateValue.Stopped ||
-                (running && RunningState == LadsRunningStateValue.Idle && m_programs?.HasActiveRun != true));
+            bool canStart = m_pendingExecutionCommands == 0 &&
+                (State == LadsFunctionalStateValue.Stopped ||
+                    (running && RunningState == LadsRunningStateValue.Idle && m_programs?.HasActiveRun != true));
             await SetAsync(functional.Start, canStart).ConfigureAwait(false);
             await SetAsync(functional.StartProgram, canStart).ConfigureAwait(false);
             await SetAsync(functional.Stop, running).ConfigureAwait(false);

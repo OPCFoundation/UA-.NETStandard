@@ -196,7 +196,10 @@ namespace Opc.Ua.Gds.Fdo
                     Csr = Fdo11EnrollmentMessages.ReadDer(request);
                     return new Fdo11ServiceInfoStep(false, [Fdo11EnrollmentMessages.Flag("ready")]);
                 }
-                if (!m_sent && m_certificate != null && messages is [var fetch] && fetch.Name == "fetch" &&
+                if (!m_sent &&
+                    m_certificate != null &&
+                    messages is [var fetch] &&
+                    fetch.Name == "fetch" &&
                     Fdo11EnrollmentMessages.IsFlag(fetch))
                 {
                     m_sent = true;

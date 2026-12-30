@@ -161,9 +161,11 @@ namespace Opc.Ua.GMS.Tests
             internal Func<CancellationToken, ValueTask<GmsSystemSnapshot>>? Callback { get; set; }
 
             /// <inheritdoc/>
-            public ValueTask<GmsSystemSnapshot> ReadAsync(CancellationToken cancellationToken = default) =>
-                Callback == null
+            public ValueTask<GmsSystemSnapshot> ReadAsync(CancellationToken cancellationToken = default)
+            {
+                return Callback == null
                     ? new ValueTask<GmsSystemSnapshot>(new GmsSystemSnapshot()) : Callback(cancellationToken);
+            }
         }
 
         /// <summary>

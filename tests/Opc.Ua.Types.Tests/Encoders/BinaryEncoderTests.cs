@@ -1506,7 +1506,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             serverUris.Append(Namespaces.OpcUa);
             serverUris.Append("urn:a");
             serverUris.Append("urn:b");
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetryContext);
+            var messageContext = ServiceMessageContext.Create(telemetryContext);
             messageContext.NamespaceUris = serverUris;
             var messageUris = new NamespaceTable();
             messageUris.Append(Namespaces.OpcUa);

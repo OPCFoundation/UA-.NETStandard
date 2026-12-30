@@ -14,6 +14,11 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// <summary>
         /// Enlists companion bindings in this system's single registration and rollback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="participant"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Ownership of the participant transfers on success. The caller retains an unenlisted
         /// participant if this method throws. Participants are prepared before topology validation,

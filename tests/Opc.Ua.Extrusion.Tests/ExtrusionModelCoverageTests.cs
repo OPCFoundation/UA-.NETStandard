@@ -9,6 +9,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Extrusion.Cutter;
+using Opc.Ua.Extrusion.Extruder;
+using Opc.Ua.Extrusion.Filter;
 using Opc.Ua.Extrusion.Server;
 using Opc.Ua.Machinery.Server.StateMachines;
 
@@ -372,7 +375,7 @@ namespace Opc.Ua.Extrusion.Tests
         [TestCase(true)]
         public async Task RepeatedOperatingStatesPreserveLastTransitionTimeAsync(bool rejectInterveningSnapshot)
         {
-            var device = await m_fixture.Runtime.CreateExtruderAsync(
+            ExtrusionDevice<Extruder_InterfaceState> device = await m_fixture.Runtime.CreateExtruderAsync(
                 ExtrusionFixture.Options("transition-time-" + rejectInterveningSnapshot, all: true), node =>
                 {
                     var machine = (FiniteStateMachineState)ExtrusionNodeAccess.Find(
@@ -384,8 +387,8 @@ namespace Opc.Ua.Extrusion.Tests
                 MachineryItemStateValue.NotExecuting, MachineryOperationModeValue.None,
                 ExtrusionExecutingState.ReadyToRun, ExtrusionFixture.Timestamp);
             await device.State.ApplyAsync(initial).ConfigureAwait(false);
-            DateTimeUtc transitionTime = (DateTimeUtc)ExtrusionFixture.Timestamp.ToDateTime().AddSeconds(1);
-            var executing = initial with
+            var transitionTime = (DateTimeUtc)ExtrusionFixture.Timestamp.ToDateTime().AddSeconds(1);
+            ExtrusionOperatingSnapshot executing = initial with
             {
                 Revision = 2,
                 ItemState = MachineryItemStateValue.Executing,
@@ -424,7 +427,7 @@ namespace Opc.Ua.Extrusion.Tests
         /// </summary>
         private void AssertDirectMemberMatrix(ExtrusionDeviceState node)
         {
-            using JsonDocument matrix = JsonDocument.Parse(File.ReadAllText(
+            using var matrix = JsonDocument.Parse(File.ReadAllText(
                 Path.Combine(TestContext.CurrentContext.TestDirectory, "feature-matrix.json")));
             NodeState declaration = m_fixture.Manager.FindPredefinedNode(node.TypeDefinitionId)!;
             foreach (JsonElement member in matrix.RootElement.GetProperty("members").EnumerateArray())

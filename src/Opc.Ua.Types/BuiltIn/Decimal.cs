@@ -310,7 +310,7 @@ namespace Opc.Ua
             BigInteger power = s_ten;
             while (step <= maxZeros - stripped && step <= digits)
             {
-                BigInteger quotient = BigInteger.DivRem(value, power, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(value, power, out BigInteger remainder);
                 if (!remainder.IsZero)
                 {
                     break;
@@ -335,7 +335,7 @@ namespace Opc.Ua
                 {
                     continue;
                 }
-                BigInteger quotient = BigInteger.DivRem(value, smallerPower, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(value, smallerPower, out BigInteger remainder);
                 if (remainder.IsZero)
                 {
                     value = quotient;
@@ -660,6 +660,7 @@ namespace Opc.Ua
 
         private static readonly BigInteger s_ten = new(10);
         private const long kResiduePrime = int.MaxValue;
+
         private static readonly BigInteger s_tenInverse =
             BigInteger.ModPow(s_ten, kResiduePrime - 2, kResiduePrime);
 

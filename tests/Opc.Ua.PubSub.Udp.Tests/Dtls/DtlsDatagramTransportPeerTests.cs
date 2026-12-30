@@ -1,7 +1,7 @@
-#if NET8_0_OR_GREATER
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+#if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -50,8 +50,8 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
                 IsDtls: true,
                 DtlsProfileName: profile.Name);
             var diagnostics = new PubSubDiagnostics(PubSubDiagnosticsLevel.High);
-            using var authenticatedSocket = NewLoopbackSocket();
-            using var spoofSocket = NewLoopbackSocket();
+            using Socket authenticatedSocket = NewLoopbackSocket();
+            using Socket spoofSocket = NewLoopbackSocket();
             var authenticatedEndpoint = (IPEndPoint)authenticatedSocket.LocalEndPoint!;
             var contextFactory = new MarkerContextFactory(authenticatedEndpoint);
             await using var transport = new DtlsDatagramTransport(
@@ -133,7 +133,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
                 url,
                 IsDtls: true,
                 DtlsProfileName: profile.Name);
-            using var authenticatedSocket = NewLoopbackSocket();
+            using Socket authenticatedSocket = NewLoopbackSocket();
             var authenticatedEndpoint = (IPEndPoint)authenticatedSocket.LocalEndPoint!;
             // The first handshake fails the way a timed-out or disturbed
             // handshake does; the second one completes.
@@ -210,7 +210,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
                 url,
                 IsDtls: true,
                 DtlsProfileName: profile.Name);
-            using var peerSocket = NewLoopbackSocket();
+            using Socket peerSocket = NewLoopbackSocket();
             var contextFactory = new MarkerContextFactory(
                 (IPEndPoint)peerSocket.LocalEndPoint!,
                 failingHandshakes: int.MaxValue);
@@ -317,7 +317,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
                 url,
                 IsDtls: true,
                 DtlsProfileName: profile.Name);
-            using var authenticatedSocket = NewLoopbackSocket();
+            using Socket authenticatedSocket = NewLoopbackSocket();
             var authenticatedEndpoint = (IPEndPoint)authenticatedSocket.LocalEndPoint!;
             var contextFactory = new MarkerContextFactory(authenticatedEndpoint);
             await using var transport = new DtlsDatagramTransport(
@@ -389,7 +389,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
             PubSubDiagnostics diagnostics,
             long expectedCount)
         {
-            TimeSpan timeout = TimeSpan.FromSeconds(3);
+            var timeout = TimeSpan.FromSeconds(3);
             var stopwatch = Stopwatch.StartNew();
             while (true)
             {

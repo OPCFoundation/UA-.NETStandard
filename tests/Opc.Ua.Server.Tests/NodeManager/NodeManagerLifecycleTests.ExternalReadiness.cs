@@ -111,7 +111,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     adopted.AsData().Publish(context, notifications, diagnostics, 10, logger);
                     Assert.That(notifications.Any(notification =>
                         notification.Value.StatusCode == StatusCodes.Good &&
-                        notification.Value.WrappedValue.TryGetValue(out int value) && value == 4242), Is.True,
+                        notification.Value.WrappedValue.TryGetValue(out int value) &&
+                        value == 4242), Is.True,
                         "Readiness must expose the retained first sample without requiring another producer emission.");
                 }
             }

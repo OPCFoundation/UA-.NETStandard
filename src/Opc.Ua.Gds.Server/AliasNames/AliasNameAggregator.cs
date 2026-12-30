@@ -403,7 +403,7 @@ namespace Opc.Ua.Gds.Server.AliasNames
             int serverIndex = m_serverUris.GetIndex(target.ServerUri);
             if (serverIndex == 0)
             {
-                NodeId local = ExpandedNodeId.ToNodeId(target.Target, m_namespaceUris);
+                var local = ExpandedNodeId.ToNodeId(target.Target, m_namespaceUris);
                 return local.IsNull ? target.Target : new ExpandedNodeId(local);
             }
             if (serverIndex < 0)

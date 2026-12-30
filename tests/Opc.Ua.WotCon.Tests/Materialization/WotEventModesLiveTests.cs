@@ -21,10 +21,10 @@ using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Bindings.OpcUa;
 using Opc.Ua.WotCon.Server.Materialization;
-using WotAffordanceKind = Opc.Ua.WotCon.Bindings.WotAffordanceKind;
 using ISession = Opc.Ua.Client.ISession;
 using MonitoredItem = Opc.Ua.Client.MonitoredItem;
 using Subscription = Opc.Ua.Client.Subscription;
+using WotAffordanceKind = Opc.Ua.WotCon.Bindings.WotAffordanceKind;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 
@@ -70,7 +70,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString originalId = ByteString.From(new byte[] { 0xD3, 0x10, 0x20, 0x30 });
+                var originalId = ByteString.From(new byte[] { 0xD3, 0x10, 0x20, 0x30 });
                 DateTimeUtc boundary = DateTimeUtc.Now;
                 await source.ReportAsync(originalId, ct).ConfigureAwait(false);
                 ArrayOf<Variant> fields = await events.ReadAsync(ct).ConfigureAwait(false);
@@ -122,7 +122,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private static WotProjectedAffordance EventDeclaration(string mode, ExpandedNodeId type)
         {
-            using JsonDocument declaration = JsonDocument.Parse(
+            using var declaration = JsonDocument.Parse(
                 $$"""{"uav:eventIdentityMode":"{{mode}}"}""");
             return WotProjectedAffordance.FromConverted(new WotConvertedAffordance(
                 Wot.WotAffordanceKind.Event, "event", "/events/event", type,
@@ -240,8 +240,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// Starts the server fixture and connects a session using the given security policy.
             /// </summary>
             /// <param name="ct">The cancellation token supplied by the caller.</param>
-            /// <param name="securityPolicy">The security policy.</param>
             /// <param name="managed">The managed flag supplied by the caller.</param>
+            /// <param name="securityPolicy">The security policy.</param>
             public async Task StartAsync(
                 bool managed, CancellationToken ct, string securityPolicy = SecurityPolicies.Basic256Sha256)
             {
@@ -299,7 +299,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// <param name="ct">The cancellation token supplied by the caller.</param>
             public async Task ReportAsync(ByteString eventId, CancellationToken ct)
             {
-                var context = Server.CurrentInstance.DefaultSystemContext;
+                ServerSystemContext context = Server.CurrentInstance.DefaultSystemContext;
                 var state = new BaseEventState(null)
                 {
                     TypeDefinitionId = ExpandedNodeId.Parse(
@@ -342,15 +342,20 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 AutoAccept = true
             };
+
             private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
 
-            // Endpoints of one test authenticate as different authorities, as
-            // they would with freshly generated certificates.
+            /// <summary>
+            /// Endpoints of one test authenticate as different authorities, as
+            /// they would with freshly generated certificates.
+            /// </summary>
             private readonly int m_identity = s_endpointsPerTest.AddOrUpdate(
                 TestContext.CurrentContext.Test.ID, 0, (_, count) => count + 1);
+
             private readonly string m_root = Path.Combine(
                 Environment.GetEnvironmentVariable("WOT_EVENT_TEST_ROOT") ?? Path.GetTempPath(),
                 "wem-" + Guid.NewGuid().ToString("N")[..8]);
+
             private ISession? m_session;
             private ManagedSession? m_managed;
         }

@@ -70,7 +70,10 @@ namespace RedundancySample
         /// <summary>
         /// Recognizes an explicit opt-in rather than enabling a mode when configuration is absent.
         /// </summary>
-        public static bool IsEnabled(string? value) => bool.TryParse(value, out bool enabled) && enabled;
+        public static bool IsEnabled(string? value)
+        {
+            return bool.TryParse(value, out bool enabled) && enabled;
+        }
 
         /// <summary>
         /// Supply a separately secured durable/linearizable backend and, optionally, a deployment secret registry.
@@ -81,10 +84,12 @@ namespace RedundancySample
             ref Func<IServiceProvider, ISharedKeyValueStore>? authorityFactory,
             ref ISecretRegistry? secrets);
 
-        private static Guid ReadGuid(Func<string, string?> read, string key) =>
-            Guid.TryParse(SampleCluster.Require(read, key), out Guid value) && value != Guid.Empty
+        private static Guid ReadGuid(Func<string, string?> read, string key)
+        {
+            return Guid.TryParse(SampleCluster.Require(read, key), out Guid value) && value != Guid.Empty
                 ? value
                 : throw new FormatException($"{key} must be a nonempty GUID.");
+        }
 
         private static async Task<AesCbcHmacRecordProtector> ReadProtectorAsync(
             ISecretRegistry? secrets,
@@ -115,9 +120,11 @@ namespace RedundancySample
             }
         }
 
-        private static AesCbcHmacRecordProtector CreateProtector(ReadOnlySpan<byte> key) =>
-            key.Length == 32
+        private static AesCbcHmacRecordProtector CreateProtector(ReadOnlySpan<byte> key)
+        {
+            return key.Length == 32
                 ? new AesCbcHmacRecordProtector(key)
                 : throw new InvalidOperationException("The record protection secret must contain 32 raw bytes.");
+        }
     }
 }

@@ -228,7 +228,7 @@ namespace Opc.Ua.Aot.Tests
                 var database = JsonApplicationsDatabase.Load(fileName);
                 NodeId applicationId = database.RegisterApplication(CreateTestAppRecord(
                     "urn:localhost:OPCFoundation:AotTest:BoundRequest"));
-                ByteString fingerprint = ByteString.From(Enumerable.Repeat((byte)7, 32).ToArray());
+                var fingerprint = ByteString.From(Enumerable.Repeat((byte)7, 32).ToArray());
                 NodeId requestId = database.StartBoundSigningRequest(
                     applicationId,
                     "DefaultApplicationGroup",

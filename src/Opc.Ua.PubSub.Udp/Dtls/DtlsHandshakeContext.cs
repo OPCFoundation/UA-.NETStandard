@@ -1091,8 +1091,10 @@ namespace Opc.Ua.PubSub.Udp.Dtls
         private DtlsRecordProtection? m_readProtection;
         private DtlsHandshakeKeyingContext? m_keyingContext;
         private Exception? m_lastPeerFailure;
+
         private readonly Queue<(DtlsClientHello Hello, DtlsHandshakeFrame Frame, IPEndPoint Source)>
             m_pendingClientHellos = new();
+
         private const int MaxPendingClientHellos = 8;
         private const int HandshakeFlightBudget = 4;
         private ushort m_nextSendSequence;

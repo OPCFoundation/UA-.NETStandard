@@ -134,13 +134,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     continue;
                 }
                 WotCanonicalViewReference parentReference = m_canonicalState.References.ToArray()!.Single(
-                    reference => reference.TargetId == descriptor.NodeId && !reference.IsInverse &&
+                    reference => reference.TargetId == descriptor.NodeId &&
+                        !reference.IsInverse &&
                         reference.ReferenceTypeId == new ExpandedNodeId(Ua.ReferenceTypeIds.HasProperty));
                 NodeState parent = nodes[parentReference.SourceId.ToString()];
                 BaseVariableState property;
                 if (descriptor.Role == WotCanonicalViewNodeRole.ProjectionRoot)
                 {
-                    PropertyState<NodeId> root = PropertyState<NodeId>.With<VariantBuilder>(parent);
+                    var root = PropertyState<NodeId>.With<VariantBuilder>(parent);
                     root.Value = Local(descriptor.NodeIdValue);
                     if (parent is not WoTProjectionGroupState group)
                     {
@@ -152,7 +153,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 else
                 {
-                    PropertyState<uint> version = PropertyState<uint>.With<VariantBuilder>(parent);
+                    var version = PropertyState<uint>.With<VariantBuilder>(parent);
                     version.Value = descriptor.VersionValue;
                     property = version;
                     m_canonicalMembership[parent.NodeId].Add(Local(descriptor.NodeId));
@@ -220,8 +221,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IAsyncNodeManager replacement,
             CancellationToken ct = default)
         {
-            if (m_canonicalState is null || replacement is not WotProjectionViewNodeManager next ||
-                next.m_canonicalState is null || !ReferenceEquals(next.m_previousCanonicalManager, this))
+            if (m_canonicalState is null ||
+                replacement is not WotProjectionViewNodeManager next ||
+                next.m_canonicalState is null ||
+                !ReferenceEquals(next.m_previousCanonicalManager, this))
             {
                 throw new ArgumentException(
                     "A canonical reload requires this exact prepared predecessor.", nameof(replacement));
@@ -242,7 +245,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 source.GetReferences(SystemContext, references);
                 foreach (IReference reference in references)
                 {
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, Server.NamespaceUris);
                     if (owned.Contains((
                         source.NodeId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId)) ||
                         reference.ReferenceTypeId == Ua.ReferenceTypeIds.HasTypeDefinition ||
@@ -364,7 +367,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (WotCanonicalViewPublication previous in m_canonicalState.Views)
             {
                 if (!views.TryGetValue(previous.ResourceXid, out WotCanonicalViewPublication? next) ||
-                    previous.ResourceNodeId != next.ResourceNodeId || previous.ViewNodeId != next.ViewNodeId)
+                    previous.ResourceNodeId != next.ResourceNodeId ||
+                    previous.ViewNodeId != next.ViewNodeId)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdExists,
@@ -384,8 +388,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (WotCanonicalViewNode previous in m_canonicalState.Nodes)
             {
                 if (nodes.TryGetValue(previous.NodeId, out WotCanonicalViewNode? next) &&
-                    (previous.ResourceXid != next.ResourceXid || previous.Role != next.Role ||
-                    previous.BrowseName != next.BrowseName || previous.NodeIdValue != next.NodeIdValue))
+                    (previous.ResourceXid != next.ResourceXid ||
+                        previous.Role != next.Role ||
+                        previous.BrowseName != next.BrowseName ||
+                        previous.NodeIdValue != next.NodeIdValue))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdExists,
@@ -402,7 +408,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             for (int i = 0; i < state.SourceFacts.Count; i++)
             {
                 CanonicalViewSource source = state.SourceFacts[i];
-                NodeId nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), Server.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(ExpandedNodeId.Parse(source.NodeId), Server.NamespaceUris);
                 if (nodeId.IsNull && !source.Available)
                 {
                     continue;
@@ -477,7 +483,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         private NodeId Local(ExpandedNodeId nodeId)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
             if (local.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, "A candidate NodeId cannot be resolved.");
@@ -494,12 +500,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             if (source is BaseInstanceState instance)
             {
-                if (inverse && instance.Parent is { } parent && parent.NodeId == targetId &&
+                if (inverse &&
+                    instance.Parent is { } parent &&
+                    parent.NodeId == targetId &&
                     instance.ReferenceTypeId == referenceType)
                 {
                     return true;
                 }
-                if (!inverse && referenceType == Ua.ReferenceTypeIds.HasTypeDefinition &&
+                if (!inverse &&
+                    referenceType == Ua.ReferenceTypeIds.HasTypeDefinition &&
                     instance.TypeDefinitionId == targetId)
                 {
                     return true;
@@ -509,8 +518,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 foreach (NodeState node in nodes.Values)
                 {
-                    if (node is BaseInstanceState child && child.NodeId == targetId &&
-                        ReferenceEquals(child.Parent, source) && child.ReferenceTypeId == referenceType)
+                    if (node is BaseInstanceState child &&
+                        child.NodeId == targetId &&
+                        ReferenceEquals(child.Parent, source) &&
+                        child.ReferenceTypeId == referenceType)
                     {
                         return true;
                     }

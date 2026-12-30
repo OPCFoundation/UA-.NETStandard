@@ -29,7 +29,7 @@ namespace Opc.Ua.Types.Tests.State
         public void OneTimeSetUp()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messageContext = ServiceMessageContext.CreateEmpty(telemetry);
+            var messageContext = ServiceMessageContext.CreateEmpty(telemetry);
             m_context = new SystemContext(telemetry)
             {
                 NamespaceUris = messageContext.NamespaceUris,
@@ -343,7 +343,10 @@ namespace Opc.Ua.Types.Tests.State
                 return ReferenceEquals(node, owner);
             }
 
-            public bool IsOverridden(NodeId nodeId) => false;
+            public bool IsOverridden(NodeId nodeId)
+            {
+                return false;
+            }
         }
 
         private sealed class OverrideSystemContext(NodeId overridden) :
@@ -355,7 +358,10 @@ namespace Opc.Ua.Types.Tests.State
                 return false;
             }
 
-            public bool IsOverridden(NodeId nodeId) => nodeId == overridden;
+            public bool IsOverridden(NodeId nodeId)
+            {
+                return nodeId == overridden;
+            }
         }
 
         private NodeBrowser CreateBrowser(IEnumerable<IReference> references)

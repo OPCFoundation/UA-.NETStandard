@@ -2115,7 +2115,7 @@ namespace Opc.Ua
                         encoder.WriteDataValue(fieldName, value.GetDataValue());
                         return true;
                     case BuiltInType.Enumeration when value.IsNull:
-                        encoder.WriteEnumerated(fieldName, default(EnumValue));
+                        encoder.WriteEnumerated(fieldName, default);
                         return true;
                     case BuiltInType.Enumeration when value.TryGetValue(out EnumValue enumValue):
                         encoder.WriteEnumerated(fieldName, enumValue);
@@ -2204,7 +2204,7 @@ namespace Opc.Ua
                     encoder.WriteVariantArray(fieldName, value.GetVariantArray());
                     return true;
                 case BuiltInType.Enumeration when value.IsNull:
-                    encoder.WriteEnumeratedArray(fieldName, default(ArrayOf<EnumValue>));
+                    encoder.WriteEnumeratedArray(fieldName, default);
                     return true;
                 case BuiltInType.Enumeration when value.TryGetValue(out ArrayOf<EnumValue> enumValues):
                     encoder.WriteEnumeratedArray(fieldName, enumValues);

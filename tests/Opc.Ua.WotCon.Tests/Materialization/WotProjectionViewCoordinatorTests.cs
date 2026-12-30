@@ -149,8 +149,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(view.ResourceNodeId.IsNull, Is.False);
             Assert.That(view.ViewNodeId.IsNull, Is.False);
             Assert.That(view.ViewNodeId, Is.Not.EqualTo(view.ResourceNodeId));
-            NodeId viewId = ExpandedNodeId.ToNodeId(view.ViewNodeId, m_runtime.Namespaces);
-            NodeId resourceId = ExpandedNodeId.ToNodeId(view.ResourceNodeId, m_runtime.Namespaces);
+            var viewId = ExpandedNodeId.ToNodeId(view.ViewNodeId, m_runtime.Namespaces);
+            var resourceId = ExpandedNodeId.ToNodeId(view.ResourceNodeId, m_runtime.Namespaces);
             Assert.That(viewId.IdentifierAsString,
                 Does.EndWith("/View"));
             Assert.That(viewId.IdentifierAsString,

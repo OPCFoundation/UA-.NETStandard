@@ -813,8 +813,11 @@ namespace Opc.Ua.Mcp.Tools
                 IntentKind.Fasten or IntentKind.Palletise or IntentKind.SurfaceFinish;
 
             RejectUnlessAllowed(
-                input.ToolFrame != null || input.Constraints != null || input.Blend != null ||
-                    input.SpeedFraction.HasValue || input.CartesianSpeed.HasValue,
+                input.ToolFrame != null ||
+                input.Constraints != null ||
+                input.Blend != null ||
+                input.SpeedFraction.HasValue ||
+                input.CartesianSpeed.HasValue,
                 motion,
                 "motion fields",
                 kind);
@@ -849,8 +852,10 @@ namespace Opc.Ua.Mcp.Tools
                 nameof(input.Waypoints),
                 kind);
             RejectUnlessAllowed(
-                input.Direction != null || input.FrameId != null || input.MaxDistance.HasValue ||
-                    input.HoldForce.HasValue,
+                input.Direction != null ||
+                input.FrameId != null ||
+                input.MaxDistance.HasValue ||
+                input.HoldForce.HasValue,
                 kind == IntentKind.Force,
                 "Force fields",
                 kind);
@@ -860,8 +865,11 @@ namespace Opc.Ua.Mcp.Tools
                 nameof(input.ContactForce),
                 kind);
             RejectUnlessAllowed(
-                input.Voltage.HasValue || input.WireFeedSpeed.HasValue || input.TravelSpeed.HasValue ||
-                    input.SeamTrackingEnabled.HasValue || input.WeldProcedureRef != null,
+                input.Voltage.HasValue ||
+                input.WireFeedSpeed.HasValue ||
+                input.TravelSpeed.HasValue ||
+                input.SeamTrackingEnabled.HasValue ||
+                input.WeldProcedureRef != null,
                 kind == IntentKind.ArcWeld,
                 "ArcWeld fields",
                 kind);

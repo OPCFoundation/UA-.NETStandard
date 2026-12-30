@@ -73,7 +73,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         public void ComposedRegistrationDeduplicatesConnectionsAndCraneTools(string selected)
         {
             var services = new ServiceCollection();
-            McpToolProfileSet profiles = McpToolProfileSet.Parse(selected);
+            var profiles = McpToolProfileSet.Parse(selected);
             services.AddMcpServer().WithOpcUaCoreTools(profiles)
                 .WithOpcUaCranesHoistsTools(profiles)
                 .WithOpcUaCranesHoistsTools(McpToolProfile.CranesHoists)
@@ -111,7 +111,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         public async Task RealHostRegistrationSelectsCraneToolsWithoutDuplicateConnections(string selected, bool crane)
         {
             var services = new ServiceCollection();
-            McpToolProfileSet profiles = McpToolProfileSet.Parse(selected);
+            var profiles = McpToolProfileSet.Parse(selected);
             McpHostBuilder.ConfigureServices(services, new PcapOptions(), new OpcUaMcpOptions
             {
                 ToolProfiles = profiles

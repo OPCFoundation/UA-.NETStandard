@@ -148,7 +148,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "relative-endpoint", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             WotBindingPlan plan = registry.Prepare(request);
@@ -183,7 +183,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var planner = new OpcUaBindingPlanner();
             var registry = new WotProtocolBinderRegistry([planner], []);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "invalid-base", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             WotBindingPlan plan = registry.Prepare(request);

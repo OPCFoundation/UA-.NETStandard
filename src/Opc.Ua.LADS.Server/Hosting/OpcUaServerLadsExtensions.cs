@@ -154,6 +154,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Adds the devices.</param>
         /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureLadsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Action<ILadsSetupContext> configure)
@@ -177,6 +180,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Adds the devices.</param>
         /// <returns>The server builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureLadsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<ILadsSetupContext, CancellationToken, ValueTask> configure)

@@ -31,15 +31,16 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             Action<ProductionDatasetManagementState, ISystemContext>? select = null)
         {
             m_select = select;
-            m_options = options ?? new ProductionDatasetOptions
-            {
-                MaximumFileBytes = 1024,
-                MaximumTransfers = 4,
-                MaximumDatasetCount = 8,
-                MaximumComponents = 16,
-                MaximumStringLength = 64,
-                TransferTimeout = TimeSpan.FromSeconds(10)
-            };
+            m_options = options ??
+                new ProductionDatasetOptions
+                {
+                    MaximumFileBytes = 1024,
+                    MaximumTransfers = 4,
+                    MaximumDatasetCount = 8,
+                    MaximumComponents = 16,
+                    MaximumStringLength = 64,
+                    TransferTimeout = TimeSpan.FromSeconds(10)
+                };
             m_root = Path.Combine(
                 Path.GetTempPath(), "ds-" + Guid.NewGuid().ToString("N"));
         }
@@ -285,7 +286,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 ParentId = Opc.Ua.ObjectIds.ObjectsFolder,
                 ReferenceTypeId = ReferenceTypeIds.Organizes
             }, cancellationToken).ConfigureAwait(false);
-            var node = SystemContext.CreateInstanceOfProductionDatasetManagementType(
+            ProductionDatasetManagementState node = SystemContext.CreateInstanceOfProductionDatasetManagementType(
                 root, new QualifiedName("Datasets", index));
             m_select?.Invoke(node, SystemContext);
             root.AddChild(node);

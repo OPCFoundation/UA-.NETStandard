@@ -260,7 +260,8 @@ namespace Opc.Ua.Scales.Tests
                 ValueRank = ValueRanks.OneDimension,
                 AccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
                 UserAccessLevel = AccessLevels.CurrentReadOrWrite |
-                    AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
+                    AccessLevels.StatusWrite |
+                    AccessLevels.TimestampWrite,
                 Value = Variant.From((double[])s_initialArray.Clone()),
                 StatusCode = StatusCodes.Good
             };
@@ -382,7 +383,8 @@ namespace Opc.Ua.Scales.Tests
                 ValueRank = ValueRanks.OneDimension,
                 AccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
                 UserAccessLevel = AccessLevels.CurrentReadOrWrite |
-                    AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
+                    AccessLevels.StatusWrite |
+                    AccessLevels.TimestampWrite,
                 Value = Variant.From(original),
                 StatusCode = StatusCodes.Uncertain,
                 Timestamp = timestamp
@@ -3805,7 +3807,8 @@ namespace Opc.Ua.Scales.Tests
                 ValueRank = ValueRanks.OneDimension,
                 AccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
                 UserAccessLevel = AccessLevels.CurrentReadOrWrite |
-                    AccessLevels.StatusWrite | AccessLevels.TimestampWrite,
+                    AccessLevels.StatusWrite |
+                    AccessLevels.TimestampWrite,
                 Value = Variant.From((double[])s_initialArray.Clone()),
                 StatusCode = StatusCodes.Uncertain,
                 Timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 1)

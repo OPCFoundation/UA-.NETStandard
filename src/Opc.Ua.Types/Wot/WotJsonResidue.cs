@@ -1404,7 +1404,8 @@ namespace Opc.Ua.Wot
                     continue;
                 }
                 string location = pointer + "/" + Escape(member.Name);
-                if (member.Name == "properties" && member.Value.ValueKind == JsonValueKind.Object &&
+                if (member.Name == "properties" &&
+                    member.Value.ValueKind == JsonValueKind.Object &&
                     mapped.ValueKind == JsonValueKind.Object)
                 {
                     foreach (JsonProperty field in member.Value.EnumerateObject())
@@ -2821,7 +2822,9 @@ namespace Opc.Ua.Wot
         private static bool IsStructureFieldTextPointer(string[] tokens)
         {
             int schemaLength = tokens.Length - 1;
-            if (tokens.Length >= 7 && tokens[^1] == "@language" && tokens[^3] == "@context" &&
+            if (tokens.Length >= 7 &&
+                tokens[^1] == "@language" &&
+                tokens[^3] == "@context" &&
                 tokens[^2] is "title" or "description")
             {
                 schemaLength -= 2;

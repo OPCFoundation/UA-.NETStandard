@@ -222,7 +222,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 return existing;
             }
 
-            PropertyState<double> property =
+            var property =
                 PropertyState<double>.With<VariantBuilder>(m_alarm);
             property.SymbolicName = browseName;
             property.BrowseName = new QualifiedName(browseName);

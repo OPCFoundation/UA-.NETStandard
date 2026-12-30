@@ -504,10 +504,7 @@ namespace Opc.Ua
                 {
                     m_encodeableTypes[Fix(nodeId)] = encodeableType;
                 }
-
             }
-
-
 
             private readonly EncodeableFactory m_factory;
             private readonly Dictionary<XmlQualifiedName, IType> m_xmlNameToType = [];
@@ -546,8 +543,10 @@ namespace Opc.Ua
         /// </summary>
         private ref FrozenDictionary<ExpandedNodeId, IEncodeableType> m_encodeableTypes
             => ref m_storage.EncodeableTypes;
+
         private ref FrozenDictionary<ExpandedNodeId, IEnumeratedType> m_enumeratedTypes
             => ref m_storage.EnumeratedTypes;
+
         private ref FrozenDictionary<XmlQualifiedName, IType> m_xmlNameToType
             => ref m_storage.XmlNames;
     }

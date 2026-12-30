@@ -49,26 +49,32 @@ internal enum HistorianUpdateOp
     /// UpdateDataDetails, PerformUpdateType.Insert.
     /// </summary>
     Insert,
+
     /// <summary>
     /// UpdateDataDetails, PerformUpdateType.Update (insert-or-replace).
     /// </summary>
     InsertReplace,
+
     /// <summary>
     /// UpdateDataDetails, PerformUpdateType.Replace.
     /// </summary>
     Replace,
+
     /// <summary>
     /// DeleteRawModifiedDetails with StartTime == EndTime == timestamp.
     /// </summary>
     Remove,
+
     /// <summary>
     /// DeleteRawModifiedDetails over a range, IsDeleteModified=false.
     /// </summary>
     DeleteRaw,
+
     /// <summary>
     /// DeleteRawModifiedDetails over a range, IsDeleteModified=true.
     /// </summary>
     DeleteModified,
+
     /// <summary>
     /// DeleteAtTimeDetails with a list of timestamps.
     /// </summary>
@@ -102,7 +108,10 @@ internal sealed class AggregateOption
 {
     public required string DisplayName { get; init; }
     public required NodeId NodeId { get; init; }
-    public override string ToString() => DisplayName;
+    public override string ToString()
+    {
+        return DisplayName;
+    }
 }
 
 /// <summary>
@@ -336,9 +345,12 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         SelectedUpdateOp is HistorianUpdateOp.Insert
             or HistorianUpdateOp.InsertReplace
             or HistorianUpdateOp.Replace;
+
     public bool IsRemoveOp => SelectedUpdateOp == HistorianUpdateOp.Remove;
+
     public bool IsRangeOp =>
         SelectedUpdateOp is HistorianUpdateOp.DeleteRaw or HistorianUpdateOp.DeleteModified;
+
     public bool IsDeleteAtTimeOp => SelectedUpdateOp == HistorianUpdateOp.DeleteAtTime;
 
     [ObservableProperty]
@@ -429,7 +441,9 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     }
 
     private static MenuItem CreateMenuItem(string header, System.Windows.Input.ICommand cmd)
-        => new() { Header = header, Command = cmd };
+    {
+        return new() { Header = header, Command = cmd };
+    }
 
     public void OnActivated() { }
     public void OnDeactivated() { }
@@ -453,7 +467,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    public ValueTask DisposeAsync() => new(m_disposal ??= DisposeCoreAsync());
+    public ValueTask DisposeAsync()
+    {
+        return new(m_disposal ??= DisposeCoreAsync());
+    }
 
     private async Task DisposeCoreAsync()
     {
@@ -502,9 +519,9 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         // Smart default: when the address-space tree is visible AND a
         // suitable Variable is already selected (Historizing=true),
         // use it directly instead of opening the picker.
-        if (m_host.Workspace.IsAddressSpaceVisible
-            && m_host.Workspace.SelectedNode is { NodeClass: NodeClass.Variable } sel
-            && await IsHistorizingAsync(session, sel.NodeId, CancellationToken.None).ConfigureAwait(true))
+        if (m_host.Workspace.IsAddressSpaceVisible &&
+            m_host.Workspace.SelectedNode is { NodeClass: NodeClass.Variable } sel &&
+            await IsHistorizingAsync(session, sel.NodeId, CancellationToken.None).ConfigureAwait(true))
         {
             TargetNodeId = sel.NodeId;
             TargetDisplayName = sel.Text;
@@ -557,7 +574,7 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         {
             ArrayOf<ReadValueId> ids = new ReadValueId[]
             {
-                new ReadValueId { NodeId = nodeId, AttributeId = Attributes.Historizing }
+                new() { NodeId = nodeId, AttributeId = Attributes.Historizing }
             };
             ReadResponse resp = await session.ReadAsync(
                 null, 0, TimestampsToReturn.Neither, ids, ct).ConfigureAwait(false);
@@ -675,13 +692,18 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         return sentinel;
     }
 
-    private bool CanRead() =>
-        !IsReading
-        && HasTarget
-        && m_host.Connection.CurrentSession is not null;
+    private bool CanRead()
+    {
+        return !IsReading &&
+        HasTarget &&
+        m_host.Connection.CurrentSession is not null;
+    }
 
     [RelayCommand(CanExecute = nameof(CanRead))]
-    private Task ReadAsync() => m_readTask = ReadCoreAsync();
+    private Task ReadAsync()
+    {
+        return m_readTask = ReadCoreAsync();
+    }
 
     private async Task ReadCoreAsync()
     {
@@ -804,7 +826,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         }
     }
 
-    private bool CanCancelRead() => IsReading;
+    private bool CanCancelRead()
+    {
+        return IsReading;
+    }
 
     internal Task PublishRowsAsync(ArrayOf<HistoryRow> rows, CancellationToken cancellationToken)
     {
@@ -826,7 +851,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         m_readCts?.Cancel();
     }
 
-    private bool CanModifyRow() => SelectedRow is not null && HasTarget;
+    private bool CanModifyRow()
+    {
+        return SelectedRow is not null && HasTarget;
+    }
 
     [RelayCommand(CanExecute = nameof(CanModifyRow))]
     public async Task EditSelectedAsync()
@@ -861,8 +889,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasTarget))]
     public Task InsertNewAsync()
-        => OpenInsertDialogAsync(DateTime.UtcNow, 0.0,
-            hint: "Insert a new history row at the chosen timestamp.");
+    {
+        return OpenInsertDialogAsync(DateTime.UtcNow, 0.0,
+                hint: "Insert a new history row at the chosen timestamp.");
+    }
 
     /// <summary>
     /// Opens the Insert dialog with the timestamp pre-filled at the
@@ -890,8 +920,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     /// </summary>
     [RelayCommand(CanExecute = nameof(HasTarget))]
     public Task InsertAtAsync(InsertAtArgs args)
-        => OpenInsertDialogAsync(args.Timestamp, args.Value,
-            hint: "Insert a new history row at the picked chart position.");
+    {
+        return OpenInsertDialogAsync(args.Timestamp, args.Value,
+                hint: "Insert a new history row at the picked chart position.");
+    }
 
     /// <summary>
     /// Edit the row nearest to <paramref name="args"/>'s timestamp among
@@ -1097,9 +1129,11 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     }
 
     private static DateTime EnsureUtc(DateTime dt)
-        => dt.Kind == DateTimeKind.Utc
-            ? dt
-            : DateTime.SpecifyKind(dt.ToUniversalTime(), DateTimeKind.Utc);
+    {
+        return dt.Kind == DateTimeKind.Utc
+                ? dt
+                : DateTime.SpecifyKind(dt.ToUniversalTime(), DateTimeKind.Utc);
+    }
 
     /// <summary>
     /// Opens the modal <see cref="HistoryUpdateDialog"/>. If a dialog is
@@ -1234,8 +1268,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         }
     }
 
-    private bool CanExecuteUpdate() =>
-        HasTarget && !IsReading && m_host.Connection.CurrentSession is not null;
+    private bool CanExecuteUpdate()
+    {
+        return HasTarget && !IsReading && m_host.Connection.CurrentSession is not null;
+    }
 
     /// <summary>
     /// Dispatches the HistoryUpdate selected in the
@@ -1332,8 +1368,10 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
         return list;
     }
 
-    private static DateTime ToUtc(DateTime t) =>
-        t.Kind == DateTimeKind.Utc ? t : t.ToUniversalTime();
+    private static DateTime ToUtc(DateTime t)
+    {
+        return t.Kind == DateTimeKind.Utc ? t : t.ToUniversalTime();
+    }
 
     [RelayCommand]
     private async Task ExportCsvAsync()
@@ -1463,13 +1501,17 @@ internal sealed partial class HistorianPlugin : ObservableObject, IPlugin, IWork
     }
 
     private string TargetLabel()
-        => string.IsNullOrEmpty(TargetDisplayName)
-            ? TargetNodeId.ToString() ?? "(no target)"
-            : string.Format(CultureInfo.InvariantCulture, "{0} ({1})", TargetDisplayName, TargetNodeId);
+    {
+        return string.IsNullOrEmpty(TargetDisplayName)
+                ? TargetNodeId.ToString() ?? "(no target)"
+                : string.Format(CultureInfo.InvariantCulture, "{0} ({1})", TargetDisplayName, TargetNodeId);
+    }
 
     private static string Iso(DateTime timestamp)
-        => (timestamp.Kind == DateTimeKind.Utc ? timestamp : timestamp.ToUniversalTime())
-            .ToString("u", CultureInfo.InvariantCulture);
+    {
+        return (timestamp.Kind == DateTimeKind.Utc ? timestamp : timestamp.ToUniversalTime())
+                .ToString("u", CultureInfo.InvariantCulture);
+    }
 
     private async Task<bool> ConfirmDestructiveAsync(string title, string message, string applyText)
     {

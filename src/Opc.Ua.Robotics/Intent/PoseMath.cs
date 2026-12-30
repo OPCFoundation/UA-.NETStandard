@@ -19,6 +19,9 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// The equivalent OPC UA <see cref="ThreeDFrame"/> using ISO 9787 A/B/C angles in radians.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="pose"/> is <see langword="null"/>.
+        /// </exception>
         public static ThreeDFrame ToThreeDFrame(in Pose3DDataType pose)
         {
             if (pose is null)
@@ -72,6 +75,11 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// The equivalent Robot Intent pose with a unit quaternion ordered x, y, z, w.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="frame"/> is <see langword="null"/>;
+        /// <paramref name="frameId"/> is <see langword="null"/>.
+        /// </exception>
         public static Pose3DDataType FromThreeDFrame(ThreeDFrame frame, string frameId)
         {
             if (frame is null)
@@ -256,6 +264,11 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// The composed pose in the parent pose frame.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="child"/> is <see langword="null"/>;
+        /// <paramref name="parent"/> is <see langword="null"/>.
+        /// </exception>
         public static Pose3DDataType Compose(Pose3DDataType parent, Pose3DDataType child)
         {
             if (parent is null)
@@ -293,6 +306,9 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// The inverse pose.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="pose"/> is <see langword="null"/>.
+        /// </exception>
         public static Pose3DDataType Invert(Pose3DDataType pose)
         {
             if (pose is null)

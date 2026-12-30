@@ -306,13 +306,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             uint subscription, string resourceId, WotMaterializationEventKind kind, string requestId,
             int fieldCount = 7, int? expectedFailureCount = null)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(kind switch
+            var type = ExpandedNodeId.ToNodeId(kind switch
             {
                 WotMaterializationEventKind.BindingFailure => ObjectTypeIds.WoTBindingFailureEventType,
                 WotMaterializationEventKind.ValidationFailure => ObjectTypeIds.WoTValidationFailureEventType,
                 _ => ObjectTypeIds.WoTLoadFailureEventType
             }, m_session.NamespaceUris);
-            NodeId completed = ExpandedNodeId.ToNodeId(
+            var completed = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.WoTRefreshCompletedEventType, m_session.NamespaceUris);
             ArrayOf<Variant> failure = default;
             int failures = 0;

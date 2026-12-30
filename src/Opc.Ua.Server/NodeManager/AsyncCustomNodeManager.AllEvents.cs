@@ -39,7 +39,8 @@ namespace Opc.Ua.Server
                         ? AllEventsReleaseMode.Last
                         : AllEventsReleaseMode.Shared;
                 }
-                else if (unsubscribe && owner.ReleaseMode == AllEventsReleaseMode.None &&
+                else if (unsubscribe &&
+                    owner.ReleaseMode == AllEventsReleaseMode.None &&
                     subscription.ActiveOwnerCount == 0)
                 {
                     // A dynamically registered root can have attached an existing Server item.

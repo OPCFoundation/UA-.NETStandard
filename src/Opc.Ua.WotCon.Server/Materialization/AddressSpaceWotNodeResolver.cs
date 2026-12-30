@@ -246,8 +246,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 foreach (WotTypeDeclaration declaration in read.Declarations)
                 {
-                    string key = declaration.NamespaceUri + "\u0000" + declaration.BrowseName +
-                        "\u0000" + ((int)declaration.Kind).ToString(
+                    string key = declaration.NamespaceUri +
+                        "\u0000" +
+                        declaration.BrowseName +
+                        "\u0000" +
+                        ((int)declaration.Kind).ToString(
                             System.Globalization.CultureInfo.InvariantCulture);
                     if (!byName.ContainsKey(key))
                     {
@@ -380,7 +383,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         "namespace table does not hold.");
                     continue;
                 }
-                NodeId declarationId = ExpandedNodeId.ToNodeId(
+                var declarationId = ExpandedNodeId.ToNodeId(
                     reference.NodeId, m_server.NamespaceUris);
                 if (declarationId.IsNull)
                 {
@@ -546,7 +549,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (ReferenceDescription rule in outcome.References)
             {
-                NodeId ruleId = ExpandedNodeId.ToNodeId(rule.NodeId, m_server.NamespaceUris);
+                var ruleId = ExpandedNodeId.ToNodeId(rule.NodeId, m_server.NamespaceUris);
                 if (ruleId.NamespaceIndex != 0 ||
                     !ruleId.TryGetValue(out uint identifier))
                 {
@@ -822,8 +825,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         return (
                             values,
                             $"the Server answered the " +
-                                $"{Opc.Ua.Attributes.GetBrowseName(attributes[ii])} Attribute " +
-                                $"with {values[ii].StatusCode}.");
+                            $"{Opc.Ua.Attributes.GetBrowseName(attributes[ii])} Attribute " +
+                            $"with {values[ii].StatusCode}.");
                     }
                 }
                 return (values, null);
@@ -986,7 +989,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             try
             {
-                var parsed = ExpandedNodeId.Parse(expandedNodeId, m_server.NamespaceUris);
+                NodeId parsed = ExpandedNodeId.Parse(expandedNodeId, m_server.NamespaceUris);
                 if (parsed.IsNull)
                 {
                     return NodeId.Null;

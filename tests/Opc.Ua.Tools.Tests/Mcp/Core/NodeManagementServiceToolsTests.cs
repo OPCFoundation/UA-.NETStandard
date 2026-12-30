@@ -34,7 +34,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 typeDefinition,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument addDocument = JsonDocument.Parse(addJson);
+            using var addDocument = JsonDocument.Parse(addJson);
             JsonElement addRoot = addDocument.RootElement;
 
             if (addRoot.TryGetProperty("error", out JsonElement addError))
@@ -67,7 +67,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 nodeIdsToDelete,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument deleteDocument = JsonDocument.Parse(deleteJson);
+            using var deleteDocument = JsonDocument.Parse(deleteJson);
             JsonElement deleteRoot = deleteDocument.RootElement;
 
             if (deleteRoot.TryGetProperty("error", out JsonElement deleteError))
@@ -118,7 +118,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     typeDefinition,
                     McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument addNodeDocument = JsonDocument.Parse(addNodeJson);
+                using var addNodeDocument = JsonDocument.Parse(addNodeJson);
                 JsonElement addNodeRoot = addNodeDocument.RootElement;
 
                 if (!addNodeRoot.TryGetProperty("error", out _))
@@ -142,7 +142,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     targetNodeId,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument addReferencesDocument = JsonDocument.Parse(addReferencesJson);
+                using var addReferencesDocument = JsonDocument.Parse(addReferencesJson);
                 JsonElement addReferencesRoot = addReferencesDocument.RootElement;
 
                 string? addReferenceStatusCode = null;
@@ -174,7 +174,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     targetNodeId,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument deleteReferencesDocument = JsonDocument.Parse(deleteReferencesJson);
+                using var deleteReferencesDocument = JsonDocument.Parse(deleteReferencesJson);
                 JsonElement deleteReferencesRoot = deleteReferencesDocument.RootElement;
 
                 if (deleteReferencesRoot.TryGetProperty("error", out JsonElement deleteReferenceError))

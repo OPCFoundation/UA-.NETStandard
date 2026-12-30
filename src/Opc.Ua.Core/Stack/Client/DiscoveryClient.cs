@@ -624,5 +624,4 @@ namespace Opc.Ua
             this ILogger logger,
             [NetworkAddress] string? endpointUrl);
     }
-
 }

@@ -123,7 +123,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public async Task BadSampleCountsForPercentBadAsync()
         {
-            using var fixture = await Fixture.CreateStandardAsync(
+            using Fixture fixture = await Fixture.CreateStandardAsync(
                 ObjectIds.AggregateFunction_PercentBad, s_startTime, 1000).ConfigureAwait(false);
             fixture.QueueGood(1.0, s_startTime);
             DateTimeUtc bad = s_startTime.AddMilliseconds(500);
@@ -155,7 +155,7 @@ namespace Opc.Ua.Server.Tests
 
             // the first interval ended 30 s ago: within the wait.
             DateTimeUtc recentStart = now.AddMilliseconds(-1.5 * interval);
-            using (var fixture = await Fixture.CreateStandardAsync(
+            using (Fixture fixture = await Fixture.CreateStandardAsync(
                 ObjectIds.AggregateFunction_TimeAverage, recentStart, interval).ConfigureAwait(false))
             {
                 fixture.QueueGood(1.0, recentStart);
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests
 
             // the first interval ended 90 s ago: past the wait, it is published as partial.
             DateTimeUtc oldStart = now.AddMilliseconds(-2.5 * interval);
-            using (var fixture = await Fixture.CreateStandardAsync(
+            using (Fixture fixture = await Fixture.CreateStandardAsync(
                 ObjectIds.AggregateFunction_TimeAverage, oldStart, interval).ConfigureAwait(false))
             {
                 fixture.QueueGood(1.0, oldStart.AddMilliseconds(1000));
@@ -231,7 +231,7 @@ namespace Opc.Ua.Server.Tests
             DataValue none = default;
             calculator.Setup(value => value.TryGetProcessedValue(It.IsAny<bool>(), out none)).Returns(false);
 
-            using var fixture = await Fixture.CreateAsync(
+            using Fixture fixture = await Fixture.CreateAsync(
                 calculator.Object, s_startTime, 1000, prime: true).ConfigureAwait(false);
             DateTimeUtc sourceTimestamp = s_startTime.AddMilliseconds(500);
             var bad = new DataValue(Variant.Null, StatusCodes.BadSensorFailure, sourceTimestamp, sourceTimestamp);
@@ -254,7 +254,7 @@ namespace Opc.Ua.Server.Tests
         public async Task LargeProcessingIntervalDoesNotUnderflowAsync()
         {
             var now = new DateTimeUtc(DateTime.UtcNow);
-            using var fixture = await Fixture.CreateStandardAsync(
+            using Fixture fixture = await Fixture.CreateStandardAsync(
                 ObjectIds.AggregateFunction_TimeAverage, now, 1e14).ConfigureAwait(false);
             fixture.QueueGood(1.0, now);
 

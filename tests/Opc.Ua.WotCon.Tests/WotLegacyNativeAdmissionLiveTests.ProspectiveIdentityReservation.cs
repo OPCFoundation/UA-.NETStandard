@@ -178,7 +178,7 @@ namespace Opc.Ua.WotCon.Tests
                 ArrayOf<ReferenceDescription> references = result.Results[0].References;
                 for (int index = 0; index < references.Count; index++)
                 {
-                    NodeId nodeId = ExpandedNodeId.ToNodeId(references[index].NodeId, fixture.Session.NamespaceUris);
+                    var nodeId = ExpandedNodeId.ToNodeId(references[index].NodeId, fixture.Session.NamespaceUris);
                     if (fixedIds.Add(nodeId))
                     {
                         pending.Enqueue(nodeId);
@@ -263,10 +263,10 @@ namespace Opc.Ua.WotCon.Tests
                 "ns=1;s=Assets/mapped/File", mode);
             ThingDescription discovered = await new WotLegacyNativeAdmissionLiveTests.Discovery(content)
                 .CreateThingDescriptionAsync("mapped", "sim://opcua.test/wot/mapped", CancellationToken.None);
-            ByteString serialized = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
+            var serialized = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
                 discovered, ThingDescriptionJsonContext.Default.ThingDescription));
-            using WotDocument original = WotDocument.Parse(content.Memory);
-            using WotDocument retained = WotDocument.Parse(serialized.Memory);
+            using var original = WotDocument.Parse(content.Memory);
+            using var retained = WotDocument.Parse(serialized.Memory);
             string member = mode == WotNodeSetPreservationMode.Always ? "nodeSet" : "nodes";
             Assert.That(original.TryGetUav(member, out JsonElement before), Is.True);
             Assert.That(retained.TryGetUav(member, out JsonElement after), Is.True);
@@ -295,10 +295,10 @@ namespace Opc.Ua.WotCon.Tests
                 """);
             ThingDescription discovered = await new WotLegacyNativeAdmissionLiveTests.Discovery(content)
                 .CreateThingDescriptionAsync("mapped", "sim://opcua.test/wot/mapped", CancellationToken.None);
-            ByteString serialized = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
+            var serialized = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
                 discovered, ThingDescriptionJsonContext.Default.ThingDescription));
-            using WotDocument original = WotDocument.Parse(content.Memory);
-            using WotDocument retained = WotDocument.Parse(serialized.Memory);
+            using var original = WotDocument.Parse(content.Memory);
+            using var retained = WotDocument.Parse(serialized.Memory);
             JsonElement before = original.RootElement;
             JsonElement after = retained.RootElement;
             foreach (string segment in path.Split('/'))

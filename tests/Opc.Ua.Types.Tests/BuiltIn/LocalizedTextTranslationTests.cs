@@ -241,7 +241,7 @@ namespace Opc.Ua.Types.Tests
             var argument = new Moq.Mock<ICloneable>();
             argument.Setup(value => value.Clone()).Throws(new InvalidOperationException("Clone invoked"));
             argument.Setup(value => value.ToString()).Throws(new InvalidOperationException("ToString invoked"));
-            var source = multiLanguage
+            LocalizedText source = multiLanguage
                 ? new LocalizedText(new TranslationInfo("key", "mul",
                     "{\"t\":[[\"en-US\",\"Hello {0}\"]]}", argument.Object))
                 : new LocalizedText("key", "en-US", "{0}", argument.Object);

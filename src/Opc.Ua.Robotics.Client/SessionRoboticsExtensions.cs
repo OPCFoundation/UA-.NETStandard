@@ -20,6 +20,11 @@ namespace Opc.Ua.Robotics.Client
         /// <param name="telemetry">
         /// The telemetry context used by generated proxies.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public static RoboticsClient Robotics(this ISession session, ITelemetryContext telemetry)
         {
             if (session is null)

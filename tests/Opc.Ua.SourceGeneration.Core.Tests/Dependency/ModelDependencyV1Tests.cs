@@ -662,7 +662,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             // capabilities, extended identifier trailer (version, count, and
             // two null strings per node), then the structure field trailer.
             int structureTrailer = Inflate(BuildStructureSnapshot(withFlags: false, fluent: null)
-                .ToBase64Payload()).Length + 1 + 1 + 4 + 2;
+                .ToBase64Payload()).Length +
+                1 +
+                1 +
+                4 +
+                2;
             Assert.That(full[structureTrailer], Is.EqualTo((byte)1));
             full[structureTrailer] = 2;
 
@@ -771,7 +775,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             // capabilities, extended identifier trailer (version, count, and
             // two null strings per node), then the value namespace trailer.
             int trailer = Inflate(BuildValueSnapshot(withTables: false, withFlags: false)
-                .ToBase64Payload()).Length + 1 + 1 + 4 + (2 * 2);
+                .ToBase64Payload()).Length +
+                1 +
+                1 +
+                4 +
+                (2 * 2);
             Assert.That(full[trailer], Is.EqualTo((byte)1));
             full[trailer] = 2;
 
@@ -865,7 +873,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             // capabilities, extended identifier trailer (version, count, and
             // two null strings per node), then the declaration trailer.
             int trailer = Inflate(BuildDeclarationSnapshot(withDeclarations: false)
-                .ToBase64Payload()).Length + 1 + 1 + 4 + (2 * 2);
+                .ToBase64Payload()).Length +
+                1 +
+                1 +
+                4 +
+                (2 * 2);
             Assert.That(full[trailer], Is.EqualTo((byte)1));
             Assert.That(
                 BitConverter.ToInt32(full, trailer + 1),

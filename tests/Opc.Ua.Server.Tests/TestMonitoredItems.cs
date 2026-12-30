@@ -108,6 +108,7 @@ namespace Opc.Ua.Server.Tests
         /// Lets the subscription publish a mocked data change item: the unified publish
         /// forwards to the data change publish the test set up.
         /// </summary>
+        /// <typeparam name="T">The monitored item type configured by the mock.</typeparam>
         public static Mock<T> WithDataChangePublish<T>(this Mock<T> item)
             where T : class, IDataChangeMonitoredItem
         {

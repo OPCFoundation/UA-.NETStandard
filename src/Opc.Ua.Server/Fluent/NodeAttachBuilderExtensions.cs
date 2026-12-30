@@ -152,6 +152,11 @@ namespace Opc.Ua.Server.Fluent
         /// Invoked once for this node. Return the handle that releases whatever the
         /// behavior acquired, or <c>null</c> to decline.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="attach"/> compares equal to <see langword="null"/>;
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static INodeBuilder<TState> Attach<TState>(
             this INodeBuilder<TState> node,
             Func<TState, INodeAttachContext, CancellationToken, ValueTask<IAsyncDisposable?>> attach)
@@ -183,6 +188,9 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// Registers one manager-scoped behavior that owns no node.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="attach"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Manager-scoped behaviors activate after every node behavior and unwind before
         /// them, so they may safely drive nodes the node behaviors prepared.

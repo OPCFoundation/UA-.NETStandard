@@ -202,7 +202,7 @@ namespace Opc.Ua.InformationModel.Tests
 
         private static void AssertOverflow(List<ReceivedEvent> events, NodeId trigger, int queued)
         {
-            List<ReceivedEvent> overflow = events
+            var overflow = events
                 .Where(e => e.EventType == ObjectTypeIds.EventQueueOverflowEventType)
                 .ToList();
             Assert.That(overflow, Has.Count.EqualTo(1), "Exactly one EventQueueOverflow event expected.");

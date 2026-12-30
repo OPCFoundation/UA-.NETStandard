@@ -309,7 +309,7 @@ namespace Opc.Ua.Gds.Tests
             await ApplyChangesAsync(first).ConfigureAwait(false);
 
             first = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate current = Certificate.FromRawData(
+            using var current = Certificate.FromRawData(
                 first.ConfiguredEndpoint.Description.ServerCertificate);
             ByteString csr = await ServerConfiguration(first).CreateSigningRequestAsync(
                 AppGroup(first),
@@ -355,7 +355,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task SigningRequestWithRegeneratedKeyRequiresLongNonceAsync(int nonceLength)
         {
             ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate current = Certificate.FromRawData(
+            using var current = Certificate.FromRawData(
                 session.ConfiguredEndpoint.Description.ServerCertificate);
             ByteString nonce = nonceLength == 0 ? default : CreateNonce(nonceLength).ToByteString();
 
@@ -629,8 +629,8 @@ namespace Opc.Ua.Gds.Tests
             await CancelChangesAsync(session).ConfigureAwait(false);
 
             ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate current = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
-            using Certificate original = Certificate.FromRawData(before);
+            using var current = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            using var original = Certificate.FromRawData(before);
             Assert.That(current.Thumbprint, Is.EqualTo(original.Thumbprint));
         }
 
@@ -646,7 +646,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task UpdateCertificateIntegrityChecksAsync()
         {
             ISession session = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
+            using var current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
 
             // Self-signed with a new key, but no private key passed: the server
             // cannot use it (Err-008).
@@ -670,7 +670,7 @@ namespace Opc.Ua.Gds.Tests
 
             await CancelChangesAsync(session).ConfigureAwait(false);
             ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            using var after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
             Assert.That(after.Thumbprint, Is.EqualTo(current.Thumbprint));
         }
 
@@ -721,7 +721,7 @@ namespace Opc.Ua.Gds.Tests
             await TrustChainAsync(session, root, null).ConfigureAwait(false);
 
             session = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
+            using var current = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
             using Certificate leaf = await CreateServerCertificateAsync(session, intermediate).ConfigureAwait(false);
             ArrayOf<ByteString> issuers = wrongIssuers
                 ? new ArrayOf<ByteString>(new[] { unrelated.RawData.ToByteString() })
@@ -742,7 +742,7 @@ namespace Opc.Ua.Gds.Tests
 
             await CancelChangesAsync(session).ConfigureAwait(false);
             ISession reconnected = await OpenAdminSessionAsync().ConfigureAwait(false);
-            using Certificate after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
+            using var after = Certificate.FromRawData(reconnected.ConfiguredEndpoint.Description.ServerCertificate);
             Assert.That(after.Thumbprint, Is.EqualTo(current.Thumbprint));
         }
 
@@ -1060,7 +1060,7 @@ namespace Opc.Ua.Gds.Tests
 
         private async Task<Certificate> CreateServerCertificateAsync(ISession session, Certificate issuer)
         {
-            using Certificate current = Certificate.FromRawData(
+            using var current = Certificate.FromRawData(
                 session.ConfiguredEndpoint.Description.ServerCertificate);
             await Task.CompletedTask.ConfigureAwait(false);
             return CertificateBuilder.Create(current.SubjectName)

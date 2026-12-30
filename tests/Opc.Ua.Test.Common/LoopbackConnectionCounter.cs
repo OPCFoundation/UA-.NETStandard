@@ -106,8 +106,10 @@ namespace Opc.Ua.Tests
 
         private readonly TcpListener m_listener;
         private readonly Task m_acceptLoop;
+
         private readonly TaskCompletionSource<bool> m_connected =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private int m_connections;
     }
 }

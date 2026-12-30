@@ -596,11 +596,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Thing Model lands in a single closure), then each component is
         /// topologically ordered.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="snapshot">The WoT registry snapshot.</param>
         /// <param name="selected">The resources to build closures for.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
         /// <param name="readContent">The read content.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static ValueTask<ImmutableArray<WotDependencyClosure>> BuildClosuresAsync(
             WotRegistrySnapshot snapshot,
             IReadOnlyCollection<WotResource> selected,
@@ -747,7 +747,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (WotResourceReference reference in metadata.References)
                 {
                     WotResource? target = ResolveReference(snapshot, resource, reference);
-                    if (target is null && reference.Lookup != WotResourceReferenceLookup.Document &&
+                    if (target is null &&
+                        reference.Lookup != WotResourceReferenceLookup.Document &&
                         !snapshot.AllResources().Any(candidate => DefinesReferencedNode(candidate, reference)))
                     {
                         continue;
@@ -894,7 +895,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (root.TryGetProperty("uav:nodes", out JsonElement native) &&
                     native.ValueKind == JsonValueKind.Object &&
                     native.TryGetProperty("profileVersion", out JsonElement profile) &&
-                    profile.ValueKind == JsonValueKind.String && profile.GetString() == "1.0" &&
+                    profile.ValueKind == JsonValueKind.String &&
+                    profile.GetString() == "1.0" &&
                     native.TryGetProperty("models", out JsonElement models) &&
                     models.ValueKind == JsonValueKind.Array)
                 {
@@ -924,7 +926,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                 }
-                if (owned.Count == 0 && root.TryGetProperty("uav:id", out JsonElement identity) &&
+                if (owned.Count == 0 &&
+                    root.TryGetProperty("uav:id", out JsonElement identity) &&
                     identity.ValueKind == JsonValueKind.String &&
                     identity.GetString() is string identifier &&
                     ExpandedNodeId.TryParse(identifier, out ExpandedNodeId nodeId) &&
@@ -1087,7 +1090,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     StringComparer.Ordinal);
             WotDependencyClosure ordered = BuildClosure(
                 members, edges, members.ToDictionary(member => member.Xid, StringComparer.Ordinal));
-            ArrayOf<WotResource> active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
+            var active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
                 .GroupBy(member => member.Xid, StringComparer.Ordinal).Select(group => group.First())
                 .OrderBy(member => member.Xid, StringComparer.Ordinal).ToArrayOf();
             return new WotDependencyClosure(

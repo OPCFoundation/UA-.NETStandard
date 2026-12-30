@@ -355,7 +355,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IsDeleted = wasUnbound
             };
 
-            var nodeManager = new Mock<IAsyncNodeManager>().Object;
+            IAsyncNodeManager nodeManager = new Mock<IAsyncNodeManager>().Object;
             var handle = new NodeHandle();
             var item = (MonitoredItem)manager.RestoreMonitoredItem(
                 nodeManager,

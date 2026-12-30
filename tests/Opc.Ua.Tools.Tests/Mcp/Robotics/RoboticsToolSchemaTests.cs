@@ -391,7 +391,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         {
             JsonNode root = JsonNode.Parse(schema.GetRawText())!;
             JsonNode expanded = ExpandNode(root, root);
-            using JsonDocument document = JsonDocument.Parse(expanded.ToJsonString());
+            using var document = JsonDocument.Parse(expanded.ToJsonString());
             return document.RootElement.Clone();
         }
 

@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -686,7 +687,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 current => ReferenceEquals(current, registration)), Is.True);
             IPreparedChanges removal = await writer.PrepareAsync(
                 [LifecycleChange.Remove(registration.Slot)], cancellationToken).ConfigureAwait(false);
-            await using var removalLifetime = removal.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable removalLifetime = removal.ConfigureAwait(false);
             LifecycleResult result = await removal.CommitAsync(static _ => default, cancellationToken)
                 .ConfigureAwait(false);
             Assert.That(result.CleanupFailure, Is.Null);

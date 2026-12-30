@@ -139,5 +139,4 @@ namespace Opc.Ua.PubSub.Redundancy
             Message = "PubSub leader election leadership changed: {IsLeader}.")]
         public static partial void PubSubLeaderElectionLeadershipChanged(this ILogger logger, bool isLeader);
     }
-
 }

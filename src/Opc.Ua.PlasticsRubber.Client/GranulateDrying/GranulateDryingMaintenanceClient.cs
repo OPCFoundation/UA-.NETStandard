@@ -78,7 +78,8 @@ namespace Opc.Ua.GranulateDrying.Client
                 throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             }
             FileTypeClient file = await Proxy.GetMaintenanceInstructionsAsync(m_context.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadNotSupported);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
             uint handle = await file.OpenOwnedAsync(1, cancellationToken).ConfigureAwait(false);
             bool readingFailed = false;
             try
@@ -126,8 +127,10 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates an inherited common maintenance number.
         /// </summary>
-        private GranulateDryingVariable<double> Number(string member) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        private GranulateDryingVariable<double> Number(string member)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        }
 
         /// <summary>
         /// The connected-session context.

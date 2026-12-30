@@ -420,6 +420,7 @@ namespace Opc.Ua.Client.Tests.Historian
         private static readonly string[] s_batchedRequests = ["0,1", "0+", "2,3", "2+", "4", "4+"];
         private static readonly int[] s_eventNodeIndexes = [0, 1, 2];
         private static readonly int[] s_eventBatchSizes = [2, 1];
+
         private static readonly ArrayOf<NodeId> s_nodes =
         [
             new NodeId(10u, 1), new NodeId(11u, 1), new NodeId(12u, 1), new NodeId(13u, 1), new NodeId(14u, 1)

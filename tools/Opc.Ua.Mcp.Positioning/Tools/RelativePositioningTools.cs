@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Positioning.Client;
 
 namespace Opc.Ua.Mcp.Tools
@@ -127,7 +128,7 @@ namespace Opc.Ua.Mcp.Tools
                 PositioningJson.Validate(facet);
                 NodeId target = PositioningJson.ParseNodeId(nodeId);
                 RelativeSpatialLocationClient client = m_accessor.CreateRelativeClient(sessionName);
-                var streaming = McpCompanionTools.GetStreaming(client.Session);
+                IStreamingSubscription streaming = McpCompanionTools.GetStreaming(client.Session);
                 if (facet == RelativePositioningObservation.NodeVersion)
                 {
                     return await McpCompanionTools.ObserveAsync(

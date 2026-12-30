@@ -18,7 +18,7 @@ using Opc.Ua.Pumps.Client;
 using PumpsSample.Client;
 using BrowseNames = Opc.Ua.Pumps.BrowseNames;
 
-PumpsClientOptions options = PumpsClientOptions.Parse(args);
+var options = PumpsClientOptions.Parse(args);
 
 ITelemetryContext telemetry = DefaultTelemetry.Create(
     logging => logging.AddConsole().SetMinimumLevel(LogLevel.Warning));

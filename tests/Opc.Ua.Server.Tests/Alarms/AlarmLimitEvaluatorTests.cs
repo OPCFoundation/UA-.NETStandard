@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.Alarms
 
         private static PropertyState<double> Property(double value)
         {
-            PropertyState<double> property = PropertyState<double>.With<VariantBuilder>(null!);
+            var property = PropertyState<double>.With<VariantBuilder>(null!);
             property.Value = value;
             return property;
         }

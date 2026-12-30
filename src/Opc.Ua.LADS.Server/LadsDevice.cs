@@ -692,10 +692,13 @@ namespace Opc.Ua.LADS.Server
         /// Gets the stable data identity independently of session namespace indexes.
         /// </summary>
         internal string StoreIdentity => m_storeIdentity ??= Node.Identification?.ProductInstanceUri?.Value is
-            { Length: > 0 } uri
+        { Length: > 0 } uri
             ? uri
             : (Runtime.NamespaceUris.GetString(Runtime.InstanceNamespaceIndex) ??
-                throw new InvalidOperationException("The LADS instance namespace is not registered.")) + "#" + Name;
+
+                throw new InvalidOperationException("The LADS instance namespace is not registered.")) +
+                "#" +
+                Name;
 
         /// <summary>
         /// Rejects a command unless the device is in the Operate state.
@@ -1393,6 +1396,9 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Selects the existing DI activity service and materializes its standard Lock child.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="service"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void ConfigureLocking(ILockActivityService service)
         {
             if (service == null)
@@ -1515,7 +1521,8 @@ namespace Opc.Ua.LADS.Server
                 LadsDeviceStateValue initial = InitialDeviceState;
                 if (initial != LadsDeviceStateValue.Initialization &&
                     (!DeviceState.CanTransitionTo(initial) ||
-                    !await DeviceState.TransitionToAsync(initial, CancellationToken.None).ConfigureAwait(false)))
+
+                        !await DeviceState.TransitionToAsync(initial, CancellationToken.None).ConfigureAwait(false)))
                 {
                     await DeviceState.SetStateAsync(initial, CancellationToken.None).ConfigureAwait(false);
                 }

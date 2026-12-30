@@ -58,10 +58,12 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             ArrayOf<WotOpcUaSecurityRequirement> requirements)
         {
             return Satisfies(endpoint, floor) &&
-                (requirements.IsEmpty || requirements.Contains(requirement =>
-                    requirement.Satisfies(endpoint) &&
-                    (!requirement.UserIdentityToken.HasValue || endpoint.UserIdentityTokens.Contains(policy =>
-                        policy is not null && policy.TokenType == requirement.UserIdentityToken.Value))));
+                (requirements.IsEmpty ||
+                    requirements.Contains(requirement =>
+                        requirement.Satisfies(endpoint) &&
+                        (!requirement.UserIdentityToken.HasValue ||
+                        endpoint.UserIdentityTokens.Contains(policy =>
+                            policy is not null && policy.TokenType == requirement.UserIdentityToken.Value))));
         }
 
         /// <summary>

@@ -166,5 +166,4 @@ namespace Quickstarts.Servers
             Message = "Failed to start alarms for CTT.")]
         public static partial void FailedToStartAlarmsForCtt(this ILogger logger, Exception exception);
     }
-
 }

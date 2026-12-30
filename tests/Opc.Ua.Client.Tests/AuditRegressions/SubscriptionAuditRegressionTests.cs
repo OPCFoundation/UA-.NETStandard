@@ -215,7 +215,7 @@ namespace Opc.Ua.Client.Subscriptions
                 Assert.That(sut.TryAdd("Auto", options, out IMonitoredItem? item), Is.True);
 
                 var monitoredItem = (TestItem)item!;
-                TimeSpan publishingInterval = TimeSpan.FromMilliseconds(1000);
+                var publishingInterval = TimeSpan.FromMilliseconds(1000);
 
                 monitoredItem!.RaiseSubscriptionStateChange(
                     SubscriptionState.Created, publishingInterval);
@@ -400,7 +400,7 @@ namespace Opc.Ua.Client.Subscriptions
                 SamplingInterval = TimeSpan.FromMilliseconds(-1)
             };
 
-            MonitoredItemStateSnapshot snapshot = MonitoredItemStateSnapshot.AsOptions(
+            var snapshot = MonitoredItemStateSnapshot.AsOptions(
                 "Item",
                 options,
                 1,
@@ -465,7 +465,7 @@ namespace Opc.Ua.Client.Subscriptions
                 SecondaryPartitionIdleTimeout = Timeout.InfiniteTimeSpan
             };
 
-            SubscriptionStateSnapshot snapshot = SubscriptionStateSnapshot
+            var snapshot = SubscriptionStateSnapshot
                 .AsOptions(options, 5, default, default);
 
             Assert.Multiple(() =>
@@ -488,7 +488,7 @@ namespace Opc.Ua.Client.Subscriptions
         [Test]
         public async Task SubscriptionStateStreamOfTheFirstFormatStillLoadsAsync()
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(m_telemetry);
+            var messageContext = ServiceMessageContext.Create(m_telemetry);
 
             using var stream = new MemoryStream();
             using (var encoder = new BinaryEncoder(stream, messageContext, true))

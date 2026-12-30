@@ -38,8 +38,8 @@ namespace Opc.Ua.Robotics.Tests
             builder.AddRobotIntentExecutor<ConstructedExecutor>();
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var byInterface = provider.GetRequiredService<IIntentExecutor>();
-            var byConcreteType = provider.GetRequiredService<ConstructedExecutor>();
+            IIntentExecutor byInterface = provider.GetRequiredService<IIntentExecutor>();
+            ConstructedExecutor byConcreteType = provider.GetRequiredService<ConstructedExecutor>();
 
             Assert.That(byInterface, Is.SameAs(byConcreteType));
         }

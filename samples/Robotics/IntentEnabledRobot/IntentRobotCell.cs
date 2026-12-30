@@ -65,6 +65,9 @@ namespace Robotics.IntentEnabledRobot
         /// <summary>
         /// Configures Robot Intent and OpenUSD nodes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ConfigureAsync(IRobotIntentBuildContext context, CancellationToken cancellationToken)
         {
             if (context == null)

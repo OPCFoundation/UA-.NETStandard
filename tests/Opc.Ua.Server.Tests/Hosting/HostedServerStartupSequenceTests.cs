@@ -540,9 +540,10 @@ namespace Opc.Ua.Server.Tests.Hosting
                 CancellationToken ct = default)
             {
                 Steps.Enqueue("certificates");
-                return m_hasCertificate && await m_inner
-                    .CheckApplicationInstanceCertificatesAsync(silent, lifeTimeInMonths, ct)
-                    .ConfigureAwait(false);
+                return m_hasCertificate &&
+                    await m_inner
+                        .CheckApplicationInstanceCertificatesAsync(silent, lifeTimeInMonths, ct)
+                        .ConfigureAwait(false);
             }
 
             public ValueTask DeleteApplicationInstanceCertificateAsync(

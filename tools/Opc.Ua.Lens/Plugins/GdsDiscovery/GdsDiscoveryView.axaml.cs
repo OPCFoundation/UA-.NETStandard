@@ -4,22 +4,23 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.GdsDiscovery;
-
-/// <summary>
-/// Avalonia view for the <see cref="GdsDiscoveryPlugin"/>. Layout:
-/// toolbar on top, left-hand TreeView of discovery roots, right-hand
-/// ListBox of endpoints for the currently selected server.
-/// </summary>
-internal sealed partial class GdsDiscoveryView : UserControl
+namespace UaLens.Plugins.GdsDiscovery
 {
-    public GdsDiscoveryView()
+    /// <summary>
+    /// Avalonia view for the <see cref="GdsDiscoveryPlugin"/>. Layout:
+    /// toolbar on top, left-hand TreeView of discovery roots, right-hand
+    /// ListBox of endpoints for the currently selected server.
+    /// </summary>
+    internal sealed partial class GdsDiscoveryView : UserControl
     {
-        InitializeComponent();
-    }
+        public GdsDiscoveryView()
+        {
+            InitializeComponent();
+        }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

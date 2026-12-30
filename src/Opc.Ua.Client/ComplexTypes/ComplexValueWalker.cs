@@ -133,7 +133,8 @@ namespace Opc.Ua.Client
             // Generated clones copy DataValue structs by value. Detach their mutable
             // payloads before the replacement pass writes into nested containers.
             Variant payload = value.WrappedValue;
-            if (!InspectOnly && payload.TypeInfo.BuiltInType is BuiltInType.ExtensionObject or BuiltInType.Variant &&
+            if (!InspectOnly &&
+                payload.TypeInfo.BuiltInType is BuiltInType.ExtensionObject or BuiltInType.Variant &&
                 !(payload.TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null))
             {
                 payload = payload.Copy();

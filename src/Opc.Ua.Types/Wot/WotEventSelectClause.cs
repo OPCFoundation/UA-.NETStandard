@@ -1008,8 +1008,8 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// Normalizes a qualified element name by resolving its namespace prefix.
         /// </summary>
-        /// <param name="resolvePrefix">The resolve prefix.</param>
         /// <param name="element">The qualified element name to normalize.</param>
+        /// <param name="resolvePrefix">The resolve prefix.</param>
         internal static string NormalizeQualifiedElement(
             string element,
             Func<string, string?>? resolvePrefix = null)
@@ -1157,7 +1157,8 @@ namespace Opc.Ua.Wot
         public static bool IsEventTypeReference(string? reference)
         {
             return IsLogicalFragmentReference(reference) ||
-                (reference is not null && reference.StartsWith("#/", StringComparison.Ordinal) &&
+                (reference is not null &&
+                    reference.StartsWith("#/", StringComparison.Ordinal) &&
                     IsEventTypePointer(reference.AsSpan(1))) ||
                 TrySplitEventTypeReference(reference, out _, out _);
         }

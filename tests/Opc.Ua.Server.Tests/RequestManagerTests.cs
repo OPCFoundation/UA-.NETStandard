@@ -257,7 +257,7 @@ namespace Opc.Ua.Server.Tests
             m_requestManager.CancelRequests(cancel, 9, out uint cancelCount);
             Assert.That(cancelCount, Is.Zero);
 
-            OperationContext Queued(ISession owner, uint handle, DateTime timestamp)
+            static OperationContext Queued(ISession owner, uint handle, DateTime timestamp)
             {
                 return new OperationContext(
                     new RequestHeader { RequestHandle = handle, Timestamp = timestamp },
@@ -1143,7 +1143,7 @@ namespace Opc.Ua.Server.Tests
                         {
                             m_requestManager.CancelRequests(context.SessionId, handle, out _);
                         }
-                        Task other = Task.Run(context.Dispose);
+                        var other = Task.Run(context.Dispose);
                         context.Dispose();
                         await other.ConfigureAwait(false);
                         Assert.That(m_requestManager.IsExecutingRequest(context), Is.False);

@@ -672,6 +672,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<string, WotResolutionContext, CancellationToken, ValueTask<WotResolverResult>> handler)
             : IWotThingResolver
         {
+            /// <summary>
+            /// Delegates Thing resolution to the handler supplied by the test.
+            /// </summary>
+            /// <param name="reference">The Thing reference to resolve.</param>
             /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveThingAsync(
@@ -685,6 +689,10 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<string, WotResolutionContext, CancellationToken, ValueTask<WotResolverResult>> handler)
             : IWotSchemaResolver
         {
+            /// <summary>
+            /// Delegates schema resolution to the handler supplied by the test.
+            /// </summary>
+            /// <param name="reference">The schema reference to resolve.</param>
             /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveSchemaAsync(
@@ -706,10 +714,12 @@ namespace Opc.Ua.Types.Tests.Wot
               }
             }
             """;
+
         private static readonly string[] s_externalLocationChain =
         [
             "https://origin.test/models/events/derived.json", "https://origin.test/models/base.json"
         ];
+
         private static readonly string[] s_externalCycleLocations =
         [
             "https://origin.test/models/a.json", "https://origin.test/models/b.json"

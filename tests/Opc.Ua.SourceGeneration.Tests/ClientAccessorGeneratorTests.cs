@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 using Opc.Ua.SourceGeneration.Dependency;
 
@@ -317,7 +318,7 @@ namespace Opc.Ua.SourceGeneration
         private static void AssertCompiles(Compilation compilation)
         {
             using var stream = new MemoryStream();
-            var result = compilation.Emit(stream);
+            EmitResult result = compilation.Emit(stream);
             Assert.That(result.Success, Is.True, string.Join(Environment.NewLine, result.Diagnostics));
         }
 

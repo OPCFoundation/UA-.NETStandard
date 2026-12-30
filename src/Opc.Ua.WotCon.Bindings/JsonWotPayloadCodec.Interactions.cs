@@ -305,7 +305,8 @@ namespace Opc.Ua.WotCon.Bindings
         private static bool IsBaseField(WotResolvedEventSelectClause clause, string name)
         {
             return clause.TypeDefinitionId == WotEventSelectClauses.BaseEventTypeId &&
-                clause.PathElements.Count == 1 && clause.PathElements[0] == name;
+                clause.PathElements.Count == 1 &&
+                clause.PathElements[0] == name;
         }
 
         private static JsonElement ReadMemberPath(JsonElement root, ArrayOf<string> path, bool schema)

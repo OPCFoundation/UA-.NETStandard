@@ -183,8 +183,12 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_handles.CountNoLock != 0 || m_pendingOpens != 0 || m_updateInProgress ||
-                        m_deferredApplyPending || m_pendingUpdateId.Guid != Guid.Empty || m_pendingRevertCts != null;
+                    return m_handles.CountNoLock != 0 ||
+                        m_pendingOpens != 0 ||
+                        m_updateInProgress ||
+                        m_deferredApplyPending ||
+                        m_pendingUpdateId.Guid != Guid.Empty ||
+                        m_pendingRevertCts != null;
                 }
             }
         }
@@ -268,7 +272,6 @@ namespace Opc.Ua.Server
                     m_coordinator?.SetTrustListWriteOpen(m_node.NodeId, false);
                 }
             }
-
         }
 
         private async ValueTask<OpenMethodStateResult> OpenAsync(
@@ -545,7 +548,8 @@ namespace Opc.Ua.Server
                     context,
                     m_node.MaxByteStringLength?.Value ?? 0,
                     checked((int)kMaxConfigurationFileSize));
-                if (limit <= 0 || data.Length > limit ||
+                if (limit <= 0 ||
+                    data.Length > limit ||
                     Math.Max(stream.Length, stream.Position + data.Length) > kMaxConfigurationFileSize)
                 {
                     return new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
@@ -805,7 +809,7 @@ namespace Opc.Ua.Server
                 proposed = ByteString.From(handle!.State!.Stream.ToArray());
             }
 
-            IRecoverableApplicationConfigurationFileProvider? recoverableProvider =
+            var recoverableProvider =
                 m_provider as IRecoverableApplicationConfigurationFileProvider;
             if (m_provider.RequiresConfirmation && recoverableProvider == null)
             {

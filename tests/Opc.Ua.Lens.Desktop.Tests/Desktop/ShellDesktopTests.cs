@@ -142,7 +142,7 @@ public sealed class ShellDesktopTests
             IPlugin first = await OpenFromCatalogAsync(scope, PluginKind.Subscription).ConfigureAwait(true);
             IPlugin second = await OpenFromCatalogAsync(scope, PluginKind.EventView).ConfigureAwait(true);
             IPlugin third = await OpenFromCatalogAsync(scope, PluginKind.Historian).ConfigureAwait(true);
-            var strip = scope.Window.FindControl<ListBox>("TabStrip")!;
+            ListBox strip = scope.Window.FindControl<ListBox>("TabStrip")!;
             Assert.That(strip.Focus(), Is.True);
             await SelectByKeyAsync(scope, strip, first, KeyModifiers.Control).ConfigureAwait(true);
             await SelectByKeyAsync(scope, strip, third, KeyModifiers.Control | KeyModifiers.Shift)
@@ -419,7 +419,7 @@ public sealed class ShellDesktopTests
             ThemePreset theme = Enum.Parse<ThemePreset>(themeName);
             await ThemeManager.SetThemeAsync(theme, scope.Appearance).ConfigureAwait(true);
             IPlugin document = await OpenFromCatalogAsync(scope, PluginKind.Subscription).ConfigureAwait(true);
-            var toggle = scope.Window.FindControl<ToggleButton>("ToggleDiagButton")!;
+            ToggleButton toggle = scope.Window.FindControl<ToggleButton>("ToggleDiagButton")!;
             toggle.IsChecked = diagnostics;
             await DesktopWindowScope.FrameAsync(scope.Window).ConfigureAwait(true);
             Assert.That(scope.Window.ClientSize.Width, Is.EqualTo(scope.Window.MinWidth).Within(1));
@@ -444,10 +444,10 @@ public sealed class ShellDesktopTests
                 AssertWithinClient(scope.Window, control);
                 Assert.That(ControlAutomationPeer.CreatePeerForElement(control).GetName(), Is.EqualTo(label));
             }
-            var endpoint = scope.Window.FindControl<TextBox>("EndpointBox")!;
+            TextBox endpoint = scope.Window.FindControl<TextBox>("EndpointBox")!;
             Assert.That(endpoint.Focus(), Is.True);
             Assert.That(scope.Window.FocusManager.GetFocusedElement(), Is.SameAs(endpoint));
-            var host = scope.Window.FindControl<ContentControl>("DocumentHost")!;
+            ContentControl host = scope.Window.FindControl<ContentControl>("DocumentHost")!;
             double narrowWidth = host.Bounds.Width;
             Assert.That(narrowWidth, Is.GreaterThan(0));
             DesktopWindowScope.Key(scope.Window, Key.B, KeyModifiers.Control);
@@ -464,7 +464,7 @@ public sealed class ShellDesktopTests
             AssertWithinDocument(host, monitor.FindControl<ComboBox>("DocumentViewMode")!);
             AssertWithinDocument(host, monitor.FindControl<Button>("SubscriptionSettingsButton")!);
             AssertWithinDocument(host, monitor.FindControl<ListBox>("MonitorValuesList")!);
-            var mode = monitor.FindControl<ComboBox>("DocumentViewMode")!;
+            ComboBox mode = monitor.FindControl<ComboBox>("DocumentViewMode")!;
             Assert.That(mode.Focus(), Is.True);
             Assert.That(scope.Window.FocusManager.GetFocusedElement(), Is.SameAs(mode));
             Assert.That(scope.Window.FindControl<DiagnosticsView>("DiagnosticsPanel")!.IsVisible,
@@ -553,8 +553,10 @@ public sealed class ShellDesktopTests
     }
 
     private static readonly string[] s_savedTitles = ["Saved monitor", "Saved events"];
+
     private static readonly string[] s_shellActions =
         ["EndpointBox", "ConnectButton", "AddToolButton", "ToggleDiagButton"];
+
     private static readonly (string Name, string Label)[] s_shellNames =
     [
         ("EndpointBox", "Server endpoint URL"),

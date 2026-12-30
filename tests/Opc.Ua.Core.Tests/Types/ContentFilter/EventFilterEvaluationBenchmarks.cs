@@ -289,8 +289,10 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             }
 
             private readonly Variant m_severity = Variant.From((ushort)700);
+
             private readonly Variant m_message =
                 Variant.From(new LocalizedText("Temperature high on Boiler 7"));
+
             private readonly Variant m_sourceName = Variant.From("Area1/Line3/Pump7");
             private readonly Variant m_eventType = Variant.From(ObjectTypeIds.BaseEventType);
         }

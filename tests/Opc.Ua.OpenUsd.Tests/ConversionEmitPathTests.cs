@@ -5,8 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -58,7 +58,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 new UsdAttribute("xformOpOrder", "token[]")
                 {
                     Variability = UsdVariabilityEnum.Uniform,
-                    Value = decoerced,
+                    Value = decoerced
                 });
 
             Assert.That(usda, Does.Contain("uniform token[] xformOpOrder = [\"xformOp:translate\"]"));
@@ -75,7 +75,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 new UsdAttribute("xformOpOrder", "token[]")
                 {
                     Variability = UsdVariabilityEnum.Uniform,
-                    Value = UsdTestHelpers.TokenArray("xformOp:translate", "xformOp:scale"),
+                    Value = UsdTestHelpers.TokenArray("xformOp:translate", "xformOp:scale")
                 });
 
             Assert.That(
@@ -108,7 +108,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 {
                     Value = UsdTestHelpers.Array(
                         UsdTestHelpers.NumberTuple(0.0, 0.0, 1.0),
-                        UsdTestHelpers.NumberTuple(1.0, 1.0, 0.0)),
+                        UsdTestHelpers.NumberTuple(1.0, 1.0, 0.0))
                 });
 
             Assert.That(
@@ -161,15 +161,15 @@ namespace Opc.Ua.OpenUsd.Tests
             mesh.Attributes.Add(new UsdAttribute("xformOpOrder", "token[]")
             {
                 Variability = UsdVariabilityEnum.Uniform,
-                Value = UsdTestHelpers.TokenArray("xformOp:translate", "xformOp:scale"),
+                Value = UsdTestHelpers.TokenArray("xformOp:translate", "xformOp:scale")
             });
             mesh.Attributes.Add(new UsdAttribute("primvars:displayColor", "color3f[]")
             {
-                Value = UsdTestHelpers.Array(UsdTestHelpers.NumberTuple(0.0, 0.0, 1.0)),
+                Value = UsdTestHelpers.Array(UsdTestHelpers.NumberTuple(0.0, 0.0, 1.0))
             });
             mesh.Attributes.Add(new UsdAttribute("inputs:files", "asset[]")
             {
-                Value = UsdTestHelpers.AssetArray("./a.usda", "./b.usda"),
+                Value = UsdTestHelpers.AssetArray("./a.usda", "./b.usda")
             });
 
             var surface = new UsdAttribute("outputs:surface", "token") { Value = UsdValue.FromString("fallback") };
@@ -197,7 +197,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdStage reparsed = UsdaReader.Parse(UsdaWriter.Write(stage), stage.StageName);
 
             UsdPrim prim2 = reparsed.Find("/P")!;
-            List<UsdAttribute> matching = prim2.Attributes
+            var matching = prim2.Attributes
                 .Where(a => a.Name == "inputs:surface").ToList();
 
             Assert.That(matching, Has.Count.EqualTo(1),
@@ -213,7 +213,7 @@ namespace Opc.Ua.OpenUsd.Tests
             var prim = new UsdPrim("P", "Xform");
             var attr = new UsdAttribute("xformOp:translate", "double3")
             {
-                Value = UsdTestHelpers.NumberTuple(1.0, 2.0, 3.0),
+                Value = UsdTestHelpers.NumberTuple(1.0, 2.0, 3.0)
             };
             attr.TimeSamples[0.0] = UsdTestHelpers.NumberTuple(1.0, 2.0, 3.0);
             attr.TimeSamples[24.0] = UsdTestHelpers.NumberTuple(4.0, 5.0, 6.0);
@@ -224,7 +224,7 @@ namespace Opc.Ua.OpenUsd.Tests
             UsdStage reparsed = UsdaReader.Parse(UsdaWriter.Write(stage), stage.StageName);
 
             UsdPrim prim2 = reparsed.Find("/P")!;
-            List<UsdAttribute> matching = prim2.Attributes
+            var matching = prim2.Attributes
                 .Where(a => a.Name == "xformOp:translate").ToList();
 
             Assert.That(matching, Has.Count.EqualTo(1),
@@ -353,7 +353,7 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 ["author"] = UsdValue.FromString("acme"),
                 ["weight"] = UsdValue.From(12.5),
-                ["count"] = UsdValue.From(7L),
+                ["count"] = UsdValue.From(7L)
             };
             prim.Metadata["customData"] = UsdValue.FromDictionary(custom);
             stage.AddRootPrim(prim);
@@ -376,7 +376,7 @@ namespace Opc.Ua.OpenUsd.Tests
             var prim = new UsdPrim("P", "Xform")
             {
                 Kind = UsdPrimKindEnum.Component,
-                Documentation = "A documented prim",
+                Documentation = "A documented prim"
             };
             prim.ApiSchemas.Add(new UsdApiSchema("PhysicsRigidBodyAPI"));
             prim.Metadata["displayName"] = UsdValue.FromString("Widget");
@@ -420,7 +420,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 "Mesh",
                 new UsdAttribute("primvars:displayColor", "color3f[]")
                 {
-                    Value = UsdTestHelpers.NumberArray(1.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+                    Value = UsdTestHelpers.NumberArray(1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
                 });
 
             Assert.That(
@@ -440,14 +440,15 @@ namespace Opc.Ua.OpenUsd.Tests
                     Value = UsdTestHelpers.Array(
                         UsdTestHelpers.NumberTuple(1.0, 0.0, 0.0),
                         UsdTestHelpers.NumberTuple(0.0, 1.0, 0.0),
-                        UsdTestHelpers.NumberTuple(0.0, 0.0, 1.0)),
+                        UsdTestHelpers.NumberTuple(0.0, 0.0, 1.0))
                 });
 
             Assert.That(
                 usda,
                 Does.Contain(
-                    "color3f[] primvars:displayColor = "
-                    + "[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]"));
+
+                    "color3f[] primvars:displayColor = " +
+                    "[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]"));
         }
 
         [Test]

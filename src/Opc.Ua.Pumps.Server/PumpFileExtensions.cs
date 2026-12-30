@@ -96,6 +96,12 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Requires a binder and a pump registered with this address-space owner.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="binder"/> is <see langword="null"/>;
+        /// <paramref name="pump"/> is <see langword="null"/>;
+        /// <paramref name="runtime"/> is <see langword="null"/>.
+        /// </exception>
         private static void ValidateOwner(PumpsRuntime runtime, IPumpBuilder pump, IFileTypeBinder binder)
         {
             if (runtime is null)

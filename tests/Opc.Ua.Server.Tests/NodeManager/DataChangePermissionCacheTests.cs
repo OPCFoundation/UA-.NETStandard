@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task CurrentVerdictIsReusedAcrossChangesAsync()
         {
-            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
 
             await harness.ChangeAsync().ConfigureAwait(false);
             int checks = harness.Owner.Checks;
@@ -55,7 +55,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Category("SecurityRegression")]
         public async Task CachedVerdictHonorsChangedRestrictionsAsync()
         {
-            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
 
             await harness.ChangeAsync().ConfigureAwait(false);
             await harness.ChangeAsync().ConfigureAwait(false);
@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Category("SecurityRegression")]
         public async Task CachedVerdictHonorsInvalidatedGrantsAsync()
         {
-            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
 
             await harness.ChangeAsync().ConfigureAwait(false);
             await harness.ChangeAsync().ConfigureAwait(false);
@@ -123,7 +123,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Category("SecurityRegression")]
         public async Task CachedVerdictHonorsRepeatedReplacementAsync()
         {
-            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             harness.RouteRoleChecksToOwner();
 
             await harness.ChangeAsync().ConfigureAwait(false);
@@ -157,7 +157,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Category("SecurityRegression")]
         public async Task CachedVerdictFollowsSessionChangeAsync()
         {
-            await using var harness = await Harness.CreateAsync().ConfigureAwait(false);
+            await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
 
             harness.Owner.Deny = true;
             await harness.ChangeAsync().ConfigureAwait(false);

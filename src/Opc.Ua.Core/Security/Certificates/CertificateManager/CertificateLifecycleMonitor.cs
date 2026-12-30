@@ -188,5 +188,4 @@ namespace Opc.Ua
             this ILogger logger,
             global::System.Exception? exception);
     }
-
 }

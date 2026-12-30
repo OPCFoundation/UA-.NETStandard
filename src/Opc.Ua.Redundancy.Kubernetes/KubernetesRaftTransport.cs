@@ -189,8 +189,10 @@ namespace Opc.Ua.Redundancy.Kubernetes
                     ?? (addresses.Length == 0 ? null : addresses[0]);
                 endPoint = address != null ? new IPEndPoint(address, m_options.RaftPort) : null;
             }
-            if (endPoint == null || endPoint.Port == 0 ||
-                endPoint.Address.Equals(IPAddress.Any) || endPoint.Address.Equals(IPAddress.IPv6Any))
+            if (endPoint == null ||
+                endPoint.Port == 0 ||
+                endPoint.Address.Equals(IPAddress.Any) ||
+                endPoint.Address.Equals(IPAddress.IPv6Any))
             {
                 throw new InvalidOperationException($"No usable endpoint was resolved for Raft member {memberId}.");
             }

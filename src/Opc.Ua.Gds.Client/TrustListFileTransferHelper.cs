@@ -22,6 +22,9 @@ namespace Opc.Ua.Gds.Client
         /// Reads an opened handle and closes it with an independent, bounded cleanup token.
         /// A transfer failure remains observable together with any independent close failure.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async Task<TrustListDataType> ReadAndCloseAsync(
             FileTypeClient file,
             uint fileHandle,

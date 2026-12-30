@@ -80,7 +80,8 @@ namespace Opc.Ua.Client
         internal bool IsCurrent => IsBindingCurrent &&
             ReferenceEquals(m_channel.MessageContext, Source) &&
             m_channelMappingVersion == (Source as ServiceMessageContext)?.MappingVersion &&
-            m_namespaceEpoch == Source.NamespaceUris.MappingEpoch && m_serverEpoch == Source.ServerUris.MappingEpoch &&
+            m_namespaceEpoch == Source.NamespaceUris.MappingEpoch &&
+            m_serverEpoch == Source.ServerUris.MappingEpoch &&
             m_origin.Matches(Source);
 
         private bool IsBindingCurrent => Volatile.Read(ref m_retired) == 0 &&
@@ -206,8 +207,10 @@ namespace Opc.Ua.Client
 
         private bool CanRetryMetadata(LazyTypeCache snapshot, long started, CancellationToken ct)
         {
-            return !ct.IsCancellationRequested && !ReferenceEquals(snapshot, Volatile.Read(ref m_cache)) &&
-                IsCurrent && m_clock.GetElapsedTime(started) < Options.ResolutionTimeout;
+            return !ct.IsCancellationRequested &&
+                !ReferenceEquals(snapshot, Volatile.Read(ref m_cache)) &&
+                IsCurrent &&
+                m_clock.GetElapsedTime(started) < Options.ResolutionTimeout;
         }
 
         private async ValueTask<T> DeliverOnceAsync<T>(
@@ -233,11 +236,14 @@ namespace Opc.Ua.Client
                     NotificationDelivery.DetachDeferredBodies(republish.NotificationMessage);
                 }
                 T? copy = null;
-                if (original is ReadResponse batch && batch.GetType() == typeof(ReadResponse) &&
+                if (original is ReadResponse batch &&
+                    batch.GetType() == typeof(ReadResponse) &&
                     batch.ResponseHeader is { AdditionalHeader.IsNull: true } &&
-                    batch.Results.Count > 0 && batch.Results.Count <= Options.MaxBodiesPerDelivery &&
+                    batch.Results.Count > 0 &&
+                    batch.Results.Count <= Options.MaxBodiesPerDelivery &&
                     batch.Results[0].WrappedValue.TryGetValue(out ExtensionObject first) &&
-                    CanReplayBinary(first) && HasSingleWireType(batch.Results, first))
+                    CanReplayBinary(first) &&
+                    HasSingleWireType(batch.Results, first))
                 {
                     cachedIndex = 0;
                     CheckDeadline(started, ct);
@@ -294,19 +300,23 @@ namespace Opc.Ua.Client
             {
                 bool disconnected = ex is ServiceResultException failure &&
                     (ManagedTransportChannelLease.IsTransientChannelError(failure.StatusCode) ||
-                    failure.StatusCode == StatusCodes.BadSessionIdInvalid ||
-                    failure.StatusCode == StatusCodes.BadSessionClosed ||
-                    failure.StatusCode == StatusCodes.BadSessionNotActivated);
-                bool retired = !IsCurrent || disconnected ||
+                        failure.StatusCode == StatusCodes.BadSessionIdInvalid ||
+                        failure.StatusCode == StatusCodes.BadSessionClosed ||
+                        failure.StatusCode == StatusCodes.BadSessionNotActivated);
+                bool retired = !IsCurrent ||
+                    disconnected ||
                     ex is ServiceResultException { Result: RetiredComplexValueOrigin };
                 // A late Publish can have an older decoder than this delivery. Mapping replacement
                 // also invalidates a decoder without requiring a new authenticated session.
                 throw new ServiceResultException(new NotificationConversionError(
                     ex, walker == null ? [] : [.. walker.Paths], retired)
                 {
-                    CanRepublishNow = retired && (!disconnected || !IsCurrent) &&
-                        m_session.Connected && !m_session.NotificationRecoveryInProgress &&
-                        !m_session.Closing && ReferenceEquals(m_session.NullableTransportChannel, m_channel)
+                    CanRepublishNow = retired &&
+                        (!disconnected || !IsCurrent) &&
+                        m_session.Connected &&
+                        !m_session.NotificationRecoveryInProgress &&
+                        !m_session.Closing &&
+                        ReferenceEquals(m_session.NullableTransportChannel, m_channel)
                 });
             }
         }
@@ -482,7 +492,7 @@ namespace Opc.Ua.Client
                     else
                     {
                         var groups = Enumerable.Range(0, results.Length).GroupBy(i => GetSource(walker.Bodies[i]));
-                        foreach (var group in groups)
+                        foreach (IGrouping<(ComplexTypeCoordinator Owner, EncodingType Encoding), int> group in groups)
                         {
                             ComplexTypeCoordinator owner = group.Key.Owner;
                             ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];
@@ -539,7 +549,8 @@ namespace Opc.Ua.Client
         {
             return value.RetainedEnvelopeEncoding == EncodingType.Binary &&
                 value.Encoding == ExtensionObjectEncoding.Binary &&
-                MaxNestingLevels >= 2 && value.CapturePolicy is ComplexValueOrigin origin &&
+                MaxNestingLevels >= 2 &&
+                value.CapturePolicy is ComplexValueOrigin origin &&
                 (ReferenceEquals(origin, Origin) || origin.BelongsTo(this));
         }
 
@@ -634,8 +645,10 @@ namespace Opc.Ua.Client
 
         private static bool SameWireType(ExtensionObject first, ExtensionObject next)
         {
-            return ReferenceEquals(first.CapturePolicy, next.CapturePolicy) && first.TypeId == next.TypeId &&
-                first.Encoding == next.Encoding && first.RetainedEnvelopeEncoding == next.RetainedEnvelopeEncoding;
+            return ReferenceEquals(first.CapturePolicy, next.CapturePolicy) &&
+                first.TypeId == next.TypeId &&
+                first.Encoding == next.Encoding &&
+                first.RetainedEnvelopeEncoding == next.RetainedEnvelopeEncoding;
         }
 
         private (ComplexTypeCoordinator Owner, EncodingType Encoding) GetSource(ExtensionObject body)

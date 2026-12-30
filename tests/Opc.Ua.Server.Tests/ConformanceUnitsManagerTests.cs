@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests
             // The publish snapshots both contributors and blocks while reading
             // the first; it is unregistered before the read completes.
             withdrawn.BlockNextRead();
-            Task publish = Task.Run(async () => await manager.PublishAsync().ConfigureAwait(false));
+            var publish = Task.Run(async () => await manager.PublishAsync().ConfigureAwait(false));
             Assert.That(withdrawn.WaitUntilReading(TimeSpan.FromSeconds(30)), Is.True);
             Assert.That(manager.Unregister(withdrawn), Is.True);
             Assert.That(manager.IsSupported(new QualifiedName("Withdrawn Unit")), Is.False);

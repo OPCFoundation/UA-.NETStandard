@@ -419,9 +419,11 @@ namespace Opc.Ua.Machinery.Server.Results
             return names.ToArrayOf();
         }
 
-        // An optional field counts as set when the encoding mask says so or
-        // when the application filled it in without touching the mask, which
-        // is what a result built in process usually does.
+        /// <summary>
+        /// An optional field counts as set when the encoding mask says so or
+        /// when the application filled it in without touching the mask, which
+        /// is what a result built in process usually does.
+        /// </summary>
         private static bool IsSet(uint mask, ResultMetaDataTypeFields field)
         {
             return (mask & (uint)field) != 0;

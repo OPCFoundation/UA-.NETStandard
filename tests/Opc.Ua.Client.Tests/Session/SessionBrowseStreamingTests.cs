@@ -65,8 +65,8 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncIsLazyAndFollowsShortAndEmptyPagesAsync()
         {
-            ByteString first = ByteString.From([11]);
-            ByteString second = ByteString.From([22]);
+            var first = ByteString.From([11]);
+            var second = ByteString.From([22]);
             m_firstPage = Page(first, Reference("alpha"));
             var pages = new Queue<BrowseResult>(
                 [Page(second), Page(default, Reference("beta"), Reference("gamma"))]);
@@ -113,8 +113,8 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncReleasesLatestContinuationOnEarlyStopAsync()
         {
-            ByteString first = ByteString.From([1]);
-            ByteString latest = ByteString.From([2]);
+            var first = ByteString.From([1]);
+            var latest = ByteString.From([2]);
             m_firstPage = Page(first, Reference("first"));
             m_nextPage = (_, _) => Page(latest, Reference("second"), Reference("unconsumed"));
 
@@ -134,7 +134,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncRejectsSixteenConsecutiveEmptyPages()
         {
-            ByteString point = ByteString.From([3]);
+            var point = ByteString.From([3]);
             m_firstPage = Page(point);
             m_nextPage = (_, _) => Page(point);
 
@@ -154,7 +154,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncAllowsFifteenEmptyPagesAndResetsAfterProgressAsync()
         {
-            ByteString point = ByteString.From([4]);
+            var point = ByteString.From([4]);
             var pages = new Queue<BrowseResult>();
             for (int index = 0; index < 15; index++)
             {
@@ -180,7 +180,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncReleasesContinuationAfterNextPageFailure()
         {
-            ByteString point = ByteString.From([5]);
+            var point = ByteString.From([5]);
             var primary = new ServiceResultException(StatusCodes.BadCommunicationError);
             m_firstPage = Page(point, Reference("first"));
             m_nextPage = (_, _) => throw primary;
@@ -197,7 +197,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncReleasesContinuationAfterConsumerFailure()
         {
-            ByteString point = ByteString.From([6]);
+            var point = ByteString.From([6]);
             var primary = new IOException("Consumer failed.");
             m_firstPage = Page(point, Reference("first"));
 
@@ -219,7 +219,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(true)]
         public async Task EnumerateReferencesAsyncCancellationReleasesWithUncancelledTokenAsync(bool duringNext)
         {
-            ByteString point = ByteString.From([7]);
+            var point = ByteString.From([7]);
             using var cancellation = new CancellationTokenSource();
             m_firstPage = Page(point, Reference("first"));
             m_nextPage = (_, token) =>
@@ -250,7 +250,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task EnumerateReferencesAsyncHonorsEnumeratorCancellationBeforeNextReferenceAsync()
         {
-            ByteString point = ByteString.From([71]);
+            var point = ByteString.From([71]);
             using var cancellation = new CancellationTokenSource();
             m_firstPage = Page(point, Reference("first"), Reference("must-not-yield"));
             IAsyncEnumerator<ReferenceDescription> iterator = Enumerate().GetAsyncEnumerator(cancellation.Token);
@@ -274,7 +274,7 @@ namespace Opc.Ua.Client.Tests
         [TestCase(true)]
         public async Task EnumerateReferencesAsyncDoesNotReleaseAnExhaustedFinalPageAsync(bool readToEnd)
         {
-            ByteString point = ByteString.From([8]);
+            var point = ByteString.From([8]);
             m_firstPage = Page(point, Reference("first"));
             m_nextPage = (_, _) => Page(default, Reference("last"));
 

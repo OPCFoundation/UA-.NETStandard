@@ -38,7 +38,10 @@ internal static class NodeClassIcons
     /// <param name="IsOutline">When true, the tile renders with a transparent fill and a stroke; instance kinds render filled.</param>
     public sealed record Tile(string Letter, IBrush Accent, bool IsOutline);
 
-    private static SolidColorBrush Brush(string hex) => new(Color.Parse(hex));
+    private static SolidColorBrush Brush(string hex)
+    {
+        return new(Color.Parse(hex));
+    }
 
     /// <summary>White text for solid-fill tiles (good contrast on saturated colours).</summary>
     public static IBrush WhiteText { get; } = new SolidColorBrush(Color.Parse("#F8FAFC"));
@@ -50,14 +53,14 @@ internal static class NodeClassIcons
     public static IReadOnlyDictionary<NodeClass, Tile> Tiles { get; }
         = new Dictionary<NodeClass, Tile>
         {
-            [NodeClass.Object]        = new("C",  Brush("#3B82F6"), IsOutline: false), // blue-500
-            [NodeClass.ObjectType]    = new("C",  Brush("#93C5FD"), IsOutline: true),  // blue-300
-            [NodeClass.Variable]      = new("V",  Brush("#10B981"), IsOutline: false), // emerald-500
-            [NodeClass.VariableType]  = new("V",  Brush("#6EE7B7"), IsOutline: true),  // emerald-300
-            [NodeClass.Method]        = new("M",  Brush("#A855F7"), IsOutline: false), // violet-500
-            [NodeClass.ReferenceType] = new("R",  Brush("#EC4899"), IsOutline: false), // pink-500
-            [NodeClass.DataType]      = new("T",  Brush("#22D3EE"), IsOutline: false), // cyan-400
-            [NodeClass.View]          = new("W",  Brush("#F59E0B"), IsOutline: false), // amber-500
+            [NodeClass.Object] = new("C", Brush("#3B82F6"), IsOutline: false), // blue-500
+            [NodeClass.ObjectType] = new("C", Brush("#93C5FD"), IsOutline: true),  // blue-300
+            [NodeClass.Variable] = new("V", Brush("#10B981"), IsOutline: false), // emerald-500
+            [NodeClass.VariableType] = new("V", Brush("#6EE7B7"), IsOutline: true),  // emerald-300
+            [NodeClass.Method] = new("M", Brush("#A855F7"), IsOutline: false), // violet-500
+            [NodeClass.ReferenceType] = new("R", Brush("#EC4899"), IsOutline: false), // pink-500
+            [NodeClass.DataType] = new("T", Brush("#22D3EE"), IsOutline: false), // cyan-400
+            [NodeClass.View] = new("W", Brush("#F59E0B"), IsOutline: false) // amber-500
         };
 }
 
@@ -67,12 +70,16 @@ internal sealed class NodeClassToLetterConverter : IValueConverter
     public static readonly NodeClassToLetterConverter Instance = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => value is NodeClass cls && NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t)
-            ? t.Letter
-            : string.Empty;
+    {
+        return value is NodeClass cls && NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t)
+                ? t.Letter
+                : string.Empty;
+    }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>
@@ -86,8 +93,9 @@ internal sealed class NodeClassToFillConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.Transparent;
         }
@@ -95,7 +103,9 @@ internal sealed class NodeClassToFillConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>Maps a <see cref="NodeClass"/> to its tile border brush.</summary>
@@ -105,8 +115,9 @@ internal sealed class NodeClassToStrokeConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.Transparent;
         }
@@ -114,7 +125,9 @@ internal sealed class NodeClassToStrokeConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>
@@ -128,8 +141,9 @@ internal sealed class NodeClassToForegroundConverter : IValueConverter
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (value is not NodeClass cls
-            || !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
+
+        if (value is not NodeClass cls ||
+            !NodeClassIcons.Tiles.TryGetValue(cls, out NodeClassIcons.Tile? t))
         {
             return NodeClassIcons.WhiteText;
         }
@@ -137,7 +151,9 @@ internal sealed class NodeClassToForegroundConverter : IValueConverter
     }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }
 
 /// <summary>Maps a <see cref="NodeClass"/> to <c>true</c> when a tile exists; lets templates hide the tile for unknown kinds.</summary>
@@ -146,8 +162,12 @@ internal sealed class NodeClassToIconVisibilityConverter : IValueConverter
     public static readonly NodeClassToIconVisibilityConverter Instance = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => value is NodeClass cls && NodeClassIcons.Tiles.ContainsKey(cls);
+    {
+        return value is NodeClass cls && NodeClassIcons.Tiles.ContainsKey(cls);
+    }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    {
+        throw new NotSupportedException();
+    }
 }

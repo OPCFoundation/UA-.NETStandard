@@ -28,7 +28,6 @@ namespace Opc.Ua.Server.Fluent
     /// </summary>
     public interface IVirtualNodeBuilder
     {
-
         /// <summary>
         /// Reads the value of the materialized variables through the
         /// asynchronous <paramref name="handler"/>.
@@ -381,6 +380,7 @@ namespace Opc.Ua.Server.Fluent
                 m_applied.Add(node, AppliedMarker.Instance);
             }
         }
+
         private bool HasVariableHandlers()
         {
             return m_read != null || m_write != null || m_valueSource != null;

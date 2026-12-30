@@ -54,7 +54,8 @@ namespace Opc.Ua.Types.Tests.Wot
             List<WotDiagnostic> diagnostics = Read(
                 "{\"@type\":\"uav:NodeModel\",\"profileVersion\":\"1.0\"," +
                 "\"nodes\":[{\"nodeClass\":\"Object\",\"nodeId\":\"i=1\"," +
-                member + "}]}",
+                member +
+                "}]}",
                 out UANodeSet? nodeSet);
 
             Assert.Multiple(() =>
@@ -117,7 +118,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             List<WotDiagnostic> diagnostics = Read(
                 "{\"@type\":\"uav:NodeModel\",\"profileVersion\":\"1.0\"," +
-                "\"aliases\":[{\"alias\":\"HasComponent\",\"value\":" + value + "}]," +
+                "\"aliases\":[{\"alias\":\"HasComponent\",\"value\":" +
+                value +
+                "}]," +
                 "\"nodes\":[]}",
                 out _);
 
@@ -187,7 +190,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static List<WotDiagnostic> Read(
             string json, out UANodeSet? nodeSet)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             var diagnostics = new List<WotDiagnostic>();
             nodeSet = WotNativeProjection.Read(
                 document.RootElement, new WotNodeSetConverterOptions(), diagnostics);

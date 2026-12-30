@@ -310,8 +310,8 @@ namespace MemoryBuffer
 
             ReadValueId itemToMonitor = context.Request.ItemToMonitor;
 
-            if (ExtensionObject.ToEncodeable(context.Request.RequestedParameters.Filter)
-                is MonitoringFilter)
+            if (ExtensionObject.ToEncodeable(context.Request.RequestedParameters.Filter) is
+                MonitoringFilter)
             {
                 return Decide(MonitoredItemCreateDecision.Refuse(StatusCodes.BadFilterNotAllowed));
             }

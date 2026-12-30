@@ -26,8 +26,10 @@ namespace Opc.Ua.ISA95.Tests.Common
         private static readonly string[] s_berlin = ["Berlin"];
         private static readonly string[] s_munich = ["Munich"];
         private static readonly string[] s_zurichPlant = ["Building 4, Zurich Plant"];
+
         private static readonly string[] s_wktWithHeight =
             ["SRID=4326;POINT Z (8.5417 47.3769 408)"];
+
         private static readonly string[] s_wktAndLabel =
             ["POINT (8.5417 47.3769)", "Building 4, Zurich Plant"];
 
@@ -405,6 +407,7 @@ namespace Opc.Ua.ISA95.Tests.Common
 
             private int m_watchCallCount;
         }
+
         private sealed class SimpleNodeIdFactory : INodeIdFactory
         {
             public NodeId New(ISystemContext context, NodeState node)

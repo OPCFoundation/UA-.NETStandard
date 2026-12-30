@@ -51,7 +51,7 @@ namespace OnboardingClientSample
             }
             using (ICertificateStore trustedStore = manager.OpenCertificateStore(
                 registrarTrustPath, CertificateStoreType.Directory))
-            using (Certificate publicSigner = Certificate.FromRawData(signer.RawData))
+            using (var publicSigner = Certificate.FromRawData(signer.RawData))
             {
                 await trustedStore.AddAsync(publicSigner, ct: ct).ConfigureAwait(false);
             }
@@ -135,8 +135,8 @@ namespace OnboardingClientSample
                 Path.Combine(clientPkiRoot, "trusted"), CertificateStoreType.Directory))
             using (ICertificateStore registrarTrust = manager.OpenCertificateStore(
                 Path.Combine(registrarPkiRoot, "trusted"), CertificateStoreType.Directory))
-            using (Certificate publicClient = Certificate.FromRawData(client.RawData))
-            using (Certificate publicRegistrar = Certificate.FromRawData(registrar.RawData))
+            using (var publicClient = Certificate.FromRawData(client.RawData))
+            using (var publicRegistrar = Certificate.FromRawData(registrar.RawData))
             {
                 await clientTrust.AddAsync(publicRegistrar, ct: ct).ConfigureAwait(false);
                 await registrarTrust.AddAsync(publicClient, ct: ct).ConfigureAwait(false);

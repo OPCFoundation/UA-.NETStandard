@@ -27,8 +27,8 @@ namespace Opc.Ua.WotCon.Tests
         /// Verifies that native root reference publishes peer counterpart.
         /// </summary>
         /// <param name="mode">The WoT node set preservation mode.</param>
-        /// <param name="sameManager">The same-manager flag for this test case.</param>
         /// <param name="inverse">The inverse flag for this test case.</param>
+        /// <param name="sameManager">The same-manager flag for this test case.</param>
         [TestCase(WotNodeSetPreservationMode.Always, false, false)]
         [TestCase(WotNodeSetPreservationMode.Always, false, true)]
         [TestCase(WotNodeSetPreservationMode.Always, true, false)]
@@ -100,8 +100,8 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Verifies that native reciprocal ownership survives same edge replacement.
         /// </summary>
-        /// <param name="sameManager">The same-manager flag for this test case.</param>
         /// <param name="inverse">The inverse flag for this test case.</param>
+        /// <param name="sameManager">The same-manager flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]
@@ -132,8 +132,8 @@ namespace Opc.Ua.WotCon.Tests
         /// Verifies that native reciprocal retires when asset is deleted.
         /// </summary>
         /// <param name="sameManager">The same-manager flag for this test case.</param>
-        /// <param name="existingPeer">The existing-peer flag for this test case.</param>
         /// <param name="inverse">The inverse flag for this test case.</param>
+        /// <param name="existingPeer">The existing-peer flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(false, false, true)]
         [TestCase(false, true, false)]
@@ -257,8 +257,8 @@ namespace Opc.Ua.WotCon.Tests
         /// Verifies that native peer ownership survives repeated asset manager retirement.
         /// </summary>
         /// <param name="existingOwner">The existing-owner flag for this test case.</param>
-        /// <param name="existingPeer">The existing-peer flag for this test case.</param>
         /// <param name="inverse">The inverse flag for this test case.</param>
+        /// <param name="existingPeer">The existing-peer flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(false, false, true)]
         [TestCase(false, true, false)]

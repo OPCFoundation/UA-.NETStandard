@@ -68,7 +68,8 @@ namespace Opc.Ua.Server.Tests
                         return new ValueReadResult(
                             new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
                     }
-                )};
+                )
+                };
                 using var item = new DataChangeMonitoredItem(
                     server.Object,
                     manager.Object,
@@ -150,7 +151,7 @@ namespace Opc.Ua.Server.Tests
                 var manager = new Mock<IAsyncNodeManager>();
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
                     server, [manager.Object]);
-                using var item = CreateValueMonitoredItem(
+                using DataChangeMonitoredItem item = CreateValueMonitoredItem(
                     server.Object,
                     manager.Object,
                     new NodeHandle { NodeId = new NodeId(1, 1) });
@@ -2882,7 +2883,8 @@ namespace Opc.Ua.Server.Tests
                         CancellationToken ct = callbackContext.CancellationToken;
                         return new ValueTask<ValueReadResult>(
                         new ValueReadResult(new Variant(777)));
-                    })};
+                    })
+            };
 
             var nodeManagerMock = new Mock<IAsyncNodeManager>();
             nodeManagerMock
@@ -2958,7 +2960,8 @@ namespace Opc.Ua.Server.Tests
                         return new ValueReadResult(
                             new Variant(555), StatusCodes.Good, DateTimeUtc.Now);
                     }
-            )};
+            )
+            };
 
             var nodeManagerMock = new Mock<IAsyncNodeManager>();
             nodeManagerMock
@@ -3808,7 +3811,8 @@ namespace Opc.Ua.Server.Tests
                         return new ValueTask<ValueReadResult>(new ValueReadResult(
                             new Variant(sampledValue), StatusCodes.Good, DateTimeUtc.Now));
                     }
-                )};
+                )
+                };
                 using var item = new DataChangeMonitoredItem(
                     server.Object, manager.Object, new NodeHandle { NodeId = node.NodeId, Node = node },
                     1, 2, new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value },

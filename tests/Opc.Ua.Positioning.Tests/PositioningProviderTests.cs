@@ -382,6 +382,7 @@ namespace Opc.Ua.Positioning.Tests
             private int m_readCallCount;
             private int m_watchCallCount;
         }
+
         private sealed class ControlledGlobalProvider :
             IGeoLocationProvider,
             IDisposable

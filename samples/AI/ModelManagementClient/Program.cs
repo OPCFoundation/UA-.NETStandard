@@ -85,7 +85,7 @@ try
             Console.WriteLine();
 
             ITelemetryContext telemetry = host.Services.GetRequiredService<ITelemetryContext>();
-            AIScenarioRunner? runner = AIScenarioRunner.TryCreate(session, telemetry);
+            var runner = AIScenarioRunner.TryCreate(session, telemetry);
 
             if (runner is null)
             {

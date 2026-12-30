@@ -57,6 +57,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The stage to sign.</param>
         /// <returns>The per-prim signature lines.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stage"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IReadOnlyList<string> ComputeLines(UsdStage stage)
         {
             if (stage == null)
@@ -90,9 +93,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 string eb = i < b.Count ? b[i] : "<missing prim>";
                 if (!string.Equals(ea, eb, StringComparison.Ordinal))
                 {
-                    return "signature differs at prim #" + i.ToString(CultureInfo.InvariantCulture)
-                        + ":\n  expected: " + Readable(ea)
-                        + "\n  actual:   " + Readable(eb);
+                    return "signature differs at prim #" +
+                        i.ToString(CultureInfo.InvariantCulture) +
+                        ":\n  expected: " +
+                        Readable(ea) +
+                        "\n  actual:   " +
+                        Readable(eb);
                 }
             }
             return null;
@@ -166,8 +172,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
 
         private static string SignArc(UsdCompositionArc arc)
         {
-            return arc.ArcKind.ToString() + '\u0001' + arc.AssetPath + '\u0001' + arc.PrimPath
-                + '\u0001' + arc.ListPosition.ToString();
+            return arc.ArcKind.ToString() +
+                '\u0001' +
+                arc.AssetPath +
+                '\u0001' +
+                arc.PrimPath +
+                '\u0001' +
+                arc.ListPosition.ToString();
         }
 
         /// <summary>
@@ -217,17 +228,20 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     return FormatNumber(l);
                 case UsdValueKind.Dictionary:
                     value.TryGetDictionary(out IReadOnlyDictionary<string, UsdValue> entries);
-                    return "{" + string.Join(
-                        ",",
-                        entries
-                            .OrderBy(static e => e.Key, StringComparer.Ordinal)
-                            .Select(static e => Quote(e.Key) + ":" + NormalizeValue(e.Value)))
-                        + "}";
+                    return "{" +
+                        string.Join(
+                            ",",
+                            entries
+                                .OrderBy(static e => e.Key, StringComparer.Ordinal)
+                                .Select(static e => Quote(e.Key) + ":" + NormalizeValue(e.Value))) +
+                        "}";
                 default:
                     value.TryGetItems(out ArrayOf<UsdValue> items);
-                    return "[" + string.Join(
-                        ",",
-                        (items.ToArray() ?? []).Select(NormalizeValue)) + "]";
+                    return "[" +
+                        string.Join(
+                            ",",
+                            (items.ToArray() ?? []).Select(NormalizeValue)) +
+                        "]";
             }
         }
 

@@ -1038,7 +1038,7 @@ namespace Opc.Ua.Server
                     out emission,
                     Generation,
                     isGlobalServerEventSink: MonitoringAllEvents);
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;
@@ -1178,7 +1178,7 @@ namespace Opc.Ua.Server
                     out emission,
                     Generation,
                     isGlobalServerEventSink: MonitoringAllEvents);
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;
@@ -1610,6 +1610,7 @@ namespace Opc.Ua.Server
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by DisposeQueueHandlers, which the base Dispose calls once disposal is final.")]
         private EventQueueHandler? m_eventQueueHandler;
+
         private readonly IEventMonitoredItemQueue? m_restoredEventQueue;
         private HashSet<string>? m_filteredRetainConditionIds;
         private RejectedSelectClauses? m_rejectedSelectClauses;

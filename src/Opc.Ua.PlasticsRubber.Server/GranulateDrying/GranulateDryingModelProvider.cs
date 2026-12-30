@@ -35,7 +35,7 @@ namespace Opc.Ua.GranulateDrying.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == machines))
             {
                 throw ServiceResultException.Create(
@@ -43,7 +43,7 @@ namespace Opc.Ua.GranulateDrying.Server
                     "Granulate drying requires MachineryParts.BuildingBlocks on the shared owner.");
             }
             new PlasticsRubberModelProvider().AddPredefinedNodes(nodes, context);
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == type))
             {
                 nodes.AddOpcUaGranulateDrying(context);

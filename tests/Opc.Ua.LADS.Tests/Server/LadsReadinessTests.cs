@@ -39,7 +39,8 @@ namespace Opc.Ua.LADS.Tests.Server
                 ct.ThrowIfCancellationRequested();
                 confirmations++;
                 return new ValueTask<bool>(false);
-            } : null;
+            }
+            : null;
             for (int restart = 0; restart < 2; restart++)
             {
                 await using LadsHostedServer server = await LadsHostedServer.StartAsync(

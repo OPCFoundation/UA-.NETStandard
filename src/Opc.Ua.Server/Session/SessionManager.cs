@@ -58,6 +58,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initializes the manager with a decorator for the real session-monitor worker task.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal SessionManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
@@ -949,7 +952,6 @@ namespace Opc.Ua.Server
                     {
                         throw new ServiceResultException(StatusCodes.BadSessionClosed);
                     }
-
 
                     lock (m_bindingsLock)
                     {
@@ -1867,7 +1869,8 @@ namespace Opc.Ua.Server
             catch (ServiceResultException sre)
             {
                 if ((sre.StatusCode == StatusCodes.BadSessionClosed ||
-                        sre.StatusCode == StatusCodes.BadSessionNotActivated) &&
+
+                    sre.StatusCode == StatusCodes.BadSessionNotActivated) &&
                     session != null &&
                     !SessionTermination.IsClosingOrClaimed(session) &&
                     session.HasExpired)
@@ -2078,7 +2081,6 @@ namespace Opc.Ua.Server
                     "The SessionlessInvoke Service requires an encrypted SecureChannel.");
             }
         }
-
 
         private static ServiceResultException SessionlessInvocationNotEnabled()
         {
@@ -2550,7 +2552,8 @@ namespace Opc.Ua.Server
                 case AuthenticationOutcome.Rejected:
                     return IdentityResolution.Reject(
                         ReportRejectedUserCertificate(context.TokenHandler, result.Error) ??
-                            new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+
+                        new ServiceResult(StatusCodes.BadIdentityTokenRejected));
                 default:
                     return IdentityResolution.NotHandled;
             }
@@ -2611,7 +2614,7 @@ namespace Opc.Ua.Server
             }
 
             // the authenticator already parsed this certificate to validate it.
-            using Certificate? userCertificate = Certificate.FromRawData(x509Token.CertificateData);
+            using var userCertificate = Certificate.FromRawData(x509Token.CertificateData);
             if (userCertificate != null)
             {
                 m_server.ReportAuditCertificateEvent(
@@ -3213,8 +3216,9 @@ namespace Opc.Ua.Server
         {
             for (int attempt = 0;
                 attempt < kMaxCapEvictionAttempts &&
-                    m_maxSessionCount > 0 &&
-                    m_sessions.Count >= m_maxSessionCount;
+
+                m_maxSessionCount > 0 &&
+                m_sessions.Count >= m_maxSessionCount;
                 attempt++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -3830,10 +3834,12 @@ namespace Opc.Ua.Server
         /// </exception>
         internal static SessionManager Require(ISessionManager manager)
         {
-            return manager as SessionManager ?? throw ServiceResultException.Create(
-                StatusCodes.BadInternalError,
-                "The session manager {0} does not derive from SessionManager.",
-                manager?.GetType().Name ?? "null");
+
+            return manager as SessionManager ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInternalError,
+                    "The session manager {0} does not derive from SessionManager.",
+                    manager?.GetType().Name ?? "null");
         }
 
         /// <summary>
@@ -3924,7 +3930,7 @@ namespace Opc.Ua.Server
                 case X509IdentityToken token:
                     if (!token.CertificateData.IsEmpty && RequiresUserCertificateSignature(session, policy))
                     {
-                        using Certificate certificate = Certificate.FromRawData(token.CertificateData);
+                        using var certificate = Certificate.FromRawData(token.CertificateData);
                         account = certificate.RawData;
                     }
                     break;
@@ -3947,7 +3953,9 @@ namespace Opc.Ua.Server
             string? securityPolicyUri = string.IsNullOrEmpty(policy?.SecurityPolicyUri)
                 ? endpoint.SecurityPolicyUri
                 : policy.SecurityPolicyUri;
-            if (securityPolicyUri == null || securityPolicyUri == SecurityPolicies.None ||
+
+            if (securityPolicyUri == null ||
+                securityPolicyUri == SecurityPolicies.None ||
                 !ServerBase.RequireEncryption(endpoint))
             {
                 return false;
@@ -3956,7 +3964,7 @@ namespace Opc.Ua.Server
             ISecurityPolicyRegistry policies =
                 (m_server as ISecurityPolicyRegistryProvider)?.SecurityPolicyRegistry ?? SecurityPolicies.Default;
             return policies.GetInfo(securityPolicyUri) is
-                { AsymmetricSignatureAlgorithm: not AsymmetricSignatureAlgorithm.None };
+            { AsymmetricSignatureAlgorithm: not AsymmetricSignatureAlgorithm.None };
         }
 
         private AuthenticationLockoutTable GetAuthenticationLockoutTable(AuthenticationLockoutKey key)

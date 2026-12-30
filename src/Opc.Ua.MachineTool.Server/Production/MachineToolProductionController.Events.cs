@@ -31,7 +31,7 @@ namespace Opc.Ua.MachineTool.Server
             ];
             foreach (ExpandedNodeId id in abstractTypes)
             {
-                NodeId baseId = ExpandedNodeId.ToNodeId(id, m_context.Context.NamespaceUris);
+                var baseId = ExpandedNodeId.ToNodeId(id, m_context.Context.NamespaceUris);
                 var concrete = new BaseObjectTypeState
                 {
                     NodeId = new NodeId(Guid.NewGuid(), m_context.InstanceNamespaceIndex),
@@ -304,7 +304,8 @@ namespace Opc.Ua.MachineTool.Server
                 lists.Add(list);
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = list.NodeId, AffectedType = list.TypeDefinitionId,
+                    Affected = list.NodeId,
+                    AffectedType = list.TypeDefinitionId,
                     Verb = (byte)(ModelChangeVerbs.ReferenceAdded | ModelChangeVerbs.ReferenceDeleted)
                 });
             }
@@ -312,12 +313,14 @@ namespace Opc.Ua.MachineTool.Server
             {
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = addition.Node.NodeId, AffectedType = addition.Node.TypeDefinitionId,
+                    Affected = addition.Node.NodeId,
+                    AffectedType = addition.Node.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.NodeAdded
                 });
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = addition.Parent.NodeId, AffectedType = addition.Parent.TypeDefinitionId,
+                    Affected = addition.Parent.NodeId,
+                    AffectedType = addition.Parent.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.ReferenceAdded
                 });
                 if (addition.Parent.HasNodeVersion())
@@ -329,12 +332,14 @@ namespace Opc.Ua.MachineTool.Server
             {
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = removal.Node.NodeId, AffectedType = removal.Node.TypeDefinitionId,
+                    Affected = removal.Node.NodeId,
+                    AffectedType = removal.Node.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.NodeDeleted
                 });
                 changes.Add(new ModelChangeStructureDataType
                 {
-                    Affected = removal.Parent.NodeId, AffectedType = removal.Parent.TypeDefinitionId,
+                    Affected = removal.Parent.NodeId,
+                    AffectedType = removal.Parent.TypeDefinitionId,
                     Verb = (byte)ModelChangeVerbs.ReferenceDeleted
                 });
                 if (removal.Parent.HasNodeVersion())
@@ -434,16 +439,20 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves an already-registered concrete event type.
         /// </summary>
-        private NodeId ConcreteType(ExpandedNodeId baseType) =>
-            m_eventTypes[ExpandedNodeId.ToNodeId(baseType, m_context.Context.NamespaceUris)].NodeId;
+        private NodeId ConcreteType(ExpandedNodeId baseType)
+        {
+            return m_eventTypes[ExpandedNodeId.ToNodeId(baseType, m_context.Context.NamespaceUris)].NodeId;
+        }
 
         /// <summary>
         /// Tests whether a known prior state was followed by a reported transition.
         /// </summary>
         private static bool Changed(
             MachineToolProductionPhase? previous, ulong? previousSequence,
-            MachineToolProductionPhase phase, ulong sequence) =>
-            previous != null && (previous != phase || previousSequence != sequence);
+            MachineToolProductionPhase phase, ulong sequence)
+        {
+            return previous != null && (previous != phase || previousSequence != sequence);
+        }
 
         /// <summary>
         /// A publication's source and independent event snapshot.

@@ -93,6 +93,8 @@ namespace Opc.Ua.Scales.Tests
         /// and returns the result of the call, the way the removed synchronous
         /// typed handlers returned it with a <c>ref</c> output.
         /// </summary>
+        /// <typeparam name="TResult">The type returned by the callback.</typeparam>
+        /// <typeparam name="TOutput">The output value type extracted from the callback result.</typeparam>
         public static ServiceResult Assign<TResult, TOutput>(
             TResult result,
             Func<TResult, (ServiceResult Result, TOutput Output)> select,

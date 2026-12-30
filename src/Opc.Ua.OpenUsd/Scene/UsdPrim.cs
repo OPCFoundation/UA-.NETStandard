@@ -133,6 +133,9 @@ namespace Opc.Ua.OpenUsd.Scene
         /// </summary>
         /// <param name="child">The child to add.</param>
         /// <returns>The added child, for chaining.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="child"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public UsdPrim AddChild(UsdPrim child)
         {
             if (child == null)

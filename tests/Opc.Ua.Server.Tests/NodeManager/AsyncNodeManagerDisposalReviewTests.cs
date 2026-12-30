@@ -132,7 +132,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     // Model a sampling group joining its worker while disposing synchronously.
                     workerFinishedDuringCleanup = workerFinished.Wait(TimeSpan.FromSeconds(5));
                 };
-                Task worker = Task.Run(async () =>
+                var worker = Task.Run(async () =>
                 {
                     workerReady.SetResult(true);
                     await resumeWorker.Task.ConfigureAwait(false);

@@ -362,7 +362,7 @@ namespace Opc.Ua.Redundancy
                 byte[] pointer = new byte[sizeof(ulong) + (digest?.Length ?? 0)];
                 BinaryPrimitives.WriteUInt64BigEndian(pointer, version + 1);
                 digest?.CopyTo(pointer, sizeof(ulong));
-                ByteString next = ByteString.From(pointer);
+                var next = ByteString.From(pointer);
                 if (guard is CommitGuard required)
                 {
                     if (await CommitUnderGuardAsync(required, generationKey, currentPointer, next, ct)
@@ -422,7 +422,7 @@ namespace Opc.Ua.Redundancy
                 throw UnavailablePayload();
             }
 
-            ByteString envelope = ByteString.From(protectedValue.Span);
+            var envelope = ByteString.From(protectedValue.Span);
             if (!CryptoUtils.FixedTimeEquals(pointer.Span[sizeof(ulong)..], ComputeDigest(envelope)) ||
                 !m_protector.TryUnprotect(
                     RecordProtectionContext.Create(kRecordType, generationKey), envelope, out ByteString value) ||

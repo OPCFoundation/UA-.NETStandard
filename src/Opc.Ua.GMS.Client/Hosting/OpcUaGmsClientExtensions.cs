@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the native GMS client factory without adding server runtimes or an independent connection stack.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddGmsClient(
             this IOpcUaClientBuilder builder, GmsClientOptions? options = null)
         {

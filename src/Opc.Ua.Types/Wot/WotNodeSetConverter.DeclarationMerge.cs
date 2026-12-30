@@ -135,7 +135,8 @@ namespace Opc.Ua.Wot
                 affordances.TryGetValue(browseName, out JsonElement affordance);
                 IReadOnlyList<WotTypeDeclaration> matches =
                     declarations.Match(namespaceUri, browseName);
-                if (matches.Count == 0 && affordance.ValueKind == JsonValueKind.Object &&
+                if (matches.Count == 0 &&
+                    affordance.ValueKind == JsonValueKind.Object &&
                     GetElementString(affordance, "uav:browseName") is null)
                 {
                     matches = declarations.Declarations.ToList()
@@ -201,7 +202,8 @@ namespace Opc.Ua.Wot
                     declaration.Kind != WotDeclarationKind.Variable ||
                     items.Any(node => IsDirectMember(node, rootNodeId, rootReferences) &&
                         TryResolveQualifiedName(nodeSet, node.BrowseName, out string ns, out string name) &&
-                        ns == declaration.NamespaceUri && name == declaration.BrowseName))
+                        ns == declaration.NamespaceUri &&
+                        name == declaration.BrowseName))
                 {
                     continue;
                 }
@@ -440,7 +442,8 @@ namespace Opc.Ua.Wot
                     $"The member '{declaration.BrowseName}' states ValueRank " +
                     $"{variable.ValueRank.ToString(CultureInfo.InvariantCulture)} but the " +
                     "declaration it names states " +
-                    declaration.ValueRank.ToString(CultureInfo.InvariantCulture) + ".",
+                    declaration.ValueRank.ToString(CultureInfo.InvariantCulture) +
+                    ".",
                     WotLocation.FromNode(variable.NodeId)));
                 return false;
             }

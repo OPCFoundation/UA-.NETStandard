@@ -23,6 +23,11 @@ namespace Opc.Ua.Robotics.Server
         /// predefined-node collection of a node manager. Returns the number of
         /// nodes added by the IA + Robotics models.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="nodes"/> is <see langword="null"/>.
+        /// </exception>
         public static int AddRoboticsTypeSystem(
             this NodeStateCollection nodes, ISystemContext context)
         {

@@ -89,7 +89,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
                 """
                     protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context, CancellationToken ct) => default;
                 """,
-                "MyBase") + """
+                "MyBase") +
+                """
 
                 abstract class MyBase : AsyncCustomNodeManager
                 {
@@ -231,7 +232,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests.Analyzers
 
                     protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context, CancellationToken ct) =>
                         factory.FromResult(new NodeStateCollection());
-                """) + """
+                """) +
+                """
 
                 class Factory
                 {

@@ -18,7 +18,7 @@ namespace Opc.Ua.Client.Tests.AliasNames
         [Test]
         public async Task StartAsyncNoOpsWhenLastChangeCannotBeResolvedAsync()
         {
-            AliasNameSessionHarness harness = AliasNameSessionHarness.Create();
+            var harness = AliasNameSessionHarness.Create();
             harness.BrowsePathHandler = _ => new BrowsePathResult
             {
                 StatusCode = StatusCodes.BadNoMatch,

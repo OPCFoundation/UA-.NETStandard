@@ -613,5 +613,4 @@ namespace Quickstarts
             Message = "{Error}")]
         public static partial void CertificateError(this ILogger logger, ServiceResult error);
     }
-
 }

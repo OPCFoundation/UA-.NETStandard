@@ -461,7 +461,7 @@ namespace Opc.Ua.Scales.Server.Runtime
 
             alarm.OnAcknowledge = (context, condition, eventId, comment) =>
             {
-                ScaleAlarmState acknowledged = (ScaleAlarmState)condition;
+                var acknowledged = (ScaleAlarmState)condition;
                 acknowledged.Retain!.Value = acknowledged.ActiveState?.Id?.Value == true;
                 return ServiceResult.Good;
             };

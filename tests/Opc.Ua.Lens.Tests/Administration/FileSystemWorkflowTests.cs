@@ -23,7 +23,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class FileSystemWorkflowTests
 {
-
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(11)]
@@ -105,10 +104,11 @@ public sealed partial class FileSystemWorkflowTests
         Assert.That(context.Log.Entries.Single(e => e.Exception is not null).Exception, Is.SameAs(failure));
         storage.Verify(f => f.OpenWriteAsync(), Times.Once);
     }
+
     private static readonly string[] s_exportCopiesExactBytesAndClosesUaBeforeDisposingTheDestinatioExpected =
     [
         "ua-close",
-        "destination-dispose",
+        "destination-dispose"
     ];
 
     private sealed class OwnedStorageStream(List<string> releases, Exception? writeFailure = null) : MemoryStream

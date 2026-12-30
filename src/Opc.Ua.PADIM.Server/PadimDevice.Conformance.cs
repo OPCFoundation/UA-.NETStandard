@@ -85,7 +85,8 @@ namespace Opc.Ua.PADIM.Server
                 {
                     calibrationPoint |= instance.BrowseName.Name == "CalibrationPointSet";
                     componentConditions |= instance.BrowseName.Name == "DeviceComponentConditions";
-                    if (instance is SignalState signal && ReferenceEquals(variable.Parent, signal) &&
+                    if (instance is SignalState signal &&
+                        ReferenceEquals(variable.Parent, signal) &&
                         variable.BrowseName.Name is
                             "AnalogSignal" or "ControlSignal" or "DiscreteSignal" or
                             "TwoStateDiscreteSignal" or "MultiStateDiscreteSignal" &&
@@ -101,7 +102,8 @@ namespace Opc.Ua.PADIM.Server
                         {
                             Add("BaseSignalCalibration", $"ICalibration {variable.BrowseName.Name}");
                         }
-                        if (calibrationPoint && variable.Parent is BaseObjectState point &&
+                        if (calibrationPoint &&
+                            variable.Parent is BaseObjectState point &&
                             HasBoundFields(point, "CalibrationSetpoint", "CalibrationActualValue"))
                         {
                             Add("BaseSignalCalibration", "ICalibration CalibrationPointSet");
@@ -121,7 +123,8 @@ namespace Opc.Ua.PADIM.Server
                         {
                             Add("BaseDeviceCondition", "IGeneralDeviceConditionSet");
                         }
-                        if (componentConditions && variable.Parent is BaseObjectState component &&
+                        if (componentConditions &&
+                            variable.Parent is BaseObjectState component &&
                             HasType(component, ObjectTypeIds.GeneralDeviceConditionSetType))
                         {
                             Add("BaseDeviceCondition", "IGeneralDeviceConditionSet DeviceComponentConditions");
@@ -178,7 +181,8 @@ namespace Opc.Ua.PADIM.Server
                     Add("Core", "DeviceRevision");
                 }
             }
-            if (m_healthAlarms != null && FindMember(State, "DeviceHealthAlarms", Di.Namespaces.OpcUaDi) != null &&
+            if (m_healthAlarms != null &&
+                FindMember(State, "DeviceHealthAlarms", Di.Namespaces.OpcUaDi) != null &&
                 m_healthAlarms.All(IsRegisteredPath))
             {
                 Add("Alarming", "Base Alarming", "Browsable Alarms");
@@ -191,8 +195,9 @@ namespace Opc.Ua.PADIM.Server
             {
                 foreach ((ExpandedNodeId type, string suffix, string unit, bool analytical) in s_signalFacets)
                 {
-                    bool requiresPat = analytical && suffix is not ("AmperometricGasDetectorSignal" or
-                        "GasChromatographSignal" or "InfraredSensorSignal");
+                    bool requiresPat = analytical &&
+                        suffix is not ("AmperometricGasDetectorSignal" or
+                            "GasChromatographSignal" or "InfraredSensorSignal");
                     if (!HasType(signal, type) || !HasRequiredSignalMembers(signal, unit, requiresPat))
                     {
                         continue;
@@ -357,7 +362,8 @@ namespace Opc.Ua.PADIM.Server
                 NodeState owner, string name, ExpandedNodeId requiredInterface, params string[] fields)
             {
                 return FindMember(owner, name) is BaseObjectState group &&
-                    Implements(group, requiredInterface) && HasBoundFields(group, fields);
+                    Implements(group, requiredInterface) &&
+                    HasBoundFields(group, fields);
             }
 
             bool HasRequiredSignalMembers(SignalState signal, string unit, bool requiresPat)
@@ -432,7 +438,8 @@ namespace Opc.Ua.PADIM.Server
                     bool found = false;
                     foreach (BaseInstanceState child in children)
                     {
-                        if (child is BaseObjectState calibration && IsRegisteredPath(calibration) &&
+                        if (child is BaseObjectState calibration &&
+                            IsRegisteredPath(calibration) &&
                             Implements(calibration, calibrationInterface) &&
                             HasBoundFields(calibration, calibrationFields))
                         {
@@ -445,10 +452,11 @@ namespace Opc.Ua.PADIM.Server
                         return false;
                     }
                 }
-                return !requiresPat || signal is AnalogSignalObjectState &&
-                    FindMember(signal, "AnalogSignal") is BaseVariableState primary &&
-                    HasType(primary, VariableTypeIds.PatMeasurementVariableType) &&
-                    HasBoundFields(primary, "PatMeasurandDescription");
+                return !requiresPat ||
+                    (signal is AnalogSignalObjectState &&
+                        FindMember(signal, "AnalogSignal") is BaseVariableState primary &&
+                        HasType(primary, VariableTypeIds.PatMeasurementVariableType) &&
+                        HasBoundFields(primary, "PatMeasurandDescription"));
             }
 
             void AddOptionalMembers(string facet, string prefix, NodeState? scope)
@@ -569,7 +577,7 @@ namespace Opc.Ua.PADIM.Server
         /// </summary>
         private bool Implements(BaseObjectState instance, ExpandedNodeId required)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(required, Context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(required, Context.NamespaceUris);
             var visited = new HashSet<NodeId>();
             NodeState? node = instance;
             NodeId typeId = instance.TypeDefinitionId;

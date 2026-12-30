@@ -710,7 +710,7 @@ namespace Opc.Ua.History.Tests
 
                 Assert.That(refreshed.Select(e => Flags(e).Active), Is.EquivalentTo(s_trunkAndBranch));
                 Assert.That(
-                    refreshed.Select(e => e[1]), Is.EquivalentTo(new[] { events[1][1], events[2][1] }),
+                    refreshed.Select(e => e[1]), Is.EquivalentTo([events[1][1], events[2][1]]),
                     "The EventIds of the last events of the trunk and the branch.");
             }
             finally

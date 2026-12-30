@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
+using Opc.Ua.PubSub.Configuration;
 using Opc.Ua.Redundancy;
 using Opc.Ua.Tests;
 
@@ -164,8 +165,8 @@ namespace Opc.Ua.PubSub.Redundancy.Tests
             using var payload = new SimulatedSharedKeyValueStore();
             using var authority = new SimulatedSharedKeyValueStore();
             using var protector = new AesCbcHmacRecordProtector(new byte[32]);
-            Guid deployment = Guid.NewGuid();
-            Guid epoch = Guid.NewGuid();
+            var deployment = Guid.NewGuid();
+            var epoch = Guid.NewGuid();
             var fresh = new FreshnessProtectedKeyValueStore(payload, authority, protector, deployment, epoch);
             using var first = new SharedStorePubSubLeaseStore(fresh, clock);
 
@@ -245,7 +246,7 @@ namespace Opc.Ua.PubSub.Redundancy.Tests
             using var original = new SharedStorePubSubLeaseStore(backend, clock);
             PubSubLease? held = await original.TryAcquireAsync(LeaseKey, OwnerA, LeaseDuration).ConfigureAwait(false);
             Assert.That(held, Is.Not.Null);
-            TimeSpan limit = TimeSpan.FromSeconds(10);
+            var limit = TimeSpan.FromSeconds(10);
             using var replica = new SharedStorePubSubLeaseStore(backend, clock, limit);
 
             Assert.That(
@@ -265,8 +266,8 @@ namespace Opc.Ua.PubSub.Redundancy.Tests
             using var payload = new SimulatedSharedKeyValueStore();
             using var authority = new SimulatedSharedKeyValueStore();
             using var protector = new AesCbcHmacRecordProtector(new byte[32]);
-            Guid deployment = Guid.NewGuid();
-            Guid epoch = Guid.NewGuid();
+            var deployment = Guid.NewGuid();
+            var epoch = Guid.NewGuid();
             var fresh = new FreshnessProtectedKeyValueStore(payload, authority, protector, deployment, epoch);
             await fresh.EnrollAsync().ConfigureAwait(false);
             using var original = new SharedStorePubSubLeaseStore(fresh, clock);
@@ -403,7 +404,7 @@ namespace Opc.Ua.PubSub.Redundancy.Tests
 
             IPubSubLeaseStore leases = provider.GetRequiredService<IPubSubLeaseStore>();
             IPubSubWriterCheckpointStore checkpoints = provider.GetRequiredService<IPubSubWriterCheckpointStore>();
-            var runtime = provider.GetRequiredService<Configuration.IPubSubRuntimeStateStore>();
+            IPubSubRuntimeStateStore runtime = provider.GetRequiredService<Configuration.IPubSubRuntimeStateStore>();
             PubSubLease? lease = await leases.TryAcquireAsync(LeaseKey, OwnerA, LeaseDuration).ConfigureAwait(false);
             Assert.That(lease, Is.Not.Null);
             await checkpoints.SetSequenceNumberAsync(LeaseKey, 1, 25u, lease!.Value.FencingToken).ConfigureAwait(false);

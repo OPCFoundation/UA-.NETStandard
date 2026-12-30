@@ -64,7 +64,7 @@ internal sealed class StructuredArrayValue
             dimensions = new int[value.TypeInfo.ValueRank];
         }
         var elements = new Variant[Math.Max(count, 0)];
-        TypeInfo scalar = TypeInfo.Create(value.TypeInfo.BuiltInType, ValueRanks.Scalar);
+        var scalar = TypeInfo.Create(value.TypeInfo.BuiltInType, ValueRanks.Scalar);
         for (int i = 0; i < elements.Length; i++)
         {
             elements[i] = value.TypeInfo.BuiltInType == BuiltInType.Variant
@@ -180,7 +180,8 @@ internal sealed class StructuredArrayValue
             {
                 throw new ServiceResultException(StatusCodes.BadOutOfRange, "Matrix dimensions cannot be negative.");
             }
-            if (!declaredDimensions.IsEmpty && declaredDimensions[i] != 0 &&
+            if (!declaredDimensions.IsEmpty &&
+                declaredDimensions[i] != 0 &&
                 (uint)dimension > declaredDimensions[i])
             {
                 throw new ServiceResultException(

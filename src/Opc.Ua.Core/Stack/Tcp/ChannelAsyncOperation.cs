@@ -117,8 +117,13 @@ namespace Opc.Ua.Bindings
         {
             lock (m_lock)
             {
-                if (m_callback != null || m_asyncState != null || m_timer != null || m_event != null ||
-                    m_tcs != null || m_properties != null || m_waiting)
+                if (m_callback != null ||
+                    m_asyncState != null ||
+                    m_timer != null ||
+                    m_event != null ||
+                    m_tcs != null ||
+                    m_properties != null ||
+                    m_waiting)
                 {
                     return false;
                 }
@@ -765,6 +770,7 @@ namespace Opc.Ua.Bindings
 
         private static readonly TimerCallback s_onTimeout =
             static state => ((ChannelAsyncOperation<T>)state!).OnTimeout(null);
+
         private static readonly object? s_boxedDefault = default(T);
         private readonly Lock m_lock = new();
         private uint m_useId;
@@ -797,5 +803,4 @@ namespace Opc.Ua.Bindings
             this ILogger logger,
             global::System.Exception? exception);
     }
-
 }

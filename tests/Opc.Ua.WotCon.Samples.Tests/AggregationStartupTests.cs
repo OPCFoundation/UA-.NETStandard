@@ -5,11 +5,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Xml.Linq;
+using AggregationServer;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NUnit.Framework;
 using Opc.Ua.WotCon.Bindings;
-using AggregationServer;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {

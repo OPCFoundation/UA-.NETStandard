@@ -40,12 +40,16 @@ namespace Opc.Ua.Sessions.Tests
     [NonParallelizable]
     public class HttpsReassemblyPoolExhaustionTests
     {
-        // Secure expectation: this many idle opcua+uajson sockets must not
-        // exhaust the shared pool and block an unrelated HTTPS request.
+        /// <summary>
+        /// Secure expectation: this many idle opcua+uajson sockets must not
+        /// exhaust the shared pool and block an unrelated HTTPS request.
+        /// </summary>
         private const int kSecureIdleTarget = 16;
 
-        // Hard cap on idle sockets opened, so a fixed (non-defective) server
-        // does not loop forever.
+        /// <summary>
+        /// Hard cap on idle sockets opened, so a fixed (non-defective) server
+        /// does not loop forever.
+        /// </summary>
         private const int kMaxIdleSockets = 18;
 
         private const int kConnectTimeoutMs = 15_000;

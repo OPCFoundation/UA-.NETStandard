@@ -122,7 +122,7 @@ namespace Opc.Ua.AutoID.Tests
         [Test]
         public async Task TheDeviceSetReachesEveryReaderAndOrganizesOnlyTheRootsAsync()
         {
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session!.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session!.NamespaceUris);
 
             string[] devices = await BrowseNamesAsync(deviceSet).ConfigureAwait(false);
             string[] belowGate = await BrowseNamesAsync(m_gate!.NodeId).ConfigureAwait(false);
@@ -143,7 +143,7 @@ namespace Opc.Ua.AutoID.Tests
         public async Task NoReaderBecomesAMachineAsync()
         {
             var machinery = new MachineryClient(m_session!, NUnitTelemetryContext.Create());
-            NodeId machinesFolder = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, m_session!.NamespaceUris);
+            var machinesFolder = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, m_session!.NamespaceUris);
 
             NodeId[] machines = (await machinery.DiscoverMachinesAsync().ConfigureAwait(false)).ToArray()!;
             string[] machineNames = await BrowseNamesAsync(machinesFolder).ConfigureAwait(false);

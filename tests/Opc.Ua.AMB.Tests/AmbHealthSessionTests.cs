@@ -54,7 +54,7 @@ namespace Opc.Ua.AMB.Tests
                 new Uri(server.EndpointUrl),
                 SecurityPolicies.None).ConfigureAwait(false);
             session.Factory.Builder.AddOpcUaAMB().Commit();
-            NodeId diFailure = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectTypeIds.FailureAlarmType, session.NamespaceUris);
+            var diFailure = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectTypeIds.FailureAlarmType, session.NamespaceUris);
             ushort amb = (ushort)session.NamespaceUris.GetIndex(Namespaces.AMB);
 
             CreateSubscriptionResponse subscription = await session.CreateSubscriptionAsync(

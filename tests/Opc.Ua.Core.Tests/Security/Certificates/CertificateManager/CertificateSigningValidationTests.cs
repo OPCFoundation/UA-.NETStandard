@@ -249,7 +249,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using ECDsa? ecKey = ecLeaf ? ECDsa.Create(curve) : null;
             using RSA? rsaKey = ecLeaf ? null : RSA.Create(leafKeySize);
             var subject = new X500DistinguishedName("CN=Issued signing leaf");
-            var request = ecKey != null
+            CertificateRequest request = ecKey != null
                 ? new CertificateRequest(subject, ecKey, HashAlgorithmName.SHA512)
                 : new CertificateRequest(subject, rsaKey!, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
@@ -297,8 +297,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static readonly DateTime s_notBefore =
             new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly DateTime s_notAfter =
             new(2090, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private ITelemetryContext m_telemetry = null!;
     }
 }

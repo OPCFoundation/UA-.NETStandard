@@ -27,8 +27,10 @@ namespace Opc.Ua.Types.Tests.Encoders
     {
         private const string kNs = "urn:test:structure-work";
 
-        // With this maximum message size a message without input may decode
-        // 4096 + 131072 = 135168 encodeables: T16 (131071) but not T17 (262143).
+        /// <summary>
+        /// With this maximum message size a message without input may decode
+        /// 4096 + 131072 = 135168 encodeables: T16 (131071) but not T17 (262143).
+        /// </summary>
         private const int kMaxMessageSize = 4096;
 
         [Test]
@@ -360,7 +362,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 new Dictionary<string, BuiltInType> { ["Flag"] = BuiltInType.Boolean })).Commit();
             const int count = 15000;
             context.MaxArrayLength = count;
-            NodeId encodingId = ExpandedNodeId.ToNodeId(new ExpandedNodeId("Holder_Binary", kNs), context.NamespaceUris);
+            var encodingId = ExpandedNodeId.ToNodeId(new ExpandedNodeId("Holder_Binary", kNs), context.NamespaceUris);
             byte[] buffer;
             using (var encoder = new BinaryEncoder(context))
             {
@@ -433,7 +435,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var empty = new ExpandedNodeId("T0", kNs);
             Assert.That(
                 BinaryDecoder.GetEncodeableLimit(context, 0),
-                Is.EqualTo(((1 << 17) - 1) + 4034 + 63));
+                Is.EqualTo((1 << 17) - 1 + 4034 + 63));
 
             using (BinaryDecoder decoder = CreateDecoder(EncodeReplayedBodies(context, 4034), context, forwardOnly))
             {
@@ -680,7 +682,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// </summary>
         private static byte[] EncodeBodies(ServiceMessageContext context, int level, int opaque, int empty)
         {
-            NodeId encodingId = ExpandedNodeId.ToNodeId(
+            var encodingId = ExpandedNodeId.ToNodeId(
                 EncodingIdOf(level),
                 context.NamespaceUris);
             using var encoder = new BinaryEncoder(context);
@@ -697,7 +699,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private static void WriteOpaqueBodies(BinaryEncoder encoder, ServiceMessageContext context, int count)
         {
-            NodeId opaqueId = ExpandedNodeId.ToNodeId(
+            var opaqueId = ExpandedNodeId.ToNodeId(
                 new ExpandedNodeId("Opaque_Binary", kNs),
                 context.NamespaceUris);
             for (int i = 0; i < count; i++)
@@ -733,7 +735,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// </summary>
         private static ServiceMessageContext CreateContext(int levels, out ExpandedNodeId top)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.MaxMessageSize = kMaxMessageSize;
             int ns = context.NamespaceUris.GetIndexOrAppend(kNs);
             IEncodeableFactoryBuilder builder = context.Factory.Builder;
@@ -776,6 +778,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();
@@ -791,9 +794,20 @@ namespace Opc.Ua.Types.Tests.Encoders
             {
             }
 
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
 
             protected override void Dispose(bool disposing)
             {
@@ -806,6 +820,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             private readonly MemoryStream m_inner = new(data, false);
         }
+
         private static ExpandedNodeId EncodingIdOf(int level)
         {
             return new ExpandedNodeId("T" + level + "_Binary", kNs);
