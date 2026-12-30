@@ -141,6 +141,86 @@ namespace Opc.Ua.Server
             return monitoredItem;
         }
 
+        /// <summary>
+        /// Creates an item of a raw provider, which is not sampled yet. Every request applies the
+        /// changes of the shared sampling groups, so an item that was registered before its first
+        /// value is queued could report a newer sample first.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="handle">The handle of the node.</param>
+        /// <param name="subscriptionId">The subscription of the item.</param>
+        /// <param name="publishingInterval">The publishing interval of the subscription.</param>
+        /// <param name="timestampsToReturn">The timestamps the item reports.</param>
+        /// <param name="itemToCreate">The request.</param>
+        /// <param name="euRange">The range a deadband in percent refers to.</param>
+        /// <param name="filterToUse">The revised filter.</param>
+        /// <param name="samplingInterval">The revised sampling interval.</param>
+        /// <param name="minimumInterval">The shortest interval the node supports, if the provider tells it.</param>
+        /// <param name="createDurable">Whether the queue of the item is durable.</param>
+        /// <param name="monitoredItemIdFactory">Creates the id of the item.</param>
+        internal ISampledDataChangeMonitoredItem CreateUnsampledItem(
+            OperationContext context,
+            NodeHandle handle,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            MonitoredItemCreateRequest itemToCreate,
+            Range euRange,
+            MonitoringFilter filterToUse,
+            double samplingInterval,
+            double minimumInterval,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemIdFactory)
+        {
+            uint monitoredItemId = monitoredItemIdFactory.GetNextId();
+            ISampledDataChangeMonitoredItem monitoredItem = m_samplingGroupManager.CreateUnsampledItem(
+                context,
+                subscriptionId,
+                publishingInterval,
+                timestampsToReturn,
+                monitoredItemId,
+                handle,
+                itemToCreate,
+                filterToUse,
+                euRange,
+                // 0 asks for the fastest rate.
+                samplingInterval > 0 ? samplingInterval : DataChangeMonitoredItem.PolledSourceInterval,
+                createDurable,
+                DataChangeMonitoredItem.PolledSourceInterval);
+            if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? native))
+            {
+                native.SetMinimumSamplingInterval(minimumInterval);
+            }
+            MonitoredItems[monitoredItemId] = monitoredItem;
+            return monitoredItem;
+        }
+
+        /// <summary>
+        /// Registers an item of <see cref="CreateUnsampledItem"/> for sampling, once its first value
+        /// was read.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="initialValueQueued">
+        /// Whether the item has taken its first value. It is sampled at once otherwise.
+        /// </param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
+        internal void StartSampling(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            bool initialValueQueued,
+            IUserIdentity? savedOwnerIdentity = null)
+        {
+            if (initialValueQueued)
+            {
+                m_samplingGroupManager.StartMonitoringWithInitialValue(context, monitoredItem, savedOwnerIdentity);
+            }
+            else
+            {
+                m_samplingGroupManager.StartMonitoring(context, monitoredItem, savedOwnerIdentity);
+            }
+        }
+
         /// <inheritdoc/>
         ISampledDataChangeMonitoredItem ICustomMonitoredItemManager.CreateCustomMonitoredItem(
             IServerInternal server,
@@ -256,6 +336,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Disposes the sampler and waits for the samples in flight.
+        /// </summary>
+        internal ValueTask StopAsync()
+        {
+            Dispose();
+            return m_samplingGroupManager.StopAsync();
+        }
+
+        /// <summary>
         /// An overrideable version of the Dispose.
         /// </summary>
         protected virtual void Dispose(bool disposing)
@@ -343,7 +432,10 @@ namespace Opc.Ua.Server
                 monitoringMode != MonitoringMode.Disabled;
 
             // the value read below is the immediate update after enabling, so the
-            // sampling group does not take another one.
+            // sampling group does not take another one. Without a NodeState to read
+            // it from, the group takes it. A raw provider is always asked for the value:
+            // the NodeState it may keep in its handle is not what a client reads.
+            enabled = enabled && handle?.Node != null && m_nodeManager is not NodeProviderNodeManager;
             if (enabled)
             {
                 m_samplingGroupManager.MarkInitialValueQueued(monitoredItem);
@@ -358,47 +450,44 @@ namespace Opc.Ua.Server
                 !monitoredItem.IsDeleted &&
                 (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.ExternalValueSource) == 0)
             {
+                NodeState node = handle!.Node;
                 var initialValue = new DataValue(
                     Variant.Null,
                     StatusCodes.BadWaitingForInitialData,
                     DateTimeUtc.MinValue,
                     DateTime.UtcNow);
+                ReadValueId read = monitoredItem.GetReadValueId();
+                (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
+                    context,
+                    monitoredItem.AttributeId,
+                    monitoredItem.IndexRange,
+                    read.DataEncoding,
+                    initialValue,
+                    cancellationToken).ConfigureAwait(false);
+                initialValue = value;
 
-                if (handle?.Node is NodeState node)
+                if (ServiceResult.IsBad(error))
                 {
-                    ReadValueId read = monitoredItem.GetReadValueId();
-                    (ServiceResult error, DataValue value) = await node.ReadAttributeAsync(
-                        context,
-                        monitoredItem.AttributeId,
-                        monitoredItem.IndexRange,
-                        read.DataEncoding,
-                        initialValue,
-                        cancellationToken).ConfigureAwait(false);
-                    initialValue = value;
-
-                    if (ServiceResult.IsBad(error))
-                    {
-                        initialValue = initialValue
-                            .WithWrappedValue(default)
-                            .WithStatus(error.StatusCode);
-                    }
-                    using OperationContext operation = MonitoredReadAuthorization.CreateContext(monitoredItem);
-                    ServerSystemContext subscriber = context.Copy(operation);
-                    ServiceResult authorization = await m_nodeManager.ValidateRolePermissionsAsync(
-                        operation, node.NodeId, MonitoredReadAuthorization.PermissionFor(monitoredItem.AttributeId),
-                        cancellationToken).ConfigureAwait(false);
-                    if (!ServiceResult.IsBad(authorization))
-                    {
-                        authorization = await MonitoredReadAuthorization.ValidateAsync(
-                            m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    initialValue = ServiceResult.IsBad(authorization)
-                        ? DataValue.FromStatusCode(authorization.StatusCode)
-                        : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                            m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
-                            cancellationToken).ConfigureAwait(false);
+                    initialValue = initialValue
+                        .WithWrappedValue(default)
+                        .WithStatus(error.StatusCode);
                 }
+                using OperationContext operation = MonitoredReadAuthorization.CreateContext(monitoredItem);
+                ServerSystemContext subscriber = context.Copy(operation);
+                ServiceResult authorization = await m_nodeManager.ValidateRolePermissionsAsync(
+                    operation, node.NodeId, MonitoredReadAuthorization.PermissionFor(monitoredItem.AttributeId),
+                    cancellationToken).ConfigureAwait(false);
+                if (!ServiceResult.IsBad(authorization))
+                {
+                    authorization = await MonitoredReadAuthorization.ValidateAsync(
+                        m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                initialValue = ServiceResult.IsBad(authorization)
+                    ? DataValue.FromStatusCode(authorization.StatusCode)
+                    : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                        m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
+                        cancellationToken).ConfigureAwait(false);
 
                 if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? concreteItem) &&
                     context.OperationContext is OperationContext operationContext)
@@ -511,6 +600,25 @@ namespace Opc.Ua.Server
                     disposed = true;
                 }
             }
+        }
+
+        /// <summary>
+        /// Starts to sample a registered item that was not sampled so far. The caller applies the change.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="initialValueQueued">
+        /// Whether the item has taken its first value. It is sampled at once otherwise.
+        /// </param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
+        internal void ContinueSampling(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            bool initialValueQueued,
+            IUserIdentity savedOwnerIdentity)
+        {
+            m_samplingGroupManager.StopMonitoring(monitoredItem);
+            StartSampling(context, monitoredItem, initialValueQueued, savedOwnerIdentity);
         }
 
         /// <inheritdoc/>
@@ -693,8 +801,7 @@ namespace Opc.Ua.Server
                         try
                         {
                             using var operation = new OperationContext(monitoredItem);
-                            m_samplingGroupManager.MarkInitialValueQueued(sampled);
-                            m_samplingGroupManager.StartMonitoring(
+                            m_samplingGroupManager.StartMonitoringWithInitialValue(
                                 operation, sampled, monitoredItem.EffectiveIdentity);
                             m_samplingGroupManager.ApplyChanges();
                         }
@@ -776,6 +883,7 @@ namespace Opc.Ua.Server
             bool attached = false;
             bool rollbackAttempted = false;
             bool sourceBound = false;
+            bool initialValueQueued = false;
             long boundRevision = 0;
             try
             {
@@ -784,6 +892,12 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, false);
                 }
                 sourceBound = true;
+                if (adoption?.Bound is { } bound && monitoredItem.DataChangeItem != null)
+                {
+                    // the source queues the value the item continues with, so the group does not take
+                    // an immediate sample.
+                    initialValueQueued = bound();
+                }
                 if (isEvent)
                 {
                     if (!MonitoredNodes.TryGetValue(handle.NodeId, out monitoredNode))
@@ -819,14 +933,21 @@ namespace Opc.Ua.Server
                 }
                 else
                 {
-                    m_samplingGroupManager.StartMonitoring(
-                        // Either borrowed from the caller or created for the sampling group, which
-                        // keeps using it, so it is not disposed here. It tracks no request.
+                    // Either borrowed from the caller or created for the sampling group, which
+                    // keeps using it, so it is not disposed here. It tracks no request.
 #pragma warning disable CA2000
-                        context.OperationContext ?? new OperationContext(monitoredItem),
+                    OperationContext operation = context.OperationContext ?? new OperationContext(monitoredItem);
 #pragma warning restore CA2000
-                        monitoredItem.DataChangeItem!,
-                        monitoredItem.EffectiveIdentity);
+                    if (initialValueQueued)
+                    {
+                        m_samplingGroupManager.StartMonitoringWithInitialValue(
+                            operation, monitoredItem.DataChangeItem!, monitoredItem.EffectiveIdentity);
+                    }
+                    else
+                    {
+                        m_samplingGroupManager.StartMonitoring(
+                            operation, monitoredItem.DataChangeItem!, monitoredItem.EffectiveIdentity);
+                    }
                     monitoringStarted = true;
                 }
 

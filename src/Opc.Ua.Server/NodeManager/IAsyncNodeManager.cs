@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -369,6 +370,30 @@ namespace Opc.Ua.Server
         /// the owning subscription commits the transfer.
         /// </summary>
         public bool DeferInitialValues { get; set; }
+
+        /// <summary>
+        /// What to run once the subscription belongs to its new session. Node managers add to it
+        /// concurrently. Without it, the caller does not tell when the transfer is committed.
+        /// </summary>
+        internal ConcurrentQueue<Func<CancellationToken, ValueTask>>? Committed { get; init; }
+
+        /// <summary>
+        /// Whether the caller of the server's transfer does not tell when it commits. What is in
+        /// <see cref="Committed"/> then runs at the end of the call, when the monitored items can still
+        /// belong to the old session.
+        /// </summary>
+        internal bool KeepsSession { get; init; }
+
+        /// <summary>
+        /// Runs what the node managers deferred until the transfer is committed.
+        /// </summary>
+        internal async ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+        {
+            while (Committed != null && Committed.TryDequeue(out Func<CancellationToken, ValueTask>? notify))
+            {
+                await notify(cancellationToken).ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>
@@ -1034,6 +1059,21 @@ namespace Opc.Ua.Server
             {
                 copy.DefaultUserRolePermissions = defaults.DefaultUserRolePermissions;
             }
+            return copy;
+        }
+
+        /// <summary>
+        /// Returns the metadata with a NodeClass; this object, which its node manager may share between
+        /// requests, is not changed.
+        /// </summary>
+        internal NodeMetadata WithDefaultNodeClass(NodeClass nodeClass)
+        {
+            if (NodeClass != NodeClass.Unspecified)
+            {
+                return this;
+            }
+            var copy = (NodeMetadata)MemberwiseClone();
+            copy.NodeClass = nodeClass;
             return copy;
         }
 

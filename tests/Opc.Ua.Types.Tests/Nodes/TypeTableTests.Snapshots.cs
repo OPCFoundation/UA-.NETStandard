@@ -137,6 +137,40 @@ namespace Opc.Ua.Types.Tests.Nodes
         }
 
         /// <summary>
+        /// Verifies that the table tells which answers depend on the supertype of a borrowed type, which its
+        /// owner can have changed.
+        /// </summary>
+        [Test]
+        public void SupertypeOfABorrowedTypeIsNotCertain()
+        {
+            var borrowedTypeId = new NodeId(7100);
+            var ownTypeId = new NodeId(7101);
+            using (Borrow(m_typeTable, borrowedTypeId))
+            {
+                m_typeTable.AddSubtype(ownTypeId, borrowedTypeId);
+                Assert.That(m_typeTable.IsBorrowed(borrowedTypeId), Is.True);
+                Assert.That(m_typeTable.IsBorrowed(ownTypeId), Is.False);
+
+                // what the owner of the type registered itself.
+                Assert.That(m_typeTable.IsOwnTypeOf(ownTypeId, ownTypeId), Is.True);
+                Assert.That(m_typeTable.IsOwnTypeOf(ownTypeId, borrowedTypeId), Is.True);
+                Assert.That(m_typeTable.IsOwnTypeOf(s_childTypeId, s_rootTypeId), Is.True);
+                Assert.That(m_typeTable.IsOwnTypeOf(s_rootTypeId, s_childTypeId), Is.False);
+                Assert.That(m_typeTable.IsOwnTypeOf(s_rootTypeId, borrowedTypeId), Is.False);
+
+                // what depends on the owner of the borrowed one.
+                Assert.That(m_typeTable.IsTypeOf(ownTypeId, s_rootTypeId), Is.True);
+                Assert.That(m_typeTable.IsOwnTypeOf(ownTypeId, s_rootTypeId), Is.Null);
+                Assert.That(m_typeTable.IsOwnTypeOf(ownTypeId, s_childTypeId), Is.Null);
+                Assert.That(m_typeTable.IsOwnTypeOf(borrowedTypeId, s_rootTypeId), Is.Null);
+            }
+            Assert.That(m_typeTable.IsOwnTypeOf(new NodeId(7102), s_rootTypeId), Is.Null);
+            Assert.That(m_typeTable.IsBorrowed(new NodeId(7102)), Is.False);
+            Assert.That(m_typeTable.IsOwnTypeOf(NodeId.Null, s_rootTypeId), Is.False);
+            Assert.That(m_typeTable.IsBorrowed(NodeId.Null), Is.False);
+        }
+
+        /// <summary>
         /// Verifies that a borrowed type stays until the registration it was borrowed for is over, whatever else
         /// changes meanwhile.
         /// </summary>

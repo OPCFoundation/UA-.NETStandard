@@ -371,8 +371,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(status, Is.EqualTo(StatusCodes.Good));
                 Assert.That(results, Is.Positive);
                 int count = lookups;
-                // one lookup of the dispatcher and one of the host, and one to find the methods of an object.
-                Assert.That(count, Is.EqualTo(use == NodeUse.CallOnObject ? 3 : 2));
+                // one lookup of the dispatcher and one of the host, and one to find the methods of an object or to
+                // answer what the provider leaves to the host.
+                Assert.That(count, Is.EqualTo(use is NodeUse.CallOnObject or NodeUse.ReadName ? 3 : 2));
 
                 for (first = 1; first <= count; first++)
                 {
@@ -386,7 +387,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                             : StatusCodes.BadUserAccessDenied),
                         $"Lookup {first}");
                     Assert.That(results, Is.Zero);
-                    Assert.That(raw.Received, Is.Empty);
+                    Assert.That(raw.Received.IsEmpty, Is.EqualTo(use != NodeUse.ReadName || first < count));
                 }
             }
             finally

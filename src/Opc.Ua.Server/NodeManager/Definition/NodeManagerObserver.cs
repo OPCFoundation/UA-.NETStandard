@@ -23,7 +23,8 @@ namespace Opc.Ua.Server
     /// </para>
     /// <para>
     /// The manager reports what has happened already. When an observer fails, it logs the failure,
-    /// calls the other observers and goes on with the request.
+    /// calls the other observers and goes on with the request. Only
+    /// <see cref="OnMonitoredItemAttachedAsync"/> can refuse what it is told about.
     /// </para>
     /// </remarks>
     public abstract class NodeManagerObserver
@@ -71,6 +72,53 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             MonitoringMode previousMode,
             MonitoringMode monitoringMode,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// An existing monitored item moved to the manager, because the manager replaced the one
+        /// that owned the item or because the node of the item came back.
+        /// </summary>
+        /// <remarks>
+        /// The item was not created again: <see cref="OnMonitoredItemCreated"/> is not called.
+        /// An exception refuses the item: the manager releases it again and tells the observers with
+        /// <see cref="OnMonitoredItemDetachedAsync"/>. The server can offer the item once more.
+        /// </remarks>
+        public virtual ValueTask OnMonitoredItemAttachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// A monitored item left the manager without being deleted, because the manager is
+        /// replaced or removed.
+        /// </summary>
+        public virtual ValueTask OnMonitoredItemDetachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Monitored items of the manager moved to another session with their subscription.
+        /// </summary>
+        /// <remarks>
+        /// The items belong to the new session already. A transfer that fails is not reported. The
+        /// observer can delete the subscription or close a session and wait for it; other requests
+        /// for them wait until all observers have run.
+        /// </remarks>
+        public virtual ValueTask OnMonitoredItemsTransferredAsync(
+            ServerSystemContext context,
+            ArrayOf<IMonitoredItem> monitoredItems,
             CancellationToken cancellationToken)
         {
             return default;

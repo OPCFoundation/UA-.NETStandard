@@ -108,6 +108,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether another node manager replaces a node in the operation's view.
+        /// </summary>
+        internal bool IsOverridden(OperationContext context, NodeId nodeId)
+        {
+            return GetRouting(context).NodeOverrides.ContainsKey(nodeId);
+        }
+
+        /// <summary>
         /// Applies readiness admission to the generation selected by this dispatch.
         /// </summary>
         internal static bool CanDispatchTo(
@@ -4528,6 +4536,11 @@ namespace Opc.Ua.Server
                     transferOptions,
                     cancellationToken).ConfigureAwait(false);
             transaction.Commit();
+            if (transferOptions.Committed == null)
+            {
+                // the caller does not tell when it commits the transfer.
+                await transaction.NotifyCommittedAsync(cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -4557,7 +4570,9 @@ namespace Opc.Ua.Server
             var effectiveTransferOptions = new MonitoredItemTransferOptions
             {
                 DeferInitialValues = sendInitialValues ||
-                    transferOptions.DeferInitialValues
+                    transferOptions.DeferInitialValues,
+                Committed = transferOptions.Committed ?? [],
+                KeepsSession = transferOptions.Committed == null
             };
 
             // preset results for unknown nodes
@@ -4616,7 +4631,8 @@ namespace Opc.Ua.Server
             return new MonitoredItemTransferTransaction(
                 sendInitialValues,
                 monitoredItems,
-                errors);
+                errors,
+                effectiveTransferOptions);
         }
 
         private sealed class MonitoredItemTransferTransaction :
@@ -4625,11 +4641,18 @@ namespace Opc.Ua.Server
             public MonitoredItemTransferTransaction(
                 bool sendInitialValues,
                 IList<IMonitoredItem> monitoredItems,
-                IList<ServiceResult> errors)
+                IList<ServiceResult> errors,
+                MonitoredItemTransferOptions options)
             {
                 m_sendInitialValues = sendInitialValues;
                 m_monitoredItems = monitoredItems;
                 m_errors = errors;
+                m_options = options;
+            }
+
+            public ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+            {
+                return m_options.NotifyCommittedAsync(cancellationToken);
             }
 
             public void Commit()
@@ -4666,6 +4689,7 @@ namespace Opc.Ua.Server
             private readonly bool m_sendInitialValues;
             private readonly IList<IMonitoredItem> m_monitoredItems;
             private readonly IList<ServiceResult> m_errors;
+            private readonly MonitoredItemTransferOptions m_options;
             private int m_state;
         }
 

@@ -81,18 +81,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The definition when it was built already, else <c>null</c>.
+        /// </summary>
+        private AddressSpaceDefinition? BuiltDefinition => Volatile.Read(ref m_definition);
+
+        /// <summary>
         /// The editor through which nodes and references are added and removed at
         /// runtime (and by the configure steps of the activation).
         /// </summary>
         public IAddressSpaceEditor AddressSpace => m_editor ??= new AddressSpaceEditor(this);
 
         /// <summary>
-        /// Whether the manager is activating its definition.
+        /// Whether the manager is activating its definition and is not sealed yet. The activated
+        /// steps edit the address space as at runtime, so they run with <c>false</c>.
         /// </summary>
-        internal bool IsActivatingAddressSpace => m_activationExternalReferences != null;
+        internal bool IsActivatingAddressSpace =>
+            Volatile.Read(ref m_activationExternalReferences) != null && !Volatile.Read(ref m_activationSealed);
 
         /// <summary>
-        /// The external references dictionary of the running activation, or <c>null</c>.
+        /// The external references dictionary of the running activation, including its activated
+        /// steps, or <c>null</c>.
         /// </summary>
         internal IDictionary<NodeId, IList<IReference>>? ActivationExternalReferences =>
             Volatile.Read(ref m_activationExternalReferences);
@@ -110,8 +118,8 @@ namespace Opc.Ua.Server
         /// activated steps.
         /// </para>
         /// <para>
-        /// When a step before the seal fails or is cancelled, every node the activation
-        /// indexed is removed again before the exception propagates.
+        /// When a step fails or is cancelled, the deactivating steps run and every node the
+        /// activation indexed is removed again before the exception propagates.
         /// </para>
         /// <para>
         /// The host calls this once per manager. It is not virtual: a manager
@@ -140,14 +148,21 @@ namespace Opc.Ua.Server
             m_compiledInstanceHooks = null;
 
             // references to other managers are staged privately and handed to the host
-            // only once the activation is sealed, so a failed or cancelled activation
-            // leaves no reference to a node it rolled back.
+            // only once every step succeeded, so a failed or cancelled activation leaves no
+            // reference to a node it rolled back.
             var staged = new Dictionary<NodeId, IList<IReference>>();
             if (Interlocked.CompareExchange(ref m_activationExternalReferences, staged, null) != null)
             {
                 throw new InvalidOperationException("The address space is already being activated.");
             }
 
+            if (definition.DeactivatingSteps.Count > 0)
+            {
+                Volatile.Write(ref m_deactivationStarted, 0);
+                Volatile.Write(
+                    ref m_deactivation,
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+            }
             var activation = new AddressSpaceActivationContext(this, definition);
             var provisionalTypes = new List<ProvisionalType>();
             try
@@ -191,21 +206,38 @@ namespace Opc.Ua.Server
                 // 6. seal.
                 await OnSealAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
 
+                // 7. activated steps: they edit the address space as at runtime, but the
+                // references to other managers stay staged until the last step succeeded.
+                Volatile.Write(ref m_activationSealed, true);
+                for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
+                {
+                    await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+                }
+
                 CommitStagedReferences(staged, externalReferences.Map);
             }
             catch (Exception activationError)
             {
                 // roll back: a failed or cancelled activation leaves no node indexed. A
-                // failing rollback must not hide the activation's own error.
+                // failing rollback must not hide the activation's own error; the failures of
+                // the deactivating steps are logged where they occur.
                 try
                 {
+                    await DeactivateAsync().ConfigureAwait(false);
                     try
                     {
-                        await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                        await ReleaseSealedAddressSpaceAsync().ConfigureAwait(false);
                     }
                     finally
                     {
-                        UndoProvisionalTypes(provisionalTypes);
+                        try
+                        {
+                            await DeletePredefinedNodesAsync(CancellationToken.None).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            UndoProvisionalTypes(provisionalTypes);
+                        }
                     }
                 }
                 catch (Exception rollbackError)
@@ -217,37 +249,147 @@ namespace Opc.Ua.Server
             finally
             {
                 Volatile.Write(ref m_activationExternalReferences, null);
+                Volatile.Write(ref m_activationSealed, false);
             }
+        }
 
-            // 7. activated steps.
-            for (int ii = 0; ii < definition.ActivatedSteps.Count; ii++)
+        /// <summary>
+        /// Whether the definition has steps for the ready server, which makes the manager take
+        /// part in the readiness the lifecycle awaits.
+        /// </summary>
+        internal bool HasServerReadySteps => Definition.ServerReadySteps.Count > 0;
+
+        /// <summary>
+        /// Runs the steps the definition adds with
+        /// <see cref="AddressSpaceDefinitionBuilder.OnServerReady"/>, in registration order.
+        /// </summary>
+        /// <remarks>
+        /// <c>StandardServer</c> does this itself. Only a host that initializes the managers on its
+        /// own calls it, once the subsystems of the server are ready. A call after a failure
+        /// continues with the step that failed. Do not call it concurrently.
+        /// </remarks>
+        /// <param name="cancellationToken">Cancels the steps that have not completed.</param>
+        public ValueTask RunServerReadyStepsAsync(CancellationToken cancellationToken = default)
+        {
+            return RunServerReadyStepsAsync(null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Runs the steps for the ready server with the admission of the lifecycle.
+        /// </summary>
+        internal async ValueTask RunServerReadyStepsAsync(
+            NodeManagerReadinessContext? readiness,
+            CancellationToken cancellationToken)
+        {
+            AddressSpaceDefinition definition = Definition;
+            if (m_completedServerReadySteps == definition.ServerReadySteps.Count)
             {
-                await definition.ActivatedSteps[ii](activation, cancellationToken).ConfigureAwait(false);
+                return;
             }
+            await CompleteDeferredConfigurationAsync(cancellationToken).ConfigureAwait(false);
+            var activation = new AddressSpaceActivationContext(this, definition, readiness);
+            while (m_completedServerReadySteps < definition.ServerReadySteps.Count)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await definition.ServerReadySteps[m_completedServerReadySteps](activation, cancellationToken)
+                    .ConfigureAwait(false);
+                m_completedServerReadySteps++;
+            }
+        }
+
+        /// <summary>
+        /// Completes the configuration the manager deferred to the ready server, unless the host
+        /// did so already. The fluent base completes its published configuration here.
+        /// </summary>
+        private protected virtual ValueTask CompleteDeferredConfigurationAsync(CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Runs the deactivating steps of the definition while the nodes still exist, once per
+        /// activation. A concurrent caller waits for them.
+        /// </summary>
+        /// <returns>The failures of the steps this call ran.</returns>
+        private protected async ValueTask<List<Exception>> DeactivateAsync()
+        {
+            var failures = new List<Exception>();
+            TaskCompletionSource<bool>? deactivation = Volatile.Read(ref m_deactivation);
+            if (deactivation == null)
+            {
+                return failures;
+            }
+            if (Interlocked.Exchange(ref m_deactivationStarted, 1) != 0)
+            {
+                await deactivation.Task.ConfigureAwait(false);
+                return failures;
+            }
+            // the steps can use the manager, also when its disposal begins meanwhile and waits for them.
+            using NodeManagerOperation operation = BeginTeardownOperation();
+            try
+            {
+                await RunReleaseStepsAsync(Definition.DeactivatingSteps, failures).ConfigureAwait(false);
+            }
+            finally
+            {
+                deactivation.TrySetResult(true);
+            }
+            return failures;
         }
 
         /// <summary>
         /// Hands the references a sealed activation staged to the set of the host.
         /// </summary>
-        private static void CommitStagedReferences(
+        private void CommitStagedReferences(
             Dictionary<NodeId, IList<IReference>> staged,
             IDictionary<NodeId, IList<IReference>> externalReferences)
         {
-            foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
+            lock (staged)
             {
-                if (entry.Value.Count == 0)
+                // an edit from now on publishes its references itself.
+                Volatile.Write(ref m_activationExternalReferences, null);
+                foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
                 {
-                    continue;
+                    if (entry.Value.Count == 0)
+                    {
+                        continue;
+                    }
+                    if (!externalReferences.TryGetValue(entry.Key, out IList<IReference>? references))
+                    {
+                        externalReferences[entry.Key] = entry.Value;
+                        continue;
+                    }
+                    foreach (IReference reference in entry.Value)
+                    {
+                        references.Add(reference);
+                    }
                 }
-                if (!externalReferences.TryGetValue(entry.Key, out IList<IReference>? references))
+            }
+        }
+
+        /// <summary>
+        /// Stages a reference from a node of another manager until every step of the running
+        /// activation succeeded.
+        /// </summary>
+        /// <returns><c>false</c> when no activation is running; the caller publishes the reference.</returns>
+        private bool TryStageReference(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            NodeId targetId)
+        {
+            if (Volatile.Read(ref m_activationExternalReferences) is not { } staged)
+            {
+                return false;
+            }
+            lock (staged)
+            {
+                if (!ReferenceEquals(Volatile.Read(ref m_activationExternalReferences), staged))
                 {
-                    externalReferences[entry.Key] = entry.Value;
-                    continue;
+                    return false;
                 }
-                foreach (IReference reference in entry.Value)
-                {
-                    references.Add(reference);
-                }
+                AddExternalReference(sourceId, referenceTypeId, isInverse, targetId, staged);
+                return true;
             }
         }
 
@@ -268,6 +410,15 @@ namespace Opc.Ua.Server
         /// <c>NotifyNodeAdded</c> and starts behaviors and simulations here.
         /// </summary>
         private protected virtual ValueTask OnSealAddressSpaceAsync(CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Releases what the seal of a failed activation started, before the nodes are removed.
+        /// The fluent base releases its behaviors here.
+        /// </summary>
+        private protected virtual ValueTask ReleaseSealedAddressSpaceAsync()
         {
             return default;
         }
@@ -751,18 +902,26 @@ namespace Opc.Ua.Server
                 return;
             }
             NodeId nodeId = node.NodeId;
-            foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
+            lock (staged)
             {
-                IList<IReference> references = entry.Value;
-                bool fromNode = entry.Key == nodeId;
-                for (int ii = references.Count - 1; ii >= 0; ii--)
+                if (!ReferenceEquals(Volatile.Read(ref m_activationExternalReferences), staged))
                 {
-                    IReference reference = references[ii];
-                    if ((!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == nodeId) ||
-                        (fromNode &&
-                            node.ReferenceExists(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId)))
+                    return;
+                }
+                foreach (KeyValuePair<NodeId, IList<IReference>> entry in staged)
+                {
+                    IList<IReference> references = entry.Value;
+                    bool fromNode = entry.Key == nodeId;
+                    for (int ii = references.Count - 1; ii >= 0; ii--)
                     {
-                        references.RemoveAt(ii);
+                        IReference reference = references[ii];
+                        if ((!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == nodeId) ||
+                            (fromNode &&
+                                node.ReferenceExists(
+                                    reference.ReferenceTypeId, reference.IsInverse, reference.TargetId)))
+                        {
+                            references.RemoveAt(ii);
+                        }
                     }
                 }
             }
@@ -772,31 +931,34 @@ namespace Opc.Ua.Server
         /// Drops the reference an activation staged for a node of another manager.
         /// </summary>
         /// <returns>Whether the reference was staged.</returns>
-        private static bool RemoveStagedReference(
-            IDictionary<NodeId, IList<IReference>> staged,
-            NodeId sourceId,
-            NodeId referenceTypeId,
-            bool isInverse,
-            NodeId targetId)
+        private bool RemoveStagedReference(LocalReference staleReference)
         {
-            if (!staged.TryGetValue(sourceId, out IList<IReference>? references))
+            if (Volatile.Read(ref m_activationExternalReferences) is not { } staged)
             {
                 return false;
             }
-            bool removed = false;
-            for (int ii = references.Count - 1; ii >= 0; ii--)
+            lock (staged)
             {
-                IReference reference = references[ii];
-                if (reference.ReferenceTypeId == referenceTypeId &&
-                    reference.IsInverse == isInverse &&
-                    !reference.TargetId.IsAbsolute &&
-                    (NodeId)reference.TargetId == targetId)
+                if (!ReferenceEquals(Volatile.Read(ref m_activationExternalReferences), staged) ||
+                    !staged.TryGetValue(staleReference.SourceId, out IList<IReference>? references))
                 {
-                    references.RemoveAt(ii);
-                    removed = true;
+                    return false;
                 }
+                bool removed = false;
+                for (int ii = references.Count - 1; ii >= 0; ii--)
+                {
+                    IReference reference = references[ii];
+                    if (reference.ReferenceTypeId == staleReference.ReferenceTypeId &&
+                        reference.IsInverse == staleReference.IsInverse &&
+                        !reference.TargetId.IsAbsolute &&
+                        (NodeId)reference.TargetId == staleReference.TargetId)
+                    {
+                        references.RemoveAt(ii);
+                        removed = true;
+                    }
+                }
+                return removed;
             }
-            return removed;
         }
 
         /// <summary>
@@ -894,7 +1056,7 @@ namespace Opc.Ua.Server
 
                 if (!externalParentId.IsNull &&
                     options.ParentId.IsNull &&
-                    m_activationExternalReferences == null &&
+                    !IsActivatingAddressSpace &&
                     (await Server.NodeManager.GetManagerHandleAsync(externalParentId, cancellationToken)
                         .ConfigureAwait(false)).Item1 is null)
                 {
@@ -1170,14 +1332,11 @@ namespace Opc.Ua.Server
                 active = RegisterSubtree(context, node, addition);
                 m_localAddressSpace?.NotifyAdded(active);
 
-                if (!externalParentId.IsNull)
+                if (!externalParentId.IsNull &&
+                    !TryStageReference(externalParentId, referenceTypeId, false, active.NodeId))
                 {
-                    AddExternalReference(
-                        externalParentId,
-                        referenceTypeId,
-                        false,
-                        active.NodeId,
-                        m_activationExternalReferences!);
+                    throw new InvalidOperationException(
+                        "The activation completed before the node was added; add it with AddNodeAsync.");
                 }
 
                 RefreshComponentCache(active.NodeId, active);
@@ -1313,8 +1472,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Adds the forward reference from a parent owned by another manager: staged
-        /// for the host during activation, through the owner afterwards.
+        /// Adds the forward reference from a parent owned by another manager: staged for the
+        /// host until the activation and its activated steps completed, through the owner
+        /// afterwards.
         /// </summary>
         private async ValueTask PublishParentReferenceAsync(
             NodeId parentId,
@@ -1322,10 +1482,8 @@ namespace Opc.Ua.Server
             NodeId childId,
             CancellationToken cancellationToken)
         {
-            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
-            if (externalReferences != null)
+            if (IsActivatingAddressSpace && TryStageReference(parentId, referenceTypeId, false, childId))
             {
-                AddExternalReference(parentId, referenceTypeId, false, childId, externalReferences);
                 return;
             }
 
@@ -1488,20 +1646,19 @@ namespace Opc.Ua.Server
                     GetType().Name);
             }
 
-            IDictionary<NodeId, IList<IReference>>? externalReferences = m_activationExternalReferences;
+            bool activating = IsActivatingAddressSpace;
             bool staging = ChangePreparer.GetServer(this)?.IsStaging == true;
             if (source != null && target != null &&
                 (staging ||
                  (await Server.NodeManager.GetManagerHandleAsync(sourceId, cancellationToken)
                     .ConfigureAwait(false)).handle is not null))
             {
-                if (externalReferences != null && !staging)
+                if (activating && !staging && TryStageReference(sourceId, referenceTypeId, isInverse, targetId))
                 {
-                    // peer managers get it from the host once the activation is sealed: a
+                    // peer managers get it from the host once the activation succeeded: a
                     // failed activation must not leave a reference to a node it rolled back.
                     source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
                     target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
-                    AddExternalReference(sourceId, referenceTypeId, isInverse, targetId, externalReferences);
                     return;
                 }
 
@@ -1517,19 +1674,16 @@ namespace Opc.Ua.Server
                 source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
                 target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
             }
-            else if (externalReferences != null)
+            else if (activating && source != null &&
+                TryStageReference(targetId, referenceTypeId, !isInverse, sourceId))
             {
                 // during activation the external end is staged for the host.
-                if (source != null)
-                {
-                    source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
-                    AddExternalReference(targetId, referenceTypeId, !isInverse, sourceId, externalReferences);
-                }
-                else
-                {
-                    target!.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
-                    AddExternalReference(sourceId, referenceTypeId, isInverse, targetId, externalReferences);
-                }
+                source.AddReferenceIfMissing(referenceTypeId, isInverse, targetId);
+            }
+            else if (activating && target != null &&
+                TryStageReference(sourceId, referenceTypeId, isInverse, targetId))
+            {
+                target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
             }
             else if (target != null)
             {
@@ -1603,9 +1757,7 @@ namespace Opc.Ua.Server
             LocalReference reference,
             CancellationToken cancellationToken)
         {
-            bool unstaged = m_activationExternalReferences is { } staged &&
-                RemoveStagedReference(
-                    staged, reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+            bool unstaged = RemoveStagedReference(reference);
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
             if (stagingServer?.TryDiscardStagedReference(this, reference, out bool discarded) == true)
             {
@@ -1780,9 +1932,15 @@ namespace Opc.Ua.Server
         private readonly SemaphoreSlim m_editGate = new(1, 1);
         private readonly object m_definitionLock = new();
         private AddressSpaceDefinition? m_definition;
+
+        // set by an activation whose definition has deactivating steps; completed when they ran.
+        private TaskCompletionSource<bool>? m_deactivation;
+        private int m_deactivationStarted;
+        private int m_completedServerReadySteps;
         private bool m_definingAddressSpace;
         private CompiledInstanceHook[]? m_compiledInstanceHooks;
         private IDictionary<NodeId, IList<IReference>>? m_activationExternalReferences;
+        private bool m_activationSealed;
         private AddressSpaceEditor? m_editor;
     }
 }

@@ -682,29 +682,67 @@ namespace Opc.Ua.Server
                     var readinessContext = new NodeManagerReadinessContext(readiness);
                     string waitContext = $"{state.Registration.Identity.GetQuiescenceWaitContext()}; " +
                         GetLifecycleWaitContext();
-                    ValueTask work = initializer is not null
-                        ? initializer.OnServerReadyAsync(readinessContext, ct)
-                        : (manager as INodeManagerReadinessNotification ??
-                            throw new InvalidOperationException(
-                                "A registration pending readiness does not expose a readiness callback."))
-                            .OnServerReadyAsync(ct);
-                    await LifecycleWaitDiagnostics.WaitAsync(
-                        work.AsTask(),
-                        m_timeProvider,
-                        LifecycleWaitDiagnostics.WarningThreshold,
-                        elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
-                            .LifecycleWaitExceeded(
-                                "NodeManager readiness callback",
-                                elapsed,
-                                waitContext),
-                        ct).ConfigureAwait(false);
-                    ct.ThrowIfCancellationRequested();
-                    if (state.Prepared.NodeManager is FluentNodeManagerBase fluentNodeManager)
+                    AsyncCustomNodeManager? defined =
+                        manager is AsyncCustomNodeManager { HasServerReadySteps: true } withSteps ? withSteps : null;
+                    if (!state.ReadinessCallbackCompleted)
+                    {
+                        Task callback = StartCallbackAsync().AsTask();
+                        try
+                        {
+                            await WaitForReadinessAsync(callback, ct).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            // also when the operation is cancelled right after the callback.
+                            state.ReadinessCallbackCompleted =
+                                defined is not null && callback.Status == TaskStatus.RanToCompletion;
+                        }
+                    }
+                    if (manager is FluentNodeManagerBase fluentNodeManager)
                     {
                         await fluentNodeManager.CompleteDeferredConfigurationForLifecycleAsync(readinessContext, ct)
                             .ConfigureAwait(false);
                     }
                     ct.ThrowIfCancellationRequested();
+                    if (defined is not null)
+                    {
+                        // a step that is still running when the start is cancelled has to end first: it does not
+                        // run twice at a time, and the deactivating steps come after it.
+                        await WaitForReadinessAsync(
+                            defined.RunServerReadyStepsAsync(readinessContext, ct).AsTask(),
+                            CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    ValueTask StartCallbackAsync()
+                    {
+                        if (initializer is not null)
+                        {
+                            return initializer.OnServerReadyAsync(readinessContext, ct);
+                        }
+                        if (manager is INodeManagerReadinessNotification notification)
+                        {
+                            return notification.OnServerReadyAsync(ct);
+                        }
+                        return defined is not null
+                            ? default
+                            : throw new InvalidOperationException(
+                                "A registration pending readiness does not expose a readiness callback.");
+                    }
+
+                    async ValueTask WaitForReadinessAsync(Task work, CancellationToken waitToken)
+                    {
+                        await LifecycleWaitDiagnostics.WaitAsync(
+                            work,
+                            m_timeProvider,
+                            LifecycleWaitDiagnostics.WarningThreshold,
+                            elapsed => server.Telemetry.CreateLogger<NodeManagerLifecycle>()
+                                .LifecycleWaitExceeded(
+                                    "NodeManager readiness callback",
+                                    elapsed,
+                                    waitContext),
+                            waitToken).ConfigureAwait(false);
+                        ct.ThrowIfCancellationRequested();
+                    }
 
                     EnsurePublicationServer(server, host, initial, shutdown: null, readiness);
                     if (!IsCurrentRegistration(state.Registration))
@@ -1029,7 +1067,7 @@ namespace Opc.Ua.Server
                     CancellationToken.None).ConfigureAwait(false);
             try
             {
-                monitoredItemTransition.MarkDeletedItems();
+                await monitoredItemTransition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
@@ -1099,8 +1137,11 @@ namespace Opc.Ua.Server
 
             var compatibleItems = new List<IMonitoredItem>(items.Length);
             var deletedItems = new List<IMonitoredItem>();
+            var rejections = new Dictionary<IMonitoredItem, MonitoredItemRejection>(
+                MonitoredItemReferenceComparer.Instance);
             foreach (IMonitoredItem monitoredItem in items)
             {
+                var rejection = MonitoredItemRejection.Prepare(monitoredItem);
                 ServiceResult result = await replacementLifecycle
                     .ValidateSourceAsync(monitoredItem, ct)
                     .ConfigureAwait(false);
@@ -1111,6 +1152,10 @@ namespace Opc.Ua.Server
                 else if (IsExpectedMonitoredItemIncompatibility(result))
                 {
                     deletedItems.Add(monitoredItem);
+                    if (rejection != null)
+                    {
+                        rejections[monitoredItem] = rejection;
+                    }
                 }
                 else
                 {
@@ -1122,10 +1167,15 @@ namespace Opc.Ua.Server
                 currentLifecycle,
                 replacementLifecycle,
                 compatibleItems,
-                deletedItems);
+                deletedItems,
+                rejections: rejections);
         }
 
-        private static bool IsExpectedMonitoredItemIncompatibility(ServiceResult result)
+        /// <summary>
+        /// Whether a node manager cannot take over a monitored item for a reason that ends the item
+        /// only. Any other status refuses the node manager.
+        /// </summary>
+        internal static bool IsExpectedMonitoredItemIncompatibility(ServiceResult result)
         {
             StatusCode statusCode = result.StatusCode;
             return statusCode == StatusCodes.BadNodeIdUnknown ||
@@ -1558,6 +1608,44 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// What an item was like when a replacement was asked to take it over. A refusal does not count any
+        /// more once the client has modified the item, or the item belongs to another subscriber, or the
+        /// grants of its subscriber have changed.
+        /// </summary>
+        /// <param name="SettingsRevision">The revision of the settings of the item.</param>
+        /// <param name="Subscriber">
+        /// The context of the subscriber, which its session or the item owns. It stays the same as long as
+        /// the subscriber and its grants do.
+        /// </param>
+        internal sealed record MonitoredItemRejection(long SettingsRevision, OperationContext Subscriber)
+        {
+            // CA2000: the session or the item owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+            /// <summary>
+            /// Captures an item before the replacement is asked, or returns null for an item without a binding.
+            /// </summary>
+            public static MonitoredItemRejection? Prepare(IMonitoredItem monitoredItem)
+            {
+                return MonitoredItemBinding.Find(monitoredItem) is { } binding
+                    ? new MonitoredItemRejection(
+                        binding.SettingsRevision, MonitoredReadAuthorization.GetSubscriberContext(monitoredItem))
+                    : null;
+            }
+
+            /// <summary>
+            /// Whether the item has changed since, so that the replacement has to be asked again. The grants of
+            /// a session that has stale ones are found out when it is asked.
+            /// </summary>
+            public bool IsOutdated(IMonitoredItem monitoredItem, IMonitoredItemGenerationBinding binding)
+            {
+                return binding.SettingsRevision != SettingsRevision ||
+                    monitoredItem.Session?.HasStaleIdentity() == true ||
+                    !ReferenceEquals(MonitoredReadAuthorization.GetSubscriberContext(monitoredItem), Subscriber);
+            }
+#pragma warning restore CA2000
+        }
+
+        /// <summary>
         /// Tracks monitored items while a NodeManager reload detaches them from the retiring
         /// NodeManager and attaches compatible items to the replacement.
         /// </summary>
@@ -1575,13 +1663,18 @@ namespace Opc.Ua.Server
             /// <param name="deletedItems">Items whose nodes disappeared during reload.</param>
             /// <param name="isOwnedBySubscription">Optional test hook that verifies subscription ownership.</param>
             /// <param name="terminal">Whether lost items require client-side recreation.</param>
+            /// <param name="rejections">
+            /// What the deleted items were like when the replacement refused them. The refusal does not count
+            /// for an item that changes afterwards.
+            /// </param>
             public MonitoredItemTransition(
                 INodeManagerMonitoredItemSource? current,
                 INodeManagerMonitoredItemSource? replacement,
                 IReadOnlyList<IMonitoredItem> compatibleItems,
                 IReadOnlyList<IMonitoredItem> deletedItems,
                 Func<IMonitoredItem, bool>? isOwnedBySubscription = null,
-                bool terminal = false)
+                bool terminal = false,
+                IReadOnlyDictionary<IMonitoredItem, MonitoredItemRejection>? rejections = null)
             {
                 if (current is null && (compatibleItems.Count != 0 || deletedItems.Count != 0))
                 {
@@ -1593,6 +1686,13 @@ namespace Opc.Ua.Server
                 m_deletedItems = deletedItems;
                 m_isOwnedBySubscription = isOwnedBySubscription;
                 m_terminal = terminal;
+                if (rejections is not null)
+                {
+                    foreach (KeyValuePair<IMonitoredItem, MonitoredItemRejection> rejected in rejections)
+                    {
+                        m_rejections[rejected.Key] = rejected.Value;
+                    }
+                }
                 var sourceMonitoredNodeDrains = new List<Func<CancellationToken, ValueTask>>();
                 var sourceNodeIds = new HashSet<NodeId>();
                 foreach (IMonitoredItem monitoredItem in compatibleItems.Concat(deletedItems))
@@ -1629,7 +1729,8 @@ namespace Opc.Ua.Server
 
             /// <summary>
             /// Releases and adopts each subscribed item before moving to the next item.
-            /// Incompatible items are released for invalidation after admitted notifications drain.
+            /// Incompatible items are released for invalidation after admitted notifications drain, unless
+            /// they have changed since the replacement refused them.
             /// </summary>
             /// <param name="ct">The token that aborts handoff work.</param>
             /// <returns>The non-fatal failures that occurred while releasing or adopting individual items.</returns>
@@ -1672,7 +1773,7 @@ namespace Opc.Ua.Server
                             }
                             throw new ServiceResultException(result);
                         }
-                        if (!compatible ||
+                        if ((!compatible && !IsRejectionOutdated(monitoredItem, binding)) ||
                             m_replacement is null ||
                             binding?.IsRemoved == true ||
                             !IsOwnedBySubscription(monitoredItem))
@@ -1681,6 +1782,7 @@ namespace Opc.Ua.Server
                             continue;
                         }
                         var adoption = new MonitoredItemAdoption(sourceRevision);
+                        var rejection = MonitoredItemRejection.Prepare(monitoredItem);
                         try
                         {
                             result = await m_replacement.AdoptSourceAsync(
@@ -1690,6 +1792,8 @@ namespace Opc.Ua.Server
                             if (ServiceResult.IsGood(result))
                             {
                                 attached = true;
+                                // it is no deleted item any more, if it was one.
+                                m_markedDeletedItems.Add(monitoredItem);
                             }
                             else if (IsDeletedDuringHandoff(monitoredItem, binding, result.StatusCode))
                             {
@@ -1697,7 +1801,7 @@ namespace Opc.Ua.Server
                             }
                             else
                             {
-                                MarkAttachFailure(monitoredItem);
+                                MarkAttachFailure(monitoredItem, rejection);
                                 if (!IsExpectedMonitoredItemIncompatibility(result))
                                 {
                                     failures.Add(new ServiceResultException(result));
@@ -1711,7 +1815,7 @@ namespace Opc.Ua.Server
                         }
                         catch (Exception ex) when (ex is not OutOfMemoryException)
                         {
-                            MarkAttachFailure(monitoredItem);
+                            MarkAttachFailure(monitoredItem, rejection);
                             failures.Add(ex);
                         }
                         finally
@@ -1732,32 +1836,48 @@ namespace Opc.Ua.Server
                     }
                     finally
                     {
-                        if (attached && (binding?.IsRemoved == true || !IsOwnedBySubscription(monitoredItem)))
+                        if (attached)
                         {
-                            // Client deletion during handoff must also stop replacement sampling.
-                            try
-                            {
-                                ServiceResult result = await m_replacement!.ReleaseSourceAsync(
-                                    monitoredItem,
-                                    sourceRevision,
-                                    ct).ConfigureAwait(false);
-                                // BadMonitoredItemIdInvalid: the client deletion reached the replacement
-                                // first and already removed its registration.
-                                if (ServiceResult.IsBad(result) &&
-                                    result.StatusCode != StatusCodes.BadMonitoredItemIdInvalid)
-                                {
-                                    failures.Add(new ServiceResultException(result));
-                                }
-                            }
-                            catch (Exception ex) when (ex is not OutOfMemoryException)
-                            {
-                                failures.Add(ex);
-                            }
+                            await ReleaseDeletedItemAsync(monitoredItem, binding, sourceRevision, failures, ct)
+                                .ConfigureAwait(false);
                         }
                     }
                 }
 
                 return failures;
+            }
+
+            /// <summary>
+            /// Releases an item from the replacement that has just adopted it when the client has deleted it
+            /// meanwhile: the deletion must also stop the sampling of the replacement.
+            /// </summary>
+            private async ValueTask ReleaseDeletedItemAsync(
+                IMonitoredItem monitoredItem,
+                IMonitoredItemGenerationBinding? binding,
+                long sourceRevision,
+                List<Exception> failures,
+                CancellationToken ct)
+            {
+                if (binding?.IsRemoved != true && IsOwnedBySubscription(monitoredItem))
+                {
+                    return;
+                }
+                try
+                {
+                    ServiceResult result = await m_replacement!.ReleaseSourceAsync(monitoredItem, sourceRevision, ct)
+                        .ConfigureAwait(false);
+                    // BadMonitoredItemIdInvalid: the client deletion reached the replacement
+                    // first and already removed its registration.
+                    if (ServiceResult.IsBad(result) &&
+                        result.StatusCode != StatusCodes.BadMonitoredItemIdInvalid)
+                    {
+                        failures.Add(new ServiceResultException(result));
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    failures.Add(ex);
+                }
             }
 
             /// <summary>
@@ -1777,10 +1897,16 @@ namespace Opc.Ua.Server
             /// Marks deleted or incompatible items as removed after the replacement transition
             /// succeeds.
             /// </summary>
-            public void MarkDeletedItems()
+            /// <returns>
+            /// The items that are left out, because they have changed since the replacement refused them.
+            /// </returns>
+            public IReadOnlyList<IMonitoredItem> MarkDeletedItems()
             {
+                var changed = new List<IMonitoredItem>();
                 var failures = new List<Exception>();
-                foreach (IMonitoredItem monitoredItem in m_deletedItems.Concat(m_failedItems))
+                foreach (IMonitoredItem monitoredItem in m_deletedItems
+                    .Concat(m_failedItems)
+                    .Distinct(MonitoredItemReferenceComparer.Instance))
                 {
                     if (!m_reconciledItems.TryGetValue(monitoredItem, out long sourceRevision) ||
                         m_markedDeletedItems.Contains(monitoredItem) ||
@@ -1792,8 +1918,17 @@ namespace Opc.Ua.Server
 
                     try
                     {
-                        MonitoredItemBinding.Get(monitoredItem).TryInvalidateSource(
-                            sourceRevision, m_terminal);
+                        IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
+                        if (m_replacement is null ||
+                            !m_rejections.TryGetValue(monitoredItem, out MonitoredItemRejection? rejection))
+                        {
+                            binding.TryInvalidateSource(sourceRevision, m_terminal);
+                        }
+                        else if (!TryInvalidateRejectedItem(monitoredItem, binding, sourceRevision, rejection))
+                        {
+                            changed.Add(monitoredItem);
+                            continue;
+                        }
                         m_markedDeletedItems.Add(monitoredItem);
                     }
                     catch (Exception failure) when (failure is not OutOfMemoryException)
@@ -1807,11 +1942,118 @@ namespace Opc.Ua.Server
                         "One or more invalidated monitored items could not be marked deleted.",
                         failures);
                 }
+                return changed;
             }
 
-            private void MarkAttachFailure(IMonitoredItem monitoredItem)
+            /// <summary>
+            /// Ends the source of an item the replacement has refused.
+            /// </summary>
+            /// <returns>
+            /// <c>false</c> when the item has changed since, so that the replacement has to be asked again.
+            /// </returns>
+            private static bool TryInvalidateRejectedItem(
+                IMonitoredItem monitoredItem,
+                IMonitoredItemGenerationBinding binding,
+                long sourceRevision,
+                MonitoredItemRejection rejection)
+            {
+                return !rejection.IsOutdated(monitoredItem, binding) &&
+                    (binding.TryInvalidateRejectedSource(
+                        sourceRevision, rejection.SettingsRevision, rejection.Subscriber) ||
+                        !rejection.IsOutdated(monitoredItem, binding));
+            }
+
+            /// <summary>
+            /// Marks deleted or incompatible items as removed after the replacement transition succeeds. The
+            /// replacement is asked again to adopt an item that has changed since the replacement refused it.
+            /// </summary>
+            /// <param name="ct">Cancels the adoption.</param>
+            /// <exception cref="AggregateException">Some items were neither adopted nor marked.</exception>
+            public async ValueTask FinalizeDeletedItemsAsync(CancellationToken ct)
+            {
+                var failures = new List<Exception>();
+                foreach (IMonitoredItem monitoredItem in MarkDeletedItems())
+                {
+                    await AdoptChangedItemAsync(monitoredItem, failures, ct).ConfigureAwait(false);
+                    m_markedDeletedItems.Add(monitoredItem);
+                }
+                if (failures.Count > 0)
+                {
+                    throw new AggregateException(
+                        "One or more changed monitored items could not be handed over.",
+                        failures);
+                }
+            }
+
+            /// <summary>
+            /// Asks the replacement to adopt an item that has changed since the replacement refused it, and
+            /// ends the source of the item when it is refused again. The item can change during that too: the
+            /// replacement is then asked again, so an item never ends for what it was like before.
+            /// </summary>
+            private async ValueTask AdoptChangedItemAsync(
+                IMonitoredItem monitoredItem,
+                List<Exception> failures,
+                CancellationToken ct)
+            {
+                IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(monitoredItem);
+                var adoption = new MonitoredItemAdoption(m_reconciledItems[monitoredItem]);
+                for (int ii = 1; ; ii++)
+                {
+                    var rejection = MonitoredItemRejection.Prepare(monitoredItem)!;
+                    Exception? failure = null;
+                    try
+                    {
+                        ServiceResult result = await m_replacement!.AdoptSourceAsync(monitoredItem, adoption, ct)
+                            .ConfigureAwait(false);
+                        if (ServiceResult.IsGood(result))
+                        {
+                            await ReleaseDeletedItemAsync(
+                                monitoredItem, binding, adoption.SourceRevision, failures, ct).ConfigureAwait(false);
+                            return;
+                        }
+                        if (!IsExpectedMonitoredItemIncompatibility(result) &&
+                            !IsDeletedDuringHandoff(monitoredItem, binding, result.StatusCode))
+                        {
+                            failure = new ServiceResultException(result);
+                        }
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        failure = exception;
+                    }
+                    if (!TryInvalidateRejectedItem(monitoredItem, binding, adoption.SourceRevision, rejection))
+                    {
+                        if (ii < kMaxAdoptions && !binding.IsRemoved && IsOwnedBySubscription(monitoredItem))
+                        {
+                            continue;
+                        }
+                        binding.TryInvalidateSource(adoption.SourceRevision, m_terminal);
+                    }
+                    if (failure != null)
+                    {
+                        failures.Add(failure);
+                    }
+                    return;
+                }
+            }
+
+            /// <summary>
+            /// Whether an item has changed since the replacement refused it.
+            /// </summary>
+            private bool IsRejectionOutdated(IMonitoredItem monitoredItem, IMonitoredItemGenerationBinding? binding)
+            {
+                return binding != null &&
+                    m_rejections.TryGetValue(monitoredItem, out MonitoredItemRejection? rejection) &&
+                    rejection.IsOutdated(monitoredItem, binding);
+            }
+
+            private void MarkAttachFailure(IMonitoredItem monitoredItem, MonitoredItemRejection? rejection)
             {
                 m_failedItems.Add(monitoredItem);
+                if (rejection != null)
+                {
+                    m_rejections[monitoredItem] = rejection;
+                }
             }
 
             private bool IsOwnedBySubscription(IMonitoredItem monitoredItem)
@@ -1840,8 +2082,20 @@ namespace Opc.Ua.Server
                 new(MonitoredItemReferenceComparer.Instance);
 
             private readonly List<IMonitoredItem> m_failedItems = [];
+
+            /// <summary>The items nothing is left to do for: those marked deleted, and those adopted.</summary>
             private readonly HashSet<IMonitoredItem> m_markedDeletedItems =
                 new(MonitoredItemReferenceComparer.Instance);
+
+            /// <summary>What each item was like when the replacement refused it.</summary>
+            private readonly Dictionary<IMonitoredItem, MonitoredItemRejection> m_rejections =
+                new(MonitoredItemReferenceComparer.Instance);
+
+            /// <summary>
+            /// How often the replacement is asked in a row for an item that changes each time. The reload does
+            /// not wait longer for the client.
+            /// </summary>
+            private const int kMaxAdoptions = 10;
 
             /// <summary>Whether the source consumers have already completed this transition's fences.</summary>
             private bool m_sourceNotificationsDrained;
@@ -1874,6 +2128,12 @@ namespace Opc.Ua.Server
             /// Gets or sets whether the lifecycle operation currently owns readiness completion.
             /// </summary>
             public bool ReadinessInProgress { get; set; }
+
+            /// <summary>
+            /// Gets or sets whether the callback of a manager that also has steps for the ready
+            /// server completed, so that a retry continues after it.
+            /// </summary>
+            public bool ReadinessCallbackCompleted { get; set; }
 
             /// <summary>
             /// Gets or sets whether this generation published staged historian registrations.

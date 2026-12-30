@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// Creates a contributor over every historian of the server: those
         /// of its historian registry and those its node managers use with
-        /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian"/>.
+        /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian(IHistorianProvider)"/>.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="server"/> is <c>null</c>.</exception>
         public HistorianConformanceContributor(IServerInternal server)

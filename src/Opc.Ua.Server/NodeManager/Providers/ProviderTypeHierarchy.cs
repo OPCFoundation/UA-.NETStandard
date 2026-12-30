@@ -87,33 +87,43 @@ namespace Opc.Ua.Server
             NodeId typeId,
             CancellationToken cancellationToken)
         {
-            NodeHandle? handle;
-            if (server is ChangePreparer.StagingServer staging)
+            if (await FindPreparedTypeAsync(server, typeId, cancellationToken).ConfigureAwait(false) is { } type)
             {
-                string? namespaceUri = server.NamespaceUris.GetString(typeId.NamespaceIndex);
-                foreach (NodeProviderNodeManager prepared in staging.PreparedProviders)
+                return type;
+            }
+            return await FindPublishedTypeAsync(server, null, typeId, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Asks the providers for a type that the change of a candidate prepares together with it.
+        /// </summary>
+        /// <returns>The type, or null when none of them has it.</returns>
+        private static async ValueTask<ProviderType?> FindPreparedTypeAsync(
+            IServerInternal server,
+            NodeId typeId,
+            CancellationToken cancellationToken)
+        {
+            if (server is not ChangePreparer.StagingServer staging)
+            {
+                return null;
+            }
+            string? namespaceUri = server.NamespaceUris.GetString(typeId.NamespaceIndex);
+            foreach (NodeProviderNodeManager prepared in staging.PreparedProviders)
+            {
+                if (prepared.NamespaceUris.Contains(namespaceUri) &&
+                    await prepared.FindTypeAsync(typeId, cancellationToken).ConfigureAwait(false) is { } type)
                 {
-                    if (prepared.NamespaceUris.Contains(namespaceUri) &&
-                        await prepared.GetManagerHandleAsync(typeId, cancellationToken)
-                            .ConfigureAwait(false) is { } preparedHandle &&
-                        await prepared.FindTypeAsync(preparedHandle, cancellationToken)
-                            .ConfigureAwait(false) is { } type)
-                    {
-                        return type;
-                    }
+                    return type;
                 }
             }
-            (handle, IAsyncNodeManager? owner) = await server.NodeManager
-                .ResolveManagerHandleAsync(null, typeId, cancellationToken)
-                .ConfigureAwait(false);
-            return handle != null && owner is NodeProviderNodeManager host
-                ? await host.FindTypeAsync(handle, cancellationToken).ConfigureAwait(false)
-                : null;
+            return null;
         }
 
         /// <summary>
         /// Finds the supertype of a type with the routes of the operation. A provider that is asked
-        /// for it does the work of a lookup, which is charged to the budget of the operation.
+        /// for it does the work of a lookup, which is charged to the budget of the operation. It is asked
+        /// also for a type that the type tree keeps for a type in memory: a provider that has replaced
+        /// another one can have another supertype for it.
         /// </summary>
         /// <returns>The supertype, or a null NodeId when there is none.</returns>
         /// <exception cref="ServiceResultException">
@@ -125,7 +135,7 @@ namespace Opc.Ua.Server
             NodeId typeId,
             CancellationToken cancellationToken)
         {
-            if (server.TypeTree.IsKnown(typeId))
+            if (server.TypeTree.IsKnown(typeId) && !server.TypeTree.IsBorrowed(typeId))
             {
                 return server.TypeTree.FindSuperType(typeId);
             }
@@ -133,14 +143,83 @@ namespace Opc.Ua.Server
             {
                 throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
             }
+            return (await FindPublishedTypeAsync(server, context, typeId, cancellationToken)
+                .ConfigureAwait(false))?.SuperTypeId ?? server.TypeTree.FindSuperType(typeId);
+        }
+
+        /// <summary>
+        /// The type itself, or else its first supertype, from which on the type tree knows all supertypes. A
+        /// type of a raw provider is none of these, also when the type tree knows it: a type in memory can
+        /// keep it there with the supertype it had at a provider that is replaced since. Its provider tells
+        /// the supertype it has now.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="context">The operation whose routes find the types.</param>
+        /// <param name="typeId">The type.</param>
+        /// <param name="unrouted">
+        /// The provider to ask first for its own types, when the server does not route requests to it yet.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the lookup.</param>
+        /// <returns>The type, or a null NodeId when the type tree knows none.</returns>
+        /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>
+        public static async ValueTask<NodeId> FindKnownTypeAsync(
+            IServerInternal server,
+            OperationContext? context,
+            NodeId typeId,
+            NodeProviderNodeManager? unrouted,
+            CancellationToken cancellationToken)
+        {
+            // the first type after the last one of a provider.
+            NodeId known = NodeId.Null;
+            for (int depth = 0; depth < MaxDepth && !typeId.IsNull; depth++)
+            {
+                bool isKnown = server.TypeTree.IsKnown(typeId);
+                if (isKnown && typeId.NamespaceIndex == 0)
+                {
+                    // the hierarchy of the standard types is fixed.
+                    return known.IsNull ? typeId : known;
+                }
+                ProviderType? provided = unrouted == null
+                    ? null
+                    : await unrouted.FindTypeAsync(typeId, cancellationToken).ConfigureAwait(false) ??
+                        await FindPreparedTypeAsync(server, typeId, cancellationToken).ConfigureAwait(false);
+                provided ??= await FindPublishedTypeAsync(server, context, typeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (provided is { } type)
+                {
+                    known = NodeId.Null;
+                    typeId = type.SuperTypeId;
+                    continue;
+                }
+                if (!isKnown)
+                {
+                    return NodeId.Null;
+                }
+                if (known.IsNull)
+                {
+                    known = typeId;
+                }
+                typeId = server.TypeTree.FindSuperType(typeId);
+            }
+            return known;
+        }
+
+        /// <summary>
+        /// A type when a raw provider serves the type for the operation, or else null.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The provider of the type cannot tell its supertype.</exception>
+        private static async ValueTask<ProviderType?> FindPublishedTypeAsync(
+            IServerInternal server,
+            OperationContext? context,
+            NodeId typeId,
+            CancellationToken cancellationToken)
+        {
             (NodeHandle? handle, IAsyncNodeManager? owner) = await server.NodeManager
                 .ResolveManagerHandleAsync(context, typeId, cancellationToken)
                 .ConfigureAwait(false);
-            return handle != null &&
-                owner is NodeProviderNodeManager host &&
-                await host.FindTypeAsync(handle, cancellationToken).ConfigureAwait(false) is { } type
-                    ? type.SuperTypeId
-                    : NodeId.Null;
+            return handle != null && owner is NodeProviderNodeManager host
+                ? await host.FindTypeAsync(handle, cancellationToken).ConfigureAwait(false)
+                : null;
         }
 
         /// <summary>
@@ -160,10 +239,9 @@ namespace Opc.Ua.Server
                 {
                     return true;
                 }
-                if (server.TypeTree.IsKnown(typeId))
+                if (server.TypeTree.IsOwnTypeOf(typeId, superTypeId) is { } isTypeOf)
                 {
-                    // the type tree also knows all supertypes of a type it knows.
-                    return server.TypeTree.IsTypeOf(typeId, superTypeId);
+                    return isTypeOf;
                 }
                 typeId = await FindSuperTypeAsync(server, context, typeId, cancellationToken).ConfigureAwait(false);
             }

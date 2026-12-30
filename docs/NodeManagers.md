@@ -555,19 +555,57 @@ They run on the request path, so keep them short. A subclass that overrides one
 of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
 implementation, which calls the observers. An observer that throws changes neither
 the result of the request nor what the other observers see: the manager logs the
-error and continues.
+error and continues. Only `OnMonitoredItemAttachedAsync`, for an item that moves to
+the manager, can refuse the item with an exception. `OnMonitoredItemsTransferredAsync`
+runs once the subscription belongs to its new session and the old session was told; a
+transfer that fails is not reported. It can delete that subscription, transfer it again
+or close a session, and wait for it. When another transfer moves something of that at the
+same time, the observer waits until the other one is committed, but not for its observers.
+The next observer hears only of the items that the new session still has. Other requests for
+them wait until all observers have run.
 
 `definition.UseHistorian(provider)` sets the historian for all historizing nodes
 of the manager. It takes precedence over the historian registry of the server.
-It is not added to the registry, but the server adds its capabilities to those the
-server configures itself in `HistoryServerCapabilities` while the manager is part of
-the address space, and `new HistorianConformanceContributor(server)` claims its
-profiles. `Historize()` of the fluent builder captures values into it; another provider
-for a variable of the manager throws an `InvalidOperationException`. An
+`definition.UseHistorian(node => ...)` is asked for every history request, for a
+historian that exists only once the server has started or that differs between
+nodes.
+
+The server adds the capabilities of the historian of `UseHistorian(historian)` to
+those it configures itself in `HistoryServerCapabilities` while the manager is part
+of the address space, and `new HistorianConformanceContributor(server)` claims its
+profiles. It is not added to the registry. A historian selected per node is used for
+the requests of its nodes only, so register it with the server as well when the
+capabilities have to include it. `Historize()` of the fluent builder captures values
+into the historian of the manager, which has to exist when `Historize()` runs; another
+provider for a variable of the manager throws an `InvalidOperationException`. An
 `InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
 manager is published, so a reload that fails leaves the historian unchanged. The events
 reported until then are recorded with the event types and fields the notifier has at that
 time.
+
+### Which override becomes what
+
+A manager that overrides a member of `AsyncCustomNodeManager` only for one of these
+reasons needs no subclass:
+
+| Override | Instead |
+| :--- | :--- |
+| `DefineAddressSpace` | the definition delegate: `AddNodes`, `AddNodeSetResource`, `Configure`, `OnActivated` |
+| setting `NodeIdFactory` | set it on `activation.NodeManager` in a `Configure` step; derive it from the current factory to keep the NodeId policy of the server |
+| `AllowNodeManagement` | `AllowNodeManagement()` |
+| `ReadAsync`, `WriteAsync` | `BindValue`, `UseMiddleware`, `OnRead` / `OnWrite` of the fluent builder |
+| `CallAsync` | `BindMethod`, `OnCall` of the fluent builder |
+| `GetHistorianProvider` | `UseHistorian` |
+| `ValidateMonitoringFilterAsync` | `ValidateMonitoringFilter(validator)`, called when an item with a filter is created, modified or taken over |
+| `CreateMonitoredItemAsync`, `CreateMonitoredItemsAsync` | `OnCreateMonitoredItem` of the fluent builder, on a node or on the family of nodes `ResolveNodes` serves |
+| `OnMonitoredItem...`, `OnMonitoringModeChangedAsync`, `SessionClosingAsync` | `Observe(observer)` |
+| `ConditionRefreshAsync` | nothing for conditions in the address space: a refresh reports each retained condition with its retained branches. `NodeState.OnConditionRefresh` or `OnConditionRefresh` of the fluent builder on the notifier adds events from another source |
+| `DisposeAsyncCore` | `OnDispose(release)` |
+| `DeleteAddressSpaceAsync` or `Dispose`, to stop a timer or a simulation | `OnDeactivating(stop)` |
+| `INodeManagerReadinessNotification` | `OnServerReady(step)` |
+
+Acknowledge and Confirm of a condition branch need no `CallAsync` override either:
+the methods of the condition find the branch by the EventId.
 
 ### Raw provider contract
 
@@ -599,7 +637,8 @@ time.
   before it calls the provider to read, to write or to run a method, or gets the
   references for a Browse or a path translation, and for a call about the object and
   the method: that answer counts for the access, the permissions and the access
-  restrictions.
+  restrictions. A `User` attribute that `ReadAsync` answers itself is
+  limited in the same way: a user is not told about an access that the host refuses.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -618,10 +657,16 @@ time.
   references and supertypes, or a request that needs more than 1,000,000, answers
   `Bad_QueryTooComplex`.
 - A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
-- `ReadAsync` (and `WriteAsync`, `CallAsync` of the capabilities) receive the
-  routed operation slices of the request; set a result or an error on every
-  operation. Permissions are checked before the provider is called, and a call
-  whose method is unknown or no method answers `Bad_MethodInvalid`.
+- `ReadAsync` answers the Value attribute. The host reads the attributes the
+  metadata holds from the metadata when the provider leaves the operation alone,
+  and answers `Bad_AttributeIdInvalid` for the rest. Set a result yourself for
+  attributes the metadata has no member for, such as Description.
+- A `NodeState` in the handle of `ResolveAsync` is for the provider only. The host takes
+  the values from `ReadAsync` and the permissions from `GetMetadataAsync`.
+- `WriteAsync` and `CallAsync` of the capabilities receive the routed operation
+  slices of the request; set a result or an error on every operation. Permissions
+  are checked before the provider is called, and a call whose method is unknown or
+  no method answers `Bad_MethodInvalid`.
 - The host reports an `AuditWriteUpdateEventType` event for every write, refused
   or not, when auditing is on. The event has no old value, because only the
   provider could read it.
@@ -637,31 +682,108 @@ time.
   by the declaration on the type, also when another node manager owns the type.
   `CallOperation.Method` is then the component of the object with the name of the
   declaration, and its permissions count.
+- The host owns the data change monitored items. It samples the nodes with
+  `ReadAsync` at the sampling rates and queue limits of the server configuration,
+  in one call for all items with the same rate, and applies deadbands. It restores the
+  items of durable subscriptions, and samples them once the server runs. The items continue
+  when the provider is reloaded at runtime. A provider cannot push values to an item: when the
+  backend reports its changes, keep the last values and answer `ReadAsync` from them.
+- To limit how fast the host samples the Value of a variable, answer the
+  `MinimumSamplingInterval` attribute in `ReadAsync`. The host reads it when an item is
+  created, modified or restored, and when a replacement of the provider takes it over.
+  Without an answer, or with one that is not positive, only the limits of the server apply.
+  The host makes up for the samples it missed during a slow read, without an answer one right after
+  the other. With an answer it asks the provider for a sample no sooner than that interval after it
+  asked for the last one, also when a client changes the sampling interval in between or during
+  the checks before a read. An item that
+  is new, enabled again or continued by a replacement gets its first value at once.
+  The host reads it for itself, with a context that has no Session and no user
+  (`IsServerInitiated`), so the limit applies to a client that may not read the attribute too.
+- An item on an attribute that the `NodeClass` of the metadata does not have answers
+  `Bad_AttributeIdInvalid`. A node without a `NodeClass` in its metadata counts as a variable, for
+  Browse, Read and every other service. An `AggregateFilter` answers
+  `Bad_MonitoredItemFilterUnsupported`.
+- A deadband needs a numeric `DataType`: a number, or a type of a provider that derives from
+  one. A deadband in percent also needs an `EURange` property that the provider returns with
+  `HasProperty`. The host reads it like a Read of the user: another node manager can own
+  or replace the property, and a user who may not read it gets
+  `Bad_DeadbandFilterInvalid`. A range with a bad status is no range. The host reads it again when another
+  session takes over the item, or when the rights or the secure channel of the subscriber change. An item
+  whose subscriber may not read it any more reports `Bad_DeadbandFilterInvalid`, and no values.
+- Nothing tells the host that a provider changed a permission, so the host asks for the
+  metadata of a sampled node after every read, the first one included, and checks the
+  permissions and the `AccessLevel` before it reports a sample. The last answer of
+  `GetMetadataAsync` counts, so an access that ends during the read hides the value, and an attribute
+  of the user, such as the `UserAccessLevel`, does not exceed that answer. The host
+  checks the permissions before a sample too, and does not read a value its subscriber may
+  not see.
+- When `ReadAsync` throws for a sample, the items it has not answered yet report the failure and are
+  sampled again; those that were answered report their values. When `GetMetadataAsync` throws, only
+  the items on that node report it. Set an error on the operation when only some values fail.
+- The host restores a durable item when `ResolveAsync` returns a handle for its node. It asks for the
+  metadata of the node and reads the `MinimumSamplingInterval`, the `EURange` and the first value
+  once the server runs, because the provider may not be ready before that. An
+  item whose node does not exist or whose filter does not fit any more reports `Bad_NodeIdUnknown`.
+  When the provider fails, the item reports that, and the host tries again every second. The items do
+  not wait for each other for longer than a second, and for less when many calls hang, so a call
+  that does not complete delays only its own item. Do not block the thread in these calls: the
+  items that are left wait once 16 calls block theirs.
+- An item continues with the replacement of its provider under the terms of the replacement: the
+  host checks the access of the subscriber before it reads the first value, and the item
+  reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
+  When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
+  When the client changes the filter meanwhile, another session takes over the subscription or the
+  rights of the subscriber change, the host asks the replacement again. It does not read the value
+  before the replacement serves the nodes, so that this read counts as the first sample. When the read
+  fails before the replacement has answered, the item reports that and is sampled again.
+- The host calls `StopAsync` and disposes the provider after the last sample returned, after the
+  last request that creates, modifies, restores or takes over an item, and after the last change of
+  a reference of another node manager. Observe the cancellation in
+  `ReadAsync` and `GetMetadataAsync`: the server waits 30 seconds for a sample. After that the
+  removal, the reload or the shutdown goes on without the provider, which is stopped and
+  disposed when the last read has ended. As with every node manager, it waits for the
+  requests of clients without a limit. The disposal of the host stops a provider that was
+  started when no deletion of the address space did, and disposes it also when the stop fails.
 - A provider can own types. Return their supertype as an inverse `HasSubtype`
   reference: the type tree of the server does not have them, so the host asks the
   provider when a Browse, a path translation or a call depends on a subtype. This
   also holds for the nodes of in-memory node managers with references of such a type.
 - A type of an in-memory node manager can derive from a type of a provider. The type
   tree then takes over the type of the provider and its supertypes, as they are at that
-  time, until the last type that needs them is deleted. As with all types, they stay
+  time, until the last type that needs them is deleted. Browse and path translations still ask
+  the provider for the supertype, which a replacement can have changed. As with all types, they stay
   when the node manager is removed at runtime. The registration asks the provider, so
   register the provider before that node manager, in an earlier change or earlier in
   the same one, and add such a type at runtime with an asynchronous method.
 - `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
-  which `ResolveAsync` returns a handle, and no others.
+  which `ResolveAsync` returns a handle, and no others. Ignore one the node has already.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
   existed. The host treats a reference that is already gone as removed; throw when
   it exists and cannot be removed.
+- A provider can be reloaded at runtime with another raw provider. The host adds the
+  references other node managers declared on the nodes to the replacement, and removes
+  the other side of a reference whose node the replacement does not have. The metadata decides:
+  a handle alone does not prove that the node exists, and the reload fails when the metadata cannot
+  be read. When there are such references, the replacement has to implement
+  `IExternalReferenceTarget`; without it the reload fails with a `NotSupportedException`.
+  The old provider serves until the replacement is published, so both get the references that
+  change in between: first the old one, then the replacement. When one of them fails, the host
+  takes the change back at both, and the caller gets the failure. For that it asks for the
+  references of the node first, and changes nothing when the provider cannot answer.
+- When a provider goes for good, the host removes the other side of the references on its nodes.
+  It asks for the metadata of these nodes before `StopAsync`, because another node manager with the
+  same namespace can own them.
+- The host changes the references of a provider one at a time, and names a target on
+  this server with its namespace index.
 - A provider that is no `IExternalReferenceTarget` cannot keep references other node
   managers add to its nodes. The server logs a warning for those declared at startup.
   Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
   its half either.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
-  `ICallableNodeProvider` calls fail before they reach the provider; history
-  answers `Bad_HistoryOperationUnsupported`; the node management services answer
+  `ICallableNodeProvider` calls fail before they reach the provider. Event
+  monitored items answer `Bad_NotSupported`; history answers
+  `Bad_HistoryOperationUnsupported`; the node management services answer
   `Bad_UserAccessDenied`.
-- The nodes of a raw provider cannot be monitored yet: data change monitored items
-  answer `Bad_NotSupported`.
 
 ## Provider context
 
@@ -1463,6 +1585,12 @@ protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definit
 | `BindValue(variableId, source, optional)`, `BindMethod(methodId, handler, optional)`, `UseMiddleware(nodeId, middleware, optional)` | node hooks that set `ValueSource`, `OnCall` or attribute middleware |
 | `Configure(step)` | a step that runs against the indexed address space |
 | `OnActivated(step)` | a step that runs after the seal |
+| `OnServerReady(step)` | a step that runs once the manager is published and the server is ready, see [Awaited readiness](#awaited-readiness) |
+| `OnDeactivating(stop)` | a step that stops what the manager runs, such as a timer, while its nodes still exist; the last one registered runs first |
+| `OnDispose(release)` | a step that releases a resource when the manager is disposed, after its nodes are released; the last one registered runs first |
+| `AllowNodeManagement()` | the permission for clients to add and delete nodes and references |
+| `ValidateMonitoringFilter(validator)` | a check that can refuse the filter of a data change item |
+| `Observe(observer)`, `UseHistorian(...)` | an [observer or a historian](#observers-and-the-historian) |
 | `ConfigureFluent(builder => ...)` (extension in `Opc.Ua.Server.Fluent`) | a configure step that receives the activation's fluent `INodeManagerBuilder`; the manager must derive from `FluentNodeManagerBase` |
 
 Steps are `AddressSpaceActivationStep` delegates,
@@ -1502,19 +1630,51 @@ its definition. The steps run in this order:
 5. **Node hooks and bindings**, in registration order (see below).
 6. **References to other managers**: the reverse-reference pass stages
    references to nodes of other managers. They reach the host's
-   `externalReferences` only once the activation is sealed; the host publishes
-   them once every manager is activated.
+   `externalReferences` only once the last activated step succeeded; the host
+   publishes them once every manager is activated.
 7. **Seal** (fluent): no more graph authoring, `NotifyNodeAdded` replay,
    staged root notifiers and simulations start.
 8. **Activated steps**, only when every earlier step succeeded. The editor is
-   in runtime mode from here: edits emit model change events.
+   in runtime mode from here: edits emit model change events. The references to
+   nodes of other managers are still staged: other managers do not see one that a
+   step adds before the last step succeeded, and removing a node or a reference
+   drops the staged entry.
 
 A failure in any step propagates out of `CreateAddressSpaceAsync`; the
 lifecycle's abort path disposes the candidate manager. A failure or
-cancellation before the seal removes every node the activation indexed, undoes
+cancellation of any step, also of an activated one, releases the behaviors
+attached to the nodes, removes every node the activation indexed, undoes
 the type registrations made ahead of the nodes, and hands none of its staged
 references to the host, so no other manager is left with a reference to a
 rolled-back node.
+
+The deactivating steps are the counterpart of the configure and activated steps.
+They run once, before anything of the address space is released: at the start of
+`DeleteAddressSpaceAsync`, at the start of the disposal when the address space was
+not deleted, and before the nodes of a failed activation are removed. In the last
+case a step may not have started what `OnDeactivating` stops. The nodes are released
+when the steps have completed, also when one of them fails. Then the behaviors
+attached to the nodes, the nodes and the monitored items are released, and the
+`OnDispose` steps run last.
+
+```csharp
+definition
+    .OnActivated((activation, ct) =>
+    {
+        simulation = RunSimulationAsync(activation, stopping.Token);
+        return default;
+    })
+    .OnDeactivating(async () =>
+    {
+        stopping.Cancel();
+        await (simulation ?? Task.CompletedTask);
+    })
+    .OnDispose(() =>
+    {
+        stopping.Dispose();
+        return default;
+    });
+```
 
 ### Instance hooks
 
@@ -1621,8 +1781,8 @@ The contract, for every operation:
 - **Consistency.** Added subtrees run the registration pipeline, instance hooks
   included. The parent's forward reference is added locally, or through the
   owning manager when the parent belongs to another manager (staged into
-  `externalReferences` during activation; removing the reference during
-  activation drops the staged entry again). Removal releases monitored items
+  `externalReferences` during activation and its activated steps; removing the
+  reference before they completed drops the staged entry again). Removal releases monitored items
   (final values first), root notifiers, NodeId reservations and the references
   other managers hold, exactly as the DeleteNodes service does, and raises
   `OnPredefinedNodeRemoved` for every removed node. Fluent managers see
@@ -1761,8 +1921,18 @@ services.AddOpcUa()
 
 ### Awaited readiness
 
-Implement `INodeManagerReadinessNotification` when your manager needs initialized
-server subsystems or registers dependent runtime NodeManagers:
+Some work needs the initialized subsystems of the server, such as setting up a
+historian or registering dependent runtime NodeManagers. Add it to the definition as
+an `OnServerReady` step. This also works for a manager built from a delegate:
+
+```csharp
+definition.OnServerReady(async (activation, ct) =>
+    await new HistorianBuilder(activation.NodeManager.Context)
+        .UseProvider(historian)
+        .HistorizeAsync(level, activation.SystemContext, cancellationToken: ct));
+```
+
+A node manager class can implement `INodeManagerReadinessNotification` instead:
 
 ```csharp
 public interface INodeManagerReadinessNotification
@@ -1774,7 +1944,8 @@ public interface INodeManagerReadinessNotification
 Describe the manager's own address space in `DefineAddressSpace` (see
 [Declaring the address space](#declaring-the-address-space); the host activates it with
 `CreateAddressSpaceAsync`) and register dependent runtime managers in `OnServerReadyAsync`, when the server can process lifecycle operations. The async and
-sync adapters forward the callback. Readiness runs:
+sync adapters forward the callback. A manager with both completes the callback and its
+deferred configuration before the `OnServerReady` steps run. Readiness runs:
 
 - **At startup**, after the initial address spaces are built; startup awaits every initial manager.
 - **After a runtime transaction adds or replaces a manager**, once the new generation is visible;
@@ -1790,8 +1961,22 @@ Shutdown sends an offline update only if the server registered online.
 Readiness retries for dynamic registrations do not change the whole server's
 LDS status.
 
+A retry after a failed `OnServerReady` step continues with that step; the steps before it and
+the readiness callback of the manager do not run again. A start that is cancelled waits until the
+running step has ended, and only then deactivates the manager: a step has to observe its token.
+
+Ordinary requests do not reach the manager before its steps have completed. A step reads the nodes
+of the manager through the services, or publishes a dependent node manager, with
+`activation.Readiness`. It is null in the other steps and in a host that runs the steps itself:
+
+```csharp
+definition.OnServerReady(async (activation, ct) =>
+    await activation.Readiness!.PublishAsync(server, [LifecycleChange.Add(dependentFactory)], ct));
+```
+
 `DeferConfigurationUntilReady` and `DeferPublishedAuthoringUntilReady` require
-a manager that implements `INodeManagerReadinessNotification`. A lifecycle-managed
+a manager that has an `OnServerReady` step or implements
+`INodeManagerReadinessNotification`. A lifecycle-managed
 readiness operation completes deferred configuration after the callback returns and
 before releasing readiness. A manager can call `CompletePublishedConfigurationAsync`
 from its callback when later callback work depends on those services. Custom hosts
@@ -2050,6 +2235,11 @@ for (int ii = 0; ii < initialManagers.Count; ii++)
     if (initialManagers[ii] is INodeManagerReadinessNotification participant)
     {
         await participant.OnServerReadyAsync(cancellationToken).ConfigureAwait(false);
+    }
+    if (initialManagers[ii] is AsyncCustomNodeManager defined)
+    {
+        // the OnServerReady steps of the definition
+        await defined.RunServerReadyStepsAsync(cancellationToken).ConfigureAwait(false);
     }
 }
 ```
@@ -2435,7 +2625,7 @@ during replacement readiness; an explicit candidate binding at that scope
 replaces the retained binding regardless of call order. Candidate bindings
 remain private until readiness publishes the candidate's complete set.
 
-A manager that stages historian state must implement
+A manager that stages historian state must have an `OnServerReady` step or implement
 `INodeManagerReadinessNotification`; preparation rejects it otherwise.
 After readiness succeeds and the candidate is confirmed current, its complete
 binding set replaces that owner's serving bindings. A failed readiness callback
@@ -3050,9 +3240,10 @@ Practical guidance:
 * Do not mutate your own Nodes: the replacement already owns the address space.
 * Reload is transactional: if you throw, Clients never see a partially applied model.
 
-`RuntimeNodeSetNodeManager` is the only built-in implementation (see
-`src/Opc.Ua.Server/RuntimeNodeSet/RuntimeNodeSetNodeManager.cs`), so runtime NodeSets reload out of
-the box. An `AsyncCustomNodeManager` can be added and removed live and
+`RuntimeNodeSetNodeManager` (see
+`src/Opc.Ua.Server/RuntimeNodeSet/RuntimeNodeSetNodeManager.cs`) and the host of a raw
+`INodeProvider` implement the interface, so runtime NodeSets and raw providers reload out of
+the box. An `AsyncCustomNodeManager` or a fluent node manager can be added and removed live and
 becomes reloadable once it implements the interface.
 
 ### Related documentation
@@ -3310,6 +3501,8 @@ sequenceDiagram
     M->>B: CompleteSealAsync
     Note over B: drain staged root notifiers,<br/>then start the simulations
     M->>U: OnActivated steps
+    Note over M: the server is ready
+    M->>U: OnServerReady steps
 ```
 
 Both ends of the seal matter. Sealing before the replay stops an

@@ -1180,15 +1180,18 @@ namespace Opc.Ua.Server
                     errors,
                     new MonitoredItemTransferOptions
                     {
-                        DeferInitialValues = sendInitialValues
+                        DeferInitialValues = sendInitialValues,
+                        Committed = []
                     },
                     cancellationToken)
                     .ConfigureAwait(false);
             }
             else
             {
+                var transferOptions = new MonitoredItemTransferOptions { Committed = [] };
                 var fallbackTransaction = new ResendStateTransferTransaction(
-                    monitoredItems);
+                    monitoredItems,
+                    transferOptions);
                 try
                 {
                     // The non-coordinator contract has no commit callback.
@@ -1199,7 +1202,7 @@ namespace Opc.Ua.Server
                         sendInitialValues,
                         monitoredItems,
                         errors,
-                        new MonitoredItemTransferOptions(),
+                        transferOptions,
                         cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -1384,6 +1387,15 @@ namespace Opc.Ua.Server
             {
             }
 
+            /// <summary>
+            /// Tells the node managers of the monitored items that the transfer is committed.
+            /// </summary>
+            /// <param name="cancellationToken">The token of the request.</param>
+            public ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+            {
+                return m_monitoredItemTransaction?.NotifyCommittedAsync(cancellationToken) ?? default;
+            }
+
             private readonly Subscription m_subscription;
             private readonly ISession? m_sourceSession;
             private readonly ISession m_destinationSession;
@@ -1397,9 +1409,13 @@ namespace Opc.Ua.Server
             /// Captures resend-data state so the legacy transfer path can be rolled back.
             /// </summary>
             /// <param name="monitoredItems">The monitored items whose resend state is captured.</param>
-            public ResendStateTransferTransaction(IList<IMonitoredItem> monitoredItems)
+            /// <param name="options">The options the node managers get.</param>
+            public ResendStateTransferTransaction(
+                IList<IMonitoredItem> monitoredItems,
+                MonitoredItemTransferOptions options)
             {
                 m_monitoredItems = monitoredItems;
+                m_options = options;
                 m_resendStates = new bool[monitoredItems.Count];
                 for (int ii = 0; ii < monitoredItems.Count; ii++)
                 {
@@ -1412,6 +1428,15 @@ namespace Opc.Ua.Server
             /// </summary>
             public void Commit()
             {
+            }
+
+            /// <summary>
+            /// Runs what the node managers deferred until the transfer is committed.
+            /// </summary>
+            /// <param name="cancellationToken">The token of the request.</param>
+            public ValueTask NotifyCommittedAsync(CancellationToken cancellationToken)
+            {
+                return m_options.NotifyCommittedAsync(cancellationToken);
             }
 
             /// <summary>
@@ -1435,6 +1460,7 @@ namespace Opc.Ua.Server
 
             private readonly IList<IMonitoredItem> m_monitoredItems;
             private readonly bool[] m_resendStates;
+            private readonly MonitoredItemTransferOptions m_options;
             private int m_rolledBack;
         }
 
@@ -1563,6 +1589,30 @@ namespace Opc.Ua.Server
                 operation();
                 return true;
             });
+        }
+
+        /// <summary>
+        /// Runs an operation unless the subscription belongs to another subscriber by now, or the grants of its
+        /// subscriber have changed. Neither can happen before the operation has ended.
+        /// </summary>
+        /// <param name="subscriber">The context of the subscriber the operation is meant for.</param>
+        /// <param name="operation">The operation, which may lock a monitored item, as a publish does.</param>
+        /// <returns>What the operation returns, or <c>false</c> when it did not run.</returns>
+        internal bool TryRunFor(OperationContext subscriber, Func<bool> operation)
+        {
+            lock (m_lock)
+            {
+                if (!ReferenceEquals(Session, subscriber.Session))
+                {
+                    return false;
+                }
+                // a session that no SessionManager created has no grants that could change.
+                return Opc.Ua.Server.Session.Resolve(Session) is not { } session
+                    ? operation()
+                    : session.ExecuteNotificationOperation(() =>
+                        ReferenceEquals(session.NotificationAuthorization, subscriber.NotificationAuthorization) &&
+                        operation());
+            }
         }
 
         /// <summary>

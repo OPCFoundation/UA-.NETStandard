@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests
@@ -86,6 +88,70 @@ namespace Opc.Ua.Server.Tests
                 }
                 await fixture.StopAsync().ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// A startup that is cancelled while a step for the ready server runs waits until the step has ended,
+        /// also when the step ignores its token. The deactivating steps come after it.
+        /// </summary>
+        [Test]
+        public async Task CancelledStartupWaitsForTheRunningReadyStepAsync()
+        {
+            using var startup = new CancellationTokenSource();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var calls = new ConcurrentQueue<string>();
+            StandardServer? server = null;
+            var fixture = new ServerFixture<StandardServer>(telemetry =>
+            {
+                server = new StandardServer(telemetry);
+                server.AddNodeManager(new FluentNodeManagerFactory(
+                    definition => definition
+                        .OnServerReady(async (_, _) =>
+                        {
+                            calls.Enqueue("ready");
+                            entered.TrySetResult(true);
+                            await release.Task.ConfigureAwait(false);
+                            calls.Enqueue("ready ended");
+                        })
+                        .OnDeactivating(() =>
+                        {
+                            calls.Enqueue("deactivating");
+                            return default;
+                        }),
+                    "urn:opcfoundation.org:tests:startup:ready"));
+                return server;
+            })
+            {
+                SecurityNone = true,
+                StartupCancellationToken = startup.Token
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            Task start = fixture.StartAsync();
+            try
+            {
+                await WaitAsync(start, () => entered.Task).ConfigureAwait(false);
+                startup.Cancel();
+
+                Assert.That(
+                    await Task.WhenAny(start, Task.Delay(500)).ConfigureAwait(false),
+                    Is.Not.SameAs(start),
+                    "The startup did not wait for the step.");
+                release.SetResult(true);
+                Assert.That(await WhenCompletedAsync(start).ConfigureAwait(false), Is.True,
+                    "The startup did not observe the cancellation.");
+                Assert.That(start.IsFaulted || start.IsCanceled, Is.True);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                if (server is not null)
+                {
+                    await server.DisposeAsync().ConfigureAwait(false);
+                }
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+            Assert.That(string.Join(", ", calls), Is.EqualTo("ready, ready ended, deactivating"));
         }
 
         /// <summary>

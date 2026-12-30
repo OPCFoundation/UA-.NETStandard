@@ -181,6 +181,53 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         /// <summary>
+        /// The permissions a provider reports for a user are limited to those of the server default
+        /// where that one decides about the access. The roles are limited to those of the user everywhere.
+        /// </summary>
+        [Test]
+        public void ReportedUserRolePermissionsAreLimitedToTheServerDefault([Values(0, 2)] int namespaceIndex)
+        {
+            IServerInternal server = CreateServer(
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.Read)
+                }
+            ]);
+            const uint reported = (uint)(PermissionType.Read | PermissionType.Write);
+            using OperationContext user = CreateContext(
+                ObjectIds.WellKnownRole_Anonymous, ObjectIds.WellKnownRole_Operator);
+
+            Assert.That(
+                Limit(user.UserIdentity).ToList().Select(entry => (entry.RoleId, entry.Permissions)),
+                Is.EqualTo(new[]
+                {
+                    (ObjectIds.WellKnownRole_Anonymous, namespaceIndex == 0 ? reported : (uint)PermissionType.Read),
+                    (ObjectIds.WellKnownRole_Operator, namespaceIndex == 0 ? reported : 0u)
+                }));
+            Assert.That(Limit(null).IsEmpty, Is.True);
+
+            ArrayOf<RolePermissionType> Limit(IUserIdentity? identity)
+            {
+                return NodeManagerRequestValidation.LimitUserRolePermissions(
+                    server,
+                    identity,
+                    new NodeMetadata(null!, new NodeId(42u, (ushort)namespaceIndex)),
+                    [
+                        Report(ObjectIds.WellKnownRole_Engineer),
+                        Report(ObjectIds.WellKnownRole_Anonymous),
+                        Report(ObjectIds.WellKnownRole_Operator)
+                    ]);
+            }
+
+            static RolePermissionType Report(NodeId roleId)
+            {
+                return new RolePermissionType { RoleId = roleId, Permissions = reported };
+            }
+        }
+
+        /// <summary>
         /// A grant to a custom role, on the node or on its namespace, is not replaced by the
         /// server default, which only lists the well-known roles.
         /// </summary>

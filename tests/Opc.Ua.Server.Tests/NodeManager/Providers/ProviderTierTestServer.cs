@@ -34,7 +34,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     .AddNodes(context => CreateTree(context))
                     .ConfigureFluent(nodes => nodes.AddFolder("Authored"))
                     .Observe(Observer)
-                    .UseHistorian(Historian),
+                    .UseHistorian(Historian)
+                    .ValidateMonitoringFilter(RefuseTimestampTrigger)
+                    .OnServerReady(RecordReady),
                 InMemoryNamespaceUri)));
 
             AddNodeManager(NodeProviders.CreateFactory(
@@ -59,6 +61,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The historian of the in-memory manager.</summary>
         public InMemoryHistorianProvider Historian { get; } = new();
 
+        /// <summary>The number of times the in-memory manager was told that the server is ready.</summary>
+        public int ReadyCalls => Volatile.Read(ref m_readyCalls);
+
         /// <summary>The raw provider without any capability.</summary>
         public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
 
@@ -75,6 +80,26 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 Historian.Dispose();
             }
+        }
+
+        private static ValueTask<StatusCode> RefuseTimestampTrigger(
+            ServerSystemContext context,
+            NodeHandle handle,
+            uint attributeId,
+            ExtensionObject filter,
+            CancellationToken cancellationToken)
+        {
+            return new ValueTask<StatusCode>(
+                filter.TryGetValue(out DataChangeFilter? change) &&
+                change!.Trigger == DataChangeTrigger.StatusValueTimestamp
+                    ? StatusCodes.BadFilterNotAllowed
+                    : StatusCodes.Good);
+        }
+
+        private ValueTask RecordReady(AddressSpaceActivationContext activation, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_readyCalls);
+            return default;
         }
 
         private void BuildMachine(INodeManagerBuilder nodes)
@@ -219,6 +244,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         private int m_resetCalls;
+        private int m_readyCalls;
         private int m_counterReads;
     }
 
@@ -234,6 +260,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public int Modified => Volatile.Read(ref m_modified);
 
         public int SessionsClosing => Volatile.Read(ref m_sessionsClosing);
+
+        public int Attached => Volatile.Read(ref m_attached);
+
+        public int Detached => Volatile.Read(ref m_detached);
 
         public (MonitoringMode Previous, MonitoringMode Current) LastModeChange { get; private set; }
 
@@ -287,6 +317,28 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
+        public override ValueTask OnMonitoredItemAttachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_attached);
+            return default;
+        }
+
+        public override ValueTask OnMonitoredItemDetachedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            IMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_detached);
+            return default;
+        }
+
+        private int m_attached;
+        private int m_detached;
         private int m_created;
         private int m_deleted;
         private int m_modified;
@@ -322,14 +374,109 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
         public INodeProviderContext Context { get; private set; } = null!;
 
+        /// <summary>
+        /// The attributes the provider returns for every node itself, whoever the user is; the host
+        /// answers the others.
+        /// </summary>
+        public ConcurrentDictionary<uint, Variant> OwnAttributes { get; } = new();
+
+        /// <summary>
+        /// The attributes the provider answers with a bad status in the value instead of an error.
+        /// </summary>
+        public ConcurrentDictionary<uint, StatusCode> AttributeStatuses { get; } = new();
+
+        /// <summary>The results of the reads of values, by path; the others are good.</summary>
+        public ConcurrentDictionary<string, ServiceResult> ReadResults { get; } = new();
+
+        /// <summary>
+        /// The path of the only node the provider still reads before it throws, or nothing while it works.
+        /// </summary>
+        public string? OnlyReadable { get; set; }
+
         /// <summary>A node the provider puts into the handles of its own id, or nothing.</summary>
         public NodeState? HandleNode { get; set; }
+
+        /// <summary>The status of the values that are not good, by path.</summary>
+        public ConcurrentDictionary<string, StatusCode> Statuses { get; } = new();
 
         /// <summary>The namespace index of the provider.</summary>
         public ushort NamespaceIndex { get; private set; }
 
         /// <summary>Whether <see cref="StopAsync"/> ran.</summary>
         public bool Stopped { get; private set; }
+
+        /// <summary>The number of reads the provider still answered when <see cref="StopAsync"/> ran.</summary>
+        public int ReadsAtStop { get; private set; }
+
+        /// <summary>The value of the node Speed when the provider starts.</summary>
+        public double InitialSpeed { get; init; } = 42.0;
+
+        /// <summary>The value of the node Level when the provider starts.</summary>
+        public double InitialLevel { get; init; } = 100.0;
+
+        /// <summary>The upper end of the EURange of the node Level.</summary>
+        public double LevelHigh { get; init; } = 200;
+
+        /// <summary>The EURange of the node Level when another node manager owns it.</summary>
+        public NodeId ForeignRange { get; init; }
+
+        /// <summary>The name of a numeric DataType that only this provider has.</summary>
+        public string? OwnDataType { get; init; }
+
+        /// <summary>The supertype of the ReferenceType Flows.</summary>
+        public NodeId FlowsSuperType { get; init; } = ReferenceTypeIds.NonHierarchicalReferences;
+
+        /// <summary>The supertype of <see cref="OwnDataType"/>.</summary>
+        public NodeId OwnSuperType { get; init; } = DataTypeIds.Double;
+
+        /// <summary>Whether the node Level has the own EURange besides the one of another node manager.</summary>
+        public bool HasBothRanges { get; init; }
+
+        /// <summary>The path of an additional object, or nothing.</summary>
+        public string? Extra { get; init; }
+
+        /// <summary>The path of an additional variable with the value 5, or nothing.</summary>
+        public string? ExtraVariable { get; init; }
+
+        /// <summary>The path of a node whose references cannot be read, or nothing.</summary>
+        public string? Unreachable { get; set; }
+
+        /// <summary>Runs before every read of the provider.</summary>
+        public Func<ValueTask>? BeforeRead { get; set; }
+
+        /// <summary>Runs before every read of a node, by path.</summary>
+        public ConcurrentDictionary<string, Func<ValueTask>> BeforeReadOf { get; } = new();
+
+        /// <summary>
+        /// Runs with the operations of a read when the provider has the values, before the host gets them.
+        /// </summary>
+        public Func<ReadOnlyMemory<ReadOperation>, ValueTask>? AfterRead { get; set; }
+
+        /// <summary>Runs with the path of a node right when its Value is to be read.</summary>
+        public Action<string>? ValueRead { get; set; }
+
+        /// <summary>Runs before the provider answers for the metadata of a node.</summary>
+        public Func<ValueTask>? BeforeMetadata { get; set; }
+
+        /// <summary>Cancels the last read the host asked for.</summary>
+        public CancellationToken LastReadToken { get; private set; }
+
+        /// <summary>
+        /// Whether the host read the MinimumSamplingInterval of a variable for a user.
+        /// </summary>
+        public bool IsIntervalReadForUser { get; private set; }
+
+        /// <summary>Runs before every change of a reference another provider makes.</summary>
+        public Func<ValueTask>? BeforeReferenceChange { get; set; }
+
+        /// <summary>Runs after every change of a reference another provider makes.</summary>
+        public Action? AfterReferenceChange { get; set; }
+
+        /// <summary>The MinimumSamplingInterval of the variables that have one, by path.</summary>
+        public ConcurrentDictionary<string, double> MinimumSamplingIntervals { get; } = new();
+
+        /// <summary>The path of a node the provider does not have, or nothing.</summary>
+        public string? Omitted { get; init; }
 
         /// <summary>Changes to the metadata of a node, by path.</summary>
         public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
@@ -383,7 +530,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Plant", NodeClass.Object, ObjectTypeIds.FolderType, default);
             Add("Plant.Line", NodeClass.Object, ObjectTypeIds.FolderType, default);
             Add("Plant.Line.Station", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
-            Add("Plant.Line.Station.Speed", NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(42.0));
+            Add("Plant.Line.Station.Speed", NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(InitialSpeed));
             Link("Plant", ReferenceTypeIds.Organizes, "Plant.Line");
             Link("Plant.Line", ReferenceTypeIds.Organizes, "Plant.Line.Station");
             Link("Plant.Line.Station", ReferenceTypeIds.HasComponent, "Plant.Line.Station.Speed");
@@ -393,6 +540,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Tools", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
             Add("Tools.Echo", NodeClass.Method, NodeId.Null, default);
             Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Echo");
+            Add("Tools.Level", NodeClass.Variable, VariableTypeIds.AnalogUnitRangeType, Variant.From(InitialLevel));
+            Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Level");
+            Add(
+                "Tools.Level.EURange",
+                NodeClass.Variable,
+                VariableTypeIds.PropertyType,
+                Variant.FromStructure(new Range { Low = 0, High = LevelHigh }));
+            if (ForeignRange.IsNull || HasBothRanges)
+            {
+                Link("Tools.Level", ReferenceTypeIds.HasProperty, "Tools.Level.EURange");
+            }
+            if (!ForeignRange.IsNull)
+            {
+                m_nodes["Tools.Level"].References.Add(
+                    new ProviderReference(ReferenceTypeIds.HasProperty, false, ForeignRange));
+            }
             Add("ToolsType", NodeClass.ObjectType, NodeId.Null, default);
             Add("ToolsType.Echo", NodeClass.Method, NodeId.Null, default);
             Link("ToolsType", ReferenceTypeIds.HasComponent, "ToolsType.Echo");
@@ -404,19 +567,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Add("Flows", NodeClass.ReferenceType, NodeId.Null, default);
             Add("Feeds", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Flows", ReferenceTypeIds.HasSubtype, "Feeds");
-            Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
+            Derive("Flows", FlowsSuperType);
             Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
+            Add("Measurement", NodeClass.DataType, NodeId.Null, default);
+            Add("Temperature", NodeClass.DataType, NodeId.Null, default);
+            Link("Measurement", ReferenceTypeIds.HasSubtype, "Temperature");
+            Derive("Measurement", DataTypeIds.Double);
+            Add("Label", NodeClass.DataType, NodeId.Null, default);
+            Derive("Label", DataTypeIds.String);
+            if (OwnDataType != null)
+            {
+                Add(OwnDataType, NodeClass.DataType, NodeId.Null, default);
+                Derive(OwnDataType, OwnSuperType);
+            }
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
                 new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
             references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, Id("Plant"));
+            if (Extra != null)
+            {
+                Add(Extra, NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            }
+            if (ExtraVariable != null)
+            {
+                Add(ExtraVariable, NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(5.0));
+            }
+            if (Omitted != null)
+            {
+                m_nodes.Remove(Omitted, out _);
+            }
             return default;
         }
 
         public ValueTask StopAsync(CancellationToken cancellationToken)
         {
+            ReadsAtStop = Volatile.Read(ref m_activeReads);
             Stopped = true;
             return default;
         }
@@ -439,6 +626,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 : null);
         }
 
+        /// <summary>Changes the value of a node.</summary>
+        public void SetValue(string path, Variant value)
+        {
+            m_nodes[path].Value = value;
+        }
+
         /// <summary>Adds a reference to a node of the provider.</summary>
         public void Refer(string source, NodeId referenceTypeId, ExpandedNodeId targetId)
         {
@@ -449,20 +642,24 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        public ValueTask<NodeMetadata?> GetMetadataAsync(
+        public async ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context,
             NodeHandle handle,
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref m_metadataReads);
+            if (BeforeMetadata is { } beforeMetadata)
+            {
+                await beforeMetadata().ConfigureAwait(false);
+            }
             if (!TryGet(handle, out Node? node))
             {
-                return new ValueTask<NodeMetadata?>((NodeMetadata?)null);
+                return null;
             }
             var metadata = new NodeMetadata(handle, handle.NodeId)
             {
                 NodeClass = node.NodeClass,
-                BrowseName = new QualifiedName(node.Name, NamespaceIndex),
+                BrowseName = new QualifiedName(node.Name, node.Name == BrowseNames.EURange ? (ushort)0 : NamespaceIndex),
                 DisplayName = new LocalizedText(node.Name),
                 TypeDefinition = node.TypeDefinition
             };
@@ -485,7 +682,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 overlay(metadata);
             }
-            return new ValueTask<NodeMetadata?>(metadata);
+            return metadata;
         }
 
         public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
@@ -496,6 +693,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             if (!TryGet(handle, out Node? node))
             {
                 return new ValueTask<ArrayOf<ProviderReference>>([]);
+            }
+            if (Unreachable != null && handle.NodeId == Id(Unreachable))
+            {
+                throw new ServiceResultException(StatusCodes.BadDeviceFailure);
             }
             lock (m_referencesLock)
             {
@@ -508,45 +709,97 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
-        public ValueTask ReadAsync(
+        public async ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
             ReadOnlyMemory<ReadOperation> operations,
             CancellationToken cancellationToken)
         {
-            foreach (ReadOperation operation in operations.Span)
+            Interlocked.Increment(ref m_activeReads);
+            LastReadToken = cancellationToken;
+            IsIntervalReadForUser |= !context.IsServerInitiated &&
+                operations.Span[0].Request.AttributeId == Attributes.MinimumSamplingInterval;
+            try
             {
-                Received.Enqueue("Read " + operation.Handle!.NodeId.IdentifierAsString);
+                for (int ii = 0; ValueRead is { } valueRead && ii < operations.Length; ii++)
+                {
+                    if (operations.Span[ii].Request.AttributeId == Attributes.Value)
+                    {
+                        valueRead(operations.Span[ii].Handle!.NodeId.IdentifierAsString);
+                    }
+                }
+                if (BeforeRead is { } beforeRead)
+                {
+                    await beforeRead().ConfigureAwait(false);
+                }
+                for (int ii = 0; !BeforeReadOf.IsEmpty && ii < operations.Length; ii++)
+                {
+                    if (BeforeReadOf.TryGetValue(
+                        operations.Span[ii].Handle!.NodeId.IdentifierAsString, out Func<ValueTask>? beforeReadOf))
+                    {
+                        await beforeReadOf().ConfigureAwait(false);
+                    }
+                }
+                Read(operations.Span);
+                if (AfterRead is { } afterRead)
+                {
+                    await afterRead(operations).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref m_activeReads);
+            }
+        }
+
+        private void Read(ReadOnlySpan<ReadOperation> operations)
+        {
+            string? onlyReadable = OnlyReadable;
+            foreach (ReadOperation operation in operations)
+            {
+                string path = operation.Handle!.NodeId.IdentifierAsString;
+                if (onlyReadable != null && path != onlyReadable)
+                {
+                    continue;
+                }
+                Received.Enqueue(operation.Request.AttributeId switch
+                {
+                    Attributes.MinimumSamplingInterval => "Read the interval of ",
+                    Attributes.DisplayName => "Read the name of ",
+                    _ => "Read "
+                } + path);
                 if (!TryGet(operation.Handle, out Node? node))
                 {
                     operation.SetError(StatusCodes.BadNodeIdUnknown);
-                    continue;
                 }
-                Variant value;
-                switch (operation.Request.AttributeId)
+                else if (operation.Request.AttributeId == Attributes.Value && node.NodeClass == NodeClass.Variable)
                 {
-                    case Attributes.NodeId:
-                        value = Variant.From(operation.Handle!.NodeId);
-                        break;
-                    case Attributes.NodeClass:
-                        value = Variant.From((int)node.NodeClass);
-                        break;
-                    case Attributes.BrowseName:
-                        value = Variant.From(new QualifiedName(node.Name, NamespaceIndex));
-                        break;
-                    case Attributes.DisplayName:
-                        value = Variant.From(new LocalizedText(node.Name));
-                        break;
-                    case Attributes.Value when node.NodeClass == NodeClass.Variable:
-                        value = node.Value;
-                        break;
-                    default:
-                        operation.SetError(StatusCodes.BadAttributeIdInvalid);
-                        continue;
+                    ReadResults.TryGetValue(path, out ServiceResult? result);
+                    operation.SetResult(
+                        Statuses.TryGetValue(path, out StatusCode status)
+                            ? new DataValue(node.Value, status)
+                            : new DataValue(node.Value),
+                        result);
                 }
-                operation.SetResult(new DataValue(value));
+                else if (operation.Request.AttributeId == Attributes.MinimumSamplingInterval &&
+                    MinimumSamplingIntervals.TryGetValue(path, out double interval))
+                {
+                    operation.SetResult(new DataValue(Variant.From(interval)));
+                }
+                else if (AttributeStatuses.TryGetValue(operation.Request.AttributeId, out StatusCode refused))
+                {
+                    operation.SetResult(new DataValue(Variant.Null, refused));
+                }
+                else if (OwnAttributes.TryGetValue(operation.Request.AttributeId, out Variant value))
+                {
+                    operation.SetResult(new DataValue(value));
+                }
+                // the host answers the other attributes with the metadata.
             }
-            return default;
+            if (onlyReadable != null)
+            {
+                throw new InvalidOperationException("The device is gone.");
+            }
         }
 
         public ValueTask WriteAsync(
@@ -592,8 +845,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return default;
         }
 
-        public ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken)
+        public async ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken)
         {
+            if (BeforeReferenceChange is { } beforeChange)
+            {
+                await beforeChange().ConfigureAwait(false);
+            }
             foreach (ExternalReference reference in references.Declared)
             {
                 ReferenceSources.Enqueue(reference.SourceId);
@@ -611,25 +868,31 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                 }
             }
-            return default;
+            AfterReferenceChange?.Invoke();
         }
 
-        public ValueTask<bool> RemoveReferenceAsync(
+        public async ValueTask<bool> RemoveReferenceAsync(
             NodeId sourceId,
             NodeId referenceTypeId,
             bool isInverse,
             ExpandedNodeId targetId,
             CancellationToken cancellationToken)
         {
+            if (BeforeReferenceChange is { } beforeChange)
+            {
+                await beforeChange().ConfigureAwait(false);
+            }
             if (!sourceId.TryGetValue(out string path) || !m_nodes.TryGetValue(path, out Node? node))
             {
-                return new ValueTask<bool>(false);
+                return false;
             }
+            bool removed;
             lock (m_referencesLock)
             {
-                return new ValueTask<bool>(
-                    node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId)));
+                removed = node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId));
             }
+            AfterReferenceChange?.Invoke();
+            return removed;
         }
 
         private void Add(string path, NodeClass nodeClass, NodeId typeDefinition, Variant value)
@@ -674,6 +937,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private readonly ConcurrentDictionary<string, Node> m_nodes = new();
         private readonly Lock m_referencesLock = new();
         private int m_metadataReads;
+        private int m_activeReads;
     }
 
     /// <summary>
@@ -684,10 +948,30 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         ApplicationConfiguration configuration,
         NodeId replaced,
         Func<NodeId, NodeState>? replacement,
-        string namespaceUri)
-        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides
+        string namespaceUri,
+        Func<NodeHandle, NodeMetadata?>? permissions = null)
+        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides, IAsyncNodeManager
     {
         public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
+
+        ValueTask<NodeMetadata?> IAsyncNodeManager.GetPermissionMetadataAsync(
+            OperationContext context,
+            NodeHandle targetHandle,
+            BrowseResultMask resultMask,
+            Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
+            bool permissionsOnly,
+            CancellationToken cancellationToken)
+        {
+            return permissions == null
+                ? GetPermissionMetadataAsync(
+                    context,
+                    targetHandle,
+                    resultMask,
+                    uniqueNodesServiceAttributesCache,
+                    permissionsOnly,
+                    cancellationToken)
+                : new ValueTask<NodeMetadata?>(permissions(targetHandle));
+        }
 
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
@@ -708,10 +992,33 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
     }
 
     /// <summary>
-    /// A raw provider with the required members only.
+    /// A raw provider with the required members only, which the host disposes.
     /// </summary>
-    public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider
+    public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider, IDisposable
     {
+        /// <summary>Completes when the host disposes the provider.</summary>
+        public Task Disposed => m_disposed.Task;
+
+        /// <summary>Whether the host has disposed the provider.</summary>
+        public bool IsDisposed => m_disposed.Task.IsCompleted;
+
+        /// <summary>Whether the provider had stopped when the host disposed it.</summary>
+        public bool IsStoppedAtDispose { get; private set; }
+
+        /// <summary>How often the host disposed the provider.</summary>
+        public int Disposals => Volatile.Read(ref m_disposals);
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            Interlocked.Increment(ref m_disposals);
+            IsStoppedAtDispose = inner.Stopped;
+            m_disposed.TrySetResult(true);
+        }
+
+        /// <summary>The provider with the nodes.</summary>
+        public DictionaryNodeProvider Inner => inner;
+
         public ArrayOf<string> NamespaceUris => inner.NamespaceUris;
 
         public NodeId Id(string path)
@@ -755,5 +1062,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             return inner.ReadAsync(context, maxAge, operations, cancellationToken);
         }
+
+        private readonly TaskCompletionSource<bool> m_disposed =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int m_disposals;
     }
 }

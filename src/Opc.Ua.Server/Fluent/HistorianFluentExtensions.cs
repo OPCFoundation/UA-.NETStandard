@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Fluent
     /// <para>
     /// <strong>Historian of the node manager.</strong> A node manager that
     /// brings its own historian, with
-    /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian"/> or a
+    /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian(IHistorianProvider)"/> or a
     /// <c>GetHistorianProvider</c> override, serves the history of its nodes
     /// from it. <c>Historize()</c> uses the same historian, so values are
     /// captured where they are read. Another provider for one of its variables

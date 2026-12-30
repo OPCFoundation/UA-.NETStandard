@@ -961,6 +961,65 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether a type is in the table only because of <see cref="TryBorrow"/>. Its owner does not
+        /// register it, and can have another supertype for it by now.
+        /// </summary>
+        internal bool IsBorrowed(NodeId typeId)
+        {
+            if (typeId.IsNull)
+            {
+                return false;
+            }
+            lock (m_lock)
+            {
+                return m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo) && typeInfo.IsBorrowed;
+            }
+        }
+
+        /// <summary>
+        /// Whether a type is another one or a subtype of it, according to the types whose owners register
+        /// them.
+        /// </summary>
+        /// <returns>
+        /// <c>null</c> when the table does not know the type, or when that depends on the supertype of a
+        /// type for which <see cref="IsBorrowed"/> is <c>true</c>.
+        /// </returns>
+        internal bool? IsOwnTypeOf(NodeId subTypeId, NodeId superTypeId)
+        {
+            if (subTypeId.IsNull || superTypeId.IsNull)
+            {
+                return false;
+            }
+            if (subTypeId == superTypeId)
+            {
+                return true;
+            }
+            lock (m_lock)
+            {
+                if (!m_nodes.TryGetValue(subTypeId, out TypeInfo? typeInfo))
+                {
+                    return null;
+                }
+                for (; typeInfo != null; typeInfo = typeInfo.SuperType)
+                {
+                    if (typeInfo.Deleted)
+                    {
+                        continue;
+                    }
+                    if (typeInfo.NodeId == superTypeId)
+                    {
+                        return true;
+                    }
+                    if (typeInfo.IsBorrowed)
+                    {
+                        return null;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Removes a type from the subtypes of a supertype while the storage lock is held.
         /// </summary>
         private void DetachFrom(TypeInfo? superType, NodeId typeId)

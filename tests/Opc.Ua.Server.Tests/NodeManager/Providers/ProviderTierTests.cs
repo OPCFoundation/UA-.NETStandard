@@ -30,7 +30,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private static readonly string[] s_paths =
             ["Plant", "Plant.Line", "Plant.Line.Station", "Plant.Line.Station.Speed"];
 
-        private static readonly string[] s_allowedReads = ["Read Plant.Line.Station", "Read Plant.Line.Station.Speed"];
+        private static readonly string[] s_allowedReads =
+            ["Read Plant.Line.Station", "Read the name of Plant.Line.Station.Speed"];
         private static readonly string[] s_allowedWrites = ["Write Plant.Line.Station.Speed"];
         private static readonly string[] s_calledEcho = ["Call Tools.Echo"];
 
@@ -668,15 +669,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Is.EqualTo(StatusCodes.BadNotWritable));
             CallMethodResult call = await CallAsync(raw.Id("Tools"), raw.Id("Tools.Echo")).ConfigureAwait(false);
             Assert.That(StatusCode.IsBad(call.StatusCode), Is.True);
-
-            uint subscriptionId = await CreateSubscriptionAsync(m_secureChannelContext, m_requestHeader)
-                .ConfigureAwait(false);
-            CreateMonitoredItemsResponse items = await m_server.CreateMonitoredItemsAsync(
-                m_secureChannelContext, m_requestHeader, subscriptionId, TimestampsToReturn.Both,
-                [Monitor(speed)], RequestLifetime.None).ConfigureAwait(false);
-            Assert.That(items.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-            await m_server.DeleteSubscriptionsAsync(
-                m_secureChannelContext, m_requestHeader, [subscriptionId], RequestLifetime.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -884,20 +876,24 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         Is.EqualTo(isExplicit ? StatusCodes.Good : StatusCodes.BadSecurityModeInsufficient));
                 }
 
-                // the defaults that apply count, also when they change while the provider is asked.
-                SetRestrictions(AccessRestrictionType.None);
-                bool isChanged = false;
-                m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = _ =>
+                // the defaults that apply count, also when they change while the provider is asked: when the
+                // request is routed, and right before the write.
+                foreach (int changedLookup in new[] { 1, 2 })
                 {
-                    if (!isChanged)
+                    SetRestrictions(AccessRestrictionType.None);
+                    int lookups = 0;
+                    m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = _ =>
                     {
-                        isChanged = true;
-                        SetRestrictions(AccessRestrictionType.EncryptionRequired);
-                    }
-                };
-                Assert.That(
-                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
-                    Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+                        if (++lookups == changedLookup)
+                        {
+                            SetRestrictions(AccessRestrictionType.EncryptionRequired);
+                        }
+                    };
+                    Assert.That(
+                        await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadSecurityModeInsufficient),
+                        "lookup " + changedLookup);
+                }
             }
             finally
             {
@@ -1040,7 +1036,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private sealed class ReplacingFactory(
             NodeId replaced,
             Func<NodeId, NodeState>? replacement = null,
-            string namespaceUri = ProviderTierTestServer.RawNamespaceUri)
+            string namespaceUri = ProviderTierTestServer.RawNamespaceUri,
+            Func<NodeHandle, NodeMetadata?>? permissions = null)
             : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [namespaceUri];
@@ -1051,7 +1048,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri));
+                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri, permissions));
             }
         }
 

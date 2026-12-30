@@ -47,6 +47,9 @@ namespace Opc.Ua.Server
     /// claimed, not dropped, until the commit, and closing either session or deleting the
     /// subscription waits for the transfer, so the source queue and the abandoned set still
     /// exist when the claim is restored.</item>
+    /// <item>The observers of a committed transfer hear of it before other requests change the
+    /// subscription or its sessions. What an observer itself calls does not wait for the transfer,
+    /// which would wait for the observer (<see cref="EnterNotification"/>).</item>
     /// </list>
     /// </remarks>
     internal sealed class SubscriptionRegistry : IDisposable
@@ -94,7 +97,10 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The gate is released while waiting, so the transfer can take it to commit or roll
-        /// back. On return the caller holds the gate.
+        /// back. On return the caller holds the gate. A transfer that tells its observers does not
+        /// hold up what these observers do: it waits for them. Neither does it hold up what the
+        /// observers of another transfer do, because each of the two could wait for the other. Such an
+        /// observer waits for a transfer only until that one tells its observers too.
         /// </remarks>
         public async ValueTask EnterAfterTransfersAsync(
             Func<uint, Transfer, bool>? conflicts,
@@ -104,11 +110,14 @@ namespace Opc.Ua.Server
             {
                 await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
                 Task? pending = null;
-                foreach (KeyValuePair<uint, Transfer> entry in m_transfers)
+                bool isObserver = IsObserver();
+                foreach (KeyValuePair<Transfer, bool> entry in m_transfers)
                 {
-                    if (conflicts == null || conflicts(entry.Key, entry.Value))
+                    Transfer transfer = entry.Key;
+                    if ((conflicts == null || conflicts(transfer.SubscriptionId, transfer)) &&
+                        !(isObserver && transfer.IsNotifying))
                     {
-                        pending = entry.Value.Completion;
+                        pending = isObserver ? transfer.Notifying : transfer.Completion;
                         break;
                     }
                 }
@@ -152,8 +161,40 @@ namespace Opc.Ua.Server
         public Transfer BeginTransfer(uint subscriptionId, NodeId sourceSessionId, NodeId destinationSessionId)
         {
             var transfer = new Transfer(subscriptionId, sourceSessionId, destinationSessionId);
-            m_transfers[subscriptionId] = transfer;
+            m_transfers[transfer] = true;
             return transfer;
+        }
+
+        /// <summary>
+        /// Begins to tell the observers that a transfer is committed. Until the result is disposed,
+        /// what they call does not wait for the transfer, while other requests still do.
+        /// </summary>
+        public Notification EnterNotification(Transfer transfer)
+        {
+            Notification? outer = m_notification.Value;
+            var notification = new Notification(m_notification, transfer, outer);
+            transfer.SetNotifying();
+            m_notification.Value = notification;
+            return notification;
+        }
+
+        /// <summary>
+        /// Whether an observer of a transfer that still tells its observers makes the current call. It does
+        /// not wait for a transfer, the same one or another, that tells its observers too. Both are
+        /// committed, so the call finds the owner the subscription has, and no circle of observers waits
+        /// for each other.
+        /// </summary>
+        private bool IsObserver()
+        {
+            for (Notification? entry = m_notification.Value; entry != null; entry = entry.Outer)
+            {
+                // work that an observer left behind waits like any other request.
+                if (!entry.Transfer.Completion.IsCompleted)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
@@ -162,7 +203,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public void EndTransfer(Transfer transfer)
         {
-            RemoveExact(m_transfers, transfer.SubscriptionId, transfer);
+            m_transfers.TryRemove(transfer, out _);
             transfer.SetCompleted();
         }
 
@@ -346,8 +387,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A transfer that has reserved its subscription and not yet committed or
-        /// rolled back.
+        /// A transfer that has reserved its subscription and not yet rolled back, or
+        /// committed and told its observers.
         /// </summary>
         internal sealed class Transfer
         {
@@ -369,6 +410,16 @@ namespace Opc.Ua.Server
             public Task Completion => m_completed.Task;
 
             /// <summary>
+            /// Completes when the transfer is committed and tells its observers, or has ended without that.
+            /// </summary>
+            public Task Notifying => m_notifying.Task;
+
+            /// <summary>
+            /// Whether the transfer is committed and tells its observers.
+            /// </summary>
+            public bool IsNotifying => m_isNotifying;
+
+            /// <summary>
             /// Whether the transfer moves the subscription out of or into the session.
             /// </summary>
             public bool Touches(NodeId sessionId)
@@ -378,17 +429,59 @@ namespace Opc.Ua.Server
             }
 
             /// <summary>
+            /// Sets <see cref="IsNotifying"/> and completes <see cref="Notifying"/>.
+            /// </summary>
+            public void SetNotifying()
+            {
+                m_isNotifying = true;
+                m_notifying.TrySetResult(true);
+            }
+
+            /// <summary>
             /// Completes <see cref="Completion"/>.
             /// </summary>
             public void SetCompleted()
             {
+                m_notifying.TrySetResult(true);
                 m_completed.TrySetResult(true);
             }
 
             private readonly NodeId m_sourceSessionId;
             private readonly NodeId m_destinationSessionId;
+            private volatile bool m_isNotifying;
+            private readonly TaskCompletionSource<bool> m_notifying =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        /// <summary>
+        /// The time in which a transfer tells its observers, in the flow that calls them.
+        /// </summary>
+        /// <remarks>
+        /// Work that an observer leaves behind keeps this object for as long as it runs, so it does not
+        /// refer to the registry with all of its subscriptions.
+        /// </remarks>
+        internal sealed class Notification(
+            AsyncLocal<Notification?> current,
+            Transfer transfer,
+            Notification? outer) : IDisposable
+        {
+            /// <summary>
+            /// The transfer the observers are told about.
+            /// </summary>
+            public Transfer Transfer { get; } = transfer;
+
+            /// <summary>
+            /// The transfer whose observer made this one, if any.
+            /// </summary>
+            public Notification? Outer { get; } = outer;
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                current.Value = Outer;
+            }
         }
 
         private readonly SemaphoreSlim m_gate = new(1, 1);
@@ -397,7 +490,9 @@ namespace Opc.Ua.Server
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues = [];
 
         // Transfers between the reservation and the end of the commit or rollback. Added
-        // under the gate; removed without it, then completed.
-        private readonly ConcurrentDictionary<uint, Transfer> m_transfers = new();
+        // under the gate; removed without it, then completed. An observer of a transfer can
+        // transfer the same subscription again.
+        private readonly ConcurrentDictionary<Transfer, bool> m_transfers = new();
+        private readonly AsyncLocal<Notification?> m_notification = new();
     }
 }

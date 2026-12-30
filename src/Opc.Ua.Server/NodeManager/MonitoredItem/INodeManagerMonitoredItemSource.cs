@@ -82,9 +82,24 @@ namespace Opc.Ua.Server
         internal long SourceRevision { get; set; }
 
         /// <summary>
+        /// Gets or sets the revision of the settings the source was prepared for. The item is not bound when
+        /// a client has modified it since.
+        /// </summary>
+        internal long? SettingsRevision { get; set; }
+
+        /// <summary>
         /// Gets or sets the generation committed by this attempt until the source manager takes ownership.
         /// </summary>
         internal NodeManagerGeneration? Generation { get; set; }
+
+        /// <summary>
+        /// Gets or sets what the adopting source does once the attempt has bound the item, before the item
+        /// is sampled: it applies its settings to the item and queues the value the item continues with.
+        /// The result is <c>false</c> when neither the settings nor the value were applied, because they were
+        /// read for another subscriber than the item has now: the source then reads them again, and nothing
+        /// samples the item before that.
+        /// </summary>
+        internal Func<bool>? Bound { get; set; }
     }
 
     /// <summary>

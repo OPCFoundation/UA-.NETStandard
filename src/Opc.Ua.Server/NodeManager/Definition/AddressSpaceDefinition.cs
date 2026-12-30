@@ -26,10 +26,12 @@ namespace Opc.Ua.Server
     {
         internal AddressSpaceActivationContext(
             AsyncCustomNodeManager nodeManager,
-            AddressSpaceDefinition definition)
+            AddressSpaceDefinition definition,
+            NodeManagerReadinessContext? readiness = null)
         {
             NodeManager = nodeManager;
             Definition = definition;
+            Readiness = readiness;
         }
 
         /// <summary>
@@ -46,6 +48,14 @@ namespace Opc.Ua.Server
         /// The manager's system context.
         /// </summary>
         public ServerSystemContext SystemContext => NodeManager.SystemContext;
+
+        /// <summary>
+        /// Lets an <see cref="AddressSpaceDefinitionBuilder.OnServerReady"/> step read the nodes of
+        /// the manager through the services of the server, and publish dependent node managers,
+        /// while the server still waits for the step. Not set for the other steps and in a host
+        /// that runs the steps itself.
+        /// </summary>
+        public NodeManagerReadinessContext? Readiness { get; }
 
         /// <summary>
         /// The editor through which steps add, remove and link nodes. During
@@ -68,6 +78,25 @@ namespace Opc.Ua.Server
             NodeManager.ActivationExternalReferences ??
             throw new InvalidOperationException("The manager is not activating.");
     }
+
+    /// <summary>
+    /// Checks the filter a client requests for a data change monitored item.
+    /// </summary>
+    /// <param name="context">The context of the operation.</param>
+    /// <param name="handle">The handle of the monitored node.</param>
+    /// <param name="attributeId">The monitored attribute.</param>
+    /// <param name="filter">The filter; never null.</param>
+    /// <param name="cancellationToken">Cancels the check.</param>
+    /// <returns>
+    /// The status that refuses the filter, for example <c>Bad_FilterNotAllowed</c>, or
+    /// <c>Good</c> to let the server validate it.
+    /// </returns>
+    public delegate ValueTask<StatusCode> MonitoringFilterValidator(
+        ServerSystemContext context,
+        NodeHandle handle,
+        uint attributeId,
+        ExtensionObject filter,
+        CancellationToken cancellationToken);
 
     /// <summary>
     /// The immutable description of a node manager's address space: where its
@@ -148,9 +177,41 @@ namespace Opc.Ua.Server
         public ArrayOf<NodeManagerObserver> Observers { get; }
 
         /// <summary>
-        /// The historian of the manager's historizing nodes, or null to use the server's historian registry.
+        /// The historian of the manager's historizing nodes, or null when none is set or it is
+        /// selected per node.
         /// </summary>
         public IHistorianProvider? Historian { get; }
+
+        /// <summary>
+        /// Whether clients may add and delete nodes and references of the manager.
+        /// </summary>
+        public bool AllowsNodeManagement { get; internal init; }
+
+        /// <summary>
+        /// Selects the historian of a node, or null to use the server's historian registry.
+        /// </summary>
+        internal Func<NodeState, IHistorianProvider?>? HistorianSelector { get; init; }
+
+        /// <summary>
+        /// The checks of the filters of monitored items, in registration order.
+        /// </summary>
+        internal IReadOnlyList<MonitoringFilterValidator> FilterValidators { get; init; } = [];
+
+        /// <summary>
+        /// The steps that release what the manager owns, in registration order.
+        /// </summary>
+        internal IReadOnlyList<Func<ValueTask>> DisposeSteps { get; init; } = [];
+
+        /// <summary>
+        /// The steps that stop what the manager runs, in registration order.
+        /// </summary>
+        internal IReadOnlyList<Func<ValueTask>> DeactivatingSteps { get; init; } = [];
+
+        /// <summary>
+        /// The steps that run once the manager is published and the server is ready, in
+        /// registration order.
+        /// </summary>
+        internal IReadOnlyList<AddressSpaceActivationStep> ServerReadySteps { get; init; } = [];
 
         /// <summary>
         /// Whether any instance hook is registered.
@@ -421,11 +482,58 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Adds a step that runs after the manager is sealed.
         /// </summary>
+        /// <remarks>
+        /// When a step fails, the activation fails: the <see cref="OnDeactivating"/> steps run and
+        /// the nodes are removed again. So other managers get the references a step adds to their
+        /// nodes once the last step succeeded.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
         public AddressSpaceDefinitionBuilder OnActivated(AddressSpaceActivationStep step)
         {
             ThrowIfBuilt();
             m_activatedSteps.Add(step ?? throw new ArgumentNullException(nameof(step)));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a step that runs once the manager is published and the subsystems of the server
+        /// are ready, in registration order.
+        /// </summary>
+        /// <remarks>
+        /// For work that needs the running server, such as the registration of a historian or of
+        /// dependent node managers. The server awaits the steps before clients can use the
+        /// manager, at startup and when the manager is added or replaced at runtime. A class that
+        /// implements <see cref="INodeManagerReadinessNotification"/> completes its callback
+        /// first. When a step fails, a retry continues with that step. A start of the server that
+        /// is cancelled waits until the running step has ended, so a step observes its token.
+        /// Ordinary requests do not reach the manager before the steps have completed: a step
+        /// reads its nodes, and publishes dependent node managers, with
+        /// <see cref="AddressSpaceActivationContext.Readiness"/>.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnServerReady(AddressSpaceActivationStep step)
+        {
+            ThrowIfBuilt();
+            m_serverReadySteps.Add(step ?? throw new ArgumentNullException(nameof(step)));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a step that stops what the manager runs, such as a timer or a simulation, before
+        /// its nodes are released.
+        /// </summary>
+        /// <remarks>
+        /// The steps run once, in reverse registration order, when the address space is deleted
+        /// or, if that never happened, when the manager is disposed. They also run when the
+        /// activation failed, so a step must accept that what it stops was never started. The
+        /// nodes are released once the steps have completed, also when a step fails. Release
+        /// resources the nodes still use with <see cref="OnDispose"/>.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="stop"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnDeactivating(Func<ValueTask> stop)
+        {
+            ThrowIfBuilt();
+            m_deactivatingSteps.Add(stop ?? throw new ArgumentNullException(nameof(stop)));
             return this;
         }
 
@@ -454,6 +562,67 @@ namespace Opc.Ua.Server
         {
             ThrowIfBuilt();
             m_historian = historian ?? throw new ArgumentNullException(nameof(historian));
+            m_historianSelector = null;
+            return this;
+        }
+
+        /// <summary>
+        /// Asks <paramref name="select"/> for the historian of a historizing node each time a
+        /// history service needs it.
+        /// </summary>
+        /// <remarks>
+        /// For a historian that is created after the definition, for example once the server has
+        /// started, or that differs between nodes. While the result is <c>null</c> the server's
+        /// historian registry applies. The server does not count these historians for its
+        /// HistoryServerCapabilities; register them with the server for that.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="select"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder UseHistorian(Func<NodeState, IHistorianProvider?> select)
+        {
+            ThrowIfBuilt();
+            m_historianSelector = select ?? throw new ArgumentNullException(nameof(select));
+            m_historian = null;
+            return this;
+        }
+
+        /// <summary>
+        /// Lets clients add and delete nodes and references of the manager with the
+        /// NodeManagement services. The permissions of the nodes still apply.
+        /// </summary>
+        public AddressSpaceDefinitionBuilder AllowNodeManagement()
+        {
+            ThrowIfBuilt();
+            m_allowsNodeManagement = true;
+            return this;
+        }
+
+        /// <summary>
+        /// Checks the filter of a data change monitored item when the item is created, modified
+        /// or taken over from a replaced manager. The server validates the filters that are not
+        /// refused.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="validator"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder ValidateMonitoringFilter(MonitoringFilterValidator validator)
+        {
+            ThrowIfBuilt();
+            m_filterValidators.Add(validator ?? throw new ArgumentNullException(nameof(validator)));
+            return this;
+        }
+
+        /// <summary>
+        /// Adds a step that releases a resource of the manager when the manager is disposed.
+        /// </summary>
+        /// <remarks>
+        /// The steps run in reverse registration order, once no service uses the manager any more
+        /// and its nodes and monitored items are released. They also run when the activation
+        /// failed. Stop a timer or a simulation that uses the nodes with
+        /// <see cref="OnDeactivating"/>.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="release"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder OnDispose(Func<ValueTask> release)
+        {
+            ThrowIfBuilt();
+            m_disposeSteps.Add(release ?? throw new ArgumentNullException(nameof(release)));
             return this;
         }
 
@@ -472,7 +641,15 @@ namespace Opc.Ua.Server
                 [.. m_configureSteps],
                 [.. m_activatedSteps],
                 [.. m_observers],
-                m_historian);
+                m_historian)
+            {
+                AllowsNodeManagement = m_allowsNodeManagement,
+                HistorianSelector = m_historianSelector ?? (m_historian is { } historian ? _ => historian : null),
+                FilterValidators = [.. m_filterValidators],
+                DisposeSteps = [.. m_disposeSteps],
+                DeactivatingSteps = [.. m_deactivatingSteps],
+                ServerReadySteps = [.. m_serverReadySteps]
+            };
         }
 
         private void ThrowIfBuilt()
@@ -490,7 +667,13 @@ namespace Opc.Ua.Server
         private readonly List<AddressSpaceActivationStep> m_configureSteps = [];
         private readonly List<AddressSpaceActivationStep> m_activatedSteps = [];
         private readonly List<NodeManagerObserver> m_observers = [];
+        private readonly List<MonitoringFilterValidator> m_filterValidators = [];
+        private readonly List<Func<ValueTask>> m_disposeSteps = [];
+        private readonly List<Func<ValueTask>> m_deactivatingSteps = [];
+        private readonly List<AddressSpaceActivationStep> m_serverReadySteps = [];
         private IHistorianProvider? m_historian;
+        private Func<NodeState, IHistorianProvider?>? m_historianSelector;
+        private bool m_allowsNodeManagement;
         private bool m_built;
     }
 }

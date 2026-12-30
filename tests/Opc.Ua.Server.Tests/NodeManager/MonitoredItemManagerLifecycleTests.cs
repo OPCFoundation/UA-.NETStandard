@@ -2062,6 +2062,256 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// An item the replacement has refused ends when the replacement is complete. The refusal does not count
+        /// any more once the client has modified the item: before the handoff of the item the replacement
+        /// adopts it like any other, and after that it is asked once more.
+        /// </summary>
+        /// <param name="modifiedBeforeHandoff">Whether the client modifies the item before its handoff.</param>
+        /// <param name="modifiedAfterHandoff">Whether the client modifies the item after its handoff.</param>
+        /// <param name="fits">Whether the replacement can adopt the modified item.</param>
+        [TestCase(false, false, false)]
+        [TestCase(true, false, true)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, true)]
+        [TestCase(false, true, false)]
+        public async Task RefusedItemEndsOnlyWithTheRefusedSettingsAsync(
+            bool modifiedBeforeHandoff, bool modifiedAfterHandoff, bool fits)
+        {
+            long settingsRevision = 1;
+            bool canAdopt = false;
+            bool isAdopted = false;
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
+                .Returns((long _, long rejected, OperationContext _) =>
+                {
+                    if (rejected != settingsRevision)
+                    {
+                        return false;
+                    }
+                    invalidations++;
+                    return true;
+                });
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    isAdopted |= canAdopt;
+                    return canAdopt ? ServiceResult.Good : StatusCodes.BadNodeIdUnknown;
+                }
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+
+            if (modifiedBeforeHandoff)
+            {
+                settingsRevision++;
+                canAdopt = fits && !modifiedAfterHandoff;
+            }
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            Assert.That(replacement.AttachCount, Is.EqualTo(modifiedBeforeHandoff ? 1 : 0));
+            if (modifiedAfterHandoff)
+            {
+                settingsRevision++;
+                canAdopt = fits;
+            }
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(isAdopted, Is.EqualTo(fits));
+            Assert.That(invalidations, Is.EqualTo(fits ? 0 : 1));
+            Assert.That(
+                replacement.AttachCount,
+                Is.EqualTo((modifiedBeforeHandoff ? 1 : 0) + (modifiedAfterHandoff ? 1 : 0)));
+        }
+
+        /// <summary>
+        /// A client can modify an item each time the replacement is asked for it. A refusal never ends the item
+        /// for settings it does not have any more, but the reload does not follow the client forever.
+        /// </summary>
+        /// <param name="modifications">How often the client modifies the item in a row.</param>
+        [TestCase(1)]
+        [TestCase(9)]
+        [TestCase(int.MaxValue)]
+        public async Task ChangedItemIsAdoptedWithItsLastSettingsAsync(int modifications)
+        {
+            long settingsRevision = 1;
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            var replacement = new TestNodeManagerLifecycle();
+            replacement.AttachCallback = _ =>
+            {
+                if (replacement.AttachCount > modifications)
+                {
+                    return ServiceResult.Good;
+                }
+                settingsRevision++;
+                return StatusCodes.BadFilterNotAllowed;
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            settingsRevision++;
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(invalidations, Is.EqualTo(modifications == int.MaxValue ? 1 : 0));
+            Assert.That(replacement.AttachCount, Is.EqualTo(Math.Min(modifications, 9) + 1));
+        }
+
+        /// <summary>
+        /// The client deletes an item while the replacement adopts it at the last moment. The replacement stops
+        /// to sample it.
+        /// </summary>
+        [Test]
+        public async Task ItemDeletedDuringItsLateAdoptionIsReleasedAsync([Values] bool isDeleted)
+        {
+            long settingsRevision = 1;
+            bool isRemoved = false;
+            var item = new Mock<IMonitoredItem>();
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(() => settingsRevision);
+            binding.SetupGet(value => value.IsRemoved).Returns(() => isRemoved);
+            var replacement = new TestNodeManagerLifecycle
+            {
+                AttachCallback = _ =>
+                {
+                    isRemoved = isDeleted;
+                    return ServiceResult.Good;
+                }
+            };
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            settingsRevision++;
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            Assert.That(replacement.DetachCount, Is.EqualTo(isDeleted ? 1 : 0));
+        }
+
+        /// <summary>
+        /// Another subscriber can take over an item after the replacement refused it, or the grants of its
+        /// subscriber can change. The refusal does not count for the new one.
+        /// </summary>
+        [Test]
+        public async Task RefusalOfAnEarlierSubscriberEndsNoItemAsync([Values] bool changesBeforeHandoff)
+        {
+            IUserIdentity identity = new UserIdentity();
+            int invalidations = 0;
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(1);
+            binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
+                .Callback(() => invalidations++)
+                .Returns(true);
+            var replacement = new TestNodeManagerLifecycle();
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+
+            if (changesBeforeHandoff)
+            {
+                identity = new UserIdentity();
+            }
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+            Assert.That(replacement.AttachCount, Is.EqualTo(changesBeforeHandoff ? 1 : 0));
+            identity = new UserIdentity();
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            Assert.That(invalidations, Is.Zero);
+        }
+
+        /// <summary>
+        /// The subscriber can also change right when the refused item is about to end. The replacement is
+        /// asked again then.
+        /// </summary>
+        [Test]
+        public async Task SubscriberThatChangesAtTheLastMomentKeepsItsItemAsync()
+        {
+            IUserIdentity identity = new UserIdentity();
+            IUserIdentity? refused = null;
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(1);
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
+                .Callback((long _, long _, OperationContext subscriber) =>
+                {
+                    refused = subscriber.UserIdentity;
+                    identity = new UserIdentity();
+                })
+                .Returns(false);
+            var replacement = new TestNodeManagerLifecycle();
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            IUserIdentity before = identity;
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(refused, Is.SameAs(before));
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            binding.Verify(value => value.TryInvalidateSource(It.IsAny<long>(), It.IsAny<bool>()), Times.Never);
+        }
+
+        /// <summary>
+        /// The refusal of an item as it is now.
+        /// </summary>
+        private static Dictionary<IMonitoredItem, NodeManagerLifecycle.MonitoredItemRejection> Reject(
+            IMonitoredItem item)
+        {
+            return new Dictionary<IMonitoredItem, NodeManagerLifecycle.MonitoredItemRejection>
+            {
+                [item] = NodeManagerLifecycle.MonitoredItemRejection.Prepare(item)!
+            };
+        }
+
+        /// <summary>
         /// A replacement that reports BadMonitoredItemIdInvalid for an item the client deleted during the
         /// handoff is not a reconciliation failure; the same status for an item the client still owns is.
         /// </summary>
@@ -4771,6 +5021,71 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        /// <summary>
+        /// An item that is taken over continues with a value its source has queued. The sampling groups
+        /// do not read it at once, also when another request applies its changes meanwhile.
+        /// </summary>
+        [Test]
+        public async Task AdoptedItemIsNotSampledAtOnceAsync()
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            {
+                int reads = 0;
+                var nodeManager = new Mock<IAsyncNodeManager>();
+                nodeManager.SetupRead((_, _, _, _, _, _) =>
+                {
+                    Interlocked.Increment(ref reads);
+                    return default;
+                });
+                nodeManager.Setup(value => value.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
+                using var samplingGroups = new TrackingSamplingGroupManager(
+                    server.Object, nodeManager.Object, forwardToBase: true);
+                using var manager = new SamplingGroupMonitoredItemManager(
+                    nodeManager.Object, server.Object, samplingGroups);
+                var node = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId("Adopted", 1),
+                    DataType = DataTypeIds.Int32,
+                    Value = 1
+                };
+                using DataChangeMonitoredItem item = CreateMonitoredItem(
+                    server.Object, nodeManager.Object, new NodeHandle(), node.NodeId);
+                item.SetSamplingInterval(60000);
+                ((IMonitoredItemGenerationBinding)item).ReleaseSource();
+                long revision = MonitoredItemBinding.Get(item).SourceRevision;
+                bool isQueued = false;
+                Task other = Task.CompletedTask;
+                samplingGroups.StartingCallback = () =>
+                {
+                    other = Task.Run(samplingGroups.ApplyChanges);
+                    // it can only end here when nothing keeps it out.
+                    other.Wait(TimeSpan.FromMilliseconds(500));
+                };
+
+                (ServiceResult result, bool changed) = ((IMonitoredItemSourceManager)manager).AdoptSource(
+                    server.Object.DefaultSystemContext,
+                    new NodeHandle(node.NodeId, node),
+                    item,
+                    static (_, _, nodeToCache) => nodeToCache,
+                    static (_, _) => { },
+                    revision,
+                    new MonitoredItemAdoption(revision) { Bound = () => isQueued = true });
+                await other.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                samplingGroups.ApplyChanges();
+                await Task.Delay(500).ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(changed, Is.True);
+                Assert.That(isQueued, Is.True);
+                Assert.That(Volatile.Read(ref reads), Is.Zero);
+            }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void RestoreMonitoredItemMarksFoundNodeAsAttached(bool useSamplingGroups)
@@ -4934,6 +5249,51 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(sampling.StopCount, Is.EqualTo(cleanupFailureStage == 1 ? 2 : 1));
                     Assert.That(sampling.ApplyCount, Is.EqualTo(cleanupFailureStage == 2 ? 2 : 1));
                 });
+            }
+        }
+
+        /// <summary>
+        /// The sample after a semantic change checks the permission the attribute needs.
+        /// </summary>
+        [TestCase(Attributes.Value, PermissionType.Read)]
+        [TestCase(Attributes.DisplayName, PermissionType.Browse)]
+        public async Task SemanticResampleChecksThePermissionOfTheAttributeAsync(
+            uint attributeId,
+            PermissionType expected)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(
+                out MonitoredItemQueueFactory queueFactory);
+            using (queueFactory)
+            using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+            {
+                var requested = new ConcurrentQueue<PermissionType>();
+                var owner = new Mock<IAsyncNodeManager>();
+                owner.Setup(value => value.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, NodeId _, PermissionType permission, CancellationToken _) =>
+                    {
+                        requested.Enqueue(permission);
+                        return new ValueTask<ServiceResult>(ServiceResult.Good);
+                    });
+                var node = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId("SemanticResamplePermission", 1),
+                    DisplayName = LocalizedText.From("Level"),
+                    DataType = DataTypeIds.Int32,
+                    Value = 1
+                };
+                using DataChangeMonitoredItem item = CreateMonitoredItem(
+                    server.Object, owner.Object, new NodeHandle(node.NodeId, node), node.NodeId, attributeId: attributeId);
+                using var sampling = new SamplingGroupManager(server.Object, owner.Object, 100, 200, []);
+                using var context = new OperationContext(item);
+                sampling.StartMonitoring(context, item);
+
+                Assert.That(sampling.TryQueueSemanticResample(node, item), Is.True);
+                await sampling.WaitForPendingSemanticResamplesAsync(timeout.Token).ConfigureAwait(false);
+
+                Assert.That(requested, Is.Not.Empty);
+                Assert.That(requested, Is.All.EqualTo(expected));
             }
         }
 
@@ -5712,7 +6072,8 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId,
             uint id = 2,
             bool durable = false,
-            NodeManagerGeneration? sourceGeneration = null)
+            NodeManagerGeneration? sourceGeneration = null,
+            uint attributeId = Attributes.Value)
         {
             var identity = new UserIdentity();
             ISession session = TestSessions.Create(server, identity);
@@ -5729,7 +6090,7 @@ namespace Opc.Ua.Server.Tests
                 itemToMonitor: new ReadValueId
                 {
                     NodeId = nodeId,
-                    AttributeId = Attributes.Value
+                    AttributeId = attributeId
                 },
                 diagnosticsMasks: DiagnosticsMasks.None,
                 timestampsToReturn: TimestampsToReturn.Both,
@@ -5949,6 +6310,11 @@ namespace Opc.Ua.Server.Tests
             public bool FailNextApply { get; set; }
 
             /// <summary>
+            /// Gets or sets the callback invoked before an item is added to a group.
+            /// </summary>
+            public Action? StartingCallback { get; set; }
+
+            /// <summary>
             /// Gets or sets the callback invoked after sampling has started for a restored item.
             /// </summary>
             public Action<ISampledDataChangeMonitoredItem>? RestoredCallback { get; set; }
@@ -5974,6 +6340,7 @@ namespace Opc.Ua.Server.Tests
                 IUserIdentity? savedOwnerIdentity = null)
             {
                 StartCount++;
+                StartingCallback?.Invoke();
                 if (m_forwardToBase)
                 {
                     base.StartMonitoring(context, monitoredItem, savedOwnerIdentity);

@@ -623,6 +623,50 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Limits the permissions a provider reports for a user to the roles the user has, and to what
+        /// <c>ValidateRolePermissions</c> grants them.
+        /// </summary>
+        /// <param name="server">The server, whose defaults apply to a node without any permissions.</param>
+        /// <param name="identity">The user, or null when the operation has none and so no roles.</param>
+        /// <param name="metadata">The metadata the user gets, with the defaults of the namespace.</param>
+        /// <param name="reported">The permissions to limit.</param>
+        internal static ArrayOf<RolePermissionType> LimitUserRolePermissions(
+            IServerInternal? server,
+            IUserIdentity? identity,
+            NodeMetadata metadata,
+            ArrayOf<RolePermissionType> reported)
+        {
+            ArrayOf<NodeId> roleIds = identity?.GrantedRoleIds ?? default;
+            reported = reported.Filter(entry => roleIds.Contains(entry.RoleId));
+            ArrayOf<RolePermissionType> rolePermissions = metadata.RolePermissions.IsEmpty
+                ? metadata.DefaultRolePermissions
+                : metadata.RolePermissions;
+            ArrayOf<RolePermissionType> userRolePermissions = metadata.UserRolePermissions.IsEmpty
+                ? metadata.DefaultUserRolePermissions
+                : metadata.UserRolePermissions;
+            bool grantSecurityAdmin = PermissionMetadata.From(metadata).GrantsSecurityAdminBrowseAndCall;
+            if (rolePermissions.IsEmpty && userRolePermissions.IsEmpty)
+            {
+                rolePermissions = metadata.NodeId.NamespaceIndex != 0
+                    ? GetNamespaceDefaultRolePermissions(server)
+                    : default;
+                grantSecurityAdmin = false;
+                if (rolePermissions.IsEmpty)
+                {
+                    return reported;
+                }
+            }
+            Dictionary<NodeId, PermissionType> roles = GroupByRole(rolePermissions);
+            Dictionary<NodeId, PermissionType> userRoles = GroupByRole(userRolePermissions);
+            return reported.ConvertAll(entry => new RolePermissionType
+            {
+                RoleId = entry.RoleId,
+                Permissions = entry.Permissions & (uint)GetRolePermissions(
+                    entry.RoleId, rolePermissions, roles, userRolePermissions, userRoles, grantSecurityAdmin)
+            });
+        }
+
+        /// <summary>
         /// The most roles of a user that each scan a permission list of any length.
         /// </summary>
         private const int kMaxScanningRoles = 8;

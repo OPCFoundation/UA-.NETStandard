@@ -63,6 +63,8 @@ namespace Opc.Ua.Server
                 ?? TimeProvider.System;
             m_samplingGroups = [];
             m_sampledItems = [];
+            m_samplingWork = new BackgroundTaskScope(
+                nameof(SamplingGroupManager), server.Telemetry, drainTimeout: Timeout.InfiniteTimeSpan);
             m_maxQueueSize = maxQueueSize;
             m_maxDurableQueueSize = maxDurableQueueSize;
 
@@ -114,6 +116,7 @@ namespace Opc.Ua.Server
                 List<ISampledDataChangeMonitoredItem>? monitoredItems;
                 lock (m_lock)
                 {
+                    m_isStopped = true;
                     samplingGroups = [.. m_samplingGroups];
                     m_samplingGroups.Clear();
 
@@ -130,7 +133,26 @@ namespace Opc.Ua.Server
                 {
                     monitoredItem?.Dispose();
                 }
+
+                // the groups handed over what still runs.
+                m_samplingWork.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Disposes the manager and waits for the samples in flight, also of groups that stopped
+        /// before, so that the node manager can release what they read. The wait has no limit.
+        /// </summary>
+        internal async ValueTask StopAsync()
+        {
+            Dispose();
+            await m_semanticResampleWork.DisposeAsync().ConfigureAwait(false);
+            await m_samplingWork.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private void TrackSamplingWork(Task work)
+        {
+            m_samplingWork.Run(nameof(SamplingGroup), _ => new ValueTask(work));
         }
 
         /// <summary>
@@ -246,10 +268,11 @@ namespace Opc.Ua.Server
                 ReadValueId readValueId = item.GetReadValueId();
                 DataValue sampledValue = default;
                 ServiceResult? readError = null;
+                PermissionType requested = MonitoredReadAuthorization.PermissionFor(item.AttributeId);
                 ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
                     context,
                     item.NodeId,
-                    PermissionType.Read,
+                    requested,
                     cancellationToken).ConfigureAwait(false);
                 // A session that no SessionManager created is an unknown session: no grants.
                 if (session is not null && Session.Resolve(session) is null)
@@ -277,7 +300,7 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
 
                     permission = await m_nodeManager.ValidateRolePermissionsAsync(
-                        context, item.NodeId, PermissionType.Read, cancellationToken).ConfigureAwait(false);
+                        context, item.NodeId, requested, cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsGood(permission))
                     {
                         permission = await MonitoredReadAuthorization.ValidateAsync(
@@ -372,6 +395,46 @@ namespace Opc.Ua.Server
             bool createDurable,
             double? sourceSamplingInterval = null)
         {
+            ISampledDataChangeMonitoredItem monitoredItem = CreateUnsampledItem(
+                context,
+                subscriptionId,
+                publishingInterval,
+                timestampsToReturn,
+                monitoredItemId,
+                managerHandle,
+                itemToCreate,
+                filterToUse,
+                range,
+                minimumSamplingInterval,
+                createDurable,
+                sourceSamplingInterval);
+
+            // the node manager reads and queues the initial value after creating the
+            // item, so the group does not take another immediate sample.
+            StartMonitoringWithInitialValue(context, monitoredItem);
+
+            // return item.
+            return monitoredItem;
+        }
+
+        /// <summary>
+        /// Creates a new monitored item with the server-revised filter. The caller starts the
+        /// monitoring, once the initial value of the item is queued.
+        /// </summary>
+        internal ISampledDataChangeMonitoredItem CreateUnsampledItem(
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            uint monitoredItemId,
+            NodeHandle managerHandle,
+            MonitoredItemCreateRequest itemToCreate,
+            MonitoringFilter filterToUse,
+            Range range,
+            double minimumSamplingInterval,
+            bool createDurable,
+            double? sourceSamplingInterval = null)
+        {
             _ = itemToCreate.RequestedParameters.Filter.TryGetValue(
                 out MonitoringFilter? originalFilter);
 
@@ -393,7 +456,7 @@ namespace Opc.Ua.Server
             }
 
             // create monitored item.
-            var monitoredItem = new DataChangeMonitoredItem(
+            return new DataChangeMonitoredItem(
                 m_server,
                 m_nodeManager,
                 managerHandle,
@@ -412,16 +475,26 @@ namespace Opc.Ua.Server
                 itemToCreate.RequestedParameters.DiscardOldest,
                 sourceSamplingInterval ?? minimumSamplingInterval,
                 createDurable);
+        }
 
-            // the node manager reads and queues the initial value after creating the
-            // item, so the group does not take another immediate sample.
-            MarkInitialValueQueued(monitoredItem);
-
-            // start sampling.
-            StartMonitoring(context, monitoredItem);
-
-            // return item.
-            return monitoredItem;
+        /// <summary>
+        /// Starts monitoring an item whose initial value the node manager queues itself, so the
+        /// group does not take an immediate sample.
+        /// </summary>
+        /// <param name="context">The operation context.</param>
+        /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="savedOwnerIdentity">Owner identity for sessionless groups.</param>
+        internal void StartMonitoringWithInitialValue(
+            OperationContext context,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            IUserIdentity? savedOwnerIdentity = null)
+        {
+            // together: the changes another request applies in between would forget the mark.
+            lock (m_lock)
+            {
+                MarkInitialValueQueued(monitoredItem);
+                StartMonitoring(context, monitoredItem, savedOwnerIdentity);
+            }
         }
 
         /// <summary>
@@ -520,6 +593,7 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// It will use the external source for monitoring if the source accepts the item.
         /// The changes will not take affect until the ApplyChanges() method is called.
+        /// A disposed manager samples no item: nothing would stop that sampling.
         /// </remarks>
         public virtual void StartMonitoring(
             OperationContext context,
@@ -529,6 +603,10 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 bool initialValueQueued = m_initialValueQueued.Remove(monitoredItem);
+                if (m_isStopped)
+                {
+                    return;
+                }
 
                 // do nothing for disabled or exception based items.
                 if (monitoredItem.MonitoringMode == MonitoringMode.Disabled ||
@@ -560,7 +638,10 @@ namespace Opc.Ua.Server
                         context,
                         monitoredItem.SamplingInterval,
                         savedOwnerIdentity,
-                        m_timeProvider);
+                        m_timeProvider)
+                    {
+                        TrackWork = TrackSamplingWork
+                    };
 
                     tempSamplingGroup.StartMonitoring(
                         context, monitoredItem, savedOwnerIdentity, initialValueQueued);
@@ -692,9 +773,11 @@ namespace Opc.Ua.Server
         private readonly HashSet<ISampledDataChangeMonitoredItem> m_initialValueQueued = [];
         private readonly List<SamplingRateGroup> m_samplingRates;
         private readonly BackgroundTaskScope m_semanticResampleWork =
-            new(nameof(SamplingGroupManager));
+            new(nameof(SamplingGroupManager), drainTimeout: Timeout.InfiniteTimeSpan);
+        private readonly BackgroundTaskScope m_samplingWork;
         private readonly Dictionary<long, TaskCompletionSource<bool>> m_semanticResamples = [];
         private long m_nextSemanticResampleId;
+        private bool m_isStopped;
         private readonly uint m_maxQueueSize;
         private readonly uint m_maxDurableQueueSize;
 

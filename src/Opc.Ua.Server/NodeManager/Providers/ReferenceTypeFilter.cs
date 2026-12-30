@@ -11,7 +11,8 @@ namespace Opc.Ua.Server
 {
     /// <summary>
     /// The reference types an operation asks for. A type the type tree does not know can belong to a
-    /// raw provider, which is asked once per operation.
+    /// raw provider, which is asked once per operation. So is the provider of a supertype that the type
+    /// tree keeps for a type in memory.
     /// </summary>
     /// <param name="typeTree">The type tree of the server.</param>
     /// <param name="getServer">Gets the server, to find the provider of a type.</param>
@@ -29,8 +30,8 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Creates the context for the browser of an in-memory node. A browser cannot wait for a
-        /// provider, so with this context it also returns the references whose type the type tree does
-        /// not know, and the caller asks a filter about each reference.
+        /// provider, so with this context it also returns the references for whose type the type tree
+        /// cannot tell, and the caller asks a filter about each reference.
         /// </summary>
         /// <returns>
         /// The context, or <c>null</c> when no reference needs a filter: the operation asks for one
@@ -48,7 +49,8 @@ namespace Opc.Ua.Server
                 return null;
             }
             ServerSystemContext browserContext = systemContext.Copy();
-            browserContext.TypeTable = new BrowserTypeTable(systemContext.TypeTable);
+            browserContext.TypeTable = new BrowserTypeTable(
+                systemContext.TypeTable, systemContext.Server.TypeTree);
             return browserContext;
         }
 
@@ -66,12 +68,8 @@ namespace Opc.Ua.Server
             {
                 return new ValueTask<bool>(false);
             }
-            if (typeTree.IsTypeOf(typeId, referenceTypeId))
-            {
-                return new ValueTask<bool>(true);
-            }
-            return typeTree.IsKnown(typeId)
-                ? new ValueTask<bool>(false)
+            return typeTree.IsOwnTypeOf(typeId, referenceTypeId) is { } isTypeOf
+                ? new ValueTask<bool>(isTypeOf)
                 : IsSubtypeAsync(typeId, cancellationToken);
         }
 
@@ -99,9 +97,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The type tree for a browser, which takes a type it does not know for a subtype.
+        /// The type tree for a browser, which takes a type for a subtype when a provider has to tell.
         /// </summary>
-        private sealed class BrowserTypeTable(ITypeTable types) : ITypeTable
+        private sealed class BrowserTypeTable(ITypeTable types, TypeTable typeTree) : ITypeTable
         {
             /// <inheritdoc/>
             public bool IsTypeOf(ExpandedNodeId subTypeId, ExpandedNodeId superTypeId)
@@ -112,7 +110,9 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public bool IsTypeOf(NodeId subTypeId, NodeId superTypeId)
             {
-                return types.IsTypeOf(subTypeId, superTypeId) || !types.IsKnown(subTypeId);
+                return types.IsTypeOf(subTypeId, superTypeId) ||
+                    !types.IsKnown(subTypeId) ||
+                    typeTree.IsOwnTypeOf(subTypeId, superTypeId) == null;
             }
 
             /// <inheritdoc/>

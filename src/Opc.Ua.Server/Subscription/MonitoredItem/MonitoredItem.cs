@@ -205,7 +205,7 @@ namespace Opc.Ua.Server
             m_server = server;
             SetNodeManager(nodeManager, sourceGeneration);
             ManagerHandle = managerHandle;
-            SourceMetadata = CaptureSourceMetadata(server, managerHandle);
+            SourceMetadata = CaptureSourceMetadata(server, nodeManager, managerHandle);
             SubscriptionId = subscriptionId;
             Id = id;
             NodeId = itemToMonitor.NodeId;
@@ -885,6 +885,27 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        bool IMonitoredItemGenerationBinding.TryInvalidateRejectedSource(
+            long sourceRevision,
+            long settingsRevision,
+            OperationContext subscriber)
+        {
+            // as for a publish, the lock of the subscription comes before the one of the item.
+            return Opc.Ua.Server.Subscription.Resolve(Volatile.Read(ref m_subscription)) is { } subscription
+                ? subscription.TryRunFor(subscriber, InvalidateUnmodified)
+                : ReferenceEquals(Session, subscriber.Session) && InvalidateUnmodified();
+
+            bool InvalidateUnmodified()
+            {
+                lock (m_lock)
+                {
+                    return settingsRevision == m_settingsRevision &&
+                        ((IMonitoredItemGenerationBinding)this).TryInvalidateSource(sourceRevision, terminal: false);
+                }
+            }
+        }
+
+        /// <inheritdoc/>
         bool IMonitoredItemGenerationBinding.TryInvalidateRetiredSource(
             long sourceRevision,
             NodeManagerGenerationReference generation)
@@ -947,6 +968,18 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        long IMonitoredItemGenerationBinding.SettingsRevision
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_settingsRevision;
+                }
+            }
+        }
+
+        /// <inheritdoc/>
         long IMonitoredItemGenerationBinding.SourceRevision
         {
             get
@@ -1003,11 +1036,12 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? sourceGeneration = null,
             MonitoredItemAdoption? adoption = null)
         {
-            SourceMetadataSnapshot? metadata = CaptureSourceMetadata(m_server, managerHandle);
+            SourceMetadataSnapshot? metadata = CaptureSourceMetadata(m_server, nodeManager, managerHandle);
             lock (m_lock)
             {
                 boundRevision = m_sourceRevision;
-                if (sourceRevision != m_sourceRevision)
+                if (sourceRevision != m_sourceRevision ||
+                    (adoption?.SettingsRevision is { } settingsRevision && settingsRevision != m_settingsRevision))
                 {
                     return false;
                 }
@@ -1621,13 +1655,18 @@ namespace Opc.Ua.Server
         /// Captures the source node metadata needed to revise and validate item modifications.
         /// </summary>
         /// <param name="server">The server providing the type tree and system context.</param>
+        /// <param name="nodeManager">The node manager of the monitored source node.</param>
         /// <param name="managerHandle">The node manager handle of the monitored source node.</param>
-        /// <returns>The metadata snapshot, or null when the handle does not carry a node.</returns>
+        /// <returns>
+        /// The metadata snapshot, or null when the handle does not carry a node, or one that a raw provider
+        /// keeps for itself.
+        /// </returns>
         private protected static SourceMetadataSnapshot? CaptureSourceMetadata(
             IServerInternal server,
+            IAsyncNodeManager? nodeManager,
             NodeHandle managerHandle)
         {
-            if (managerHandle is not { Node: { } source })
+            if (nodeManager is NodeProviderNodeManager || managerHandle is not { Node: { } source })
             {
                 return null;
             }
@@ -2199,6 +2238,7 @@ namespace Opc.Ua.Server
 
         /// <summary>Changes only when a native source binding is installed, never when sampling or queuing.</summary>
         private protected long m_sourceRevision;
+        private protected long m_settingsRevision;
 
         /// <summary>Weakly identifies the last released source for retrying its unfinished cleanup.</summary>
         private protected NodeManagerGenerationReference? m_releasedGeneration;

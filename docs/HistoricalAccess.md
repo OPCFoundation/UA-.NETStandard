@@ -198,7 +198,8 @@ provider. It configures provider routing and history access, including optional
 `Annotations` properties and asynchronous `HistoricalDataConfigurationType`
 installation.
 
-Register providers and configure new capture after publication, in
+Register providers and configure new capture after publication, in an `OnServerReady`
+step of the definition or in
 `INodeManagerReadinessNotification.OnServerReadyAsync`. Registrations made
 during private address-space preparation are staged, not written to the serving
 registry, and become serving-owned after readiness. A plain fluent manager may

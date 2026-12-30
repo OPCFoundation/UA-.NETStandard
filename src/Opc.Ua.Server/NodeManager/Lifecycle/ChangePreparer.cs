@@ -222,8 +222,8 @@ namespace Opc.Ua.Server
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
-                    "Historian registration during preparation requires {0} to implement " +
-                    "INodeManagerReadinessNotification.OnServerReadyAsync.",
+                    "Historian registration during preparation requires {0} to define an OnServerReady " +
+                    "step or to implement INodeManagerReadinessNotification.OnServerReadyAsync.",
                     manager.GetType().FullName ?? "(unknown)");
             }
         }

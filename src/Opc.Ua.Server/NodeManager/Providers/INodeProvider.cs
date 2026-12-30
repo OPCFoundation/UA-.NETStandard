@@ -39,15 +39,20 @@ namespace Opc.Ua.Server
     /// Everything else is opt-in: <see cref="IWritableNodeProvider"/>,
     /// <see cref="ICallableNodeProvider"/> and <see cref="IExternalReferenceTarget"/>. An
     /// operation for a capability the provider does not implement is answered by the host
-    /// (<c>Bad_NotWritable</c>, <c>Bad_NotImplemented</c>, <c>Bad_NotSupported</c>) and never
-    /// reaches it. The host also answers monitored items on the provider's nodes with
-    /// <c>Bad_NotSupported</c>.
+    /// (<c>Bad_NotWritable</c>, <c>Bad_NotImplemented</c>) and never reaches it.
+    /// </para>
+    /// <para>
+    /// The host owns the data change monitored items on the provider's nodes: it samples them with
+    /// <see cref="ReadAsync"/> at the rates of the server, applies deadbands, restores the items of
+    /// durable subscriptions after a restart and keeps the items when the provider is replaced at
+    /// runtime.
     /// </para>
     /// <para>
     /// The read and write members receive the routed operation slices of the request
     /// (<see cref="ReadOperation"/>, <see cref="WriteOperation"/>); each operation is
     /// one of the provider's own nodes, whose permissions, AccessLevel and WriteMask the
-    /// host has checked. The provider sets a result or an error on every operation.
+    /// host has checked. The provider sets a result or an error on every operation, except for
+    /// reads the metadata answers (<see cref="ReadAsync"/>).
     /// </para>
     /// </remarks>
     public interface INodeProvider
@@ -170,6 +175,20 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads attributes of the provider's nodes.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The provider answers the Value attribute. It can leave every other operation alone: the
+        /// host then answers with the metadata of the node, or with <c>Bad_AttributeIdInvalid</c>
+        /// when the metadata does not hold the attribute. Attributes that
+        /// <see cref="NodeMetadata"/> has no member for, such as Description,
+        /// MinimumSamplingInterval or IsAbstract, are the provider's to answer.
+        /// </para>
+        /// <para>
+        /// The host also reads the values of monitored items here. It reads the MinimumSamplingInterval
+        /// for itself, with a context that has no Session and no user
+        /// (<see cref="OperationContext.IsServerInitiated"/>).
+        /// </para>
+        /// </remarks>
         ValueTask ReadAsync(
             OperationContext context,
             double maxAge,
@@ -230,9 +249,17 @@ namespace Opc.Ua.Server
     /// A raw provider that keeps references other providers declare on its nodes.
     /// </summary>
     /// <remarks>
-    /// Without this capability the host logs a warning for the references other providers declare
-    /// on the provider's nodes at startup, and refuses those added later with
-    /// <c>Bad_NotSupported</c>.
+    /// When the provider is reloaded at runtime, the host adds the references that are still
+    /// declared to the replacement. Without this capability the host logs a warning for the
+    /// references other providers declare on the provider's nodes at startup, and refuses those
+    /// added later with <c>Bad_NotSupported</c>.
+    /// <para>
+    /// The host names a target on this server with its namespace index. It makes one call at a time,
+    /// so a call must not wait for another change of a reference on a node of the provider. From the
+    /// preparation of a reload until the last request of the replaced provider has completed, both
+    /// providers get every change: first the one that is replaced, then the replacement. When one of
+    /// them throws, the host takes the change back at the others with the opposite call.
+    /// </para>
     /// </remarks>
     public interface IExternalReferenceTarget
     {
@@ -240,6 +267,10 @@ namespace Opc.Ua.Server
         /// Adds references other providers declare on nodes of this provider. The host leaves out
         /// every source for which <see cref="INodeProvider.ResolveAsync"/> returns no handle.
         /// </summary>
+        /// <remarks>
+        /// A node can have one of the references already, and must not get it twice: the host also
+        /// adds a reference again when its removal failed.
+        /// </remarks>
         ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken);
 
         /// <summary>
@@ -310,12 +341,20 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context the host created.</param>
         /// <param name="provider">The provider.</param>
+        /// <param name="configuration">
+        /// The configuration of the server, whose limits apply to the monitored items on the nodes of the
+        /// provider. A node manager factory receives it together with the context.
+        /// </param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
-        public static IAsyncNodeManager Host(INodeProviderContext context, INodeProvider provider)
+        public static IAsyncNodeManager Host(
+            INodeProviderContext context,
+            INodeProvider provider,
+            ApplicationConfiguration configuration)
         {
-            return new NodeProviderNodeManager(
+            return new SampledNodeProviderNodeManager(
                 context ?? throw new ArgumentNullException(nameof(context)),
-                provider ?? throw new ArgumentNullException(nameof(provider)));
+                provider ?? throw new ArgumentNullException(nameof(provider)),
+                configuration ?? throw new ArgumentNullException(nameof(configuration)));
         }
 
         private sealed class NodeProviderFactory(
@@ -332,7 +371,7 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 INodeProvider provider = create(server, configuration) ??
                     throw new InvalidOperationException("The provider factory returned null.");
-                return new ValueTask<IAsyncNodeManager>(Host(server, provider));
+                return new ValueTask<IAsyncNodeManager>(Host(server, provider, configuration));
             }
         }
     }

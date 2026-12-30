@@ -184,11 +184,44 @@ namespace Opc.Ua.Server
                     await RollbackAsync(context, reservation, prepared, transferError).ConfigureAwait(false);
                     throw;
                 }
+
+                // everything that needs the subscription comes first: an observer can delete it, move
+                // it back or close one of the sessions. Requests of others wait until all observers
+                // were told.
+                int monitoredItemCount = CompleteTransferred(context, reservation, result);
+                if (reservation.OwnerSession != null)
+                {
+                    await NotifySourceSessionAsync(
+                        reservation.OwnerSession,
+                        subscription,
+                        monitoredItemCount).ConfigureAwait(false);
+                }
+                using (m_registry.EnterNotification(reservation.Transfer))
+                {
+                    // raise subscription event.
+                    m_raiseTransferred(subscription);
+                    await prepared.NotifyCommittedAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
             finally
             {
                 m_registry.EndTransfer(reservation.Transfer);
             }
+
+            m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session.Id);
+            return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Counts a committed transfer and fills in its result.
+        /// </summary>
+        /// <returns>The number of monitored items that moved with the subscription.</returns>
+        private static int CompleteTransferred(
+            OperationContext context,
+            Reservation reservation,
+            TransferResult result)
+        {
+            ISubscriptionPublishPipeline subscription = reservation.Subscription;
 
             // the monitored items move with the subscription (Part 5 12.13).
             int monitoredItemCount = subscription.MonitoredItemCount;
@@ -198,18 +231,6 @@ namespace Opc.Ua.Server
                     diagnostics.CurrentSubscriptionsCount++;
                     diagnostics.AddCurrentMonitoredItems(monitoredItemCount);
                 });
-
-            // raise subscription event.
-            m_raiseTransferred(subscription);
-
-            if (reservation.OwnerSession != null)
-            {
-                await NotifySourceSessionAsync(
-                    reservation.OwnerSession,
-                    subscription,
-                    monitoredItemCount,
-                    cancellationToken).ConfigureAwait(false);
-            }
 
             // Return the sequence numbers that are available for retransmission.
             result.AvailableSequenceNumbers = subscription.AvailableSequenceNumbersForRetransmission();
@@ -232,9 +253,7 @@ namespace Opc.Ua.Server
                         diagnostics.TransferredToAltClientCount++;
                     }
                 });
-
-            m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session.Id);
-            return StatusCodes.Good;
+            return monitoredItemCount;
         }
 
         /// <summary>
@@ -481,8 +500,7 @@ namespace Opc.Ua.Server
         private async ValueTask NotifySourceSessionAsync(
             ISession ownerSession,
             ISubscriptionPublishPipeline subscription,
-            int monitoredItemCount,
-            CancellationToken cancellationToken)
+            int monitoredItemCount)
         {
             Session.Resolve(ownerSession)?.UpdateDiagnostics(
                 diagnostics =>
@@ -494,7 +512,7 @@ namespace Opc.Ua.Server
             // queue the Good_SubscriptionTransferred message
             bool statusQueued = m_statusMessages.TryQueueTransferred(ownerSession.Id, subscription);
 
-            await m_registry.EnterAsync(cancellationToken).ConfigureAwait(false);
+            await m_registry.EnterAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
                 // trigger publish response to return status immediately

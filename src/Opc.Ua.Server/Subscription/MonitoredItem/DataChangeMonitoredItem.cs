@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Threading;
 using Microsoft.Extensions.Logging;
@@ -330,6 +331,7 @@ namespace Opc.Ua.Server
                 }
                 AggregationFilterHandler.Modification? aggregateChange = aggregateFilter?.PrepareChange(filterToUse);
 
+                m_settingsRevision++;
                 DiagnosticsMasks = diagnosticsMasks;
                 m_timestampsToReturn = timestampsToReturn;
                 ClientHandle = clientHandle;
@@ -598,6 +600,8 @@ namespace Opc.Ua.Server
         {
             m_lastError = null;
             m_lastValue = default;
+            // the item needs a first value again, as a new one does.
+            MarkSourceRead(0);
         }
 
         /// <summary>
@@ -680,6 +684,156 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled and does not tell how
+        /// fast it may be; 0 stands for a source that reports the changes itself.
+        /// </summary>
+        internal const int PolledSourceInterval = 1;
+
+        /// <summary>
+        /// The shortest interval in milliseconds the polled source of the item tells it supports, or 0 when it
+        /// does not tell one. The <see cref="MinimumSamplingInterval"/> counts in whole milliseconds and cannot
+        /// tell an interval of 1 or less from none.
+        /// </summary>
+        internal double DeclaredMinimumInterval => Volatile.Read(ref m_declaredMinimumInterval);
+
+        /// <summary>
+        /// When the source was last asked for the value of this item, as a timestamp, or 0 when it never was.
+        /// The item keeps it when it is polled at another rate from now on.
+        /// </summary>
+        internal long LastSourceRead => Volatile.Read(ref m_lastSourceRead);
+
+        /// <summary>
+        /// Remembers when the source is asked for the value of this item.
+        /// </summary>
+        internal void MarkSourceRead(long timestamp)
+        {
+            Volatile.Write(ref m_lastSourceRead, timestamp);
+        }
+
+        /// <summary>
+        /// Continues with a source that is polled at the given interval, whatever the previous one did, and
+        /// queues the value that was read for the user of the context.
+        /// </summary>
+        /// <param name="context">The context the source was asked with.</param>
+        /// <param name="range">The EURange a deadband in percent refers to, if the filter needs it.</param>
+        /// <param name="samplingInterval">The interval at which the source is polled.</param>
+        /// <param name="minimumInterval">The shortest interval the source supports, if it tells one.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <returns>
+        /// <c>false</c> when the item belongs to another user by now, who may see neither the value nor the
+        /// range. The item has no polled source then, until the source was asked again for the new user.
+        /// </returns>
+        internal bool TryContinue(
+            OperationContext context,
+            Range? range,
+            double samplingInterval,
+            double minimumInterval,
+            in DataValue value,
+            ServiceResult? error,
+            bool ignoreFilters)
+        {
+            lock (m_lock)
+            {
+                double previousRange = m_range;
+                RangeSubscriber? previousSubscriber = m_rangeSubscriber;
+                if (m_isDisposed || TryAdmitLocked(context))
+                {
+                    SetRangeLocked(context, range);
+                    m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
+                    SetDeclaredMinimumInterval(minimumInterval);
+                    SetSamplingInterval(samplingInterval);
+                    m_dataChangeQueueHandler?.SetSamplingInterval(m_samplingInterval);
+                    if (QueueValueIfCurrent(context, in value, error, ignoreFilters))
+                    {
+                        return true;
+                    }
+                }
+                m_range = previousRange;
+                m_rangeSubscriber = previousSubscriber;
+                m_sourceSamplingInterval = 0;
+                SetDeclaredMinimumInterval(0);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether the filter of the item needs no EURange, or has the one that was read for the subscriber of
+        /// the context. Another session, user or secure channel may not be allowed to read it.
+        /// </summary>
+        /// <param name="context">The context of the subscriber.</param>
+        /// <param name="filter">The filter that needs the EURange, when the item does not have it.</param>
+        internal bool HasRangeFor(OperationContext context, [NotNullWhen(false)] out DataChangeFilter? filter)
+        {
+            lock (m_lock)
+            {
+                filter = FilterToUse as DataChangeFilter;
+                return filter is not { DeadbandType: (uint)DeadbandType.Percent } ||
+                    m_rangeSubscriber?.IsSubscriberOf(context) == true;
+            }
+        }
+
+        /// <summary>
+        /// Takes over the EURange that was read for the subscriber of a context, unless another source serves
+        /// the item by now.
+        /// </summary>
+        /// <param name="context">The context the EURange was read with.</param>
+        /// <param name="range">The EURange, or null when the filter does not need it.</param>
+        /// <param name="sourceRevision">The source the EURange was read from.</param>
+        internal void SetRange(OperationContext context, Range? range, long sourceRevision)
+        {
+            lock (m_lock)
+            {
+                if (m_sourceRevision == sourceRevision)
+                {
+                    SetRangeLocked(context, range);
+                }
+            }
+        }
+
+        private void SetRangeLocked(OperationContext context, Range? range)
+        {
+            if (range != null)
+            {
+                m_range = range.High - range.Low;
+                m_rangeSubscriber = new RangeSubscriber(context);
+            }
+        }
+
+        private void SetDeclaredMinimumInterval(double minimumInterval)
+        {
+            Volatile.Write(
+                ref m_declaredMinimumInterval, minimumInterval > 0 ? Math.Min(minimumInterval, int.MaxValue) : 0);
+        }
+
+        /// <summary>
+        /// Changes the shortest interval the source supports, unless the source reports its changes itself.
+        /// </summary>
+        internal void SetMinimumSamplingInterval(double minimumInterval)
+        {
+            lock (m_lock)
+            {
+                if (m_sourceSamplingInterval != 0)
+                {
+                    m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
+                    SetDeclaredMinimumInterval(minimumInterval);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The <see cref="MinimumSamplingInterval"/> of an item whose source is polled.
+        /// </summary>
+        /// <param name="minimumInterval">The shortest interval the source supports, if it tells one.</param>
+        internal static int ToPolledSourceInterval(double minimumInterval)
+        {
+            return minimumInterval > PolledSourceInterval
+                ? (int)Math.Min(Math.Ceiling(minimumInterval), int.MaxValue)
+                : PolledSourceInterval;
+        }
+
+        /// <summary>
         /// Prepares an aggregate calculator before the node manager commits a monitored-item modification.
         /// </summary>
         internal AggregationFilterHandler.Modification? PrepareAggregateModification(ServerAggregateFilter filter)
@@ -730,40 +884,78 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Admits a value only if the identity used to authorize its read still owns this item.
         /// </summary>
-        internal void QueueValueIfCurrent(
+        /// <param name="context">The context the value was read with.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <param name="initialValue">Whether it is the first value of the item.</param>
+        /// <param name="sourceEmission">The admission of the source, if the caller holds one.</param>
+        /// <param name="sampleTime">
+        /// The timestamp from which on the source was asked, or 0 when the order of the values does not depend
+        /// on it. A value is dropped when the item has one whose source was asked later.
+        /// </param>
+        /// <returns>
+        /// <c>false</c> when the identity changed: the value is not queued and needs a new
+        /// authorization.
+        /// </returns>
+        internal bool QueueValueIfCurrent(
             OperationContext context,
             in DataValue value,
             ServiceResult? error,
             bool ignoreFilters = false,
             bool initialValue = false,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
+            long sampleTime = 0)
         {
             lock (m_lock)
             {
                 if (m_isDisposed)
                 {
-                    return;
+                    return true;
                 }
-                ISession? session = Session ?? context.Session;
-                if (!ReferenceEquals(context.Session, session) ||
-                    !NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+                if (!TryAdmitLocked(context))
                 {
-                    return;
+                    return false;
                 }
-                if (m_subscription == null)
+                if (sampleTime != 0)
                 {
-                    if (m_notificationEpoch.IsStale)
+                    if (sampleTime < m_lastSampleTime)
                     {
-                        ClearQueuedNotifications();
+                        return true;
                     }
-                    m_notificationEpoch = new NotificationEpoch(session, context.NotificationAuthorization);
+                    m_lastSampleTime = sampleTime;
                 }
                 QueueAdmittedValue(value, error, ignoreFilters, initialValue, sourceEmission);
-                if (!NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+                if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
+                {
+                    ClearQueuedNotifications();
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Whether the identity a value was authorized for still owns this item. An item that is not
+        /// part of its subscription yet belongs to that identity from now on.
+        /// </summary>
+        private bool TryAdmitLocked(OperationContext context)
+        {
+            ISession? session = Session ?? context.Session;
+            if (!ReferenceEquals(context.Session, session) ||
+                !NotificationAuthorization.IsCurrent(session, context.NotificationAuthorization))
+            {
+                return false;
+            }
+            if (m_subscription == null)
+            {
+                if (m_notificationEpoch.IsStale)
                 {
                     ClearQueuedNotifications();
                 }
+                m_notificationEpoch = new NotificationEpoch(session, context.NotificationAuthorization);
             }
+            return true;
         }
 
         private void QueueAdmittedValue(
@@ -1406,6 +1598,10 @@ namespace Opc.Ua.Server
         private string? m_indexRange;
         private NumericRange m_parsedIndexRange;
         private double m_range;
+        private RangeSubscriber? m_rangeSubscriber;
+        private double m_declaredMinimumInterval;
+        private long m_lastSourceRead;
+        private long m_lastSampleTime;
         private DataValue m_lastValue;
         private bool m_lastValueOptional;
         private ServiceResult? m_lastError;
@@ -1415,5 +1611,28 @@ namespace Opc.Ua.Server
         private readonly IDataChangeMonitoredItemQueue? m_restoredDataChangeQueue;
         private bool m_semanticsChanged;
         private bool m_structureChanged;
+
+        /// <summary>
+        /// The subscriber a source was asked for: its session as long as the grants stay the same, and its secure
+        /// channel, or the owner of an item that belongs to no session.
+        /// </summary>
+        private sealed class RangeSubscriber(OperationContext context)
+        {
+            public bool IsSubscriberOf(OperationContext other)
+            {
+                return ReferenceEquals(m_authorization, other.NotificationAuthorization) &&
+                    (m_authorization != null || ReferenceEquals(m_identity, other.UserIdentity)) &&
+                    m_secureChannelId == GetSecureChannelId(other);
+            }
+
+            private static string GetSecureChannelId(OperationContext context)
+            {
+                return context.ChannelContext?.SecureChannelId ?? string.Empty;
+            }
+
+            private readonly NotificationAuthorization? m_authorization = context.NotificationAuthorization;
+            private readonly IUserIdentity? m_identity = context.UserIdentity;
+            private readonly string m_secureChannelId = GetSecureChannelId(context);
+        }
     }
 }

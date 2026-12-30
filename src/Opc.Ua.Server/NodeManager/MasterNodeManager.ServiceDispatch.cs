@@ -80,6 +80,12 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
+        bool IRequestRouting.IsOverridden(OperationContext context, NodeId nodeId)
+        {
+            return m_serviceDispatch.IsOverridden(context, nodeId);
+        }
+
+        /// <inheritdoc/>
         ValueTask<NodeState?> IRequestRouting.FindNodeInAddressSpaceAsync(
             OperationContext context,
             NodeId nodeId,

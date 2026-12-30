@@ -211,7 +211,6 @@ namespace Opc.Ua.Server
                 // Operations enter without the lock: publish the flag before counting them, so
                 // an operation entering now either is counted here or reads the flag and backs out.
                 Interlocked.MemoryBarrier();
-                CompleteOperationsDrainLocked();
             }
             RevokeSecurityAdminCallPermissions();
             m_valuePublicationShutdown.Cancel();
@@ -289,14 +288,29 @@ namespace Opc.Ua.Server
                 ExitNodeManagerOperation(slot);
                 lock (m_operationLifetimeLock)
                 {
-                    if (previous?.Active != true &&
-                        (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
+                    if (previous?.Active != true && !IsInTeardownCallbackLocked())
                     {
                         throw new ObjectDisposedException(GetType().Name);
                     }
                     m_lockedOperationCount++;
                     context = new NodeManagerOperationContext(previous, kLockedOperationSlot);
                 }
+            }
+            m_operationContext.Value = context;
+            return new NodeManagerOperation(this, context);
+        }
+
+        /// <summary>
+        /// Admits a part of the teardown, also when the disposal has begun: what it calls keeps access
+        /// to the manager, and the disposal releases the resources after it.
+        /// </summary>
+        private NodeManagerOperation BeginTeardownOperation()
+        {
+            NodeManagerOperationContext context;
+            lock (m_operationLifetimeLock)
+            {
+                m_lockedOperationCount++;
+                context = new NodeManagerOperationContext(m_operationContext.Value, kLockedOperationSlot);
             }
             m_operationContext.Value = context;
             return new NodeManagerOperation(this, context);
@@ -335,8 +349,7 @@ namespace Opc.Ua.Server
         {
             lock (m_operationLifetimeLock)
             {
-                if (m_disposed && m_operationContext.Value?.Active != true &&
-                    (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
+                if (m_disposed && m_operationContext.Value?.Active != true && !IsInTeardownCallbackLocked())
                 {
                     throw new ObjectDisposedException(GetType().Name);
                 }
@@ -430,12 +443,27 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Signals the disposal drain once no operation is admitted. No slot admission can stick
-        /// after the disposal flag is published, so a zero sum read under the lock is final.
+        /// Waits until no operation is admitted. The disposal calls it after the deactivating steps:
+        /// what they start can outlive them and still use the resources.
+        /// </summary>
+        private Task<bool> DrainOperationsAsync()
+        {
+            lock (m_operationLifetimeLock)
+            {
+                m_operationsDrained ??= new TaskCompletionSource<bool>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+                CompleteOperationsDrainLocked();
+                return m_operationsDrained.Task;
+            }
+        }
+
+        /// <summary>
+        /// Signals the disposal drain, once it waits, when no operation is admitted. No slot admission
+        /// can stick after the disposal flag is published, so a zero sum read under the lock is final.
         /// </summary>
         private void CompleteOperationsDrainLocked()
         {
-            if (m_disposed && m_lockedOperationCount == 0 && m_operationCount.Count == 0)
+            if (m_operationsDrained != null && m_lockedOperationCount == 0 && m_operationCount.Count == 0)
             {
                 m_operationsDrained.TrySetResult(true);
             }
@@ -448,15 +476,21 @@ namespace Opc.Ua.Server
         {
             try
             {
-                await m_operationsDrained.Task.ConfigureAwait(false);
+                // before the drain: what the steps stop can hold an operation, and so can what they start.
+                EnterTeardownCallback();
+                List<Exception> errors;
+                try
+                {
+                    errors = await DeactivateAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    ExitTeardownCallback();
+                }
+                await DrainOperationsAsync().ConfigureAwait(false);
                 DisposeSessionClosingHandlers();
                 DisposeValueReadAuthorizations();
-                var errors = new List<Exception>();
-                lock (m_operationLifetimeLock)
-                {
-                    m_disposeAsyncCoreActive = true;
-                }
-                m_disposeAsyncCoreContext.Value = true;
+                EnterTeardownCallback();
                 try
                 {
                     await DisposeAsyncCore().ConfigureAwait(false);
@@ -468,11 +502,7 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    m_disposeAsyncCoreContext.Value = false;
-                    lock (m_operationLifetimeLock)
-                    {
-                        m_disposeAsyncCoreActive = false;
-                    }
+                    ExitTeardownCallback();
                 }
                 // admitted operations (writes included) have drained: no node lock is held.
                 try
@@ -503,6 +533,8 @@ namespace Opc.Ua.Server
                 m_valuePublicationShutdown.Dispose();
                 await DisposeOwnedResourceAsync(m_componentCacheSemaphore,
                     () => m_componentCache?.Clear(), errors).ConfigureAwait(false);
+                // a manager whose definition was never built owns nothing yet.
+                await RunReleaseStepsAsync(BuiltDefinition?.DisposeSteps ?? [], errors).ConfigureAwait(false);
                 if (errors.Count > 0)
                 {
                     m_disposalCompleted.TrySetException(
@@ -517,6 +549,62 @@ namespace Opc.Ua.Server
             {
                 m_logger.NodeManagerDeferredCleanupFailed(ex);
                 m_disposalCompleted.TrySetException(ex);
+            }
+        }
+
+        /// <summary>
+        /// Admits the calls a callback of the disposal makes to the manager from this flow.
+        /// </summary>
+        private void EnterTeardownCallback()
+        {
+            object callback = new();
+            lock (m_operationLifetimeLock)
+            {
+                m_teardownCallback = callback;
+            }
+            m_disposeAsyncCoreContext.Value = callback;
+        }
+
+        /// <summary>
+        /// Whether this flow belongs to the callback of the disposal that runs now, and not to an
+        /// earlier one that it outlived.
+        /// </summary>
+        private bool IsInTeardownCallbackLocked()
+        {
+            return m_teardownCallback != null &&
+                ReferenceEquals(m_teardownCallback, m_disposeAsyncCoreContext.Value);
+        }
+
+        /// <summary>
+        /// Ends the admission of <see cref="EnterTeardownCallback"/>.
+        /// </summary>
+        private void ExitTeardownCallback()
+        {
+            m_disposeAsyncCoreContext.Value = null;
+            lock (m_operationLifetimeLock)
+            {
+                m_teardownCallback = null;
+            }
+        }
+
+        /// <summary>
+        /// Runs steps of the definition in reverse registration order and collects their failures.
+        /// </summary>
+        private async ValueTask RunReleaseStepsAsync(
+            IReadOnlyList<Func<ValueTask>> steps,
+            List<Exception> errors)
+        {
+            for (int ii = steps.Count - 1; ii >= 0; ii--)
+            {
+                try
+                {
+                    await steps[ii]().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    m_logger.NodeManagerDeferredCleanupFailed(ex);
+                    errors.Add(ex);
+                }
             }
         }
 
@@ -814,6 +902,15 @@ namespace Opc.Ua.Server
                 NodeProviderNodeManager.EnsureKeepsExternalReferences(sourceManager, sourceId);
             }
             var reference = new LocalReference(sourceId, referenceTypeId, isInverse, target.NodeId);
+            if (stagingServer?.IsStaging != true &&
+                TryStageReference(sourceId, referenceTypeId, isInverse, target.NodeId))
+            {
+                // an activated step runs: a later one can still fail the activation, so other
+                // managers get the reference from the host once every step succeeded.
+                target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
+                localSource?.AddReferenceIfMissing(referenceTypeId, isInverse, target.NodeId);
+                return;
+            }
             if (stagingServer?.IsStaging == true)
             {
                 target.AddReferenceIfMissing(referenceTypeId, !isInverse, sourceId);
@@ -1173,13 +1270,19 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called after an existing monitored item attaches to this manager.
         /// </summary>
-        protected virtual ValueTask OnMonitoredItemAttachedAsync(
+        protected virtual async ValueTask OnMonitoredItemAttachedAsync(
             ServerSystemContext context,
             NodeHandle handle,
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            return default;
+            // an observer that fails refuses the item, unlike for what has happened already.
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                await observers[ii].OnMonitoredItemAttachedAsync(context, handle, monitoredItem, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -1191,7 +1294,11 @@ namespace Opc.Ua.Server
             IMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            return default;
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemDetachedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -1423,14 +1530,43 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Resolves the current node and attaches an existing sampled item to its monitoring manager.
+        /// Resolves the current node and attaches an existing sampled item to its monitoring manager. A client
+        /// can modify the item until it is bound: what was found out for the settings it had before does not
+        /// count then, and the item is validated again.
         /// </summary>
-        /// <exception cref="AggregateException"></exception>
-        /// <exception cref="InvalidOperationException">The adopted source has no generation.</exception>
         private async ValueTask<(ServiceResult Result, bool Changed)> AdoptMonitoredItemSourceAsync(
             IMonitoredItem monitoredItem,
             MonitoredItemAdoption adoption,
             CancellationToken cancellationToken = default)
+        {
+            IMonitoredItemGenerationBinding? binding = MonitoredItemBinding.Find(monitoredItem);
+            for (int ii = 1; ; ii++)
+            {
+                long sourceRevision = adoption.SourceRevision;
+                long? settingsRevision = binding?.SettingsRevision;
+                adoption.SettingsRevision = settingsRevision;
+                (ServiceResult result, bool changed) = await AdoptValidatedItemSourceAsync(
+                    monitoredItem, adoption, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsGood(result) ||
+                    ii == kMaxAdoptions ||
+                    binding == null ||
+                    binding.SourceRevision != sourceRevision ||
+                    binding.SettingsRevision == settingsRevision)
+                {
+                    return (result, changed);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Validates an item and binds it, unless a client has modified it since the attempt began.
+        /// </summary>
+        /// <exception cref="AggregateException"></exception>
+        /// <exception cref="InvalidOperationException">The adopted source has no generation.</exception>
+        private async ValueTask<(ServiceResult Result, bool Changed)> AdoptValidatedItemSourceAsync(
+            IMonitoredItem monitoredItem,
+            MonitoredItemAdoption adoption,
+            CancellationToken cancellationToken)
         {
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             if (m_monitoredItemManager is not IMonitoredItemSourceManager lifecycle ||
@@ -1665,7 +1801,7 @@ namespace Opc.Ua.Server
                 monitoredItem.QueueSize,
                 filter,
                 cancellationToken).ConfigureAwait(false);
-            return result.StatusCode;
+            return MonitoredItemFilterValidation.ToAttachResult(result.StatusCode);
         }
 
         private static bool CanSubscribeToEvents(NodeState source)
@@ -2342,10 +2478,11 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// Defaults to <c>false</c> so that existing node managers do not
-        /// accept NodeManagement service requests. Sub-classes override this
-        /// property to opt in.
+        /// accept NodeManagement service requests. A manager opts in with
+        /// <see cref="AddressSpaceDefinitionBuilder.AllowNodeManagement"/>, or by
+        /// overriding this property.
         /// </remarks>
-        public virtual bool AllowNodeManagement => false;
+        public virtual bool AllowNodeManagement => Definition.AllowsNodeManagement;
 
         /// <inheritdoc/>
         public virtual ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
@@ -4923,7 +5060,33 @@ namespace Opc.Ua.Server
         public virtual async ValueTask DeleteAddressSpaceAsync(
             CancellationToken cancellationToken = default)
         {
-            await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+            List<Exception> failures = await DeactivateAsync().ConfigureAwait(false);
+            try
+            {
+                await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception error) when (failures.Count > 0 && error is not OutOfMemoryException)
+            {
+                failures.Add(error);
+            }
+            ThrowReleaseFailures(failures);
+        }
+
+        /// <summary>
+        /// Preserves all release failures after every owned resource has had a cleanup attempt.
+        /// </summary>
+        private protected static void ThrowReleaseFailures(List<Exception> failures)
+        {
+            if (failures.Count == 1)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+            }
+            if (failures.Count > 1)
+            {
+                throw new AggregateException(
+                    "One or more resources of the node manager failed to release.",
+                    failures);
+            }
         }
 
         /// <summary>
@@ -7855,7 +8018,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         protected virtual IHistorianProvider? GetHistorianProvider(NodeState node)
         {
-            return Definition.Historian;
+            return Definition.HistorianSelector?.Invoke(node);
         }
 
         /// <summary>
@@ -11822,6 +11985,17 @@ namespace Opc.Ua.Server
             ExtensionObject filter,
             CancellationToken cancellationToken = default)
         {
+            IReadOnlyList<MonitoringFilterValidator> validators = Definition.FilterValidators;
+            for (int ii = 0; !filter.IsNull && ii < validators.Count; ii++)
+            {
+                StatusCode refused = await validators[ii](
+                    context, handle, attributeId, filter, cancellationToken).ConfigureAwait(false);
+                if (StatusCode.IsBad(refused))
+                {
+                    return new ValidateMonitoringFilterResult { StatusCode = refused };
+                }
+            }
+
             ValidateMonitoringFilterResult result = MonitoredItemFilterValidation.Validate(
                 Server, context, handle.Node, attributeId, filter);
             if (StatusCode.IsGood(result.StatusCode) && result.FilterToUse is ServerAggregateFilter aggregate)
@@ -12474,6 +12648,69 @@ namespace Opc.Ua.Server
 
             // do any post processing.
             await OnMonitoredItemsTransferredAsync(systemContext, transferredItems, cancellationToken).ConfigureAwait(false);
+
+            if (transferredItems.Count == 0 || Definition.Observers.Count == 0)
+            {
+                return;
+            }
+            var transferred = transferredItems.ToArrayOf();
+            // a sub-class can keep its items elsewhere; they do not count as deleted.
+            HashSet<IMonitoredItem> kept = [.. transferredItems.Where(item => !IsMonitored(item))];
+            NodeId destination = context.SessionId;
+            if (transferOptions.Committed is { } committed)
+            {
+                // the items still belong to the old session, and the transfer can fail.
+                committed.Enqueue(NotifyTransferredAsync);
+            }
+            else
+            {
+                await NotifyTransferredAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            async ValueTask NotifyTransferredAsync(CancellationToken ct)
+            {
+                try
+                {
+                    using NodeManagerOperation notification = BeginNodeManagerOperation();
+                    await NotifyObserversAsync(
+                        (systemContext, transferred),
+                        (observer, items, token) =>
+                        {
+                            // another request, or an observer that was told before, can have deleted
+                            // them or moved them on.
+                            ArrayOf<IMonitoredItem> current = items.transferred.Filter(IsCurrent);
+                            return current.Count == 0
+                                ? default
+                                : observer.OnMonitoredItemsTransferredAsync(items.systemContext, current, token);
+                        },
+                        ct).ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // the manager is gone, and its items with it.
+                }
+            }
+
+            bool IsCurrent(IMonitoredItem item)
+            {
+                if (kept.Contains(item)
+                    ? MonitoredItemBinding.TryGet(item, out IMonitoredItemGenerationBinding? binding) &&
+                        (binding.IsRemoved || binding.IsDisposed)
+                    : !IsMonitored(item))
+                {
+                    return false;
+                }
+                // a caller that does not tell when it commits still has the items in the old session.
+                return transferOptions.Committed == null ||
+                    transferOptions.KeepsSession ||
+                    (item.Session?.Id ?? NodeId.Null) == destination;
+            }
+
+            bool IsMonitored(IMonitoredItem item)
+            {
+                return m_monitoredItemManager.MonitoredItems.TryGetValue(item.Id, out IMonitoredItem? current) &&
+                    ReferenceEquals(current, item);
+            }
         }
 
         /// <summary>
@@ -14206,10 +14443,10 @@ namespace Opc.Ua.Server
         private readonly Lock m_operationLifetimeLock = new();
 
         /// <summary>
-        /// Completes once admission is closed and every admitted operation has exited.
+        /// Completes once every admitted operation has exited. The disposal sets it when it begins to
+        /// wait, see <see cref="DrainOperationsAsync"/>.
         /// </summary>
-        private readonly TaskCompletionSource<bool> m_operationsDrained =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource<bool>? m_operationsDrained;
 
         /// <summary>
         /// Publishes the shared cleanup result awaited by every asynchronous disposal caller.
@@ -14222,12 +14459,12 @@ namespace Opc.Ua.Server
         /// </summary>
         // Ambient (keep): admits calls a DisposeAsyncCore override makes through the public, context-free manager
         // API.
-        private readonly AsyncLocal<bool> m_disposeAsyncCoreContext = new();
+        private readonly AsyncLocal<object?> m_disposeAsyncCoreContext = new();
 
         /// <summary>
         /// Limits teardown access to the callback's lifetime, rejecting captured contexts afterward.
         /// </summary>
-        private volatile bool m_disposeAsyncCoreActive;
+        private object? m_teardownCallback;
 
         /// <summary>
         /// Counts admitted operations until their semaphore work and deferred callbacks finish.
@@ -14301,6 +14538,12 @@ namespace Opc.Ua.Server
 
         private const byte kHistoryAccessMask = AccessLevels.HistoryRead | AccessLevels.HistoryWrite;
         private const int kMaxInitialHistoryPages = 100_000;
+
+        /// <summary>
+        /// How often an item is validated in a row for an adoption when a client modifies it each time.
+        /// </summary>
+        private const int kMaxAdoptions = 10;
+
         private const int kMaxInitialHistoryValues = 100_000;
 
         /// <summary>

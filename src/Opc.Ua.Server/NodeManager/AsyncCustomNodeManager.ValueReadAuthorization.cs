@@ -537,6 +537,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether the value of an attribute depends on the user, so it has to be read for each
+        /// subscriber.
+        /// </summary>
+        public static bool DependsOnUser(uint attributeId)
+        {
+            return attributeId is Attributes.UserAccessLevel or
+                Attributes.UserWriteMask or
+                Attributes.UserExecutable or
+                Attributes.UserRolePermissions;
+        }
+
+        /// <summary>
         /// Applies <see cref="UserWriteMaskPermissions.RestrictAsync"/> to the value of a monitored
         /// UserWriteMask, so a notification reports the same mask as a Read of the subscriber. The
         /// value of any other attribute is returned unchanged.
