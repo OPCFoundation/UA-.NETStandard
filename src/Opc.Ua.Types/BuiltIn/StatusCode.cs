@@ -234,6 +234,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The symbol, unless it is the shared one of a known status code.
+        /// </summary>
+        internal string? OwnSymbolicId =>
+            SymbolicId != null &&
+            !(TryGetInternedStatusCode(Code, out StatusCode known) && ReferenceEquals(known.SymbolicId, SymbolicId))
+                ? SymbolicId
+                : null;
+
+        /// <summary>
         /// The entire 32-bit status value.
         /// </summary>
         public uint Code { get; }

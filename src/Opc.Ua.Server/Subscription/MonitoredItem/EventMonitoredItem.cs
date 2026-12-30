@@ -871,8 +871,8 @@ namespace Opc.Ua.Server
                     : eventManager.RegisterEventFields(fields.EventFields, instance);
             }
             var queuedEvent = new QueuedEvent(fields, instance, stamp);
-            return sharedEvaluation != null
-                ? sharedEvaluation.WithValueSize(queuedEvent, eventFieldValues)
+            return sharedEvaluation != null && m_eventQueueHandler?.HasBudget == true
+                ? sharedEvaluation.WithValueSize(m_server.DefaultSystemContext, queuedEvent, eventFieldValues)
                 : queuedEvent;
         }
 
@@ -1225,7 +1225,7 @@ namespace Opc.Ua.Server
         {
             if (!m_eventQueueHandler!.HasBudget && m_subscription is Subscription subscription)
             {
-                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget);
+                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget, m_server.DefaultSystemContext);
             }
         }
 

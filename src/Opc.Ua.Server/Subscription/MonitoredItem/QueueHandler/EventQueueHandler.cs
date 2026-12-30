@@ -314,7 +314,8 @@ namespace Opc.Ua.Server
         /// A durable queue is not charged: its factory decides how much of it is kept in memory.
         /// </summary>
         /// <param name="budget">The budget of the subscription.</param>
-        internal void UseBudget(EventQueueBudget budget)
+        /// <param name="context">The system context, used to visit the values of the events.</param>
+        internal void UseBudget(EventQueueBudget budget, ISystemContext context)
         {
             if (m_lease != null || m_eventQueue.IsDurable)
             {
@@ -322,6 +323,7 @@ namespace Opc.Ua.Server
             }
 
             m_lease = new EventQueueLease(budget);
+            m_systemContext = context;
             int queued = m_eventQueue.ItemsInQueue;
             if (queued > 0)
             {
@@ -347,11 +349,11 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Returns the event with the size of its values.
         /// </summary>
-        private static QueuedEvent Measure(in QueuedEvent fields)
+        private QueuedEvent Measure(in QueuedEvent fields)
         {
             return fields.IsMeasured
                 ? fields
-                : fields.WithValueSize(EventValueSize.Measure(fields.Handle, fields.EventFields));
+                : fields.WithValueSize(EventValueSize.Measure(m_systemContext!, fields.Handle, fields.EventFields));
         }
 
         /// <summary>
@@ -421,7 +423,8 @@ namespace Opc.Ua.Server
         /// Makes sure that the budget has room for an event with <paramref name="fieldCount"/>
         /// fields. An exhausted budget is an overflow of this queue (Part 4 5.13.1.5): with
         /// discardOldest TRUE the oldest events make room, and when there are none, or with
-        /// discardOldest FALSE, the incoming event is discarded. The size of the values is
+        /// discardOldest FALSE, the incoming event is discarded. So is an event that does not
+        /// fit in the empty budget, for which no other event makes room. The size of the values is
         /// charged by <see cref="QueueEvent"/>, once the fields are known.
         /// </summary>
         /// <param name="fieldCount">The number of fields of the incoming event.</param>
@@ -443,7 +446,7 @@ namespace Opc.Ua.Server
                 {
                     m_logger.EventQueueMemoryExhausted(m_eventQueue.MonitoredItemId, m_lease.Budget.Reserved);
                 }
-                if (!m_discardOldest || !DiscardOldestEvent())
+                if (!m_discardOldest || !m_lease.Budget.CanHold(cost) || !DiscardOldestEvent())
                 {
                     TrackDiscardedEvent(handle);
                     ReportDiscardedEvents(1);
@@ -504,17 +507,26 @@ namespace Opc.Ua.Server
         /// <exception cref="InvalidOperationException"></exception>
         public virtual void QueueEvent(QueuedEvent fields)
         {
-            // make space in the queue.
-            if (m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize)
+            bool full = m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize;
+            if (full && !m_discardOldest)
             {
-                if (!m_discardOldest)
-                {
-                    // the incoming event is lost.
-                    TrackDiscardedEvent(fields.Handle);
-                    ReportDiscardedEvents(1);
-                    throw new InvalidOperationException(
-                        "Queue is full and no discarding of old values is allowed");
-                }
+                // the incoming event is lost.
+                TrackDiscardedEvent(fields.Handle);
+                ReportDiscardedEvents(1);
+                throw new InvalidOperationException(
+                    "Queue is full and no discarding of old values is allowed");
+            }
+
+            long cost = 0;
+            if (m_lease != null)
+            {
+                fields = Measure(fields);
+                cost = EventQueueLease.GetCost(fields);
+            }
+
+            // make space in the queue, unless the incoming event is too large for the budget.
+            if (full && m_lease?.Budget.CanHold(cost) != false)
+            {
                 DiscardOldestEvent();
                 ReportDiscardedEvents(1);
             }
@@ -525,8 +537,6 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            fields = Measure(fields);
-            long cost = EventQueueLease.GetCost(fields);
             if (TryReserveMemory(cost, fields.Handle))
             {
                 m_eventQueue.Enqueue(fields);
@@ -846,6 +856,7 @@ namespace Opc.Ua.Server
         private readonly IEventMonitoredItemQueue m_eventQueue;
         private readonly ILogger m_logger;
         private EventQueueLease? m_lease;
+        private ISystemContext? m_systemContext;
     }
 
     /// <summary>

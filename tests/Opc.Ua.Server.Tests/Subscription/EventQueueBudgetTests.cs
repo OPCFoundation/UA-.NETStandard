@@ -536,12 +536,12 @@ namespace Opc.Ua.Server.Tests
             var budget = new EventQueueBudget(4 * small);
             using var queue = new EventQueueHandler(false, m_queueFactory, 1, m_serverMock.Object.Telemetry);
             queue.SetQueueSize(10, true);
-            queue.UseBudget(budget);
+            queue.UseBudget(budget, m_serverMock.Object.DefaultSystemContext);
             queue.QueueEvent(NewEvent(1));
             queue.QueueEvent(NewEvent(1));
             Assert.That(budget.TryReserve(4 * small - budget.Reserved), Is.True, "Other queues use the rest.");
 
-            queue.QueueEvent(NewEvent(1000));
+            queue.QueueEvent(NewEvent((int)((4 * small - EventQueueLease.GetCost(0)) / 24)));
 
             Assert.That(queue.ItemsInQueue, Is.Zero);
             Assert.That(queue.Overflow, Is.True);

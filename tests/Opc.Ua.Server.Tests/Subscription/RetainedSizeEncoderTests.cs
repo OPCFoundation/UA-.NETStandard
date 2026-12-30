@@ -4,7 +4,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Xml;
 using NUnit.Framework;
+using Opc.Ua.Encoders;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -54,6 +57,42 @@ namespace Opc.Ua.Server.Tests
                 "UndecodedStructure", 5_060,
                 _ => new Variant(new ExtensionObject(new ExpandedNodeId(9999u), ByteString.From(new byte[5000]))));
 
+            yield return Case(
+                "Decimal", 1_080,
+                _ => new Variant(new ExtensionObject(new Decimal(BigInteger.Pow(2, 8000), 0))));
+            yield return Case(
+                "ViewOfArray", 40_048, _ => new Variant(new int[10_000].ToArrayOf().Slice(3, 1)));
+            yield return Case(
+                "ViewOfStrings", 201_000,
+                i => new Variant(
+                    Enumerable.Range(0, 100).Select(j => Text(i + j, 1000)).ToArray().ToArrayOf().Slice(1, 1)));
+            yield return Case(
+                "ViewsOfByteString", 20_200,
+                _ =>
+                {
+                    ByteString bytes = ByteString.From(new byte[20_000]);
+                    return new Variant(new ByteString[] { bytes.Slice(1), bytes.Slice(20_000) }.ToArrayOf());
+                });
+            yield return Case(
+                "Symbols", 20_500,
+                i => new Variant(
+                    Enumerable.Range(0, 10).Select(j => new StatusCode(1, Text(i + j, 1000))).ToArray().ToArrayOf()));
+            yield return Case(
+                "EnumSymbols", 20_500,
+                i => new Variant(
+                    Enumerable.Range(0, 10).Select(j => new EnumValue(1, Text(i + j, 1000))).ToArray().ToArrayOf()));
+            yield return Case(
+                "BracketsInTranslation", 400_000,
+                _ => new Variant(new LocalizedText("mul", "{\"t\":[[\"en\",\"\\\"" + new string('[', 100_000) + "\"]]}")));
+            yield return Case(
+                "CopiedTranslations", 210_000,
+                i => new Variant(new LocalizedText(
+                    "key", new Dictionary<string, string> { ["en"] = "a", ["de"] = Text(i, 100_000) }).Copy()));
+            yield return Case(
+                "DecodedTranslations", 400_400,
+                i => new Variant(new LocalizedText(
+                    "key", "mul", "{\"t\":[[\"en\",\"a\"],[\"de\",\"" + Text(i, 100_000) + "\"]]}")));
+
             static TestCaseData Case(string name, int retained, Func<int, Variant> create)
             {
                 return new TestCaseData(retained, create).SetArgDisplayNames(name);
@@ -82,6 +121,84 @@ namespace Opc.Ua.Server.Tests
         {
             Variant[] values = [Variant.Null, new(1), new(1.5), new(true), new(DateTimeUtc.Now), new(new NodeId(5))];
             Assert.That(values.Select(value => RetainedSizeEncoder.Estimate(value)), Is.All.Zero);
+        }
+
+        /// <summary>
+        /// Values that contain themselves, or are nested deeper than any encoder accepts,
+        /// do not fit in any budget.
+        /// </summary>
+        [Test]
+        public void EndlessValuesHaveTheLargestSize()
+        {
+            var cycle = new Variant[2];
+            cycle[0] = cycle[1] = new Variant(cycle.ToArrayOf());
+            Assert.That(RetainedSizeEncoder.Estimate(cycle[0]), Is.LessThan(500), "One array, counted once.");
+            cycle[0] = cycle[1] = new Variant(new Variant[] { new(cycle.ToArrayOf()) }.ToArrayOf());
+            Assert.That(RetainedSizeEncoder.Estimate(cycle[0]), Is.EqualTo(int.MaxValue));
+
+            var info = new DiagnosticInfo();
+            info.InnerDiagnosticInfo = info;
+            var header = new Variant(new ExtensionObject(new ResponseHeader { ServiceDiagnostics = info }));
+            Assert.That(RetainedSizeEncoder.Estimate(header), Is.EqualTo(int.MaxValue));
+
+            Variant nested = Nest(100);
+            Assert.That(RetainedSizeEncoder.Estimate(nested), Is.InRange(5_000, 20_000));
+            Assert.That(RetainedSizeEncoder.Estimate(Nest(5_000)), Is.EqualTo(int.MaxValue));
+            Assert.That(RetainedSizeEncoder.Estimate(nested), Is.LessThan(20_000), "The limit is not kept.");
+
+            static Variant Nest(int depth)
+            {
+                var value = new Variant(1);
+                for (int ii = 0; ii < depth; ii++)
+                {
+                    value = new Variant(new Variant[] { value }.ToArrayOf());
+                }
+                return value;
+            }
+        }
+
+        /// <summary>
+        /// The fields of a structure are counted when they exist, and not created for it.
+        /// </summary>
+        [Test]
+        public void FieldsOfAStructureAreNotCreated()
+        {
+            var type = new Structure(
+                new XmlQualifiedName("Sample", "urn:sample"),
+                new ExpandedNodeId(1u),
+                new ExpandedNodeId(2u),
+                new ExpandedNodeId(3u),
+                new StructureDefinition
+                {
+                    BaseDataType = DataTypeIds.Structure,
+                    StructureType = StructureType.Structure,
+                    Fields = [new StructureField
+                    {
+                        Name = "Value",
+                        DataType = DataTypeIds.String,
+                        ValueRank = ValueRanks.Scalar
+                    }]
+                },
+                new Dictionary<string, BuiltInType> { ["Value"] = BuiltInType.String });
+            var value = (Structure)((IEncodeableType)type).CreateInstance();
+            var variant = new Variant(new ExtensionObject(value));
+
+            Assert.That(RetainedSizeEncoder.Estimate(variant), Is.LessThan(500));
+            Assert.That(value.CreatedFields, Is.Null);
+
+            value["Value"] = new Variant(Text(0, 10_000));
+            Assert.That(RetainedSizeEncoder.Estimate(variant), Is.InRange(20_000, 20_500));
+        }
+
+        /// <summary>
+        /// The dictionary of the application is shared by its texts.
+        /// </summary>
+        [Test]
+        public void TranslationsOfTheApplicationAreNotCounted()
+        {
+            var text = new LocalizedText(
+                "key", new Dictionary<string, string> { ["en"] = "a", ["de"] = Text(0, 100_000) });
+            Assert.That(RetainedSizeEncoder.Estimate(new Variant(text)), Is.LessThan(1000));
         }
 
 #if NET8_0_OR_GREATER

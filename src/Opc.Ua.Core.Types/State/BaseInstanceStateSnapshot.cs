@@ -82,9 +82,10 @@ namespace Opc.Ua
         /// Whether the snapshot holds the same instance as a value.
         /// </summary>
         /// <param name="reference">The <see cref="Variant.StoredReference"/> of the value.</param>
-        internal bool HoldsValue(object reference)
+        /// <param name="buffer">The array the value is a view of, to find other views of it as well.</param>
+        internal bool HoldsValue(object reference, object? buffer)
         {
-            return HoldsValue(m_snapshot, reference);
+            return HoldsValue(m_snapshot, reference, buffer);
         }
 
         /// <summary>
@@ -337,9 +338,10 @@ namespace Opc.Ua
             return size;
         }
 
-        private static bool HoldsValue(ChildNode node, object reference)
+        private static bool HoldsValue(ChildNode node, object reference, object? buffer)
         {
-            if (ReferenceEquals(node.Value.StoredReference, reference))
+            if (ReferenceEquals(node.Value.StoredReference, reference) ||
+                (buffer != null && ReferenceEquals(RetainedSizeEncoder.BufferOf(node.Value), buffer)))
             {
                 return true;
             }
@@ -347,7 +349,7 @@ namespace Opc.Ua
             {
                 foreach (ChildNode child in node.Children)
                 {
-                    if (HoldsValue(child, reference))
+                    if (HoldsValue(child, reference, buffer))
                     {
                         return true;
                     }

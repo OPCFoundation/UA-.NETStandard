@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests
             var budget = new EventQueueBudget(limit, server);
             var queue = new EventQueueHandler(false, m_queueFactory, 1, m_serverMock.Object.Telemetry);
             queue.SetQueueSize(100, discardOldest);
-            queue.UseBudget(budget);
+            queue.UseBudget(budget, m_serverMock.Object.DefaultSystemContext);
             using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             var model = new List<long>();
             uint size = 100;
@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.Tests
                         int before = queue.ItemsInQueue;
                         queue.QueueEvent(queued);
                         long cost = EventQueueLease.GetCost(queued.WithValueSize(
-                            EventValueSize.Measure(queued.Handle, queued.EventFields)));
+                            EventValueSize.Measure(m_serverMock.Object.DefaultSystemContext, queued.Handle, queued.EventFields)));
                         model.Add(cost);
                         if (discardOldest)
                         {
@@ -285,6 +285,100 @@ namespace Opc.Ua.Server.Tests
                     new LocalizedText(new string('m', length)));
                 return e;
             }
+        }
+
+        /// <summary>
+        /// An event that is larger than the whole budget is discarded without making room for it.
+        /// </summary>
+        [Test]
+        public void EventLargerThanTheBudgetKeepsTheQueuedEvents([Values(3u, 10u)] uint queueSize)
+        {
+            var budget = new EventQueueBudget(100_000, new EventQueueBudget(80_000), 10_000);
+            using var queue = new EventQueueHandler(false, m_queueFactory, 1, m_serverMock.Object.Telemetry);
+            queue.SetQueueSize(queueSize, true);
+            queue.UseBudget(budget, m_serverMock.Object.DefaultSystemContext);
+            for (int ii = 0; ii < 3; ii++)
+            {
+                queue.QueueEvent(NewEvent(10, 1));
+            }
+
+            queue.QueueEvent(NewEvent(45_000, 1));
+
+            Assert.That(queue.ItemsInQueue, Is.EqualTo(3));
+            Assert.That(queue.Overflow, Is.True);
+            Assert.That(GetLease(queue).Used, Is.EqualTo(3 * EventQueueLease.GetCost(1)));
+
+            queue.QueueEvent(NewEvent(43_000, 1));
+            Assert.That(queue.ItemsInQueue, Is.EqualTo(1), "This one fits when the others make room.");
+            Assert.That(GetLease(queue).Used, Is.GreaterThan(80_000));
+        }
+
+        /// <summary>
+        /// Index ranges of an array that the instance holds are views and do not copy it.
+        /// </summary>
+        [Test]
+        public void ViewsOfAnArrayOfTheInstanceAreChargedOnce()
+        {
+            ArrayOf<int> values = new int[100_000].ToArrayOf();
+            var instance = new ContextEventState(new Variant(values));
+            Variant[] fields = [.. Enumerable.Range(0, 20).Select(ii => new Variant(values.Slice(ii, 10)))];
+
+            int size = Measure(instance, fields);
+            Assert.That(size, Is.InRange(400_000, 403_000));
+            Assert.That(Measure(new FilteredRetainTarget(instance), fields), Is.EqualTo(size), "The wrapper is looked through.");
+
+            Variant[] other = [new Variant(new int[100_000].ToArrayOf().Slice(5, 1))];
+            Assert.That(Measure(instance, other), Is.InRange(799_000, 802_000));
+        }
+
+        /// <summary>
+        /// Values are only measured for a queue that charges them.
+        /// </summary>
+        [Test]
+        public async Task ItemWithoutBudgetDoesNotMeasureTheEventsAsync()
+        {
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration()))
+                .ConfigureAwait(false);
+            var measured = new List<QueuedEvent>();
+            EventMonitoredItem item = AddItem(subscription, 1, 10, true, beforeAssignment: item =>
+            {
+                var instance = new AuditUrlMismatchEventState(null);
+                item.QueueSharedEvent(
+                    instance, item.GetSharedEventFilterKey()!, new EventMonitoredItem.SharedEventEvaluation());
+                using var context = new OperationContext(m_session, DiagnosticsMasks.None);
+                var events = new Queue<QueuedEvent>();
+                item.Publish(context, events, 10);
+                measured.AddRange(events);
+            });
+
+            Assert.That(measured, Has.Count.EqualTo(1));
+            Assert.That(measured[0].IsMeasured, Is.False);
+            Assert.That(item.ItemsInQueue, Is.Zero);
+        }
+
+        private int Measure(object instance, Variant[] fields)
+        {
+            return EventValueSize.Measure(m_serverMock.Object.DefaultSystemContext, instance, fields);
+        }
+
+        /// <summary>
+        /// An event that needs the context to return its children.
+        /// </summary>
+        private sealed class ContextEventState : BaseEventState
+        {
+            public ContextEventState(Variant value)
+                : base(null)
+            {
+                m_value = new BaseDataVariableState(this) { Value = value };
+            }
+
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                Assert.That(context, Is.Not.Null);
+                children.Add(m_value);
+            }
+
+            private readonly BaseDataVariableState m_value;
         }
 
         /// <summary>

@@ -82,6 +82,15 @@ namespace Opc.Ua
         public short Scale { get; set; }
 
         /// <summary>
+        /// The number of bytes of the unscaled value.
+        /// </summary>
+#if NET5_0_OR_GREATER
+        internal int UnscaledSize => UnscaledValue.GetByteCount();
+#else
+        internal int UnscaledSize => UnscaledValue.ToByteArray().Length;
+#endif
+
+        /// <summary>
         /// Gets the value zero, with a scale of zero.
         /// </summary>
         public static Decimal Zero => new();

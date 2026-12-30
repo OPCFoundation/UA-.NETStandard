@@ -459,7 +459,7 @@ namespace Opc.Ua.Server
             /// group. An event with an item's own copy of the <paramref name="fields"/> is
             /// returned as it is; the queue of the item measures it.
             /// </summary>
-            public QueuedEvent WithValueSize(QueuedEvent queuedEvent, Variant[] fields)
+            public QueuedEvent WithValueSize(ISystemContext context, QueuedEvent queuedEvent, Variant[] fields)
             {
                 if (!ReferenceEquals(fields, Volatile.Read(ref m_fields)))
                 {
@@ -469,7 +469,7 @@ namespace Opc.Ua.Server
                 if (size < 0)
                 {
                     // two items may measure at the same time; both get the same result.
-                    size = EventValueSize.Measure(queuedEvent.Handle, queuedEvent.EventFields);
+                    size = EventValueSize.Measure(context, queuedEvent.Handle, queuedEvent.EventFields);
                     Volatile.Write(ref m_valueSize, size);
                 }
                 return queuedEvent.WithValueSize(size);

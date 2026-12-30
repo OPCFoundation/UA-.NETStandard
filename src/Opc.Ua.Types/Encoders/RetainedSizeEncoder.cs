@@ -4,6 +4,9 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Opc.Ua.Encoders;
+using Opc.Ua.Types;
 
 namespace Opc.Ua
 {
@@ -19,6 +22,8 @@ namespace Opc.Ua
     /// does not allocate.
     /// </para>
     /// <para>
+    /// A view of a part of an array counts with the whole array, which it keeps alive. Values
+    /// that are nested too deeply, or refer to themselves, count as <see cref="int.MaxValue"/>.
     /// Not counted: the translations an application attached to a <see cref="LocalizedText"/>,
     /// which are usually shared by all texts with the same key.
     /// </para>
@@ -46,7 +51,7 @@ namespace Opc.Ua
         /// </summary>
         public static long EstimateValues(ISystemContext context, NodeState node)
         {
-            return VisitValues(context, node, null);
+            return VisitValues(context, node, null, null);
         }
 
         /// <summary>
@@ -55,16 +60,38 @@ namespace Opc.Ua
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
         /// <param name="reference">The <see cref="Variant.StoredReference"/> of the value.</param>
-        public static bool HoldsValue(ISystemContext context, NodeState node, object reference)
+        /// <param name="buffer">The <see cref="BufferOf"/> the value, to find other views of it as well.</param>
+        public static bool HoldsValue(ISystemContext context, NodeState node, object reference, object? buffer)
         {
-            return VisitValues(context, node, reference) < 0;
+            return VisitValues(context, node, reference, buffer) < 0;
+        }
+
+        /// <summary>
+        /// The array that an array, matrix or byte string is a view of, or <c>null</c> for any
+        /// other value.
+        /// </summary>
+        public static object? BufferOf(in Variant value)
+        {
+            object? reference = value.StoredReference;
+            if (reference is null or string ||
+                (value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType != BuiltInType.ByteString))
+            {
+                return null;
+            }
+            if (reference is byte[])
+            {
+                return reference;
+            }
+            using var encoder = new RetainedSizeEncoder { m_bufferOnly = true };
+            encoder.AddReferences(value);
+            return encoder.m_buffer;
         }
 
         /// <summary>
         /// Adds up the sizes of the values, or returns -1 when one of them is
-        /// <paramref name="find"/>.
+        /// <paramref name="find"/> or a view of <paramref name="findBuffer"/>.
         /// </summary>
-        private static long VisitValues(ISystemContext context, NodeState node, object? find)
+        private static long VisitValues(ISystemContext context, NodeState node, object? find, object? findBuffer)
         {
             // the list grows while it is visited: the children of a node are appended to it.
             List<BaseInstanceState> nodes = t_nodes ?? [];
@@ -79,7 +106,8 @@ namespace Opc.Ua
                     {
                         size += reference is string text ? SizeOf(text) : Estimate(variable.Value);
                     }
-                    else if (ReferenceEquals(reference, find))
+                    else if (ReferenceEquals(reference, find) ||
+                        (findBuffer != null && ReferenceEquals(BufferOf(variable.Value), findBuffer)))
                     {
                         size = -1;
                         break;
@@ -113,6 +141,8 @@ namespace Opc.Ua
             RetainedSizeEncoder encoder = t_encoder ?? new RetainedSizeEncoder();
             t_encoder = null;
             encoder.m_size = 0;
+            encoder.m_depth = 0;
+            encoder.m_limitReached = false;
             try
             {
                 encoder.AddReferences(value);
@@ -121,8 +151,10 @@ namespace Opc.Ua
             {
                 // a structure that cannot be encoded counts with the fields seen so far.
             }
+            encoder.m_buffer = null;
+            encoder.m_symbol = null;
             t_encoder = encoder;
-            return encoder.m_size;
+            return encoder.m_limitReached ? int.MaxValue : encoder.m_size;
         }
 
         internal static long SizeOf(string? value)
@@ -132,7 +164,10 @@ namespace Opc.Ua
 
         private static long SizeOf(ByteString value)
         {
-            return value.Length == 0 ? 0 : kObjectSize + value.Length;
+            int length = MemoryMarshal.TryGetArray(value.Memory, out ArraySegment<byte> segment) && segment.Array != null
+                ? segment.Array.Length
+                : value.Length;
+            return length == 0 ? 0 : kObjectSize + length;
         }
 
         private static long SizeOf(NodeId value)
@@ -196,10 +231,20 @@ namespace Opc.Ua
                     AddArray<DateTimeUtc>(value);
                     break;
                 case BuiltInType.Enumeration:
-                    AddArray<EnumValue>(value);
+                    // the enumeration type that a scalar refers to is shared.
+                    if (!value.TypeInfo.IsScalar)
+                    {
+                        foreach (EnumValue element in AddArray<EnumValue>(value))
+                        {
+                            AddSymbol(element.Source as string);
+                        }
+                    }
                     break;
                 case BuiltInType.StatusCode:
-                    AddArray<StatusCode>(value);
+                    foreach (StatusCode element in AddArray<StatusCode>(value))
+                    {
+                        AddSymbol(element.OwnSymbolicId);
+                    }
                     break;
                 case BuiltInType.Guid:
                     if (AddBox<Uuid>(value))
@@ -349,7 +394,7 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Adds the storage of the array or matrix in a variant and returns its elements.
+        /// Adds the storage of the array or matrix in a variant and returns the elements to visit.
         /// </summary>
         /// <typeparam name="T">The type of the elements.</typeparam>
         private ArrayOf<T> AddArray<T>(in Variant value)
@@ -365,16 +410,99 @@ namespace Opc.Ua
                 value.TryGetArray(out elements, type);
             }
             m_size += kObjectSize + Unsafe.SizeOf<ArrayOf<T>>();
-            AddElements(elements);
-            return elements;
+            return AddElements(elements);
         }
 
-        private void AddElements<T>(ArrayOf<T> values)
+        /// <summary>
+        /// Adds the storage of the elements and returns the elements to visit. These are all
+        /// elements of the array when <paramref name="values"/> is a view of a part of it, and
+        /// none when the array was just added for another view.
+        /// </summary>
+        /// <typeparam name="T">The type of the elements.</typeparam>
+        /// <param name="values">The elements.</param>
+        private ArrayOf<T> AddElements<T>(ArrayOf<T> values)
         {
-            if (values.Count > 0)
+            int count = values.Count;
+            if (MemoryMarshal.TryGetArray(values.Memory, out ArraySegment<T> segment) && segment.Array != null)
             {
-                m_size += kObjectSize + ((long)values.Count * Unsafe.SizeOf<T>());
+                count = segment.Array.Length;
+                if (count > 0 && !AddBuffer(segment.Array))
+                {
+                    return default;
+                }
+                if (count > segment.Count)
+                {
+                    values = new ArrayOf<T>(segment.Array);
+                }
             }
+            if (count > 0)
+            {
+                m_size += kObjectSize + ((long)count * Unsafe.SizeOf<T>());
+            }
+            return values;
+        }
+
+        /// <summary>
+        /// Whether the size of an array has to be added: not when it was the last one added,
+        /// which is the case for views cut from the same array one after the other.
+        /// </summary>
+        private bool AddBuffer(object buffer)
+        {
+            if (ReferenceEquals(m_buffer, buffer))
+            {
+                return false;
+            }
+            m_buffer = buffer;
+            return !m_bufferOnly;
+        }
+
+        /// <summary>
+        /// Adds a symbol, which consecutive elements often share.
+        /// </summary>
+        private void AddSymbol(string? value)
+        {
+            if (value != null && !ReferenceEquals(m_symbol, value))
+            {
+                m_symbol = value;
+                m_size += SizeOf(value);
+            }
+        }
+
+        /// <summary>
+        /// Enters a nested value. Stops the estimate when the values are nested too deeply for
+        /// the stack or any encoder, as values that refer to themselves are, or are too large
+        /// for any budget.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void Enter()
+        {
+            if (++m_depth > kMaxDepth || m_size > int.MaxValue || !HasSufficientStack())
+            {
+                throw LimitReached();
+            }
+        }
+
+        private ServiceResultException LimitReached()
+        {
+            m_limitReached = true;
+            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
+        }
+
+        private static bool HasSufficientStack()
+        {
+#if NET5_0_OR_GREATER
+            return RuntimeHelpers.TryEnsureSufficientExecutionStack();
+#else
+            try
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                return true;
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                return false;
+            }
+#endif
         }
 
         private void AddInline<T>()
@@ -389,7 +517,12 @@ namespace Opc.Ua
 
         private void AddByteString(ByteString value)
         {
-            m_size += SizeOf(value);
+            if (!MemoryMarshal.TryGetArray(value.Memory, out ArraySegment<byte> segment) ||
+                segment.Array == null ||
+                AddBuffer(segment.Array))
+            {
+                m_size += SizeOf(value);
+            }
         }
 
         private void AddXmlElement(XmlElement value)
@@ -426,11 +559,16 @@ namespace Opc.Ua
             }
             else if (reference is byte[] bytes)
             {
-                m_size += kObjectSize + bytes.Length;
+                if (AddBuffer(bytes))
+                {
+                    m_size += kObjectSize + bytes.Length;
+                }
             }
             else if (reference != null)
             {
+                Enter();
                 AddReferences(value);
+                m_depth--;
             }
         }
 
@@ -467,17 +605,59 @@ namespace Opc.Ua
         private void AddStructure<T>(T? value)
             where T : IEncodeable
         {
-            if (value is not null)
+            if (value is null)
             {
-                m_size += kObjectSize;
+                return;
+            }
+            Enter();
+            m_size += kObjectSize;
+            if (value is Decimal number)
+            {
+                // Encode would format the number.
+                m_size += Unsafe.SizeOf<System.Numerics.BigInteger>() + kObjectSize + number.UnscaledSize;
+            }
+            else if (value is Structure structure && structure.HasStandardFields)
+            {
+                // Encode would create the fields that nobody used yet.
+                AddFields(structure);
+            }
+            else
+            {
                 value.Encode(this);
             }
+            m_depth--;
+        }
+
+        private void AddFields(Structure structure)
+        {
+            if (structure.CreatedFields is { } fields)
+            {
+                foreach (Field field in fields)
+                {
+                    AddField(field);
+                }
+            }
+            else if (structure.CreatedField is { } single)
+            {
+                AddField(single);
+            }
+        }
+
+        private void AddField(Field field)
+        {
+            m_size += kFieldSize;
+            AddVariant(field.Value);
         }
 
         private void AddDiagnosticInfo(DiagnosticInfo? value)
         {
+            int depth = 0;
             for (DiagnosticInfo? info = value; info != null; info = info.InnerDiagnosticInfo)
             {
+                if (++depth > kMaxDepth)
+                {
+                    throw LimitReached();
+                }
                 m_size += kDiagnosticInfoSize + SizeOf(info.AdditionalInfo);
             }
         }
@@ -631,12 +811,14 @@ namespace Opc.Ua
         public void WriteStatusCode(string? fieldName, StatusCode value)
         {
             AddInline<StatusCode>();
+            AddSymbol(value.OwnSymbolicId);
         }
 
         /// <inheritdoc/>
         public void WriteEnumerated(string? fieldName, EnumValue value)
         {
             AddInline<EnumValue>();
+            AddSymbol(value.Source as string);
         }
 
         /// <inheritdoc/>
@@ -837,20 +1019,25 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteStatusCodeArray(string? fieldName, ArrayOf<StatusCode> values)
         {
-            AddElements(values);
+            foreach (StatusCode value in AddElements(values))
+            {
+                AddSymbol(value.OwnSymbolicId);
+            }
         }
 
         /// <inheritdoc/>
         public void WriteEnumeratedArray(string? fieldName, ArrayOf<EnumValue> values)
         {
-            AddElements(values);
+            foreach (EnumValue value in AddElements(values))
+            {
+                AddSymbol(value.Source as string);
+            }
         }
 
         /// <inheritdoc/>
         public void WriteStringArray(string? fieldName, ArrayOf<string> values)
         {
-            AddElements(values);
-            foreach (string value in values)
+            foreach (string value in AddElements(values))
             {
                 AddString(value);
             }
@@ -859,8 +1046,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteByteStringArray(string? fieldName, ArrayOf<ByteString> values)
         {
-            AddElements(values);
-            foreach (ByteString value in values)
+            foreach (ByteString value in AddElements(values))
             {
                 AddByteString(value);
             }
@@ -869,8 +1055,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteXmlElementArray(string? fieldName, ArrayOf<XmlElement> values)
         {
-            AddElements(values);
-            foreach (XmlElement value in values)
+            foreach (XmlElement value in AddElements(values))
             {
                 AddXmlElement(value);
             }
@@ -879,8 +1064,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteNodeIdArray(string? fieldName, ArrayOf<NodeId> values)
         {
-            AddElements(values);
-            foreach (NodeId value in values)
+            foreach (NodeId value in AddElements(values))
             {
                 AddNodeId(value);
             }
@@ -889,8 +1073,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExpandedNodeIdArray(string? fieldName, ArrayOf<ExpandedNodeId> values)
         {
-            AddElements(values);
-            foreach (ExpandedNodeId value in values)
+            foreach (ExpandedNodeId value in AddElements(values))
             {
                 AddExpandedNodeId(value);
             }
@@ -899,8 +1082,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteQualifiedNameArray(string? fieldName, ArrayOf<QualifiedName> values)
         {
-            AddElements(values);
-            foreach (QualifiedName value in values)
+            foreach (QualifiedName value in AddElements(values))
             {
                 AddQualifiedName(value);
             }
@@ -909,8 +1091,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteLocalizedTextArray(string? fieldName, ArrayOf<LocalizedText> values)
         {
-            AddElements(values);
-            foreach (LocalizedText value in values)
+            foreach (LocalizedText value in AddElements(values))
             {
                 AddLocalizedText(value);
             }
@@ -919,8 +1100,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObjectArray(string? fieldName, ArrayOf<ExtensionObject> values)
         {
-            AddElements(values);
-            foreach (ExtensionObject value in values)
+            foreach (ExtensionObject value in AddElements(values))
             {
                 AddExtensionObject(value);
             }
@@ -929,8 +1109,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteDiagnosticInfoArray(string? fieldName, ArrayOf<DiagnosticInfo> values)
         {
-            AddElements(values);
-            foreach (DiagnosticInfo value in values)
+            foreach (DiagnosticInfo value in AddElements(values))
             {
                 AddDiagnosticInfo(value);
             }
@@ -939,8 +1118,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteVariantArray(string? fieldName, ArrayOf<Variant> values)
         {
-            AddElements(values);
-            foreach (Variant value in values)
+            foreach (Variant value in AddElements(values))
             {
                 AddVariant(value);
             }
@@ -949,8 +1127,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteDataValueArray(string? fieldName, ArrayOf<DataValue> values)
         {
-            AddElements(values);
-            foreach (DataValue value in values)
+            foreach (DataValue value in AddElements(values))
             {
                 AddDataValue(value);
             }
@@ -1005,8 +1182,7 @@ namespace Opc.Ua
         private void AddStructures<T>(ArrayOf<T> values)
             where T : IEncodeable
         {
-            AddElements(values);
-            foreach (T value in values)
+            foreach (T value in AddElements(values))
             {
                 AddStructure(value);
             }
@@ -1024,12 +1200,27 @@ namespace Opc.Ua
         /// </summary>
         private const int kMaxRetainedNodes = 256;
 
+        /// <summary>
+        /// A field of a <see cref="Structure"/> and its place in the list.
+        /// </summary>
+        private const int kFieldSize = 96;
+
+        /// <summary>
+        /// The deepest nesting that is visited, well beyond what the encoders accept by default.
+        /// </summary>
+        internal const int kMaxDepth = 512;
+
         [ThreadStatic]
         private static List<BaseInstanceState>? t_nodes;
 
         [ThreadStatic]
         private static RetainedSizeEncoder? t_encoder;
 
+        private bool m_bufferOnly;
+        private bool m_limitReached;
+        private int m_depth;
+        private object? m_buffer;
+        private string? m_symbol;
         private long m_size;
     }
 }
