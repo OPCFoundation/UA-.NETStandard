@@ -23,9 +23,7 @@ namespace Opc.Ua.Server
         {
             if (count > Limit - m_written)
             {
-                throw new ServiceResultException(
-                    StatusCodes.BadEncodingLimitsExceeded,
-                    "The value exceeds the response size limit.");
+                throw LimitExceeded();
             }
             m_written += count;
         }
@@ -33,6 +31,12 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public Memory<byte> GetMemory(int sizeHint = 0)
         {
+            // the JSON writer asks for three bytes per character of a string, which takes at
+            // least one: a string that cannot fit is refused before its buffer is allocated.
+            if (sizeHint > kMinBufferSize && (sizeHint - kMinBufferSize) / 3 > Limit - m_written)
+            {
+                throw LimitExceeded();
+            }
             // the bytes already written are not needed any more.
             if (m_buffer.Length < Math.Max(sizeHint, kMinBufferSize))
             {
@@ -45,6 +49,13 @@ namespace Opc.Ua.Server
         public Span<byte> GetSpan(int sizeHint = 0)
         {
             return GetMemory(sizeHint).Span;
+        }
+
+        private static ServiceResultException LimitExceeded()
+        {
+            return new ServiceResultException(
+                StatusCodes.BadEncodingLimitsExceeded,
+                "The value exceeds the response size limit.");
         }
 
         private const int kMinBufferSize = 4096;

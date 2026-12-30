@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -64,6 +66,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The smallest history value that a page is limited by: an object with the UaType and
         /// a Value of one digit, and its separator. A read can leave out both timestamps.
+        /// It is not a lower bound: a value without content is smaller. The limit only
+        /// shortens a page of such values; a smaller minimum would have the provider read many
+        /// more values of every usual page than the response holds.
         /// </summary>
         public const int MinHistoryDataValueSize = kObject + 6 + kMember + 1 + 1 + 5 + kMember + 1 + 1;
 
@@ -247,9 +252,26 @@ namespace Opc.Ua.Server
                     return value.TryGetValue(out ByteString bytes) && bytes.Length > 0
                         ? GetBase64Size(bytes.Length)
                         : 0;
+                case BuiltInType.NodeId:
+                    return value.TryGetValue(out NodeId nodeId) && !nodeId.IsNull ? EstimateNodeId(nodeId) : 0;
+                case BuiltInType.ExpandedNodeId:
+                    return value.TryGetValue(out ExpandedNodeId expandedNodeId) && !expandedNodeId.IsNull
+                        ? EstimateNodeId(expandedNodeId.InnerNodeId)
+                        : 0;
                 default:
                     return 0;
             }
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a NodeId that is not null, without its namespace.
+        /// </summary>
+        private static long EstimateNodeId(in NodeId nodeId)
+        {
+            // "s=" and the identifier.
+            return nodeId.TryGetValue(out string identifier) && identifier != null
+                ? Math.Max(kNodeId, kString + 2L + identifier.Length)
+                : kNodeId;
         }
 
         private static long EstimateArray(in Variant value, BuiltInType builtInType)
@@ -291,8 +313,16 @@ namespace Opc.Ua.Server
                     // an empty Guid is null.
                     return value.TryGetValue(out ArrayOf<Uuid> guids) ? GetArraySize(guids.Count, kNull) : kObject;
                 case BuiltInType.NodeId:
-                    return value.TryGetValue(out ArrayOf<NodeId> nodeIds)
-                        ? GetArraySize(nodeIds.Count, kNull) : kObject;
+                    if (value.TryGetValue(out ArrayOf<NodeId> nodeIds))
+                    {
+                        long size = GetArrayFraming(nodeIds.Count);
+                        for (int ii = 0; ii < nodeIds.Count; ii++)
+                        {
+                            size += nodeIds[ii].IsNull ? kNull : EstimateNodeId(nodeIds[ii]);
+                        }
+                        return size;
+                    }
+                    return kObject;
                 case BuiltInType.Variant:
                     return value.TryGetValue(out ArrayOf<Variant> variants)
                         ? GetArraySize(variants.Count, kNull) : kObject;

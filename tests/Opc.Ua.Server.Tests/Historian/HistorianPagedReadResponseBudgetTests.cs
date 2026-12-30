@@ -321,6 +321,30 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
+        /// A long NodeId, which no string length limit applies to, fails the read, as the
+        /// value itself and inside a structure.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task JsonRawReadOfALongNodeIdFailsAsync(bool inStructure)
+        {
+            var h = new Harness(userName: "user", RequestEncoding.Json);
+            var longNodeId = new NodeId(new string('n', 1_000_000), 0);
+            NodeId nodeId = h.Seed(1, _ => inStructure
+                ? new Variant(new ExtensionObject(new Argument { Name = "a", DataType = longNodeId }))
+                : new Variant(longNodeId));
+            ReadRawModifiedDetails details = CreateModifiedDetails(0);
+            details.IsReadModified = false;
+            h.Execution.StartResponseBudget(4096);
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ReadModifiedAsync(
+                    h, new HistoryReadValueId { NodeId = nodeId }, details, new HistoryReadResult())))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+        }
+
+        /// <summary>
         /// Measuring a value of many small fields stops at the budget instead of encoding all
         /// of the value.
         /// </summary>

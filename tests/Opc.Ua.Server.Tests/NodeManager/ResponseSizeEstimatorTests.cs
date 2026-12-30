@@ -102,6 +102,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             yield return new TestCaseData(new Variant(default(ByteString))).SetName("NullByteString");
             yield return new TestCaseData(new Variant(new ByteString(new byte[1]))).SetName("OneByte");
             yield return new TestCaseData(new Variant(NodeId.Null)).SetName("NullNodeId");
+            yield return new TestCaseData(new Variant(new NodeId(1u))).SetName("SmallNodeId");
+            yield return new TestCaseData(new Variant(new NodeId("n", 0))).SetName("SmallStringNodeId");
+            yield return new TestCaseData(new Variant(new NodeId(new ByteString(new byte[1]), 0))).SetName("SmallOpaqueNodeId");
+            yield return new TestCaseData(new Variant(new NodeId(new string('n', 1000), 2))).SetName("LongNodeId");
+            yield return new TestCaseData(new Variant(ExpandedNodeId.Null)).SetName("NullExpandedNodeId");
+            yield return new TestCaseData(new Variant(new ExpandedNodeId("n", 0))).SetName("SmallExpandedNodeId");
             yield return new TestCaseData(new Variant(LocalizedText.Null)).SetName("NullLocalizedText");
             yield return new TestCaseData(new Variant((StatusCode)StatusCodes.Good)).SetName("Good");
             yield return new TestCaseData(new Variant((ArrayOf<double>)new double[1000])).SetName("ZeroDoubles");
@@ -202,6 +208,37 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(
                 JsonResponseSizeEstimator.Estimate(full),
                 Is.GreaterThan(GetJsonSize(JsonEncoderOptions.Compact, encoder => encoder.WriteEncodeable("v", full)) * 0.75));
+        }
+
+        /// <summary>
+        /// The identifier of a string NodeId counts, so that a long one is refused before it
+        /// is encoded.
+        /// </summary>
+        [Test]
+        public void JsonEstimateCountsTheIdentifierOfANodeId()
+        {
+            var nodeId = new NodeId(new string('n', 1000), 0);
+            Assert.That(JsonResponseSizeEstimator.Estimate(new Variant(nodeId)), Is.GreaterThan(1000));
+            Assert.That(JsonResponseSizeEstimator.Estimate(new Variant(new ExpandedNodeId(nodeId))), Is.GreaterThan(1000));
+            ArrayOf<NodeId> nodeIds = new[] { nodeId, nodeId };
+            Assert.That(JsonResponseSizeEstimator.Estimate(new Variant(nodeIds)), Is.GreaterThan(2000));
+        }
+
+        /// <summary>
+        /// The counting writer refuses a buffer for a string that cannot fit the limit, and
+        /// provides one for a string that may fit.
+        /// </summary>
+        [Test]
+        public void CountingWriterRefusesABufferPastTheLimit()
+        {
+            var writer = new ResponseByteCountingWriter { Limit = 10_000 };
+            Assert.That(writer.GetMemory(30_000).Length, Is.GreaterThanOrEqualTo(30_000));
+            writer.Advance(9_000);
+            Assert.That(writer.GetMemory(4096).Length, Is.GreaterThanOrEqualTo(4096));
+            ServiceResultException buffer = Assert.Throws<ServiceResultException>(() => writer.GetMemory(30_000))!;
+            Assert.That(buffer.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            ServiceResultException advance = Assert.Throws<ServiceResultException>(() => writer.Advance(1_001))!;
+            Assert.That(advance.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
         }
 
         /// <summary>
