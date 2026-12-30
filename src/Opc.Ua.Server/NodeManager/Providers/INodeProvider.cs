@@ -111,8 +111,10 @@ namespace Opc.Ua.Server
         /// context those of the node. A provider that does not distinguish users returns the same
         /// for both. The host asks for both, for the node last, and an access needs both: it answers
         /// <c>Bad_UserAccessDenied</c> when only the user is denied. The same holds for the
-        /// <see cref="NodeMetadata.RolePermissions"/> and the <see cref="NodeMetadata.AccessRestrictions"/>
-        /// when it checks a value that is reported to a subscriber.
+        /// <see cref="NodeMetadata.RolePermissions"/> and the <see cref="NodeMetadata.AccessRestrictions"/>:
+        /// a role has a permission only when both grant it, and the restrictions of both apply. A node
+        /// whose metadata for a null context has no role permissions, nor its namespace, does not limit
+        /// those for the user.
         /// </para>
         /// <para>
         /// Set <see cref="NodeMetadata.AccessRestrictions"/> only when the node has restrictions of

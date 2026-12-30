@@ -609,6 +609,27 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The role permissions that both lists grant. A role that one of them does not name has none.
+        /// </summary>
+        internal static ArrayOf<RolePermissionType> IntersectRolePermissions(
+            ArrayOf<RolePermissionType> first,
+            ArrayOf<RolePermissionType> second)
+        {
+            if (first.Span == second.Span)
+            {
+                return first;
+            }
+            Dictionary<NodeId, PermissionType> lookup = GroupByRole(second);
+            return first.ConvertAll(entry => new RolePermissionType
+            {
+                RoleId = entry.RoleId,
+                Permissions = lookup.TryGetValue(entry.RoleId, out PermissionType permissions)
+                    ? entry.Permissions & (uint)permissions
+                    : (uint)PermissionType.None
+            });
+        }
+
+        /// <summary>
         /// Combines the entries of each role.
         /// </summary>
         private static Dictionary<NodeId, PermissionType> GroupByRole(ArrayOf<RolePermissionType> entries)

@@ -1016,6 +1016,50 @@ namespace Opc.Ua.Server
             return copy;
         }
 
+        /// <summary>
+        /// Returns the metadata a user gets for a node, limited to what the node itself allows: a role has a
+        /// permission only when both grant it, and the access restrictions of both apply. Both come with the
+        /// defaults of the namespace. This object, which its node manager may share between requests, is not
+        /// changed.
+        /// </summary>
+        /// <param name="node">
+        /// The metadata of the node itself. Role permissions for a user do not count there, and without other
+        /// ones it does not limit the roles.
+        /// </param>
+        /// <param name="serverDefault">The role permissions the server applies to a node without any.</param>
+        internal NodeMetadata LimitedTo(NodeMetadata node, ArrayOf<RolePermissionType> serverDefault)
+        {
+            var copy = (NodeMetadata)MemberwiseClone();
+            copy.IsPartOfTypeHierarchy = IsPartOfTypeHierarchy && node.IsPartOfTypeHierarchy;
+            copy.AccessRestrictions = GetAccessRestrictions(this) | GetAccessRestrictions(node);
+            copy.DefaultAccessRestrictions = AccessRestrictionType.None;
+            ArrayOf<RolePermissionType> allowed = GetRolePermissions(node);
+            if (!allowed.IsEmpty)
+            {
+                ArrayOf<RolePermissionType> granted = GetRolePermissions(this);
+                if (granted.IsEmpty && UserRolePermissions.IsEmpty && DefaultUserRolePermissions.IsEmpty)
+                {
+                    granted = serverDefault;
+                }
+                copy.RolePermissions = granted.IsEmpty
+                    ? allowed
+                    : NodeManagerRequestValidation.IntersectRolePermissions(granted, allowed);
+            }
+            return copy;
+
+            static AccessRestrictionType GetAccessRestrictions(NodeMetadata metadata)
+            {
+                return metadata.AccessRestrictions != AccessRestrictionType.None
+                    ? metadata.AccessRestrictions
+                    : metadata.DefaultAccessRestrictions;
+            }
+
+            static ArrayOf<RolePermissionType> GetRolePermissions(NodeMetadata metadata)
+            {
+                return metadata.RolePermissions.IsEmpty ? metadata.DefaultRolePermissions : metadata.RolePermissions;
+            }
+        }
+
         private AccessRestrictionType? m_accessRestrictions;
     }
 }

@@ -592,7 +592,10 @@ time.
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
   both, for the node last, and requires both; it answers `Bad_UserAccessDenied`
-  when only the user is denied.
+  when only the user is denied. The same holds for `RolePermissions` and
+  `AccessRestrictions` in every service: a role has a permission only when both
+  answers grant it, and the restrictions of both apply. When neither the node nor its
+  namespace has role permissions for a null context, those for the user count alone.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -636,8 +639,7 @@ time.
   current user of the subscription before every value, and reports
   `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
   denied. The last answer of `GetMetadataAsync` counts, so an access that ends during
-  the check hides the value; the `RolePermissions` and `AccessRestrictions` for the user
-  and for the node both have to allow it. When the check takes long, the reported values wait for it in their
+  the check hides the value. When the check takes long, the reported values wait for it in their
   order: the filter, the sampling interval and the discard policy of the item apply
   as if there were no wait, so no more values wait than its queue holds. The filter
   compares a value with the last one the subscriber was allowed to see. The client
