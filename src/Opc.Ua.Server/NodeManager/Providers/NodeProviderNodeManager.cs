@@ -509,11 +509,15 @@ namespace Opc.Ua.Server
                 return;
             }
             // the defaults of the namespace limit the permissions of the user too.
-            (ServiceResult? error, NodeMetadata? metadata) =
-                attributeId is Attributes.UserRolePermissions or Attributes.UserWriteMask
-                ? await GetEffectiveMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false)
-                : await GetProviderMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false);
-            if (metadata == null)
+            (ServiceResult? error, NodeMetadata? metadata) = await GetEffectiveMetadataAsync(
+                context, operation.Handle, cancellationToken).ConfigureAwait(false);
+            if (metadata != null && NodeManagerServiceDispatcher.IsClientRequest(context))
+            {
+                // the answer can tell for the first time that the user may not read the attribute any more.
+                error = ValidatePermissions(
+                    context, metadata, NodeManagerServiceDispatcher.GetReadPermission(attributeId));
+            }
+            if (metadata == null || ServiceResult.IsBad(error))
             {
                 operation.SetError(error);
                 return;

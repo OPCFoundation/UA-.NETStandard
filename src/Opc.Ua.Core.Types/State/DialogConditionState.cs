@@ -10,12 +10,10 @@ namespace Opc.Ua
 {
     public partial class DialogConditionState
     {
-        /// <summary>
-        /// Called after a node is created.
-        /// </summary>
-        protected override void OnAfterCreate(ISystemContext context, NodeState node, CancellationToken ct = default)
+        /// <inheritdoc/>
+        private protected override void BindDefaultMethods(bool created)
         {
-            base.OnAfterCreate(context, node, ct);
+            base.BindDefaultMethods(created);
 
             BindDefault(Respond, method => method.OnCall = (c, m, objectId, selectedResponse) =>
                 new ValueTask<DialogResponseMethodStateResult>(
@@ -37,7 +35,7 @@ namespace Opc.Ua
             dialogState.Value = new LocalizedText(state);
             dialogState.Id!.Value = true;
 
-            dialogState.TransitionTime?.Value = DateTime.UtcNow;
+            dialogState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -60,7 +58,7 @@ namespace Opc.Ua
             dialogState.Value = new LocalizedText(state);
             dialogState.Id!.Value = false;
 
-            dialogState.TransitionTime?.Value = DateTime.UtcNow;
+            dialogState.TransitionTime?.Value = UtcNow;
 
             UpdateEffectiveState(context);
         }
@@ -170,7 +168,7 @@ namespace Opc.Ua
                         EventSeverity.Low,
                         new LocalizedText(info),
                         ServiceResult.IsGood(error),
-                        DateTime.UtcNow);
+                        UtcNow.ToDateTime());
 
                     e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                     e.SetChildValue(context, BrowseNames.SourceName, "Method/Respond", false);

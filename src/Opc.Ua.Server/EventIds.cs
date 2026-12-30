@@ -338,14 +338,19 @@ namespace Opc.Ua
         public const int NotificationBatch = 790;
 
         /// <summary>
+        /// Event identifier offset for the evaluation of fluent alarms.
+        /// </summary>
+        public const int AlarmMonitor = 800;
+
+        /// <summary>
         /// Event identifier offset for the historian registrations of a staged node manager.
         /// </summary>
-        public const int StagedHistorianProviderRegistry = 800;
+        public const int StagedHistorianProviderRegistry = 810;
 
         /// <summary>
         /// Event identifier offset for the host that samples a raw provider.
         /// </summary>
-        public const int SampledNodeProviderNodeManager = 810;
+        public const int SampledNodeProviderNodeManager = 820;
     }
 
     /// <summary>
