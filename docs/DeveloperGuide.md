@@ -741,7 +741,9 @@ The 15 catalogs use canonical case IDs across parts. Projection cases moved to
 Model Mapping; NodeSet conversion and archival cases moved to Model Exchange.
 `splitFrom` records the cited predecessor IDs, not proof that a predecessor's
 assertions cover a new trial. Inspect `controls` ranges, role-specific contracts,
-conditional steps and continuations. Do not pair action and result numbers by
+conditional steps and continuations. Each procedure digest includes the text
+of its shared controls. Changing a control reopens the affected mappings even
+if the procedure row did not change. Do not pair action and result numbers by
 position or count supplementary consumer cases as Server conformance units.
 
 `transition.json` binds the reviewed prior source manifest and evidence to the
@@ -756,6 +758,11 @@ replacement retires a trial and requires a `retirementReasons` entry.
 When both manifests match, the normal per-observation regression checks apply.
 For a stacked branch, `stackEvidence` binds each reviewed predecessor commit
 to its own evidence digest. Its extra tests must pass the same comparison.
+When upstream changes during implementation, keep the original comparison
+and add a `checkpoints` entry keyed by the intermediate source manifest's
+SHA-256. Review its own introduced and revised IDs, including changes to
+supplements and prerequisites. Both comparisons must reach the same target.
+Do not transfer a receipt from an earlier checkpoint to the new edition.
 `models` pins the actual SDK build. A different `targetModels` entry records
 an outstanding model change. `requiredArtifacts` lists additional owner files
 by source part and upstream path. Until each exact blob is among the verified

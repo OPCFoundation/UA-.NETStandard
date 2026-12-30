@@ -91,6 +91,9 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(case["units"], ["AI-Transfer", "AI-Invoke"])
             self.assertEqual(case["controls"], [[1, 1]])
             self.assertEqual(ledger.observations(case), {"E1"})
+            revised = data.replace(b"independent control", b"paired control")
+            changed, = catalog.extract({**source, "sha256": catalog.digest(revised)}, revised)
+            self.assertNotEqual(case["sha256"], changed["sha256"])
             control["cases"].append("CTT-AI-Transfer-06")
             with self.assertRaisesRegex(ValueError, "unknown control case"):
                 catalog.extract(source, data)
@@ -299,6 +302,25 @@ class EvidenceTests(unittest.TestCase):
         manifest["sources"].clear()
         with self.assertRaisesRegex(ValueError, "artifact owner"):
             ledger.pending_models(manifest)
+
+    def test_checkpoint_uses_its_own_reviewed_ids_and_the_same_target_manifest(self):
+        previous = catalog.json.dumps({"cases": self.entries}).encode()
+        old, checkpoint, new = b"old", b"checkpoint", b"target"
+        pins = catalog.digest(checkpoint)
+        change = {"fromSources": pins, "fromEvidence": catalog.digest(previous),
+                  "revised": ["A"], "introduced": []}
+        transition = {"fromSources": catalog.digest(old), "toSources": catalog.digest(new),
+                      "fromEvidence": catalog.digest(previous), "revised": [], "introduced": [],
+                      "checkpoints": {pins: change}}
+        current = copy.deepcopy(self.entries)
+        current["A"]["source"] = "revised"
+        ledger.compare_editions(previous, checkpoint, new, current, transition)
+        with self.assertRaisesRegex(ValueError, "Unreviewed"):
+            ledger.compare_editions(previous, old, new, current, transition)
+        with self.assertRaisesRegex(ValueError, "baseline review"):
+            ledger.compare_editions(previous, checkpoint, b"other", current, transition)
+        with self.assertRaisesRegex(ValueError, "baseline review"):
+            ledger.compare_editions(previous + b" ", checkpoint, new, current, transition)
 
     def test_strict_requires_complete_implementation_and_fresh_results(self):
         ledger.accept(self.entries, 2)
