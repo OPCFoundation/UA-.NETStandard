@@ -1,8 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
+using Opc.Ua.XRegistry;
+using Opc.Ua.XRegistry.Client;
 
 namespace Opc.Ua.WotCon.Client
 {
@@ -100,20 +104,9 @@ namespace Opc.Ua.WotCon.Client
             bool requestFileOpen = false,
             CancellationToken ct = default)
         {
-            await WotProvisioningContract.VerifyResourceAsync(Session, GroupNodeId, Kind, false, ct)
-                .ConfigureAwait(false);
-            (NodeId logical, NodeId version, string resourceId, string assignedVersion, uint handle) =
-                Proxy switch
-                {
-                    ThingModelGroupTypeClient tm => await tm
-                        .CreateThingModelResourceAsync(sourceId, versionId, requestFileOpen, ct).ConfigureAwait(false),
-                    ThingDescriptionGroupTypeClient td => await td
-                        .CreateThingDescriptionResourceAsync(sourceId, versionId, requestFileOpen, ct)
-                        .ConfigureAwait(false),
-                    _ => throw new ServiceResultException(
-                        StatusCodes.BadNotSupported, "A typed group proxy is required.")
-                };
-            return Allocation(logical, version, resourceId, assignedVersion, handle, pending: true);
+            (WotRegistryResourceAllocation allocation, _, _) = await ProvisionAsync(
+                sourceId, versionId, requestFileOpen, getOrCreate: false, ct).ConfigureAwait(false);
+            return allocation;
         }
 
         /// <summary>
@@ -124,35 +117,100 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="sourceId">The source ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
-        public async ValueTask<(WotRegistryResourceAllocation Resource, bool CreatedResource, bool CreatedVersion)>
+        public ValueTask<(WotRegistryResourceAllocation Resource, bool CreatedResource, bool CreatedVersion)>
             GetOrCreateDocumentResourceAsync(
                 string sourceId,
                 string versionId = "",
                 bool requestFileOpen = false,
                 CancellationToken ct = default)
         {
-            await WotProvisioningContract.VerifyResourceAsync(Session, GroupNodeId, Kind, true, ct)
+            return ProvisionAsync(sourceId, versionId, requestFileOpen, getOrCreate: true, ct);
+        }
+
+        private async ValueTask<(WotRegistryResourceAllocation, bool, bool)> ProvisionAsync(
+            string sourceId, string versionId, bool requestFileOpen, bool getOrCreate, CancellationToken ct)
+        {
+            await WotProvisioningContract.VerifyResourceAsync(Session, GroupNodeId, Kind, getOrCreate, ct)
                 .ConfigureAwait(false);
-            (NodeId logical, NodeId version, string resourceId, string assignedVersion,
-                uint handle, bool createdResource, bool createdVersion) =
-                Proxy switch
-                {
-                    ThingModelGroupTypeClient tm => await tm
-                        .GetOrCreateThingModelResourceAsync(sourceId, versionId, requestFileOpen, ct)
-                        .ConfigureAwait(false),
-                    ThingDescriptionGroupTypeClient td => await td
-                        .GetOrCreateThingDescriptionResourceAsync(sourceId, versionId, requestFileOpen, ct)
-                        .ConfigureAwait(false),
-                    _ => throw new ServiceResultException(
-                        StatusCodes.BadNotSupported, "A typed group proxy is required.")
-                };
-            WotRegistryResourceAllocation result = Allocation(
-                logical, version, resourceId, assignedVersion, handle, createdVersion);
-            if (!createdVersion && await result.Version.HasContentAsync(ct).ConfigureAwait(false) == false)
+            return requestFileOpen
+                ? await ResourceWriteOperation.RunAsync(Proxy, AllocateAsync, ct).ConfigureAwait(false)
+                : await AllocateAsync(null).ConfigureAwait(false);
+
+            async ValueTask<(WotRegistryResourceAllocation, bool, bool)> AllocateAsync(
+                ResourceWriteOperation? operation)
             {
-                result.Version.MarkPendingStructuralVersion();
+                // The typed methods return both a logical Resource and a Version. Only the latter owns the file.
+                (NodeId logical, NodeId version, string resourceId, string assignedVersion,
+                    uint handle, bool createdResource, bool createdVersion) = operation is null
+                    ? await RequestAsync(Proxy).ConfigureAwait(false)
+                    : await operation.AcquireAsync(() => RequestAsync(BindGroup(operation.Owner)),
+                        nodeIndex: 1, handleIndex: 4).ConfigureAwait(false);
+                try
+                {
+                    WotRegistryResourceAllocation result = Allocation(
+                        logical, version, resourceId, assignedVersion, handle, createdVersion);
+                    if (!createdVersion && await result.Version.HasContentAsync(
+                        operation?.Owner.Client as ISession ?? Session, ct).ConfigureAwait(false) == false)
+                    {
+                        result.Version.MarkPendingStructuralVersion();
+                    }
+                    operation?.Owner.Validate();
+                    return (result, createdResource, createdVersion);
+                }
+                catch (Exception ex) when (operation != null && !version.IsNull && handle != 0)
+                {
+                    await operation.CloseAfterFailureAsync(version, handle, ex).ConfigureAwait(false);
+                    throw;
+                }
             }
-            return (result, createdResource, createdVersion);
+
+            async ValueTask<(NodeId, NodeId, string, string, uint, bool, bool)> RequestAsync(GroupTypeClient group)
+            {
+                if (getOrCreate)
+                {
+                    return group switch
+                    {
+                        ThingModelGroupTypeClient tm => await tm
+                            .GetOrCreateThingModelResourceAsync(sourceId, versionId, requestFileOpen, ct)
+                            .ConfigureAwait(false),
+                        ThingDescriptionGroupTypeClient td => await td
+                            .GetOrCreateThingDescriptionResourceAsync(sourceId, versionId, requestFileOpen, ct)
+                            .ConfigureAwait(false),
+                        _ => throw new ServiceResultException(
+                            StatusCodes.BadNotSupported, "A typed group proxy is required.")
+                    };
+                }
+                (NodeId logical, NodeId version, string resourceId, string assignedVersion, uint handle) =
+                    group switch
+                    {
+                        ThingModelGroupTypeClient tm => await tm
+                            .CreateThingModelResourceAsync(sourceId, versionId, requestFileOpen, ct)
+                            .ConfigureAwait(false),
+                        ThingDescriptionGroupTypeClient td => await td
+                            .CreateThingDescriptionResourceAsync(sourceId, versionId, requestFileOpen, ct)
+                            .ConfigureAwait(false),
+                        _ => throw new ServiceResultException(
+                            StatusCodes.BadNotSupported, "A typed group proxy is required.")
+                    };
+                return (logical, version, resourceId, assignedVersion, handle, true, true);
+            }
+        }
+
+        private GroupTypeClient BindGroup(CallOwner owner)
+        {
+            return Proxy switch
+            {
+                ThingModelGroupTypeClient => new ThingModelGroupTypeClient(owner.Client, GroupNodeId, Telemetry)
+                {
+                    ValidateOwner = owner.IsCurrent
+                },
+                ThingDescriptionGroupTypeClient => new ThingDescriptionGroupTypeClient(
+                    owner.Client, GroupNodeId, Telemetry)
+                {
+                    ValidateOwner = owner.IsCurrent
+                },
+                _ => throw new ServiceResultException(StatusCodes.BadNotSupported, "A typed group proxy is required.")
+            };
         }
 
         private WotRegistryResourceAllocation Allocation(

@@ -75,7 +75,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 OutputFolder = "TestOutput",
                 ModelDesign = m_mockModelDesign.Object,
                 Telemetry = m_mockTelemetry.Object,
-                Options = new GeneratorOptions()
+                Options = new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code }
             };
 
             // Act
@@ -301,7 +301,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 OutputFolder = "TestOutput",
                 ModelDesign = m_mockModelDesign.Object,
                 Telemetry = m_mockTelemetry.Object,
-                Options = new GeneratorOptions()
+                Options = new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code }
             };
 
             var generator = new NodeStateGenerator(m_context);
@@ -362,6 +362,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true,
                     OmitEventRecords = true
                 });
@@ -812,7 +813,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             using var fileSystem = new VirtualFileSystem();
 
             // Act
-            Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry);
+            Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
+                new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code });
 
             // Find NodeStateGenerator files
             var predefinedNodesFiles = fileSystem.CreatedFiles
@@ -865,6 +867,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -912,6 +915,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -973,6 +977,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -1863,7 +1868,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
 
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")
@@ -1888,7 +1897,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
 
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")

@@ -17,6 +17,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Crdt;
+using Crdt.Transport;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Redundancy;
@@ -1118,6 +1120,97 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
             Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
             Assert.That(exception.Message, Does.Contain("trailing data"));
+        }
+
+        /// <summary>
+        /// Default hybrid routing keeps retransmission records in the eventually consistent
+        /// bulk store. The mirror must not need compare-and-swap on either configuration.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RetransmissionWorksWithCrdtAndDefaultHybridAsync(bool hybrid)
+        {
+            await using var network = new InMemoryNetwork();
+            await using var bulk = new ReplicatedSharedKeyValueStore(
+                ReplicaId.New(), network.CreateTransport(), TimeProvider.System, CrdtReaderOptions.Default);
+            using var strong = new InMemorySharedKeyValueStore();
+            await using var routed = new HybridSharedKeyValueStore(bulk, strong);
+            ISharedKeyValueStore store = hybrid ? routed : bulk;
+            await using var primary = new SharedKeyValueSubscriptionStore(store, CreateContext());
+            await using var backup = new SharedKeyValueSubscriptionStore(store, CreateContext());
+            primary.StoreRetransmissionStateDelta(7, 3, [NewNotification(1), NewNotification(2)], []);
+            primary.StoreFirstUnsentSequenceNumber(7, 3, 2);
+            await primary.FlushAsync().ConfigureAwait(false);
+
+            SubscriptionRetransmissionState? state = await backup.LoadRetransmissionStateAsync(7)
+                .ConfigureAwait(false);
+            Assert.That(state, Is.Not.Null);
+            Assert.That(state.NextSequenceNumber, Is.EqualTo(3u));
+            Assert.That(state.FirstUnsentSequenceNumber, Is.EqualTo(2u));
+            Assert.That(state.SentMessages, Has.Count.EqualTo(2));
+            Assert.That(state.SentMessages[0].SequenceNumber, Is.EqualTo(1u));
+            Assert.That(state.SentMessages[1].SequenceNumber, Is.EqualTo(2u));
+            (bool found, _) = await bulk.TryGetAsync(SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(7))
+                .ConfigureAwait(false);
+            Assert.That(found, Is.True);
+        }
+
+        /// <summary>
+        /// An older replica can read newly written records using the version-two layout alone.
+        /// </summary>
+        [Test]
+        public async Task RetransmissionRemainsReadableByVersionTwoReplicaAsync()
+        {
+            const uint id = 731;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore store = CreateStore(kv);
+            NotificationMessage message = NewNotification(8);
+            store.StoreRetransmissionStateDelta(id, 9, [message], []);
+            store.StoreFirstUnsentSequenceNumber(id, 9, 8);
+            await store.FlushAsync().ConfigureAwait(false);
+
+            (_, ByteString state) = await kv.TryGetAsync(SharedKeyValueSubscriptionStore.RetransmissionStateKeyFor(id))
+                .ConfigureAwait(false);
+            (_, ByteString payload) = await kv.TryGetAsync(
+                SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(id, 8)).ConfigureAwait(false);
+            ServiceMessageContext context = CreateContext();
+            using var metadata = new BinaryDecoder(state.ToArray(), context);
+            Assert.That(metadata.ReadInt32(null), Is.EqualTo(2));
+            Assert.That(metadata.ReadUInt32(null), Is.EqualTo(9u));
+            Assert.That(metadata.ReadStringArray(null), Is.EqualTo(context.NamespaceUris.ToArrayOf()));
+            Assert.That(metadata.ReadStringArray(null), Is.EqualTo(context.ServerUris.ToArrayOf()));
+            Assert.That(metadata.ReadUInt32(null), Is.EqualTo(8u));
+            Assert.That(metadata.Position, Is.EqualTo(state.Length));
+            using var body = new BinaryDecoder(payload.ToArray(), context);
+            Assert.That(body.ReadInt32(null), Is.EqualTo(2));
+            NotificationMessage decoded = body.ReadEncodeable<NotificationMessage>(null);
+            Assert.That(decoded.SequenceNumber, Is.EqualTo(message.SequenceNumber));
+            Assert.That(decoded.NotificationData, Has.Count.EqualTo(1));
+            Assert.That(body.Position, Is.EqualTo(payload.Length));
+        }
+
+        /// <summary>
+        /// Clearing a subscription also removes a message key the current writer never tracked.
+        /// </summary>
+        [Test]
+        public async Task ClearingSubscriptionSweepsUntrackedRetransmissionKeysAsync()
+        {
+            const uint id = 732;
+            using var kv = new InMemorySharedKeyValueStore();
+            await using SharedKeyValueSubscriptionStore store = CreateStore(kv);
+            await store.StoreSubscriptionsAsync([NewSubscription(id, 1)]).ConfigureAwait(false);
+            store.StoreRetransmissionStateDelta(id, 2, [NewNotification(1)], []);
+            await store.FlushAsync().ConfigureAwait(false);
+            string orphan = SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(id, 99);
+            string other = SharedKeyValueSubscriptionStore.RetransmissionMessageKeyFor(id + 1, 99);
+            await kv.SetAsync(orphan, ByteString.From(1)).ConfigureAwait(false);
+            await kv.SetAsync(other, ByteString.From(2)).ConfigureAwait(false);
+
+            await store.StoreSubscriptionsAsync([]).ConfigureAwait(false);
+            await store.FlushAsync().ConfigureAwait(false);
+
+            Assert.That(await CountKeysAsync(kv, RetransmissionPrefixFor(id)).ConfigureAwait(false), Is.Zero);
+            Assert.That((await kv.TryGetAsync(other).ConfigureAwait(false)).Found, Is.True);
         }
 
         /// <summary>

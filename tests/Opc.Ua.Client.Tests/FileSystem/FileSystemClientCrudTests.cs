@@ -180,6 +180,34 @@ namespace Opc.Ua.Client.Tests.FileSystem
                     .ConfigureAwait(false));
         }
 
+        /// <summary>
+        /// A successful delete evicts the cached file even when the caller receives the original delivery error.
+        /// </summary>
+        [Test]
+        public async Task CompletedDeleteInvalidatesCacheWithoutTranslatingLocalFailureAsync()
+        {
+            var harness = FileSystemSessionHarness.Create();
+            var name = new QualifiedName("data.bin");
+            NodeId original = harness.RegisterFile(harness.Root, name);
+            var client = new FileSystemClient(harness.Session, harness.Root);
+            UaFileInfo file = await client.GetFileAsync("/data.bin").ConfigureAwait(false);
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            harness.CallHandler = _ =>
+            {
+                harness.ChildrenOf[harness.Root].Remove(original);
+                throw failure;
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await file.DeleteAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(harness.CallRequests, Has.Count.EqualTo(1));
+            NodeId replacement = harness.RegisterFile(harness.Root, name);
+            UaFileInfo current = await client.GetFileAsync("/data.bin").ConfigureAwait(false);
+            Assert.That(current.NodeId, Is.EqualTo(replacement).And.Not.EqualTo(original));
+        }
+
         [Test]
         public async Task DeleteAsyncOnFileIssuesCallOnParentAsync()
         {

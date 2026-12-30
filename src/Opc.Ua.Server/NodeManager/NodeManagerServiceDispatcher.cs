@@ -1564,13 +1564,11 @@ namespace Opc.Ua.Server
         /// Selects the translation of a localized text value that the session
         /// prefers (OPC 10000-4 5.4). The value stored in the node is not changed.
         /// </summary>
-        private DataValue TranslateValue(OperationContext context, DataValue value)
+        internal static DataValue TranslateValue(IServerInternal server, OperationContext context, in DataValue value)
         {
-            ResourceManager? resourceManager = Server.ResourceManager;
             ArrayOf<string> preferredLocales = context.PreferredLocales;
-            if (resourceManager == null ||
-                preferredLocales.Count == 0 ||
-                !ResourceManager.CanTranslateValue(value.WrappedValue))
+            if (preferredLocales.Count == 0 || !ResourceManager.CanTranslateValue(value.WrappedValue) ||
+                server.ResourceManager is not { } resourceManager)
             {
                 return value;
             }
@@ -1919,6 +1917,7 @@ namespace Opc.Ua.Server
                 var partition = OwnerPartition.Create(count);
                 ReadOperation[]? operations = null;
                 OperationBatch<ReadValueId, DataValue>? batch = null;
+                long[]? inlineCosts = null;
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
@@ -1995,9 +1994,25 @@ namespace Opc.Ua.Server
                                     state.context, state.maxAge, slice, state.cancellationToken))
                             .ConfigureAwait(false);
 
-                        // the values kept for the response are charged against the response
-                        // byte budget of the service once, after every owner has read them.
-                        ChargeReadResponse(context, partition, values, errors, count);
+                        // A custom manager may have used SetResult directly. Include its
+                        // eligible entries before returning the routing arrays.
+                        if (context.FitsOptionalResults)
+                        {
+                            inlineCosts = batch.InlineCosts;
+                            for (int i = 0; i < count; i++)
+                            {
+                                if ((inlineCosts == null || inlineCosts[i] == 0) &&
+                                    partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
+                                    (nodes[i] ?? handles[i]?.Node) is BaseVariableState
+                                        { OmitValueOnResponseOverflow: true } &&
+                                    ServiceResult.IsGoodOrUncertain(errors[i]) &&
+                                    StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
+                                {
+                                    // Measure after applying any status code supplied by the owner.
+                                    (inlineCosts ??= new long[count])[i] = long.MaxValue;
+                                }
+                            }
+                        }
                     }
                 }
                 finally
@@ -2058,7 +2073,12 @@ namespace Opc.Ua.Server
 
                     // select the translations the session prefers (Part 4 5.4) for the
                     // DisplayName, Description, InverseName and localized text values.
-                    value = values[ii] = TranslateValue(context, value);
+                    // Native optional reads selected their locale before retention. A custom
+                    // manager using SetResult still needs translation and measurement here.
+                    if (inlineCosts == null || inlineCosts[ii] is 0 or long.MaxValue)
+                    {
+                        value = values[ii] = TranslateValue(Server, context, value);
+                    }
 
                     // apply the timestamp filters.
                     if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
@@ -2079,6 +2099,11 @@ namespace Opc.Ua.Server
                 if (diagnosticInfos != null)
                 {
                     diagnostics = diagnosticInfos;
+                }
+
+                if (context.Execution.ResponseBytesRemaining >= 0)
+                {
+                    ChargeReadResponse(context, values, errors, count, diagnostics, inlineCosts);
                 }
 
                 if (buffer == null)
@@ -2136,29 +2161,92 @@ namespace Opc.Ua.Server
         /// once <see cref="RequestExecutionState.ResponseBytesRemaining"/> is spent.
         /// </summary>
         /// <exception cref="ServiceResultException">The values exceed the budget.</exception>
-        private static void ChargeReadResponse(
+        private void ChargeReadResponse(
             OperationContext context,
-            OwnerPartition partition,
             DataValue[] values,
             ServiceResult[] errors,
-            int count)
+            int count,
+            ArrayOf<DiagnosticInfo> diagnostics,
+            long[]? inlineCosts)
         {
             long remaining = context.Execution.ResponseBytesRemaining;
-            if (remaining >= 0)
+            RequestEncoding encoding = context.ResponseEncoding;
+            long responseBytes = ResponseSizeEstimator.GetResponseFramingSize(encoding);
+            StringTable? strings = context.Execution.CreatedStringTable;
+            if (encoding != RequestEncoding.Binary)
             {
-                RequestEncoding encoding = context.ResponseEncoding;
-                long responseBytes = 0;
-                for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
+                // only the values count: the diagnostics are not bounded from below.
+                for (int i = 0; i < count && responseBytes <= remaining; i++)
                 {
-                    if (partition.IsRouted(ii) && !ReferenceEquals(errors[ii], s_nodeIdUnknown))
+                    responseBytes += JsonResponseSizeEstimator.Estimate(values[i]);
+                }
+            }
+            else if (inlineCosts == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
+            {
+                for (int i = 0; i < count && responseBytes <= remaining; i++)
+                {
+                    responseBytes += ResponseSizeEstimator.Estimate(values[i]);
+                }
+            }
+            else
+            {
+                var response = new ReadResponse
+                {
+                    Results = new ArrayOf<DataValue>(values.AsMemory(0, count)),
+                    DiagnosticInfos = diagnostics
+                };
+                if (context.Execution.GetResponseHeader(context) is { } header)
+                {
+                    response.ResponseHeader = header;
+                    strings = null;
+                }
+                List<ResponseSizeEstimator.InlineValue>? candidates = null;
+                long fullCost = 0;
+                if (inlineCosts != null)
+                {
+                    for (int i = 0; i < count; i++)
                     {
-                        responseBytes += ResponseSizeEstimator.EstimateValue(values[ii], encoding);
+                        if (inlineCosts[i] == -1 && values[i].WrappedValue.IsNull)
+                        {
+                            values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
+                            errors[i] = new ServiceResult(values[i].StatusCode);
+                        }
+                        else if (inlineCosts[i] > 0)
+                        {
+                            long cost = inlineCosts[i] == long.MaxValue
+                                ? ResponseSizeEstimator.InlineCost(values[i], Server.MessageContext, remaining)
+                                : inlineCosts[i];
+                            var candidate = new ResponseSizeEstimator.InlineValue(i, values[i], cost);
+                            (candidates ??= []).Add(candidate);
+                            fullCost += Math.Max(0, cost);
+                            values[i] = candidate.Minimum;
+                        }
                     }
                 }
-                context.Execution.TryChargeResponse(responseBytes);
+                responseBytes = ResponseSizeEstimator.Measure(response, Server.MessageContext, remaining, strings);
+                if (candidates != null && responseBytes <= remaining)
+                {
+                    long available = remaining - responseBytes;
+                    if (fullCost > available)
+                    {
+                        candidates.Sort(ResponseSizeEstimator.InlineValue.Compare);
+                    }
+                    foreach (ResponseSizeEstimator.InlineValue candidate in candidates)
+                    {
+                        int index = candidate.Index;
+                        if (candidate.TryKeep(ref available))
+                        {
+                            values[index] = candidate.Original;
+                        }
+                        else
+                        {
+                            errors[index] = new ServiceResult(values[index].StatusCode);
+                        }
+                    }
+                    responseBytes = remaining - available;
+                }
             }
-
-            if (context.Execution.ResponseBudgetExceeded)
+            if (!context.Execution.TryChargeResponse(responseBytes))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
@@ -2934,6 +3022,15 @@ namespace Opc.Ua.Server
             using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             int count = methodsToCall.Count;
+            long responseLimit = context.Execution.ResponseBytesRemaining;
+            long framing = ResponseSizeEstimator.GetResponseFramingSize(context.ResponseEncoding) +
+                ((long)count * ResponseSizeEstimator.GetMinCallMethodResultSize(context.ResponseEncoding));
+            if (responseLimit >= 0 && !context.Execution.TryChargeResponse(framing))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    "The framing of the Call exceeds the response size limit.");
+            }
             bool diagnosticsExist = false;
             var results = new CallMethodResult[count];
             DiagnosticInfo[]? diagnosticInfos = null;
@@ -3058,19 +3155,19 @@ namespace Opc.Ua.Server
                         "The results of the Call exceed the response size limit.");
                 }
 
+                bool requiresSizing = false;
                 for (int ii = 0; ii < count; ii++)
                 {
                     // set an error code for calls that were not handled by their owner.
                     if (ReferenceEquals(errors[ii], s_nodeIdUnknown))
                     {
-                        results[ii] = new CallMethodResult();
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
                     }
 
+                    results[ii] ??= new CallMethodResult();
                     // update the diagnostic info and ensure the status code in the result is the same as the error code.
                     if (errors[ii] != null && errors[ii].Code != StatusCodes.Good.Code)
                     {
-                        results[ii] ??= new CallMethodResult();
                         results[ii].StatusCode = errors[ii].Code;
                     }
                     if (MethodCallResultBuilder.HasDiagnosticDetails(errors[ii]) &&
@@ -3080,7 +3177,24 @@ namespace Opc.Ua.Server
                             ServerUtils.CreateDiagnosticInfo(Server, context, errors[ii], m_logger)!;
                         diagnosticsExist = true;
                     }
+                    if (responseLimit >= 0 &&
+                        ((partition.IsRouted(ii) && methods[ii]?.OnResponseBudgetFallback != null) ||
+                        !results[ii].InputArgumentResults.IsEmpty || !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
+                    {
+                        requiresSizing = true;
+                    }
                 }
+
+                UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
+                ArrayOf<DiagnosticInfo> diagnostics = diagnosticInfos.ToArrayOf();
+                if (context.FitsOptionalResults &&
+                    (requiresSizing || diagnosticInfos != null || context.Execution.CreatedStringTable?.Count > 0))
+                {
+                    MethodCallResultBuilder.FitResponse(
+                        context, Server.MessageContext, responseLimit, results, methods, batch?.InlineCosts,
+                        diagnostics, m_logger);
+                }
+                return (results, diagnostics);
             }
             finally
             {
@@ -3093,16 +3207,6 @@ namespace Opc.Ua.Server
                 ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
                 ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
             }
-
-            // Clear the array only when no requested diagnostic information remains.
-            UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
-
-            ArrayOf<DiagnosticInfo> diagnostics = default;
-            if (diagnosticInfos != null)
-            {
-                diagnostics = diagnosticInfos;
-            }
-            return (results, diagnostics);
         }
 
         /// <summary>
@@ -6121,5 +6225,12 @@ namespace Opc.Ua.Server
             Message = "Could not release a history continuation point of a failed HistoryRead request.")]
         public static partial void HistoryContinuationReleaseFailed(
             this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a failed optional projection without retrying the application method.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 2, Level = LogLevel.Warning,
+            Message = "A method's response budget fallback failed; retaining its original outputs.")]
+        public static partial void ResponseBudgetFallbackFailed(this ILogger logger, Exception exception);
     }
 }

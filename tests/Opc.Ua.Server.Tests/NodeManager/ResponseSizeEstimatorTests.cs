@@ -18,6 +18,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [Category("NodeManager")]
     public sealed class ResponseSizeEstimatorTests
     {
+        /// <summary>
+        /// Sizing must reject long strings before buffering them, without modifying shared encoder limits.
+        /// </summary>
+        [TestCase(0, 128)]
+        [TestCase(8192, 128)]
+        [TestCase(64, 64)]
+        public void ResponseBudgetCapsStringQuotaWithoutChangingServer(int configured, int expected)
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            context.MaxStringLength = configured;
+            IServiceMessageContext bounded = ResponseSizeEstimator.BoundStrings(context, 128);
+            Assert.That(bounded.MaxStringLength, Is.EqualTo(expected));
+            Assert.That(context.MaxStringLength, Is.EqualTo(configured));
+            Assert.That(bounded.NamespaceUris, Is.SameAs(context.NamespaceUris));
+            Assert.That(bounded.ServerUris, Is.SameAs(context.ServerUris));
+            var value = new DataValue(Variant.From(new string('a', expected + 1)));
+            Assert.That(ResponseSizeEstimator.InlineCost(value, context, 128), Is.GreaterThan(128));
+            var nested = new CallMethodResult { OutputArguments = [value.WrappedValue] };
+            Assert.That(ResponseSizeEstimator.Measure(nested, context, 128), Is.GreaterThan(128));
+        }
+
         // the arrays are test data, created once per test case.
 #pragma warning disable CA1861
         private static IEnumerable<TestCaseData> Values()

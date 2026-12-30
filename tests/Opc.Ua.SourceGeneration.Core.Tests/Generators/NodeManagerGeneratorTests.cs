@@ -804,7 +804,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     NodeManagerNamespace = nodeManagerNamespace!,
                     EmitNodeManagerDefaultConstructor = emitDefaultConstructor
                 }
-            }, fileSystem, string.Empty, telemetry);
+            }, fileSystem, string.Empty, telemetry, new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code });
 
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")

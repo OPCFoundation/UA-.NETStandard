@@ -23,6 +23,16 @@ namespace Opc.Ua.Server
         public const int MinReferenceDescriptionSize = kObject + 6 + kMember + kNodeId;
 
         /// <summary>
+        /// A response without results: an object.
+        /// </summary>
+        public const int ResponseFramingSize = kObject;
+
+        /// <summary>
+        /// The smallest method call result: an object without members.
+        /// </summary>
+        public const int MinCallMethodResultSize = kObject;
+
+        /// <summary>
         /// An upper bound of the size of a HistoryRead response without its results: the
         /// envelope, the ResponseHeader without diagnostics and the names of the results
         /// and diagnostic infos arrays.
