@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Tests
             m_clientCertificate = CreateCertificate("CN=SessionSecurityClient");
             m_otherClientCertificate = CreateCertificate("CN=OtherSessionSecurityClient");
 
-            m_server = new Mock<IServerInternal>().WithClock();
+            m_server = new Mock<IServerInternal>().WithServerDefaults();
             m_server.As<ISecurityPolicyRegistryProvider>();
             m_server.Setup(s => s.Telemetry).Returns(m_telemetry);
             m_server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());

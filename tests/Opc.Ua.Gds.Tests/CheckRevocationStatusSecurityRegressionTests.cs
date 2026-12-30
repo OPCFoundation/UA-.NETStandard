@@ -264,7 +264,7 @@ namespace Opc.Ua.Gds.Tests
                 Now = new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerSecond), DateTimeKind.Utc);
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 m_messageContext = ServiceMessageContext.Create(telemetry);
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(value => value.Telemetry).Returns(telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(m_messageContext.NamespaceUris);
                 server.SetupGet(value => value.ServerUris).Returns(m_messageContext.ServerUris);

@@ -136,9 +136,9 @@ namespace Opc.Ua.Server.AliasNames
                 {
                     validator.ValidateAliasNameStoreRegistration(Store, replacesRegistration);
                 }
-                else if (ResolveServerRegistry(Server) is { } registry)
+                else
                 {
-                    ValidateRegistryRegistration(registry, Store, replacesRegistration);
+                    ValidateRegistryRegistration(Server.AliasNameStoreRegistry, Store, replacesRegistration);
                 }
             }
 
@@ -176,38 +176,35 @@ namespace Opc.Ua.Server.AliasNames
                 }
                 if (Options.RegisterWithServerRegistry && !m_registeredWithServer)
                 {
-                    IAliasNameStoreRegistry? registry = ResolveServerRegistry(Server);
-                    if (registry is not null)
+                    IAliasNameStoreRegistry registry = Server.AliasNameStoreRegistry;
+                    NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
+                    ValidateRegistryRegistration(registry, Store, replacesRegisteredStore: false);
+                    if (m_registrationDisposed)
                     {
-                        NodeManagerGenerationRegistry.Of(Server).TryGet(this, out NodeManagerGeneration? generation);
-                        ValidateRegistryRegistration(registry, Store, replacesRegisteredStore: false);
-                        if (m_registrationDisposed)
+                        throw new ObjectDisposedException(nameof(AliasNameNodeManager));
+                    }
+                    try
+                    {
+                        if (registry is IAliasNameStoreRegistrationProvider registrations)
                         {
-                            throw new ObjectDisposedException(nameof(AliasNameNodeManager));
+                            m_registration = registrations.AcquireRegistration(
+                                Store, generation?.Slot.Id ?? m_registrationOwnerId);
                         }
-                        try
+                        else
                         {
-                            if (registry is IAliasNameStoreRegistrationProvider registrations)
-                            {
-                                m_registration = registrations.AcquireRegistration(
-                                    Store, generation?.Slot.Id ?? m_registrationOwnerId);
-                            }
-                            else
-                            {
-                                registry.Register(Store);
-                            }
-                            m_registry = registry;
-                            Volatile.Write(ref m_registeredWithServer, true);
+                            registry.Register(Store);
                         }
-                        catch (InvalidOperationException ex)
-                        {
-                            m_aliasLogger.AliasNameStoreCouldNotBeRegisteredWithThe(ex);
-                        }
-                        if (m_registrationDisposed)
-                        {
-                            ReleaseServerRegistration();
-                            throw new ObjectDisposedException(nameof(AliasNameNodeManager));
-                        }
+                        m_registry = registry;
+                        Volatile.Write(ref m_registeredWithServer, true);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        m_aliasLogger.AliasNameStoreCouldNotBeRegisteredWithThe(ex);
+                    }
+                    if (m_registrationDisposed)
+                    {
+                        ReleaseServerRegistration();
+                        throw new ObjectDisposedException(nameof(AliasNameNodeManager));
                     }
                 }
             }
@@ -434,19 +431,14 @@ namespace Opc.Ua.Server.AliasNames
                 ?? new AliasNameNodeManagerOptions().NamespaceUri;
         }
 
-        private static IAliasNameStoreRegistry? ResolveServerRegistry(IServerInternal server)
-        {
-            return (server as IAliasNameStoreRegistryProvider)?.AliasNameStoreRegistry;
-        }
-
         private readonly ILogger m_aliasLogger;
         private readonly AliasNameNodeMaterializer m_materializer;
         private readonly AliasNameRefreshCoordinator? m_aliasRefresh;
 
         /// <summary>
         /// Always-available dispatcher that wraps just this manager's
-        /// store so the standalone manager works even when the host
-        /// server does not implement IAliasNameStoreRegistryProvider.
+        /// store so the standalone manager works even when it does not
+        /// register the store with the server.
         /// </summary>
         private readonly AliasNameStoreRegistry m_localCategoryDispatcher;
 

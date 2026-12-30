@@ -207,7 +207,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
             message.NamespaceUris.GetIndexOrAppend("urn:gdd-security:instances");
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(message.NamespaceUris);

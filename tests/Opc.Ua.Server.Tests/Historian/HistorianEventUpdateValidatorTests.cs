@@ -607,7 +607,7 @@ namespace Opc.Ua.Server.Tests.Historian
                     ObjectTypeIds.ConditionType,
                     ObjectTypeIds.BaseEventType);
             }
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(typeTree);

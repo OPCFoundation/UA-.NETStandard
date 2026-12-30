@@ -33,6 +33,8 @@ has the complete list of changes.
 | `ParsedIndexRange` not found on `ReadValueId` / `WriteValue`; `CS1612` or `CS0037` on a `ReadValueId` / `WriteValue` element or `null` | [Value-type ReadValueId and WriteValue](../../MigrationGuide.md#value-type-readvalueid-and-writevalue-in-21) |
 | `CS0535` or `CS1503` between `IServerInternal` and `INodeProviderContext` on `IAsyncNodeManagerFactory.CreateAsync` or a node manager constructor; `Server` not found on a node manager (or resolving to a `…Server` namespace) | [`node-managers.md`](node-managers.md#provider-context) |
 | `CS0535`: `IServerContext.TimeProvider` is not implemented; a `NullReferenceException` or a strict-mock failure on `TimeProvider` in a test that mocks the server | [`node-managers.md`](node-managers.md#the-server-clock) |
+| `CS0618`: `ITimeProviderProvider` is obsolete | [`node-managers.md`](node-managers.md#the-server-clock) |
+| `CS0535`: `NodeIdFactory`, `DetectNodeIdCollisions`, `HistorianRegistry` or `AliasNameStoreRegistry` of `IServerInternal` is not implemented; a `NullReferenceException` or an `ArgumentNullException` for `servingRegistry` in a test that mocks the server | [`node-managers.md`](node-managers.md#registries-and-the-nodeid-factory-on-the-server) |
 
 ## All sub-documents
 

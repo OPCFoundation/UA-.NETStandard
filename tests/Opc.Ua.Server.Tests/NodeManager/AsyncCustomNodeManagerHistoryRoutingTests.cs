@@ -1120,7 +1120,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private static async ValueTask<Harness> CreateHarnessAsync()
         {
-            var mockServer = new Mock<IServerInternal>();
+            Mock<IServerInternal> mockServer = new Mock<IServerInternal>().WithServerDefaults();
             var mockLogger = new Mock<ILogger>();
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockNamespaceMetadata = new Mock<INamespaceMetadataService>();

@@ -582,7 +582,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public EventHarness(EventIdentityAdmissionOptions options, int declarations, int maxRoutes)
             {
                 ISystemContext context = m_nodes.Builder.Context;
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(value => value.Telemetry).Returns(context.Telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
                 m_subscriptions = new SubscriptionManager(server.Object, new ApplicationConfiguration

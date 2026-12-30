@@ -1304,7 +1304,7 @@ namespace Opc.Ua.Server.Tests
                     messageContext);
                 stored.RestoredDataChangeQueue =
                     restoredFactory.RestoreDataChangeQueue(stored.Id, storePath);
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.Setup(value => value.Telemetry).Returns(telemetry);
                 server.Setup(value => value.MonitoredItemQueueFactory).Returns(restoredFactory);
                 server.Setup(value => value.NamespaceUris).Returns(new NamespaceTable());
@@ -1559,7 +1559,7 @@ namespace Opc.Ua.Server.Tests
         {
             MonitoringFilter filter = events ? new EventFilter() : new MonitoringFilter();
 
-            var serverMock = new Mock<IServerInternal>().WithClock();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.MonitoredItemQueueFactory).Returns(factory);
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());

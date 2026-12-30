@@ -25,14 +25,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             TimeProvider? timeProvider = null,
             ArrayOf<RolePermissionType> namespaceDefaultRolePermissions = default)
         {
-            var mockServer = new Mock<IServerInternal>();
+            Mock<IServerInternal> mockServer = new Mock<IServerInternal>().WithServerDefaults(timeProvider);
             if (!namespaceDefaultRolePermissions.IsEmpty)
             {
                 mockServer.As<IServerNamespaceDefaultPermissionsProvider>()
                     .SetupGet(server => server.NamespaceDefaultRolePermissions)
                     .Returns(namespaceDefaultRolePermissions);
             }
-            mockServer.SetupGet(server => server.TimeProvider).Returns(timeProvider ?? TimeProvider.System);
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockServerNodeManager = new Mock<IServerNodeManager>();
             var mockDiagnostics = new Mock<IServerDiagnostics>();
@@ -163,6 +162,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             var server = new Mock<IServerInternal>(MockBehavior.Strict);
             server.SetupGet(s => s.TimeProvider).Returns(template.TimeProvider);
+            server.SetupGet(s => s.NodeIdFactory).Returns(template.NodeIdFactory);
+            server.SetupGet(s => s.DetectNodeIdCollisions).Returns(template.DetectNodeIdCollisions);
+            server.SetupGet(s => s.HistorianRegistry).Returns(template.HistorianRegistry);
+            server.SetupGet(s => s.AliasNameStoreRegistry).Returns(template.AliasNameStoreRegistry);
             MasterNodeManager? manager = null;
             EncodeableFactory isolatedFactory = factory.Fork();
             TypeTable isolatedTypes = template.TypeTree.CaptureSnapshot(out _, out _);

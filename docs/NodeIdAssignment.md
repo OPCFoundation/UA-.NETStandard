@@ -389,7 +389,7 @@ builder.AddNodeIdFactory(NodeIdAssignmentMode.Guid);
 `StandardServer.UseServices` resolves the registered
 `IRebasableNodeIdFactory`, `StandardServer` threads it into
 `ServerInternalData`, and every `AsyncCustomNodeManager` picks it up
-through `INodeIdFactoryProvider`, rebased onto its own namespace.
+through `IServerInternal.NodeIdFactory`, rebased onto its own namespace.
 
 The registration is keyed on the interface, so an implementation of your
 own — typically a decorator holding a `DefaultNodeIdFactory` — can be

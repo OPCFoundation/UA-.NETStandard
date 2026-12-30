@@ -170,7 +170,7 @@ namespace Opc.Ua.Subscriptions.Tests
             out Mock<IServerInternal> server)
         {
             var telemetry = new TestTelemetryContext();
-            server = new Mock<IServerInternal>(MockBehavior.Loose).WithClock();
+            server = new Mock<IServerInternal>(MockBehavior.Loose).WithServerDefaults();
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
 
             server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());

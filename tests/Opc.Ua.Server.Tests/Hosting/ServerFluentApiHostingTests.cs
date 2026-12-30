@@ -219,7 +219,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         [Test]
         public async Task AddSessionAndSubscriptionManagersFeedStandardServerHooksAsync()
         {
-            var sessionServer = new Mock<IServerInternal>().WithClock();
+            var sessionServer = new Mock<IServerInternal>().WithServerDefaults();
             sessionServer.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
             sessionServer.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             using var sessionManager = new SessionManager(
@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
             var aliasRegistry = new AliasNameStoreRegistry();
             Mock<IServerInternal> serverInternal = new(MockBehavior.Strict);
-            serverInternal.As<IAliasNameStoreRegistryProvider>()
+            serverInternal
                 .SetupGet(s => s.AliasNameStoreRegistry)
                 .Returns(aliasRegistry);
 
@@ -361,10 +361,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
             var targetRegistry = new AliasNameStoreRegistry();
             Mock<IServerInternal> serverInternal = new(MockBehavior.Strict);
-            serverInternal.As<IHistorianRegistryProvider>()
+            serverInternal
                 .SetupGet(s => s.HistorianRegistry)
                 .Returns(new HistorianProviderRegistry(new NamespaceTable()));
-            serverInternal.As<IAliasNameStoreRegistryProvider>()
+            serverInternal
                 .SetupGet(s => s.AliasNameStoreRegistry)
                 .Returns(targetRegistry);
 
@@ -1418,7 +1418,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             protected override void OnNodeManagerStarted(IServerInternal server)
             {
-                ResolvedProvider = ((IHistorianRegistryProvider)server)
+                ResolvedProvider = server
                     .HistorianRegistry.Resolve(
                         HistorizedNodeManager.Variable?.NodeId ?? NodeId.Null);
                 HistoryCapabilities = server.ServerNodeManager

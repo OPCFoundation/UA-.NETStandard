@@ -1307,7 +1307,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(first.ContinuationPoint.IsEmpty, Is.False);
                 owner.Manager.HistoryProvider = null;
                 IHistorianProviderRegistry registry =
-                    ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                    m_server.CurrentInstance.HistorianRegistry;
                 registry.UnregisterForNode(owner.NodeId);
                 registry.UnregisterForNamespace(kModelNamespaceUri);
                 registry.ClearDefault();

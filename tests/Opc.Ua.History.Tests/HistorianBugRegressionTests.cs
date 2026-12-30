@@ -865,7 +865,7 @@ namespace Opc.Ua.History.Tests
         private static async Task AssertHistorizeBorrowedDefaultSurvivesOwnerLifecycleAsync(bool reloadOwner)
         {
             await using var harness = new SocketFreeHistorianHarness();
-            IServerInternal server = harness.Data;
+            ServerInternalData server = harness.Data;
             INodeManagerLifecycle lifecycle = harness.Server.NodeManagerLifecycle;
             const string ownerNamespace = "urn:opcfoundation:history-tests:fluent-owner";
             const string borrowerNamespace = "urn:opcfoundation:history-tests:fluent-borrower";
@@ -882,7 +882,7 @@ namespace Opc.Ua.History.Tests
             NodeId borrowerNodeId = borrowerState.NodeId;
             Assert.That(borrowerNodeId.IsNull, Is.False);
 
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.HistorianRegistry;
             IHistorianProvider servingProvider = registry.Resolve(borrowerNodeId)
                 ?? throw new InvalidOperationException("The borrowed historian default was not registered.");
             Assert.That(registry.Resolve(ownerState.NodeId), Is.SameAs(servingProvider));
@@ -939,7 +939,7 @@ namespace Opc.Ua.History.Tests
         }
 
         private static async Task AssertExactFluentHistoryThroughServerAsync(
-            IServerInternal server, NodeId nodeId, DateTime seedTime)
+            ServerInternalData server, NodeId nodeId, DateTime seedTime)
         {
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.HistoryRead, RequestLifetime.None);

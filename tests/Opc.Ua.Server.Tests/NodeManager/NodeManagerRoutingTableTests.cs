@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IHistorianOwnedProviderRegistry> ownedHistorian =
                 historian.As<IHistorianOwnedProviderRegistry>();
             var server = new Mock<IServerInternal>();
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(historian.Object);
             var namespaces = new NamespaceTable();
@@ -113,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             try
             {
                 ChangePreparer.StagingServer staging = ChangePreparer.GetServer(candidate)!;
-                ((IHistorianRegistryProvider)staging).HistorianRegistry.RegisterDefault(
+                staging.HistorianRegistry.RegisterDefault(
                     new Mock<IHistorianProvider>().Object);
                 ChangePreparer.Bind(candidate);
                 Assert.That(ChangePreparer.PublishHistorianRegistrations(candidate), Is.True);
@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
 
             var server = new Mock<IServerInternal>();
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(historian.Object);
             var serverUris = new StringTable();
@@ -327,7 +327,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     IHistorianProvider provider = new Mock<IHistorianProvider>().Object;
                     providers.Add(provider);
                     ChangePreparer.StagingServer staging = ChangePreparer.GetServer(candidate)!;
-                    ((IHistorianRegistryProvider)staging).HistorianRegistry.RegisterDefault(provider);
+                    staging.HistorianRegistry.RegisterDefault(provider);
                     ChangePreparer.Bind(candidate);
                 }
 

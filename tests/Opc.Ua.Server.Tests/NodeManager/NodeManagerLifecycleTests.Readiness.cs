@@ -567,7 +567,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ReadinessLifecycleNodeManager? participant = null;
             StagedHistorianState? staged = null;
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
 
             Task<LifecycleResult> operation = StartReadinessChangeAsync(
                 ReadinessChange.Add,
@@ -709,7 +709,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ReadinessLifecycleNodeManager? participant = null;
             StagedHistorianState? staged = null;
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             var legacyProvider = new LifecycleHistorianProvider();
             var otherOwnerProvider = new LifecycleHistorianProvider();
             serving.RegisterDefault(legacyProvider);
@@ -769,7 +769,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
             var provider = new LifecycleHistorianProvider();
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             NodeId defaultNode = new("no-readiness", 0);
             IHistorianProvider? baselineProvider = serving.Resolve(defaultNode);
             TrackingLifecycleNodeManager? manager = null;
@@ -817,7 +817,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var baselineProvider = new LifecycleHistorianProvider();
             var candidateProvider = new LifecycleHistorianProvider();
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             serving.RegisterDefault(baselineProvider);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             long revisionBeforePreparation = lifecycle.Revision;
@@ -871,7 +871,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             var provider = new LifecycleHistorianProvider();
             var probeNode = new NodeId("borrowed-historian-default", 0);
             NodeManagerRegistration? owner = null;
@@ -883,7 +883,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ReadinessChange.Add,
                     null,
                     kGeneration1Value,
-                    ownerManager => ((IHistorianRegistryProvider)ownerManager.SystemContext.Server)
+                    ownerManager => ownerManager.SystemContext.Server
                             .HistorianRegistry.RegisterDefault(provider),
                     timeout.Token).ConfigureAwait(false);
                 owner = RequireRegistration(publicationResult7.Registrations[0]);
@@ -956,7 +956,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             var borrowedProvider = new LifecycleHistorianProvider();
             var runtimeProvider = new LifecycleHistorianProvider();
             serving.RegisterDefault(borrowedProvider);
@@ -977,7 +977,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             AssertLifecycleValue(manager);
             IServerInternal actualManagerServer = managerServer ??
                 throw new AssertionException("The historian manager factory did not capture its staging server.");
-            ((IHistorianRegistryProvider)actualManagerServer).HistorianRegistry.RegisterDefault(runtimeProvider);
+            actualManagerServer.HistorianRegistry.RegisterDefault(runtimeProvider);
 
             try
             {
@@ -1001,7 +1001,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(s_readinessTimeout);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IHistorianProviderRegistry serving =
-                ((IHistorianRegistryProvider)m_server.CurrentInstance).HistorianRegistry;
+                m_server.CurrentInstance.HistorianRegistry;
             var provider = new LifecycleHistorianProvider();
             var probeNode = new NodeId("retained-historian-binding", 0);
             LifecycleResult publicationResult10 = await StartReadinessChangeAsync(
@@ -1010,7 +1010,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 kGeneration1Value,
                 manager =>
                 {
-                    ((IHistorianRegistryProvider)manager.SystemContext.Server)
+                    manager.SystemContext.Server
                         .HistorianRegistry.RegisterDefault(provider);
                 },
                 timeout.Token).ConfigureAwait(false);
@@ -1030,7 +1030,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         await releaseReadiness.Task.WaitAsync(ct).ConfigureAwait(false);
                     };
                     var stagedRegistry = (StagedHistorianProviderRegistry)
-                        ((IHistorianRegistryProvider)manager.SystemContext.Server).HistorianRegistry;
+                        manager.SystemContext.Server.HistorianRegistry;
                     Assert.That(stagedRegistry.ResolveForHistorization(probeNode), Is.SameAs(provider));
                 },
                 timeout.Token);
@@ -1917,7 +1917,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IServerInternal stagingServer = manager.SystemContext.Server;
             var localRegistry =
-                ((IHistorianRegistryProvider)stagingServer).HistorianRegistry;
+                stagingServer.HistorianRegistry;
             ushort namespaceIndex = manager.NamespaceIndexes[0];
             var exactNode = new NodeId("historian-exact", namespaceIndex);
             var namespaceNode = new NodeId("historian-namespace", namespaceIndex);

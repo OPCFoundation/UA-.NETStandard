@@ -740,7 +740,7 @@ namespace Opc.Ua.Server.Tests
                 Logger = Telemetry.CreateLogger<MonitoredItemStateRegressionTests>();
                 QueueFactory = new MonitoredItemQueueFactory(Telemetry);
                 StoreMock = new Mock<ISubscriptionStore>();
-                ServerMock = new Mock<IServerInternal>().WithClock();
+                ServerMock = new Mock<IServerInternal>().WithServerDefaults();
                 ServerMock.Setup(s => s.Telemetry).Returns(Telemetry);
                 ServerMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
                 ServerMock.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

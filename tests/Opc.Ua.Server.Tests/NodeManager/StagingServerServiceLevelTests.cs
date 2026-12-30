@@ -234,7 +234,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static Mock<IServerInternal> CreateServer()
         {
-            var server = new Mock<IServerInternal>();
+            Mock<IServerInternal> server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             namespaces.Append(DeterministicServerMock.TestNamespaceUri);
             var serverUris = new StringTable();

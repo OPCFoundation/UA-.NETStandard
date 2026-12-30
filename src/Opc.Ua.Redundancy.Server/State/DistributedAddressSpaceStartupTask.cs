@@ -92,7 +92,7 @@ namespace Opc.Ua.Redundancy.Server
             }
             if (m_keyValueStore is ISharedKeyValueStoreConsistency consistency &&
                 !consistency.IsProcessLocal(InMemoryNodeStateStore.SequenceKey) &&
-                server is not INodeIdFactoryProvider { NodeIdFactory: ReplicaNodeIdFactory })
+                server is not IServerInternal { NodeIdFactory: ReplicaNodeIdFactory })
             {
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError,
@@ -108,7 +108,7 @@ namespace Opc.Ua.Redundancy.Server
                     "deadline in the same commit, and a " +
                     "writer election that exposes its committed grant on the same store.");
             }
-            if (server is INodeIdFactoryProvider { NodeIdFactory: ReplicaNodeIdFactory identity })
+            if (server is IServerInternal { NodeIdFactory: ReplicaNodeIdFactory identity })
             {
                 identity.ValidateNamespaces(server.MessageContext.NamespaceUris);
                 await ReplicaIdentityStore.VerifyAsync(
@@ -122,7 +122,7 @@ namespace Opc.Ua.Redundancy.Server
             CancellationToken cancellationToken = default)
         {
             await OnServerStartingAsync(server, cancellationToken).ConfigureAwait(false);
-            var identity = (server as INodeIdFactoryProvider)?.NodeIdFactory as ReplicaNodeIdFactory;
+            var identity = (server as IServerInternal)?.NodeIdFactory as ReplicaNodeIdFactory;
             ILogger logger = server.DefaultSystemContext.Telemetry.CreateLogger<DistributedAddressSpaceStartupTask>();
 
             // Build the store with the server's populated message context so

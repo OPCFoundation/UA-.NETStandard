@@ -32,7 +32,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
-    <Compile Include="..\Common\ServerMockClockExtensions.cs" />
+    <Compile Include="..\Common\ServerMockDefaultsExtensions.cs" />
     <Compile Include="..\Opc.Ua.Client.Tests\Session\SessionRequestContextTestContext.cs"
              Link="AuthorizationService\SessionRequestContextTestContext.cs" />
     <Compile Include="..\..\samples\Reference\ConsoleReferenceServer\GdsNodeManagerFactory.cs" Link="GdsNodeManagerFactory.cs" />

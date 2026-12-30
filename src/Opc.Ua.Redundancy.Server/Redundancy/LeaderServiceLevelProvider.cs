@@ -155,7 +155,7 @@ namespace Opc.Ua.Redundancy.Server
         /// </summary>
         internal static bool HasIncompatibleIdentity(IServerContext? server)
         {
-            return server is INodeIdFactoryProvider { NodeIdFactory: ReplicaNodeIdFactory { IsCompatible: false } };
+            return server is IServerInternal { NodeIdFactory: ReplicaNodeIdFactory { IsCompatible: false } };
         }
 
         private byte CalculateServiceLevel(IServerContext? server)

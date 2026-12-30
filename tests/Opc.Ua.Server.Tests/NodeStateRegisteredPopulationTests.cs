@@ -249,7 +249,7 @@ namespace Opc.Ua.Server.Tests
                 telemetry.SetupGet(t => t.LoggerFactory).Returns(NullLoggerFactory.Instance);
                 var namespaceUris = new NamespaceTable();
                 namespaceUris.GetIndexOrAppend(TestData.Namespaces.TestData);
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(s => s.NamespaceUris).Returns(namespaceUris);
                 server.SetupGet(s => s.ServerUris).Returns(new StringTable());
                 server.SetupGet(s => s.TypeTree).Returns(new TypeTable(namespaceUris));

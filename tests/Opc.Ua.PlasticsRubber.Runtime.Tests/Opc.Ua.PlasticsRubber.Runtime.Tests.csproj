@@ -23,6 +23,6 @@
     <ProjectReference Include="..\Opc.Ua.Server.TestFramework\Opc.Ua.Server.TestFramework.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Common\ServerMockClockExtensions.cs" />
+    <Compile Include="..\Common\ServerMockDefaultsExtensions.cs" />
   </ItemGroup>
 </Project>

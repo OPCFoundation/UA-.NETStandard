@@ -1356,7 +1356,7 @@ namespace Opc.Ua.Server.Tests.Historian
             server.SetupGet(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.SetupGet(s => s.Factory).Returns(EncodeableFactory.Create());
             server.SetupGet(s => s.Telemetry).Returns(telemetry.Object);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(s => s.HistorianRegistry)
                 .Returns(registry);
 
@@ -1490,7 +1490,7 @@ namespace Opc.Ua.Server.Tests.Historian
             server.SetupGet(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
             server.SetupGet(s => s.Factory).Returns(EncodeableFactory.Create());
             server.SetupGet(s => s.Telemetry).Returns(telemetry.Object);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(s => s.HistorianRegistry)
                 .Returns(registry);
 

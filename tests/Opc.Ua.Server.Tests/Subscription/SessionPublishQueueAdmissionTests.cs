@@ -185,7 +185,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         private static (IServerInternal Server, ISession Session) CreateHost()
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(s => s.MonitoredItemQueueFactory).Returns(Mock.Of<IMonitoredItemQueueFactory>());
             server.SetupGet(s => s.ServerNodeManager).Returns(Mock.Of<IServerNodeManager>());

@@ -8,10 +8,10 @@ namespace Opc.Ua.Server
     /// to mint NodeIds for nodes created at runtime.
     /// </summary>
     /// <remarks>
-    /// <see cref="ServerInternalData"/> implements this so that a factory
-    /// registered once in dependency injection reaches every
-    /// <see cref="AsyncCustomNodeManager"/> the server hosts, without each
-    /// NodeManager having to take a dependency on the service provider.
+    /// A node manager resolves this interface through
+    /// <see cref="IServerServices.GetService{T}"/>. Code that has the server reads
+    /// <see cref="IServerInternal.NodeIdFactory"/> and
+    /// <see cref="IServerInternal.DetectNodeIdCollisions"/>.
     /// </remarks>
     public interface INodeIdFactoryProvider
     {

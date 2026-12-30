@@ -206,7 +206,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var nsTable = new NamespaceTable();
             nsTable.Append("urn:test:installer");
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>().WithClock();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
@@ -223,13 +223,13 @@ namespace Opc.Ua.Server.Tests.Historian
             var mockTelemetry = new Mock<ITelemetryContext>();
             var registry = new HistorianProviderRegistry(nsTable);
 
-            var mockServer = new Mock<IServerInternal>().WithClock();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
             return mockServer.Object;

@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests.Historian
             using var queueLifetime = queues;
             var server = new Mock<IServerInternal>();
             using var registry = new HistorianProviderRegistry(services.Object.NamespaceUris);
-            server.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry);
+            server.SetupGet(value => value.HistorianRegistry).Returns(registry);
             server.SetupGet(value => value.NamespaceUris).Returns(services.Object.NamespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(services.Object.ServerUris);
             server.SetupGet(value => value.Factory).Returns(services.Object.Factory);
@@ -542,7 +542,7 @@ namespace Opc.Ua.Server.Tests.Historian
             server.SetupGet(value => value.MessageContext).Returns(messageContext);
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             var codec = new HistorianContinuationPointCodec(server.Object);
@@ -713,7 +713,7 @@ namespace Opc.Ua.Server.Tests.Historian
             server.SetupGet(value => value.MessageContext).Returns(messageContext);
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             return (new HistorianContinuationPointCodec(server.Object), registry);

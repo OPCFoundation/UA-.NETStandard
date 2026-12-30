@@ -25,9 +25,9 @@ namespace Opc.Ua.Gds.Tests.Hosting
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var registry = new Mock<IAliasNameStoreRegistry>(MockBehavior.Strict);
-            server.As<IAliasNameStoreRegistryProvider>()
+            server
                 .SetupGet(value => value.AliasNameStoreRegistry).Returns(registry.Object);
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);

@@ -39,7 +39,7 @@ namespace Opc.Ua.Redundancy.Server
                 throw new ArgumentNullException(nameof(server));
             }
             cancellationToken.ThrowIfCancellationRequested();
-            if (server is not INodeIdFactoryProvider { NodeIdFactory: ReplicaNodeIdFactory identity })
+            if (server is not IServerInternal { NodeIdFactory: ReplicaNodeIdFactory identity })
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "Active/active replica startup requires an explicit fixed namespace and NodeId identity policy.");
@@ -59,7 +59,7 @@ namespace Opc.Ua.Redundancy.Server
             CancellationToken cancellationToken = default)
         {
             await OnServerStartingAsync(server, cancellationToken).ConfigureAwait(false);
-            var identity = (ReplicaNodeIdFactory)((INodeIdFactoryProvider)server).NodeIdFactory!;
+            var identity = (ReplicaNodeIdFactory)((IServerInternal)server).NodeIdFactory!;
             ILogger logger = server.DefaultSystemContext.Telemetry.CreateLogger<ReplicatedAddressSpaceStartupTask>();
 
             List<AddressSpaceRegistration> registrations = AddressSpaceRegistration.Create(server, identity);

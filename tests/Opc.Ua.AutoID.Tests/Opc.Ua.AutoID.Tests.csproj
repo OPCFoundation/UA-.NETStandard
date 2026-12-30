@@ -28,7 +28,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
-    <Compile Include="..\Common\ServerMockClockExtensions.cs" />
+    <Compile Include="..\Common\ServerMockDefaultsExtensions.cs" />
     <ProjectReference Include="..\..\src\Opc.Ua.AutoID\Opc.Ua.AutoID.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.AutoID.Client\Opc.Ua.AutoID.Client.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.AutoID.Server\Opc.Ua.AutoID.Server.csproj" />

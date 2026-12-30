@@ -137,7 +137,7 @@ namespace Opc.Ua.Server.Tests
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             m_historianRegistry = new HistorianProviderRegistry(m_namespaceTable);
-            m_mockServer.As<IHistorianRegistryProvider>()
+            m_mockServer
                 .Setup(value => value.HistorianRegistry)
                 .Returns(m_historianRegistry);
 

@@ -178,7 +178,7 @@ namespace Opc.Ua.Di.Tests
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 m_queues = new MonitoredItemQueueFactory(telemetry);
-                m_server = new Mock<IServerInternal>().WithClock();
+                m_server = new Mock<IServerInternal>().WithServerDefaults();
                 var namespaces = new NamespaceTable();
                 var master = new Mock<IMasterNodeManager>();
                 m_server.SetupGet(value => value.NamespaceUris).Returns(namespaces);

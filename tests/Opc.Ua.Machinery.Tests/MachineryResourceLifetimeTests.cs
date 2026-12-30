@@ -267,7 +267,7 @@ namespace Opc.Ua.Machinery.Tests
 
         private static Mock<IServerInternal> CreateServer()
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

@@ -60,7 +60,7 @@ namespace Opc.Ua.AI.Tests
             namespaceUris.GetIndexOrAppend(Opc.Ua.AI.Namespaces.AI);
             namespaceUris.GetIndexOrAppend(Opc.Ua.AI.Namespaces.xRegistry);
 
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var masterNodeManager = new Mock<IMasterNodeManager>();
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(new StringTable());

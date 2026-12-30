@@ -301,7 +301,7 @@ namespace Opc.Ua.Server.Tests
                 m_queueFactory = new MonitoredItemQueueFactory(m_telemetry);
                 m_clock = new FakeTimeProvider();
 
-                m_server = new Mock<IServerInternal>().WithClock();
+                m_server = new Mock<IServerInternal>().WithServerDefaults();
                 var diagnostics = new Mock<IServerDiagnostics>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
                 m_server.Setup(s => s.Telemetry).Returns(m_telemetry);

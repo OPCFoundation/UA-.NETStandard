@@ -44,8 +44,7 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Resolves the server's <see cref="IAliasNameStoreRegistry"/>
-        /// (via the optional <see cref="IAliasNameStoreRegistryProvider"/>
-        /// interface) and wires the standard well-known
+        /// and wires the standard well-known
         /// <c>Aliases</c>/<c>TagVariables</c>/<c>Topics</c> <c>FindAlias</c>
         /// methods (plus <c>Aliases.LastChange</c>) to dispatch through
         /// it. The wiring is "live" — the registry is queried at each
@@ -54,14 +53,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void WireStandardAliasMethods()
         {
-            IAliasNameStoreRegistry? registry =
-                (Server as IAliasNameStoreRegistryProvider)?.AliasNameStoreRegistry;
-            if (registry == null)
-            {
-                return;
-            }
-
-            m_aliasRegistry = registry;
+            m_aliasRegistry = Server.AliasNameStoreRegistry;
             m_aliasRegistry.Changed += OnAliasRegistryChanged;
 
             WireStandardCategory(ObjectIds.Aliases, includeLastChange: true);
@@ -147,8 +139,8 @@ namespace Opc.Ua.Server
             // LastChange would never update and the standard FindAlias
             // methods would stay unwired, a half-functional Part 17
             // surface. That method ran from base.CreateAddressSpaceAsync,
-            // so a null here means the server does not implement
-            // IAliasNameStoreRegistryProvider at all.
+            // so a null here means the wiring has not run yet or was
+            // already released.
             IAliasNameStoreRegistry? registry = m_aliasRegistry;
             if (registry == null)
             {

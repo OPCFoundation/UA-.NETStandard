@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariable();
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.HistorianRegistry;
 
             // Sanity: nothing registered before.
             Assert.That(registry.Providers, Has.Count.EqualTo(0));
@@ -182,7 +182,7 @@ namespace Opc.Ua.Server.Tests.Historian
             (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariable();
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
             IHistorianProviderRegistry registry =
-                ((IHistorianRegistryProvider)server).HistorianRegistry;
+                server.HistorianRegistry;
             v.AccessLevel = AccessLevels.CurrentRead;
             v.UserAccessLevel = AccessLevels.CurrentRead;
             v.Historizing = true;
@@ -245,7 +245,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariable();
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.HistorianRegistry;
 
             using var customProvider = new InMemoryHistorianProvider();
             b.UseHistorian().UseProvider(customProvider).RegisterAsDefault();
@@ -262,7 +262,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariable();
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.HistorianRegistry;
 
             using var defaultProvider = new InMemoryHistorianProvider();
             using var specialProvider = new InMemoryHistorianProvider();
@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariable();
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.HistorianRegistry;
 
             using var perCallProvider = new InMemoryHistorianProvider();
             b.Variable<int>(v.NodeId).Historize(provider: perCallProvider);
@@ -402,7 +402,7 @@ namespace Opc.Ua.Server.Tests.Historian
             };
             (NodeManagerBuilder builder, BaseDataVariableState node) =
                 CreateBuilderForServer(server, variable.Object);
-            var registry = (HistorianProviderRegistry)((IHistorianRegistryProvider)server).HistorianRegistry;
+            var registry = (HistorianProviderRegistry)server.HistorianRegistry;
             using var previous = new InMemoryHistorianProvider();
             using var attempted = new InMemoryHistorianProvider();
             using var later = new InMemoryHistorianProvider();
@@ -1728,7 +1728,7 @@ namespace Opc.Ua.Server.Tests.Historian
 
             IServerInternal server = ((ServerSystemContext)b.Context).Server;
             IHistorianProvider? provider =
-                ((IHistorianRegistryProvider)server).HistorianRegistry.Resolve(v.NodeId);
+                server.HistorianRegistry.Resolve(v.NodeId);
             Assert.That(provider, Is.Not.Null);
             HistorianNodeCapabilities advertised = await provider!
                 .GetCapabilitiesAsync(v.NodeId, default).ConfigureAwait(false);
@@ -1790,28 +1790,9 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(v.Historizing, Is.False);
         }
 
-        /// <summary>
-        /// Verifies that Historize fails cleanly when the server does not expose a historian registry.
-        /// </summary>
-        [Test]
-        public void HistorizeFailsCleanlyWhenServerLacksRegistry()
-        {
-            (NodeManagerBuilder b, BaseDataVariableState v) = CreateBuilderWithVariableNoRegistry();
-
-            Assert.That(
-                () => b.Variable<int>(v.NodeId).Historize(),
-                Throws.TypeOf<InvalidOperationException>());
-        }
-
         private static (NodeManagerBuilder Builder, BaseDataVariableState Var) CreateBuilderWithVariable()
         {
             IServerInternal server = CreateServerWithRegistry();
-            return CreateBuilderForServer(server);
-        }
-
-        private static (NodeManagerBuilder Builder, BaseDataVariableState Var) CreateBuilderWithVariableNoRegistry()
-        {
-            IServerInternal server = CreateServerWithoutRegistry();
             return CreateBuilderForServer(server);
         }
 
@@ -1888,7 +1869,7 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.Setup(value => value.TimeProvider).Returns(timeProvider ?? TimeProvider.System);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
             if (builders != null)
             {
@@ -1898,21 +1879,6 @@ namespace Opc.Ua.Server.Tests.Historian
                     .Callback<HistorianBuilder>(builders.Add);
             }
 
-            return mockServer.Object;
-        }
-
-        private static IServerInternal CreateServerWithoutRegistry()
-        {
-            var nsTable = new NamespaceTable();
-            nsTable.Append("urn:test:fluent-noregistry");
-
-            var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
-            mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
-            mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
-            mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
-            mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
-            mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             return mockServer.Object;
         }
 

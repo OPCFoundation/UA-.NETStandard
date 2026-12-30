@@ -85,15 +85,7 @@ namespace Opc.Ua.Server.Historian
             NodeState node,
             IHistorianProvider? nodeManagerOverride)
         {
-            if (nodeManagerOverride != null)
-            {
-                return nodeManagerOverride;
-            }
-            if (server is IHistorianRegistryProvider registry)
-            {
-                return registry.HistorianRegistry.Resolve(node.NodeId);
-            }
-            return null;
+            return nodeManagerOverride ?? server.HistorianRegistry.Resolve(node.NodeId);
         }
 
         /// <summary>

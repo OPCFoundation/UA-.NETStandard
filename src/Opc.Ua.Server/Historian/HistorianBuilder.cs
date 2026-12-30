@@ -46,12 +46,6 @@ namespace Opc.Ua.Server.Historian
         public HistorianBuilder(IServerInternal server)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
-            if (server is not IHistorianRegistryProvider)
-            {
-                throw new InvalidOperationException(
-                    "The supplied IServerInternal does not implement IHistorianRegistryProvider; " +
-                    "the fluent HistorianBuilder requires the standard ServerInternalData host.");
-            }
         }
 
         /// <summary>
@@ -981,8 +975,7 @@ namespace Opc.Ua.Server.Historian
             }
         }
 
-        private IHistorianProviderRegistry Registry
-            => ((IHistorianRegistryProvider)m_server).HistorianRegistry;
+        private IHistorianProviderRegistry Registry => m_server.HistorianRegistry;
 
         private readonly IServerInternal m_server;
 

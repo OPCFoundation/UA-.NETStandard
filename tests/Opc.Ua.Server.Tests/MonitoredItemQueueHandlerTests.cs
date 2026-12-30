@@ -847,7 +847,7 @@ namespace Opc.Ua.Server.Tests
             bool discardOldest)
         {
             var filter = new EventFilter();
-            var serverMock = new Mock<IServerInternal>().WithClock();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.MonitoredItemQueueFactory)
                 .Returns(new MonitoredItemQueueFactory(telemetry));

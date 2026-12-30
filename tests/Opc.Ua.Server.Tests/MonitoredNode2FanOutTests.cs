@@ -413,7 +413,7 @@ namespace Opc.Ua.Server.Tests
 
         private static Mock<IServerInternal> CreateServer()
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Auditing).Returns(false);
             return server;
         }

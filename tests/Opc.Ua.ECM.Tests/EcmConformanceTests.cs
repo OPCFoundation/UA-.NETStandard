@@ -424,7 +424,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queues)
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddOpcUaECM().Commit();

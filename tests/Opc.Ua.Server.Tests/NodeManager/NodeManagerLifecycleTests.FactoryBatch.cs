@@ -38,7 +38,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             using var store = new InMemoryAliasNameStore([]);
             IAliasNameStoreRegistry registry =
-                ((IAliasNameStoreRegistryProvider)m_server.CurrentInstance).AliasNameStoreRegistry;
+                m_server.CurrentInstance.AliasNameStoreRegistry;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(owner => owner.CreateAsync(It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var distinctStore = new InMemoryAliasNameStore([descriptor]);
             InMemoryAliasNameStore replacementStore = sharedStore ? originalStore : distinctStore;
             IAliasNameStoreRegistry registry =
-                ((IAliasNameStoreRegistryProvider)m_server.CurrentInstance).AliasNameStoreRegistry;
+                m_server.CurrentInstance.AliasNameStoreRegistry;
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             IAliasNameStore[] originalStores = registry.Stores.ToArray();
             var managers = new List<AliasNameNodeManager>();
@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Path.Combine(m_pkiRoot, "initial-alias"))
                     .ConfigureAwait(false);
                 IAliasNameStoreRegistry registry =
-                    ((IAliasNameStoreRegistryProvider)server.CurrentInstance).AliasNameStoreRegistry;
+                    server.CurrentInstance.AliasNameStoreRegistry;
                 Assert.That(registry.Stores.Contains(store), Is.EqualTo(register));
             }
             finally

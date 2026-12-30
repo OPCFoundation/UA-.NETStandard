@@ -8883,7 +8883,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     readiness.Setup(value => value.OnServerReadyAsync(It.IsAny<CancellationToken>()))
                         .Returns((CancellationToken _) =>
                         {
-                            ((IHistorianRegistryProvider)server.GetServer()).HistorianRegistry.RegisterDefault(provider);
+                            server.GetServer().HistorianRegistry.RegisterDefault(provider);
                             return default;
                         });
                     return new ValueTask<IAsyncNodeManager>(manager.Object);

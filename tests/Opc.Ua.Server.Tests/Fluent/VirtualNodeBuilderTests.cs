@@ -1896,7 +1896,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 namespaceUris.Append(Ua.Namespaces.OpcUa);
 
                 var telemetry = new Mock<ITelemetryContext>();
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
                 server.SetupGet(value => value.Telemetry).Returns(telemetry.Object);
                 server.SetupGet(value => value.MessageContext)

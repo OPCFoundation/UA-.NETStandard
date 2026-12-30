@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 ns.Append(Ua.Namespaces.OpcUa);
 
                 var mockTelemetry = new Mock<ITelemetryContext>();
-                var mock = new Mock<IServerInternal>().WithClock();
+                var mock = new Mock<IServerInternal>().WithServerDefaults();
                 mock.SetupGet(m => m.NamespaceUris).Returns(ns);
                 mock.SetupGet(m => m.Telemetry).Returns(mockTelemetry.Object);
                 IServiceMessageContext msgCtx = ServiceMessageContext.Create(

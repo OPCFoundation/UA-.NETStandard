@@ -32,8 +32,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         [SetUp]
         public void SetUp()
         {
-            m_mockServer = new Mock<IServerInternal>();
-            m_mockServer.As<IAliasNameStoreRegistryProvider>();
+            m_mockServer = new Mock<IServerInternal>().WithServerDefaults();
             m_namespaceTable = new NamespaceTable();
             m_namespaceTable.Append(c_namespaceUri);
 
@@ -113,7 +112,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 .Callback<IAliasNameStore>(backing.Register);
             legacy.Setup(registry => registry.Unregister(It.IsAny<IAliasNameStore>()))
                 .Callback<IAliasNameStore>(backing.Unregister);
-            m_mockServer.As<IAliasNameStoreRegistryProvider>()
+            m_mockServer
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(legacy.Object);
             var manager = CreateManager(new AliasNameNodeManagerOptions
             {
@@ -184,7 +183,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 .Callback<IAliasNameStore>(backing.Register);
             legacy.Setup(registry => registry.Unregister(It.IsAny<IAliasNameStore>()))
                 .Callback<IAliasNameStore>(backing.Unregister);
-            m_mockServer.As<IAliasNameStoreRegistryProvider>()
+            m_mockServer
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(legacy.Object);
             using var previousAlias = new AliasNameNodeManager(
                 m_mockServer.Object.AsNodeProviderContext(), m_configuration, previousStore,
@@ -215,7 +214,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             {
                 Assert.That(next.Number, Is.EqualTo(2));
                 Assert.That(next.Slot, Is.SameAs(original.Slot));
-                Assert.That(() => ((IAliasNameStoreRegistryProvider)facade).AliasNameStoreRegistry,
+                Assert.That(() => facade.AliasNameStoreRegistry,
                     Throws.TypeOf<InvalidOperationException>());
                 if (replacesAlias)
                 {
@@ -275,7 +274,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     }
                     return claim;
                 });
-            m_mockServer.As<IAliasNameStoreRegistryProvider>()
+            m_mockServer
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(registry.Object);
             var manager = CreateManager(new AliasNameNodeManagerOptions
             {
@@ -360,7 +359,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                         return claim;
                     });
             }
-            m_mockServer.As<IAliasNameStoreRegistryProvider>()
+            m_mockServer
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(registry.Object);
             manager = CreateManager(new AliasNameNodeManagerOptions
             {
@@ -386,7 +385,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         public async Task OwnedRegistrationRevalidatesAfterPrivateCompatibilityCheckAsync()
         {
             using var registry = new AliasNameStoreRegistry();
-            m_mockServer.As<IAliasNameStoreRegistryProvider>()
+            m_mockServer
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(registry);
             using var independent = new InMemoryAliasNameStore(
             [

@@ -228,7 +228,7 @@ namespace Opc.Ua.Server.Tests
         private static (Mock<IAsyncNodeManager> nodeManagerMock, Mock<IServerInternal> serverMock)
             CreateMinimalMocks()
         {
-            return (new Mock<IAsyncNodeManager>(), new Mock<IServerInternal>().WithClock());
+            return (new Mock<IAsyncNodeManager>(), new Mock<IServerInternal>().WithServerDefaults());
         }
 
         private static Mock<ISampledDataChangeMonitoredItem> CreateDataChangeItemMock(uint id)

@@ -712,7 +712,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private static Mock<IServerInternal> CreateServer()
         {
-            var server = new Mock<IServerInternal>();
+            Mock<IServerInternal> server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
             var typeTree = new TypeTable(namespaces);

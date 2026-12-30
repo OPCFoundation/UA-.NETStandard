@@ -56,7 +56,7 @@ namespace Opc.Ua.Server.Hosting
             IServerContext server,
             CancellationToken cancellationToken = default)
         {
-            if (server is not IAliasNameStoreRegistryProvider provider)
+            if (server is not IServerInternal serverInternal)
             {
                 throw new InvalidOperationException("The server does not provide an alias-name store registry.");
             }
@@ -66,7 +66,7 @@ namespace Opc.Ua.Server.Hosting
                 foreach (IAliasNameStore store in registry.Stores)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    provider.AliasNameStoreRegistry.Register(store);
+                    serverInternal.AliasNameStoreRegistry.Register(store);
                 }
             }
 
@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Hosting
                 m_services.GetServices<OpcUaServerAliasNameStoreRegistration>())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                provider.AliasNameStoreRegistry.Register(registration.Store);
+                serverInternal.AliasNameStoreRegistry.Register(registration.Store);
             }
             return default;
         }

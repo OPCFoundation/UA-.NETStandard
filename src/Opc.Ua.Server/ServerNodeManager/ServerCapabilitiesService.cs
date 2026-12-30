@@ -138,19 +138,16 @@ namespace Opc.Ua.Server
             _ = await GetDefaultHistoryCapabilitiesAsync(cancellationToken)
                 .ConfigureAwait(false);
             Historian.HistorianNodeCapabilities? serverHistory = null;
-            if (m_host.Server is Historian.IHistorianRegistryProvider registry)
+            Historian.IHistorianProvider? provider =
+                m_host.Server.HistorianRegistry.Resolve(ObjectIds.Server);
+            if (provider != null &&
+                await provider.IsHistorizingAsync(
+                    ObjectIds.Server,
+                    cancellationToken).ConfigureAwait(false))
             {
-                Historian.IHistorianProvider? provider =
-                    registry.HistorianRegistry.Resolve(ObjectIds.Server);
-                if (provider != null &&
-                    await provider.IsHistorizingAsync(
-                        ObjectIds.Server,
-                        cancellationToken).ConfigureAwait(false))
-                {
-                    serverHistory = await provider.GetCapabilitiesAsync(
-                        ObjectIds.Server,
-                        cancellationToken).ConfigureAwait(false);
-                }
+                serverHistory = await provider.GetCapabilitiesAsync(
+                    ObjectIds.Server,
+                    cancellationToken).ConfigureAwait(false);
             }
 
             using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
@@ -434,13 +431,8 @@ namespace Opc.Ua.Server
         private async ValueTask<Historian.HistorianNodeCapabilities?> RollUpHistorianCapabilitiesAsync(
             CancellationToken cancellationToken)
         {
-            if (m_host.Server is not Historian.IHistorianRegistryProvider registry)
-            {
-                return null;
-            }
-
             ArrayOf<Historian.IHistorianProvider> providers =
-                registry.HistorianRegistry.Providers;
+                m_host.Server.HistorianRegistry.Providers;
             if (providers.Count == 0)
             {
                 return null;

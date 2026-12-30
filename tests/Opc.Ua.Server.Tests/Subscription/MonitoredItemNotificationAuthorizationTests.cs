@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
                 m_logger = telemetry.CreateLogger<MonitoredItemNotificationAuthorizationTests>();
                 m_queueFactory = new MonitoredItemQueueFactory(telemetry);
-                var server = new Mock<IServerInternal>().WithClock();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(value => value.Telemetry).Returns(telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(m_namespaces);
                 server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queueFactory);

@@ -228,11 +228,6 @@ namespace Quickstarts.ReferenceServer
 
         private void ConfigureAliasNameStore(IServerInternal server)
         {
-            if (server is not Opc.Ua.Server.AliasNames.IAliasNameStoreRegistryProvider provider)
-            {
-                return;
-            }
-
             // A nested category under TagVariables: Part 17 §6.3.1 allows
             // AliasNameCategoryType instances to be organized under one
             // another, and FindAlias on the parent searches the whole
@@ -296,7 +291,7 @@ namespace Quickstarts.ReferenceServer
 
             // The application namespace remains private until initial publication.
             // Seed its aliases from OnNodeManagerStartedAsync once that publication completes.
-            provider.AliasNameStoreRegistry.Register(store);
+            server.AliasNameStoreRegistry.Register(store);
             m_referenceAliasesConfigured = true;
         }
 
@@ -307,8 +302,7 @@ namespace Quickstarts.ReferenceServer
         {
             if (!ProvisioningMode && m_referenceAliasesConfigured)
             {
-                if (server is not Opc.Ua.Server.AliasNames.IAliasNameStoreRegistryProvider provider ||
-                    provider.AliasNameStoreRegistry.GetStoreForCategory(Opc.Ua.ObjectIds.TagVariables) is not
+                if (server.AliasNameStoreRegistry.GetStoreForCategory(Opc.Ua.ObjectIds.TagVariables) is not
                         Opc.Ua.Server.AliasNames.InMemoryAliasNameStore store)
                 {
                     throw new InvalidOperationException("The configured reference alias store is missing.");

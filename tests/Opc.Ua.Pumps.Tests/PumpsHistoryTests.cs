@@ -341,7 +341,7 @@ namespace Opc.Ua.Pumps.Tests
             });
             Assert.That(variable.Historizing, Is.False);
             Assert.That(pump.Pump.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
-            var registry = ((IHistorianRegistryProvider)fixture.Server).HistorianRegistry;
+            var registry = fixture.Server.HistorianRegistry;
             Assert.That(registry.Resolve(variable.NodeId), Is.Null);
             Assert.That(registry.Resolve(pump.NodeId), Is.Null);
         }
@@ -533,7 +533,7 @@ namespace Opc.Ua.Pumps.Tests
             IPumpBuilder pump = await fixture.Manager.CreatePumpAsync(fixture.PumpName("Shutdown"));
             pump.Measurements.SetAnalog(BrowseNames.MassFlow, 0);
             BaseVariableState variable = Measurement(pump);
-            var registry = ((IHistorianRegistryProvider)fixture.Server).HistorianRegistry;
+            var registry = fixture.Server.HistorianRegistry;
             provider.Register(variable.NodeId);
             if (existingRoute)
             {
@@ -591,7 +591,7 @@ namespace Opc.Ua.Pumps.Tests
             HistorianNodeCapabilities capabilities = events
                 ? HistorianNodeCapabilities.EventReadWrite : HistorianNodeCapabilities.DataReadWrite;
             provider.Register(selectedId, capabilities);
-            var registry = ((IHistorianRegistryProvider)fixture.Server).HistorianRegistry;
+            var registry = fixture.Server.HistorianRegistry;
             if (rollback)
             {
                 var second = (BaseVariableState)pump.Measurements.Child(BrowseNames.DifferentialPressure)!;
@@ -944,7 +944,7 @@ namespace Opc.Ua.Pumps.Tests
         /// Gets the real shared historian registry.
         /// </summary>
         private IHistorianProviderRegistry Registry =>
-            ((IHistorianRegistryProvider)m_fixture.Server).HistorianRegistry;
+            m_fixture.Server.HistorianRegistry;
 
         /// <summary>The activation-test address space.</summary>
         private PumpsServerFixture m_fixture = null!;

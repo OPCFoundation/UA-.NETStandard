@@ -382,7 +382,7 @@ namespace Opc.Ua.AMB.Tests
             registry.As<IHistorianNodeBindingRegistry>()
                 .Setup(value => value.TryRegisterForNode(device, provider, out eventRegistration))
                 .Returns(true);
-            var host = new Mock<IServerInternal>().WithClock();
+            var host = new Mock<IServerInternal>().WithServerDefaults();
             host.SetupGet(value => value.Telemetry).Returns(server.Context.Telemetry);
             host.SetupGet(value => value.NamespaceUris).Returns(server.Context.NamespaceUris);
             host.SetupGet(value => value.TypeTree).Returns(server.Context.TypeTree);
@@ -511,7 +511,7 @@ namespace Opc.Ua.AMB.Tests
             registry.As<IHistorianNodeBindingRegistry>()
                 .Setup(value => value.TryRegisterForNode(device, provider, out eventRegistration))
                 .Returns(true);
-            var host = new Mock<IServerInternal>().WithClock();
+            var host = new Mock<IServerInternal>().WithServerDefaults();
             host.SetupGet(value => value.Telemetry).Returns(server.Context.Telemetry);
             host.SetupGet(value => value.NamespaceUris).Returns(server.Context.NamespaceUris);
             host.SetupGet(value => value.TypeTree).Returns(server.Context.TypeTree);
@@ -1382,7 +1382,7 @@ namespace Opc.Ua.AMB.Tests
             registry.As<IHistorianNodeBindingRegistry>()
                 .Setup(value => value.TryRegisterForNode(parent, provider.Object, out registration))
                 .Returns(true);
-            var host = new Mock<IServerInternal>().WithClock();
+            var host = new Mock<IServerInternal>().WithServerDefaults();
             host.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry.Object);
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -1423,7 +1423,7 @@ namespace Opc.Ua.AMB.Tests
                 .Setup(value => value.TryRegisterForNode(
                     It.IsAny<NodeState>(), provider.Object, out registration))
                 .Returns(true);
-            var host = new Mock<IServerInternal>(MockBehavior.Strict).WithClock();
+            var host = new Mock<IServerInternal>(MockBehavior.Strict).WithServerDefaults();
             host.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry.Object);
 
             AggregateException? error = await Assert.ThrowsAsync<AggregateException>(async () =>

@@ -222,7 +222,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
 
         private PortFreeRuntimeOwner CreateRuntimeOwner(bool loadCommon = true)
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(value => value.NamespaceUris).Returns(m_context.NamespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

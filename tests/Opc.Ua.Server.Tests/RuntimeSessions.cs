@@ -32,7 +32,7 @@ namespace Opc.Ua.Server.Tests
             EndpointDescription? endpoint = null,
             string secureChannelId = "test-channel")
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             return TestSessions.Create(

@@ -26,7 +26,7 @@ namespace Opc.Ua.XRegistry.Tests
             var namespaceUris = new NamespaceTable();
             namespaceUris.GetIndexOrAppend(namespaceUri);
             var serverUris = new StringTable();
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);

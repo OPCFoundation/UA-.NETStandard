@@ -240,12 +240,12 @@ namespace Opc.Ua.Server.Historian
     }
 
     /// <summary>
-    /// Optional opt-in interface that hosts a server's
-    /// <see cref="IHistorianProviderRegistry"/>. <c>ServerInternalData</c>
-    /// implements this so node managers can resolve the registry without
-    /// any <see cref="IServerInternal"/> surface change; external/mocked
-    /// <see cref="IServerInternal"/> implementations remain unaffected.
+    /// Hands a server's <see cref="IHistorianProviderRegistry"/> to a node manager, which
+    /// resolves this interface through <see cref="IServerServices.GetService{T}"/>.
     /// </summary>
+    /// <remarks>
+    /// Code that has the server reads <see cref="IServerInternal.HistorianRegistry"/>.
+    /// </remarks>
     public interface IHistorianRegistryProvider
     {
         /// <summary>

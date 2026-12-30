@@ -860,7 +860,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ushort namespaceIndex)
         {
-            if (server is INodeIdFactoryProvider { NodeIdFactory: { } configured })
+            if (server.NodeIdFactory is { } configured)
             {
                 return ApplyCollisionDetection(
                     server,
@@ -883,11 +883,11 @@ namespace Opc.Ua.Server
             IServerInternal server,
             IRebasableNodeIdFactory factory)
         {
-            if (server is INodeIdFactoryProvider { DetectNodeIdCollisions: { } detect })
+            if (server.DetectNodeIdCollisions is { } detect)
             {
                 factory = factory.WithCollisionDetection(detect);
             }
-            return server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy }
+            return server.NodeIdFactory is INodeIdFactoryPolicy policy
                 ? policy.Apply(factory)
                 : factory;
         }
@@ -4232,7 +4232,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         private void IndexPredefinedNode(NodeState activeNode, NodeId reservedNodeId)
         {
-            if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
+            if (Server.NodeIdFactory is INodeIdFactoryPolicy policy)
             {
                 policy.ValidateRegistration(
                     SystemContext, activeNode, this is IServerNodeManager);

@@ -32,7 +32,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
             var identity = new ReplicaNodeIdFactory("lifecycle-set", [SharedUri]);
             identity.PrepareNamespaces(messages.NamespaceUris);
             var server = new Mock<IServerInternal>();
-            server.As<INodeIdFactoryProvider>().Setup(s => s.NodeIdFactory).Returns(identity);
+            server.Setup(s => s.NodeIdFactory).Returns(identity);
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messages);
             server.Setup(s => s.NamespaceUris).Returns(messages.NamespaceUris);

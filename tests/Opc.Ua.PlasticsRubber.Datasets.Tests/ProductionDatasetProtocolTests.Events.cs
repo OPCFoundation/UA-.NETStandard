@@ -535,7 +535,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 Ua.ObjectTypeIds.BaseEventType);
             types.AddSubtype(new NodeId(ObjectTypes.RequestProductionDatasetWriteEventType, modelNamespace),
                 Ua.ObjectTypeIds.BaseEventType);
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());
             server.SetupGet(value => value.TypeTree).Returns(types);

@@ -85,7 +85,7 @@ namespace Opc.Ua.AutoID.Tests
             AutoIdOperationStatusEnumeration status, bool includeData, bool empty = false, bool fault = false)
         {
             SystemContext context = AutoIdTestContext.CreateSystemContext();
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);

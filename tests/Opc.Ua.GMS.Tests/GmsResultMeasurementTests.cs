@@ -611,7 +611,7 @@ namespace Opc.Ua.GMS.Tests
             types.AddSubtype(resultType, Ua.VariableTypeIds.BaseDataVariableType);
             types.AddSubtype(NodeId.Create(VariableTypes.GMSResultType, GmsModel.NamespaceUri, context.NamespaceUris),
                 resultType);
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);

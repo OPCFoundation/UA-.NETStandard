@@ -428,6 +428,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             using var coordinator = new SimulatedSharedKeyValueStore();
             var election = new Mock<ILeaderElection>();
             var server = new Mock<IServerInternal>(MockBehavior.Strict);
+            server.SetupGet(value => value.NodeIdFactory).Returns((IRebasableNodeIdFactory?)null);
             await using var startup = new DistributedAddressSpaceStartupTask(coordinator, election.Object);
 
             await Assert.ThatAsync(
@@ -437,6 +438,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     .EqualTo(StatusCodes.BadConfigurationError)).ConfigureAwait(false);
 
             election.Verify(value => value.TryAcquireOrRenewAsync(It.IsAny<CancellationToken>()), Times.Never);
+            server.VerifyGet(value => value.NodeIdFactory);
             server.VerifyNoOtherCalls();
             Assert.That(startup.NodeStateStoreRegistry, Is.Null);
         }
@@ -453,7 +455,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             context.NamespaceUris.GetIndexOrAppend("urn:test:shared-hybrid");
             var identity = new ReplicaNodeIdFactory("shared-hybrid", ["urn:test:shared-hybrid"]);
             var server = new Mock<IServerInternal>();
-            server.As<INodeIdFactoryProvider>().Setup(s => s.NodeIdFactory).Returns(identity);
+            server.Setup(s => s.NodeIdFactory).Returns(identity);
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(context);
             server.Setup(s => s.NamespaceUris).Returns(context.NamespaceUris);
@@ -488,7 +490,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var identity = new ReplicaNodeIdFactory("deadline-set", ["urn:test:deadline"]);
             var server = new Mock<IServerInternal>();
-            server.As<INodeIdFactoryProvider>().Setup(s => s.NodeIdFactory).Returns(identity);
+            server.Setup(s => s.NodeIdFactory).Returns(identity);
             var backend = new Mock<IGuardedSharedKeyValueStore>(MockBehavior.Strict);
             Mock<ISharedKeyValueStoreConsistency> consistency = backend.As<ISharedKeyValueStoreConsistency>();
             consistency.Setup(s => s.IsProcessLocal(It.IsAny<string>())).Returns(false);

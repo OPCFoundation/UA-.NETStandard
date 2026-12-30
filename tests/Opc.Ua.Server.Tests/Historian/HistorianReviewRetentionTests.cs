@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var clock = new FakeTimeProvider(s_now);
             var namespaces = new NamespaceTable();
             var server = new Mock<IServerInternal>();
-            server.As<IHistorianRegistryProvider>().SetupGet(s => s.HistorianRegistry)
+            server.SetupGet(s => s.HistorianRegistry)
                 .Returns(new HistorianProviderRegistry(namespaces));
             server.SetupGet(s => s.TimeProvider).Returns(clock);
             await using var builder = new HistorianBuilder(server.Object);

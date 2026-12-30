@@ -545,7 +545,7 @@ using Opc.Ua.Server.AliasNames.PubSub;
 // inside server startup (after the alias store is registered):
 var resolver = new ServerPortableNodeIdResolver(server);
 var publisher = new AliasNamePublisher(
-    registry: ((IAliasNameStoreRegistryProvider)server).AliasNameStoreRegistry,
+    registry: server.AliasNameStoreRegistry,
     portableResolver: resolver,
     applicationUri: configuration.ApplicationUri);
 

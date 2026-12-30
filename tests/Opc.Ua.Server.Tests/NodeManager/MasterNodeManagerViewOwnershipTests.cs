@@ -36,37 +36,33 @@ namespace Opc.Ua.Server.Tests
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var preparation = new ChangePreparer(server.CurrentInstance);
                 using ChangePreparer.StagingServer staging = preparation.CreateServer();
-                IServerInternal facade = staging;
-                Assert.That(facade, Is.InstanceOf<ITimeProviderProvider>());
-                Assert.That(((ITimeProviderProvider)facade).TimeProvider, Is.SameAs(clock));
-                var historian = (IHistorianRegistryProvider)facade;
-                var aliases = (IAliasNameStoreRegistryProvider)facade;
+                ChangePreparer.StagingServer facade = staging;
+                Assert.That(facade.TimeProvider, Is.SameAs(clock));
                 Assert.That(facade, Is.InstanceOf<IConformanceUnitsManagerProvider>());
-                var conformance = (IConformanceUnitsManagerProvider)facade;
-                Assert.That(conformance.ConformanceUnitsManager, Is.Null);
-                IHistorianProviderRegistry candidateHistorian = historian.HistorianRegistry;
+                Assert.That(facade.ConformanceUnitsManager, Is.Null);
+                IHistorianProviderRegistry candidateHistorian = facade.HistorianRegistry;
                 Assert.That(candidateHistorian, Is.InstanceOf<StagedHistorianProviderRegistry>());
                 Assert.That(candidateHistorian,
-                    Is.Not.SameAs(((IHistorianRegistryProvider)server.CurrentInstance).HistorianRegistry));
+                    Is.Not.SameAs(server.CurrentInstance.HistorianRegistry));
                 Assert.That(
-                    () => aliases.AliasNameStoreRegistry,
+                    () => facade.AliasNameStoreRegistry,
                     Throws.TypeOf<InvalidOperationException>());
                 staging.Bind();
-                Assert.That(conformance.ConformanceUnitsManager,
+                Assert.That(facade.ConformanceUnitsManager,
                     Is.Not.Null.And.SameAs(
                         ((IConformanceUnitsManagerProvider)server.CurrentInstance).ConformanceUnitsManager));
                 Assert.That(
-                    historian.HistorianRegistry,
+                    facade.HistorianRegistry,
                     Is.SameAs(candidateHistorian));
                 Assert.That(
-                    aliases.AliasNameStoreRegistry,
-                    Is.SameAs(((IAliasNameStoreRegistryProvider)server.CurrentInstance).AliasNameStoreRegistry));
+                    facade.AliasNameStoreRegistry,
+                    Is.SameAs(server.CurrentInstance.AliasNameStoreRegistry));
                 staging.Detach();
-                Assert.That(conformance.ConformanceUnitsManager, Is.Null);
-                Assert.That(((ITimeProviderProvider)facade).TimeProvider, Is.SameAs(clock));
-                Assert.That(historian.HistorianRegistry, Is.SameAs(candidateHistorian));
+                Assert.That(facade.ConformanceUnitsManager, Is.Null);
+                Assert.That(facade.TimeProvider, Is.SameAs(clock));
+                Assert.That(facade.HistorianRegistry, Is.SameAs(candidateHistorian));
                 Assert.That(
-                    () => aliases.AliasNameStoreRegistry,
+                    () => facade.AliasNameStoreRegistry,
                     Throws.TypeOf<InvalidOperationException>());
             }
             finally

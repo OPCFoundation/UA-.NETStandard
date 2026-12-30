@@ -101,8 +101,8 @@ namespace Opc.Ua.Server.Historian
     /// <summary>
     /// Default <see cref="IHistorianProviderRegistry"/> implementation —
     /// a thread-safe lookup keyed by NodeId, namespace URI and a single
-    /// default fallback. Used by <c>ServerInternalData</c> via the additive
-    /// <see cref="IHistorianRegistryProvider"/> interface.
+    /// default fallback. <c>ServerInternalData</c> returns it from
+    /// <see cref="IServerInternal.HistorianRegistry"/>.
     /// </summary>
     public sealed class HistorianProviderRegistry :
         IHistorianProviderOwnershipRegistry,

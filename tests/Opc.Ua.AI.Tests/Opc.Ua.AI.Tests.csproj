@@ -35,7 +35,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
-    <Compile Include="..\Common\ServerMockClockExtensions.cs" />
+    <Compile Include="..\Common\ServerMockDefaultsExtensions.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Opc.Ua.AI.Server\Opc.Ua.AI.Server.csproj" />

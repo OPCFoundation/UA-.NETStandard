@@ -704,8 +704,8 @@ The server reads its clock through this member and no longer probes the server
 for `ITimeProviderProvider`.
 
 - Code that has a server, such as a startup task or a custom session manager,
-  uses `server.TimeProvider`. The cast to `ITimeProviderProvider` still works
-  for the server of the stack.
+  uses `server.TimeProvider`. `ITimeProviderProvider` is obsolete (`CS0618`).
+  The cast still works for the server of the stack and will be removed later.
 - A class that implements `IServerContext` or `IServerInternal` itself must add
   the member (`CS0535`). It must not return `null`; return
   `TimeProvider.System` when it has no clock of its own. Implementing only
@@ -720,6 +720,42 @@ for `ITimeProviderProvider`.
 
   // 2.1
   server.SetupGet(s => s.TimeProvider).Returns(clock);
+  ```
+
+## Registries and the NodeId factory on the server
+
+`IServerInternal` has four more members, which used to need a cast:
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `(server as INodeIdFactoryProvider)?.NodeIdFactory` | `server.NodeIdFactory` |
+| `(server as INodeIdFactoryProvider)?.DetectNodeIdCollisions` | `server.DetectNodeIdCollisions` |
+| `((IHistorianRegistryProvider)server).HistorianRegistry` | `server.HistorianRegistry` |
+| `((IAliasNameStoreRegistryProvider)server).AliasNameStoreRegistry` | `server.AliasNameStoreRegistry` |
+
+The stack reads these members and no longer probes the server for the three
+interfaces. The interfaces stay, because a node manager still gets them with
+`Context.Services.GetService<T>()`.
+
+- A class that implements `IServerInternal` itself must add the members
+  (`CS0535`). `NodeIdFactory` and `DetectNodeIdCollisions` return `null` when
+  nothing is configured. The registries must not be `null`; return one
+  `new HistorianProviderRegistry(NamespaceUris)` and one
+  `new AliasNameStoreRegistry()` for the lifetime of the server. Keep
+  implementing the three interfaces as well, so that `GetService<T>()` finds
+  them.
+- A class derived from `ServerInternalData` needs no change.
+- `new HistorianBuilder(server)` no longer throws an
+  `InvalidOperationException` for a server without a historian registry.
+- A test that mocks the server sets the members up on the mock itself. A setup
+  through `As<T>()` no longer has an effect on the stack:
+
+  ```csharp
+  // 2.0
+  server.As<IHistorianRegistryProvider>().SetupGet(s => s.HistorianRegistry).Returns(registry);
+
+  // 2.1
+  server.SetupGet(s => s.HistorianRegistry).Returns(registry);
   ```
 
 ## Behaviour changes

@@ -13,6 +13,7 @@ namespace Opc.Ua.Server
     /// The server does not probe for this interface, so implementing it next to
     /// <see cref="IServerInternal"/> has no effect on the clock the server uses.
     /// </remarks>
+    [Obsolete("Use IServerContext.TimeProvider instead.")]
     public interface ITimeProviderProvider
     {
         /// <summary>

@@ -205,7 +205,7 @@ namespace Opc.Ua.AutoID.Tests
 
         private static Mock<IServerInternal> CreateOfflineServer()
         {
-            var server = new Mock<IServerInternal>().WithClock();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             var master = new Mock<IMasterNodeManager>();
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

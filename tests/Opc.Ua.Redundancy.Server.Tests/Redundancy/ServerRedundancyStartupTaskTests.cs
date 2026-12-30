@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             await using var task = new ServerRedundancyStartupTask(
                 new ServerRedundancyController(new ServerRedundancyOptions()));
-            var server = new Mock<IServerInternal>();
+            Mock<IServerInternal> server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.ServerObject).Returns((ServerObjectState)null!);
 
             await task.OnServerStartedAsync(server.Object).ConfigureAwait(false);
@@ -269,7 +269,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 ServerUris = serverUris
             };
 
-            var server = new Mock<IServerInternal>();
+            Mock<IServerInternal> server = new Mock<IServerInternal>().WithServerDefaults();
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.RemoveReferencesAsync(
                 It.IsAny<List<LocalReference>>(),

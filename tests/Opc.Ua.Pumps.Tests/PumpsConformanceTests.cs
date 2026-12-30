@@ -209,7 +209,7 @@ namespace Opc.Ua.Pumps.Tests
             provider.Register(variable.NodeId);
             await m_fixture.Manager.Runtime.HistorizeAsync(pump, [variable], provider, autoCapture: false);
             Assert.That(Has("Historizing"), Is.True);
-            var registry = ((IHistorianRegistryProvider)m_fixture.Server).HistorianRegistry;
+            var registry = m_fixture.Server.HistorianRegistry;
             registry.UnregisterForNode(variable.NodeId);
             Assert.That(Has("Historizing"), Is.False);
             registry.RegisterForNode(variable.NodeId, provider);

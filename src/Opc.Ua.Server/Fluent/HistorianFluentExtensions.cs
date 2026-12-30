@@ -59,9 +59,7 @@ namespace Opc.Ua.Server.Fluent
         /// Raised when <paramref name="builder"/> is <c>null</c>.
         /// </exception>
         /// <exception cref="InvalidOperationException">
-        /// Raised when the underlying server does not implement
-        /// <see cref="IHistorianRegistryProvider"/> (i.e., when the host
-        /// is not the standard <c>ServerInternalData</c>).
+        /// Raised when the context of the builder does not expose the server.
         /// </exception>
         public static HistorianBuilder UseHistorian(this INodeManagerBuilder builder)
         {
@@ -197,8 +195,7 @@ namespace Opc.Ua.Server.Fluent
                 throw new ArgumentNullException(nameof(provider));
             }
             IServerInternal server = GetServer(variable.Builder);
-            IHistorianRegistryProvider registryHost = RequireRegistryHost(server);
-            registryHost.HistorianRegistry.RegisterForNode(variable.Node.NodeId, provider);
+            server.HistorianRegistry.RegisterForNode(variable.Node.NodeId, provider);
             return variable;
         }
 
@@ -218,8 +215,7 @@ namespace Opc.Ua.Server.Fluent
             if (perCallProvider != null)
             {
                 IServerInternal serverForBinding = GetServer(nodeManagerBuilder);
-                IHistorianRegistryProvider registryHost = RequireRegistryHost(serverForBinding);
-                IHistorianProviderRegistry providerRegistry = registryHost.HistorianRegistry;
+                IHistorianProviderRegistry providerRegistry = serverForBinding.HistorianRegistry;
                 IHistorianNodeReplacement? replacement =
                     BeginReplacement(providerRegistry, variable, perCallProvider);
                 HistorianBuilder? scope = null;
@@ -290,12 +286,11 @@ namespace Opc.Ua.Server.Fluent
             }
 
             IServerInternal server = GetServer(nodeManagerBuilder);
-            IHistorianRegistryProvider registry = RequireRegistryHost(server);
             HistorianBuilder managerBuilder = GetOrCreateBuilder(nodeManagerBuilder);
             IHistorianProvider? resolved =
-                registry.HistorianRegistry is StagedHistorianProviderRegistry candidateRegistry
+                server.HistorianRegistry is StagedHistorianProviderRegistry candidateRegistry
                     ? candidateRegistry.ResolveForHistorization(variable.NodeId)
-                    : registry.HistorianRegistry.Resolve(variable.NodeId);
+                    : server.HistorianRegistry.Resolve(variable.NodeId);
             if (resolved != null &&
                 !ReferenceEquals(resolved, managerBuilder.Provider))
             {
@@ -381,17 +376,6 @@ namespace Opc.Ua.Server.Fluent
             throw new InvalidOperationException(
                 "INodeManagerBuilder.Context does not expose an IServerInternal — " +
                 "the fluent historian extensions require the standard ServerSystemContext host.");
-        }
-
-        private static IHistorianRegistryProvider RequireRegistryHost(IServerInternal server)
-        {
-            if (server is IHistorianRegistryProvider registryHost)
-            {
-                return registryHost;
-            }
-            throw new InvalidOperationException(
-                "The server does not implement IHistorianRegistryProvider; " +
-                "the fluent historian extensions require the standard ServerInternalData host.");
         }
 
         /// <summary>
