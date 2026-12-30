@@ -10065,6 +10065,9 @@ namespace Opc.Ua.Server
                 }
 
                 MonitoredItemCreateRequest itemToCreate = itemsToCreate[handle.Index];
+
+                // The node resolved; cancellation during admission must not retain the lookup placeholder.
+                errors[handle.Index] = ServiceResult.Good;
                 if (batched)
                 {
                     // Validated now; created and committed with the other items of the request.
@@ -10085,14 +10088,10 @@ namespace Opc.Ua.Server
                         errors[handle.Index] = refused!;
                         continue;
                     }
-                    // The node resolved; cancellation of the later stages must not retain the lookup placeholder.
-                    errors[handle.Index] = ServiceResult.Good;
                     (prepared ??= new List<PreparedMonitoredItemCreate>(nodesToValidate.Count - ii)).Add(item);
                     continue;
                 }
 
-                // The node resolved; cancellation during admission must not retain the lookup placeholder.
-                errors[handle.Index] = ServiceResult.Good;
                 (errors[handle.Index], filterResult, monitoredItem) = await CreateMonitoredItemAsync(
                     systemContext,
                     handle,
