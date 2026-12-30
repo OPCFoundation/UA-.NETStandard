@@ -62,10 +62,10 @@ Strict acceptance requires the reviewed target bytes.
 | [OPC 10101-1 (WoT-Binding)](inventory/WoT-Binding.md) | 57 | 3 | 37 | 2 | 15 | 0 |
 | [OPC 10101-2 (WoT-ModelMapping)](inventory/WoT-ModelMapping.md) | 170 | 0 | 110 | 1 | 59 | 0 |
 | [OPC 10101-3 (WoT-ModelExchange)](inventory/WoT-ModelExchange.md) | 25 | 0 | 6 | 0 | 19 | 0 |
-| [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 2 | 9 | 32 | 0 |
+| [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 3 | 9 | 31 | 0 |
 | [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 20 | 0 | 3 | 0 | 17 | 0 |
 | [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 18 | 1 | 15 | 2 | 0 | 0 |
-| **All** | **1682** | **41** | **914** | **227** | **500** | **0** |
+| **All** | **1682** | **41** | **915** | **227** | **499** | **0** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been

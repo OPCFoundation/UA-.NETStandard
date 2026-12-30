@@ -594,7 +594,14 @@ to an in-process key/value store.
 * CoAP, BACnet, PROFINET and LoRaWAN ship as **planner-only** (non-executable) in this build.
 * The Modbus binding does not support action invocation or events (Modbus has no such concept); those operations return `BadNotSupported`.
 * The OPC UA executor implements read/write/invoke and **native** observe / event subscription (a `Subscription` / `MonitoredItem` pair per channel, Part 4 §5.12 / §5.13) — see [Operation coverage](#operation-coverage-opc-ua-executor) below.
-* The MQTT executor implements publish/subscribe; request/response RPC with a dedicated response topic is not modelled (actions publish only).
+* OPC 10101-4 MQTT destination planning is separate from ordinary MQTT payload execution.
+  For `uav:MqttForm`, set `wot:brokerUrl` or supply the broker in `base`; `href` is not a
+  fallback. An unclassified form uses the resolved MQTT `href`. Use one exact topic string:
+  `mqv:hasTopicFilters` for a publication, `mqv:hasTopicName` for a subscription or action.
+  Set `mqv:hasQoSFlag` to `"0"`, `"1"` or `"2"` (not `"0"` for actions). Plans preserve
+  empty topic levels and percent sequences. They are non-executable: the ordinary executor
+  does not implement the PubSub message, writer and correlation contracts.
+* The ordinary MQTT executor implements publish/subscribe; request/response RPC with a dedicated response topic is not modelled (actions publish only).
   It uses MQTT 5 on every target. MQTTnet 4.3.7 on `net48` supports the
   built-in TCP/TLS connector and MQTT 5 packet limits, but does not expose
   the custom `StreamProvider` hook available with MQTTnet 5.2 on modern .NET.

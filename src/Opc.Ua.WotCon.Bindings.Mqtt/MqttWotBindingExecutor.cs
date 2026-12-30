@@ -36,7 +36,8 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
         /// <inheritdoc/>
         public bool CanExecute(WotCompiledForm form)
         {
-            return form is not null && string.Equals(form.Binding.Id, Identity.Id, StringComparison.Ordinal);
+            return form is not null && string.Equals(form.Binding.Id, Identity.Id, StringComparison.Ordinal) &&
+                !form.Addressing.Metadata.ContainsKey("pubsub");
         }
 
         /// <inheritdoc/>
@@ -54,10 +55,13 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
             {
                 throw new ArgumentNullException(nameof(context));
             }
+            if (!CanExecute(form))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported, "Expected a raw MQTT payload form.");
+            }
             string suffix = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
             string clientId = $"{m_options.ClientIdPrefix}-{suffix[..12]}";
-            // Resolve credentials / trust and build the options first, so a
-            // fail-closed rejection throws before any client is created.
+            // Resolve credentials and trust before creating the client.
             MqttWotConnection.MqttWotConnectPlan plan = await MqttWotConnection
                 .PrepareAsync(form, context, m_options, clientId, cancellationToken).ConfigureAwait(false);
 #if NETFRAMEWORK
