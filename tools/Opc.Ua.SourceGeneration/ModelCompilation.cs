@@ -84,6 +84,7 @@ namespace Opc.Ua.SourceGeneration
                 {
                     Cancellation = cancellationToken,
                     Exclusions = exclusions,
+                    NodeStateFormat = m_options.NodeStateFormat,
                     // csharp10 or below does not support utf8 string literals
                     UseUtf8StringLiterals =
                         m_compilationOptions.LanguageVersion >= LanguageVersion.CSharp11,

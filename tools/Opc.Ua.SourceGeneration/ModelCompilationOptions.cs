@@ -85,6 +85,14 @@ namespace Opc.Ua.SourceGeneration
         public bool EmitNodeSetNodesOnly { get; set; }
 
         /// <summary>
+        /// How the nodes of the model are written: <c>Table</c> (default) or
+        /// <c>Code</c>. See <c>GeneratorOptions.NodeStateFormat</c>.
+        /// Surfaced from MSBuild via the
+        /// <c>ModelSourceGeneratorNodeStateFormat</c> property.
+        /// </summary>
+        public NodeStateFormat NodeStateFormat { get; set; }
+
+        /// <summary>
         /// Override for whether the generator emits the
         /// <c>[assembly: ModelDependencyAttribute]</c> + corresponding
         /// <c>[assembly: ModelSnapshotAttribute]</c> metadata for the
@@ -209,6 +217,8 @@ namespace Opc.Ua.SourceGeneration
                     nameof(UseTypeDefinitionModellingRules)),
                 EmitNodeSetNodesOnly = provider.GlobalOptions.GetBool(
                     nameof(EmitNodeSetNodesOnly)),
+                NodeStateFormat = provider.GlobalOptions.GetString(
+                    nameof(NodeStateFormat)).ParseNodeStateFormat(),
                 EmitDependencyMetadata = ParseEmitMode(provider.GlobalOptions.GetString(
                     nameof(EmitDependencyMetadata))),
                 OmitFluentApi = provider.GlobalOptions.GetBool(
