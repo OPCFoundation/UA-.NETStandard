@@ -554,6 +554,35 @@ namespace Opc.Ua
             IRetryBudget? budget,
             CancellationToken ct)
         {
+            return RequestReconnectAsync(reverseConnection, budget, lateLease: null, ct);
+        }
+
+        /// <summary>
+        /// Joins or starts another cycle while <paramref name="lease"/> has only joined cycles that had
+        /// already notified their participants. Completes with <c>true</c> once a cycle that includes the
+        /// lease succeeded, and with <c>false</c> when such a cycle stopped on purpose.
+        /// </summary>
+        internal async Task<bool> ReactivateLateLeaseAsync(
+            ManagedTransportChannelLease lease,
+            IRetryBudget? budget,
+            CancellationToken ct)
+        {
+            while (IsReactivationPending(lease))
+            {
+                if (!await RequestReconnectAsync(null, budget, lease, ct).ConfigureAwait(false))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private Task<bool> RequestReconnectAsync(
+            ITransportWaitingConnection? reverseConnection,
+            IRetryBudget? budget,
+            ManagedTransportChannelLease? lateLease,
+            CancellationToken ct)
+        {
             if (ct.IsCancellationRequested)
             {
                 return Task.FromCanceled<bool>(ct);
@@ -563,6 +592,20 @@ namespace Opc.Ua
             bool starter;
             lock (m_lock)
             {
+                if (lateLease != null)
+                {
+                    // Decided together with joining, so that a cycle which just reactivated the
+                    // lease is not followed by a redundant one.
+                    if (!IsReactivationPending(lateLease))
+                    {
+                        return Task.FromResult(true);
+                    }
+                    if (m_state == ChannelState.Faulted && ReconnectStoppedIntentionally)
+                    {
+                        return Task.FromResult(false);
+                    }
+                }
+
                 if (IsClosingLocked)
                 {
                     return Task.FromException<bool>(
@@ -999,6 +1042,36 @@ namespace Opc.Ua
             Volatile.Write(ref m_reconnectStoppedIntentionally, 0);
 
             CancellationToken cycleToken = deadline.Token;
+            var budgetParticipants = new HashSet<IReconnectParticipant>();
+            var notifiedLeases = new HashSet<ManagedTransportChannelLease>();
+            bool budgetFailed = false;
+
+            // Samples the budget of every participant once per cycle, before its callback runs.
+            void ApplyParticipantBudgets(ManagedTransportChannelLease[] leases)
+            {
+                try
+                {
+                    foreach (IReconnectParticipant participant in leases.Select(lease => lease.Participant))
+                    {
+                        if (!budgetParticipants.Add(participant))
+                        {
+                            continue;
+                        }
+                        IRetryBudget? participantBudget =
+                            participant.CreateReconnectBudget(OwnerManager.TimeProvider);
+                        deadline.Tighten(participantBudget);
+                        lock (m_lock)
+                        {
+                            m_effectiveBudget = TighterOf(m_effectiveBudget, participantBudget);
+                        }
+                    }
+                }
+                catch
+                {
+                    budgetFailed = true;
+                    throw;
+                }
+            }
 
             async Task StopWithFaultAsync(
                 ServiceResult error,
@@ -1022,21 +1095,12 @@ namespace Opc.Ua
 
             try
             {
-                IReconnectParticipant[] budgetParticipants;
+                ManagedTransportChannelLease[] budgetLeases;
                 lock (m_lock)
                 {
-                    budgetParticipants = [.. m_leases.Where(lease => lease.IsActive)
-                        .Select(lease => lease.Participant)];
+                    budgetLeases = [.. m_leases.Where(lease => lease.IsActive)];
                 }
-                foreach (IReconnectParticipant participant in budgetParticipants)
-                {
-                    IRetryBudget? participantBudget = participant.CreateReconnectBudget(OwnerManager.TimeProvider);
-                    deadline.Tighten(participantBudget);
-                    lock (m_lock)
-                    {
-                        m_effectiveBudget = TighterOf(m_effectiveBudget, participantBudget);
-                    }
-                }
+                ApplyParticipantBudgets(budgetLeases);
 
                 int attempt = 0;
                 while (true)
@@ -1173,14 +1237,28 @@ namespace Opc.Ua
                     AggregatedReactivationOutcome outcome;
                     try
                     {
-                        outcome = await NotifyParticipantsAsync(attempt, cycleToken)
-                            .ConfigureAwait(false);
+                        outcome = default;
+                        notifiedLeases.Clear();
+                        ManagedTransportChannelLease[] leases = TakeLeasesToReactivate(notifiedLeases);
+                        while (leases.Length != 0)
+                        {
+                            ApplyParticipantBudgets(leases);
+                            deadline.ThrowIfCancellationRequested();
+                            outcome = await NotifyParticipantsAsync(leases, attempt, cycleToken)
+                                .ConfigureAwait(false);
+                            if (outcome.FatalForChannel || outcome.AnyTransient)
+                            {
+                                break;
+                            }
+                            // The caller that moved a lease here meanwhile joined this cycle.
+                            leases = TakeLeasesToReactivate(notifiedLeases);
+                        }
                     }
                     catch (OperationCanceledException) when (cycleToken.IsCancellationRequested)
                     {
                         throw;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!budgetFailed)
                     {
                         ServiceResult error = new(ex);
                         OwnerManager.Logger?.ChannelParticipantNotificationFailed(ex, attempt);
@@ -1244,6 +1322,7 @@ namespace Opc.Ua
                     {
                         throw new OperationCanceledException(cycleToken);
                     }
+                    CompleteReactivation(notifiedLeases);
                     finalOutcome = kReconnectOutcomeSuccess;
                     OwnerManager.RecordReconnectAttempt(this, finalOutcome);
                     return true;
@@ -1561,47 +1640,47 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reactivates all active lease participants, including those whose lease moves here from a
-        /// faulted entry meanwhile, and aggregates their timeout and failure outcomes.
+        /// Gets the active leases this attempt has not notified yet and adds them to
+        /// <paramref name="notified"/>. After the first call these are leases that moved here from a
+        /// faulted entry meanwhile.
         /// </summary>
-        private async Task<AggregatedReactivationOutcome> NotifyParticipantsAsync(
-            int attempt, CancellationToken ct)
-        {
-            AggregatedReactivationOutcome outcome = default;
-            ManagedTransportChannelLease[] snapshot = TakeLeasesToReactivate(pendingOnly: false);
-            while (snapshot.Length != 0)
-            {
-                outcome = await NotifyParticipantsAsync(snapshot, attempt, ct).ConfigureAwait(false);
-                if (outcome.FatalForChannel || outcome.AnyTransient)
-                {
-                    break;
-                }
-                // The caller that moved such a lease joins this cycle and relies on its result.
-                snapshot = TakeLeasesToReactivate(pendingOnly: true);
-            }
-            return outcome;
-        }
-
-        private ManagedTransportChannelLease[] TakeLeasesToReactivate(bool pendingOnly)
+        private ManagedTransportChannelLease[] TakeLeasesToReactivate(
+            HashSet<ManagedTransportChannelLease> notified)
         {
             lock (m_lock)
             {
-                ManagedTransportChannelLease[] leases =
+                bool first = notified.Count == 0;
+                return
                 [
-                    .. m_leases.Where(l => l.IsActive && (!pendingOnly || l.ReactivationPending))
+                    .. m_leases.Where(l => l.IsActive &&
+                        (first || l.ReactivationPending) &&
+                        notified.Add(l))
                 ];
-                foreach (ManagedTransportChannelLease lease in leases)
-                {
-                    lease.ReactivationPending = false;
-                }
-                return leases;
             }
         }
 
         /// <summary>
-        /// Whether <paramref name="lease"/> moved here too late for the cycle that completed.
+        /// Records that the cycle that notified <paramref name="notified"/> succeeded. The leases stay
+        /// pending until then, so a caller that waits for one of them joins the cycle and its outcome.
         /// </summary>
-        internal bool IsReactivationPending(ManagedTransportChannelLease lease)
+        private void CompleteReactivation(HashSet<ManagedTransportChannelLease> notified)
+        {
+            lock (m_lock)
+            {
+                foreach (ManagedTransportChannelLease lease in m_leases)
+                {
+                    if (notified.Contains(lease))
+                    {
+                        lease.ReactivationPending = false;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether <paramref name="lease"/> moved here and no cycle that includes it succeeded since.
+        /// </summary>
+        private bool IsReactivationPending(ManagedTransportChannelLease lease)
         {
             lock (m_lock)
             {
@@ -1609,6 +1688,9 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Reactivates the participants of the leases and aggregates their timeout and failure outcomes.
+        /// </summary>
         private async Task<AggregatedReactivationOutcome> NotifyParticipantsAsync(
             ManagedTransportChannelLease[] snapshot,
             int attempt,

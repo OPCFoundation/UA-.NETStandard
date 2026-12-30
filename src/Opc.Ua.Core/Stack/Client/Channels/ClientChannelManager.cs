@@ -788,14 +788,16 @@ namespace Opc.Ua
                 try
                 {
                     await AwaitReconnectResultAsync(reconnectTask).ConfigureAwait(false);
-                    await ReactivateLateLeaseAsync(lease, entry, budget, ct).ConfigureAwait(false);
+                    await AwaitReconnectResultAsync(entry.ReactivateLateLeaseAsync(lease, budget, ct))
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre) when (IsTerminalReconnectRace(entry, sre, ct))
                 {
                     entry = await SwapFaultedEntryAsync(lease, ct).ConfigureAwait(false);
                     await AwaitReconnectResultAsync(entry.RequestReconnectAsync(budget, ct))
                         .ConfigureAwait(false);
-                    await ReactivateLateLeaseAsync(lease, entry, budget, ct).ConfigureAwait(false);
+                    await AwaitReconnectResultAsync(entry.ReactivateLateLeaseAsync(lease, budget, ct))
+                        .ConfigureAwait(false);
                 }
                 return;
             }
@@ -804,7 +806,7 @@ namespace Opc.Ua
             {
                 if (await reconnectTask.ConfigureAwait(false))
                 {
-                    await ReactivateLateLeaseAsync(lease, entry, budget, ct).ConfigureAwait(false);
+                    _ = await entry.ReactivateLateLeaseAsync(lease, budget, ct).ConfigureAwait(false);
                 }
             }
             catch (ServiceResultException sre) when (IsTerminalReconnectRace(entry, sre, ct))
@@ -812,25 +814,8 @@ namespace Opc.Ua
                 entry = await SwapFaultedEntryAsync(lease, ct).ConfigureAwait(false);
                 if (await entry.RequestReconnectAsync(budget, ct).ConfigureAwait(false))
                 {
-                    await ReactivateLateLeaseAsync(lease, entry, budget, ct).ConfigureAwait(false);
+                    _ = await entry.ReactivateLateLeaseAsync(lease, budget, ct).ConfigureAwait(false);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Runs another cycle while <paramref name="lease"/> has only joined cycles that had already
-        /// notified their participants. The channel is ready then, but its session is not active on it.
-        /// </summary>
-        private static async ValueTask ReactivateLateLeaseAsync(
-            ManagedTransportChannelLease lease,
-            ChannelEntry entry,
-            IRetryBudget budget,
-            CancellationToken ct)
-        {
-            while (entry.IsReactivationPending(lease))
-            {
-                await AwaitReconnectResultAsync(entry.RequestReconnectAsync(budget, ct))
-                    .ConfigureAwait(false);
             }
         }
 

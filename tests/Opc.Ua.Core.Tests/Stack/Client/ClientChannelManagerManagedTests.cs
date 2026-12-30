@@ -2233,6 +2233,241 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             }
         }
 
+        /// <summary>
+        /// Two leases that both joined a recovery too late share the follow-up cycle. While it runs,
+        /// and when it fails, neither of them counts as reactivated.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LateLeasesAwaitTheOutcomeOfTheirSharedReactivationAsync(bool reactivationFails)
+        {
+            using var timeout = new CancellationTokenSource(s_completionTimeout);
+            (ClientChannelManager manager, Certificate server, _) = CreateMockedSut(
+                reconnectPolicy: CreateImmediatePolicy());
+            var earlyBlock = new BlockingStep();
+            var lateBlock = new BlockingStep();
+            bool faulting = true;
+            Mock<IChannelRecoveryParticipant> early = CreateRecoveryParticipant(
+                "early",
+                server,
+                _ => Task.FromResult(Volatile.Read(ref faulting)
+                    ? ParticipantReconnectResult.FatalForChannel
+                    : ParticipantReconnectResult.Reactivated));
+            early.Setup(value => value.CompleteRecoveryAsync(It.IsAny<CancellationToken>()))
+                .Returns((CancellationToken ct) => new ValueTask(earlyBlock.RunAsync(ct)));
+            Mock<IChannelRecoveryParticipant> late = CreateRecoveryParticipant(
+                "late",
+                server,
+                async ct =>
+                {
+                    if (!Volatile.Read(ref faulting))
+                    {
+                        await lateBlock.RunAsync(ct).ConfigureAwait(false);
+                    }
+                    return reactivationFails && !Volatile.Read(ref faulting)
+                        ? ParticipantReconnectResult.FatalForChannel
+                        : ParticipantReconnectResult.Reactivated;
+                });
+            Mock<IChannelRecoveryParticipant> other = CreateRecoveryParticipant(
+                "other", server, _ => Task.FromResult(ParticipantReconnectResult.Reactivated));
+            try
+            {
+                using IManagedTransportChannel first = await manager.GetAsync(early.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                using IManagedTransportChannel second = await manager.GetAsync(late.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                using IManagedTransportChannel third = await manager.GetAsync(other.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                await manager.ReconnectAsync(first, timeout.Token).ConfigureAwait(false);
+                Assert.That(third.State, Is.EqualTo(ChannelState.Faulted));
+                Volatile.Write(ref faulting, false);
+
+                Task firstReconnect = manager.ReconnectAsync(first, timeout.Token).AsTask();
+                await earlyBlock.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Task secondReconnect = manager.ReconnectAsync(second, timeout.Token).AsTask();
+                Task thirdReconnect = manager.ReconnectAsync(
+                    third, new RetryBudget(Timeout.InfiniteTimeSpan), timeout.Token).AsTask();
+                var entry = (ChannelEntry)GetLeaseEntry(first);
+                Assert.That(GetLeaseEntry(second), Is.SameAs(entry));
+                Assert.That(GetLeaseEntry(third), Is.SameAs(entry));
+
+                earlyBlock.Release();
+                await firstReconnect.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await lateBlock.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+                // a caller that checks its lease only now, after the shared cycle notified it.
+                Task<bool> resumed = entry.ReactivateLateLeaseAsync(
+                    (ManagedTransportChannelLease)third, budget: null, timeout.Token);
+                Assert.That(resumed.IsCompleted, Is.False);
+                Assert.That(secondReconnect.IsCompleted, Is.False);
+                Assert.That(thirdReconnect.IsCompleted, Is.False);
+
+                lateBlock.Release();
+                Assert.That(
+                    await resumed.WaitAsync(timeout.Token).ConfigureAwait(false),
+                    Is.EqualTo(!reactivationFails));
+                await secondReconnect.WaitAsync(timeout.Token).ConfigureAwait(false);
+                if (reactivationFails)
+                {
+                    ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                        () => thirdReconnect.WaitAsync(timeout.Token)).ConfigureAwait(false);
+                    Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelClosed));
+
+                    // the shared cycle is over: a caller that checks now sees the failure, too.
+                    Assert.That(
+                        await entry.ReactivateLateLeaseAsync(
+                            (ManagedTransportChannelLease)third, budget: null, timeout.Token)
+                            .ConfigureAwait(false),
+                        Is.False);
+                }
+                else
+                {
+                    await thirdReconnect.WaitAsync(timeout.Token).ConfigureAwait(false);
+                }
+                ChannelState expected = reactivationFails ? ChannelState.Faulted : ChannelState.Ready;
+                Assert.That(second.State, Is.EqualTo(expected));
+                Assert.That(third.State, Is.EqualTo(expected));
+            }
+            finally
+            {
+                earlyBlock.Release();
+                lateBlock.Release();
+                await manager.DisposeAsync().ConfigureAwait(false);
+                server.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The budget of a participant whose lease joins a running cycle bounds its own callback.
+        /// </summary>
+        [Test]
+        public async Task LateLeaseBudgetBoundsTheRunningRecoveryAsync()
+        {
+            using var timeout = new CancellationTokenSource(s_completionTimeout);
+            var time = new FakeTimeProvider();
+            (ClientChannelManager manager, Certificate server, _) = CreateMockedSut(
+                reconnectPolicy: CreateImmediatePolicy(), timeProvider: time);
+            var earlyBlock = new BlockingStep();
+            var lateBlock = new BlockingStep();
+            bool faulting = true;
+            Mock<IChannelRecoveryParticipant> early = CreateRecoveryParticipant(
+                "early",
+                server,
+                async ct =>
+                {
+                    if (Volatile.Read(ref faulting))
+                    {
+                        return ParticipantReconnectResult.FatalForChannel;
+                    }
+                    await earlyBlock.RunAsync(ct).ConfigureAwait(false);
+                    return ParticipantReconnectResult.Reactivated;
+                });
+            Mock<IChannelRecoveryParticipant> late = CreateRecoveryParticipant(
+                "late",
+                server,
+                async ct =>
+                {
+                    if (!Volatile.Read(ref faulting))
+                    {
+                        await lateBlock.RunAsync(ct).ConfigureAwait(false);
+                    }
+                    return ParticipantReconnectResult.Reactivated;
+                });
+            int budgets = 0;
+            late.Setup(value => value.CreateReconnectBudget(time)).Returns(() =>
+            {
+                if (!Volatile.Read(ref faulting))
+                {
+                    Interlocked.Increment(ref budgets);
+                }
+                return new RetryBudget(TimeSpan.FromSeconds(1), time);
+            });
+            try
+            {
+                using IManagedTransportChannel first = await manager.GetAsync(early.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                using IManagedTransportChannel second = await manager.GetAsync(late.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                await manager.ReconnectAsync(first, timeout.Token).ConfigureAwait(false);
+                Volatile.Write(ref faulting, false);
+
+                Task firstReconnect = manager.ReconnectAsync(first, timeout.Token).AsTask();
+                await earlyBlock.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Task secondReconnect = manager.ReconnectAsync(second, timeout.Token).AsTask();
+                Assert.That(GetLeaseEntry(second), Is.SameAs(GetLeaseEntry(first)));
+                Assert.That(Volatile.Read(ref budgets), Is.Zero);
+
+                earlyBlock.Release();
+                await lateBlock.Entered.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(Volatile.Read(ref budgets), Is.EqualTo(1));
+                time.Advance(TimeSpan.FromSeconds(1));
+
+                await Task.WhenAll(firstReconnect, secondReconnect).WaitAsync(timeout.Token)
+                    .ConfigureAwait(false);
+                Assert.That(first.State, Is.EqualTo(ChannelState.Faulted));
+                Assert.That(second.State, Is.EqualTo(ChannelState.Faulted));
+                Assert.That(Volatile.Read(ref budgets), Is.EqualTo(1));
+            }
+            finally
+            {
+                earlyBlock.Release();
+                lateBlock.Release();
+                await manager.DisposeAsync().ConfigureAwait(false);
+                server.Dispose();
+            }
+        }
+
+        private static ExponentialBackoffChannelReconnectPolicy CreateImmediatePolicy()
+        {
+            return new ExponentialBackoffChannelReconnectPolicy
+            {
+                MinDelay = TimeSpan.Zero,
+                MaxDelay = TimeSpan.Zero,
+                MaxAttempts = 3,
+                ParticipantTimeout = Timeout.InfiniteTimeSpan
+            };
+        }
+
+        private static Mock<IChannelRecoveryParticipant> CreateRecoveryParticipant(
+            string id,
+            Certificate server,
+            Func<CancellationToken, Task<ParticipantReconnectResult>> onReconnect)
+        {
+            var participant = new Mock<IChannelRecoveryParticipant>();
+            participant.SetupGet(value => value.Id).Returns(id);
+            participant.SetupGet(value => value.Endpoint).Returns(GetTestEndpoint(server));
+            participant.Setup(value => value.OnReconnectAsync(
+                    It.IsAny<IManagedTransportChannel>(), It.IsAny<ITransportChannel>(),
+                    It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Returns((IManagedTransportChannel _, ITransportChannel _, int _, CancellationToken ct) =>
+                    new ValueTask<ParticipantReconnectResult>(onReconnect(ct)));
+            return participant;
+        }
+
+        /// <summary>
+        /// A callback step that reports when it is entered and waits until it is released.
+        /// </summary>
+        private sealed class BlockingStep
+        {
+            public Task Entered => m_entered.Task;
+
+            public void Release()
+            {
+                m_release.TrySetResult(true);
+            }
+
+            public Task<bool> RunAsync(CancellationToken ct)
+            {
+                m_entered.TrySetResult(true);
+                return m_release.Task.WaitAsync(ct);
+            }
+
+            private readonly TaskCompletionSource<bool> m_entered =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> m_release =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
         [Test]
         public async Task RecoverySendViewExpiresWithoutReleasingLeaseOrAdmittingOrdinaryCallsAsync()
         {

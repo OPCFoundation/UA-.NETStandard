@@ -56,7 +56,7 @@ namespace Opc.Ua
 
         /// <summary>
         /// Whether the lease moved to its entry after the entry replaced a faulted one, and no
-        /// reconnect cycle has notified its participant since. Guarded by the lock of the entry.
+        /// reconnect cycle that includes it has succeeded since. Guarded by the lock of the entry.
         /// </summary>
         internal bool ReactivationPending
         {
