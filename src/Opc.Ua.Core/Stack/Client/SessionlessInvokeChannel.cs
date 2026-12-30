@@ -292,8 +292,8 @@ namespace Opc.Ua
 
             // The profile selects the transport, and the URL selects whether it uses TLS.
             string scheme = TransportProfileIdentity.GetUriScheme(endpoint.TransportProfileUri, url);
-            if ((Utils.IsUriHttpsScheme(scheme) || Utils.IsUriWssScheme(scheme + ":")) &&
-                (Utils.IsUriHttpsScheme(url.Scheme) || Utils.IsUriWssScheme(url.Scheme + ":")))
+            if ((IsTlsScheme(scheme) || scheme == TransportProfileIdentity.UriSchemeOpcWssJson) &&
+                IsTlsScheme(url.Scheme))
             {
                 return true;
             }
@@ -305,6 +305,16 @@ namespace Opc.Ua
                 endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
                 !string.IsNullOrEmpty(endpoint.SecurityPolicyUri) &&
                 endpoint.SecurityPolicyUri != SecurityPolicies.None;
+
+            // Compares the whole scheme: a custom transport can have one that only starts like these.
+            static bool IsTlsScheme(string value)
+            {
+                return value is
+                    Utils.UriSchemeHttps or
+                    Utils.UriSchemeOpcHttps or
+                    Utils.UriSchemeWss or
+                    Utils.UriSchemeOpcWss;
+            }
         }
 
         /// <summary>

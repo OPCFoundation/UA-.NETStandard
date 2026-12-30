@@ -149,7 +149,7 @@ namespace Opc.Ua
         /// opened before the configuration got a CertificateManager, or a new one after it lost it.
         /// </summary>
         /// <exception cref="ServiceResultException">The current transport was opened without a
-        /// CertificateManager.</exception>
+        /// CertificateManager, or cannot use it.</exception>
         internal void RequireCertificateValidator()
         {
             Volatile.Write(ref m_requiresCertificateValidator, true);
@@ -160,17 +160,26 @@ namespace Opc.Ua
         /// Returns the transport of the entry if this lease can use it.
         /// </summary>
         /// <exception cref="ServiceResultException">The lease requires a CertificateManager, and the
-        /// transport was opened without one.</exception>
+        /// transport was opened without one or cannot use it.</exception>
         private ITransportChannel? GetTransport(ChannelEntry entry)
         {
             ITransportChannel? transport = entry.GetUnderlying(out bool hasCertificateValidator);
-            if (transport != null &&
-                !hasCertificateValidator &&
-                Volatile.Read(ref m_requiresCertificateValidator))
+            if (transport == null || !Volatile.Read(ref m_requiresCertificateValidator))
+            {
+                return transport;
+            }
+            if (!hasCertificateValidator)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
                     "The channel to {0} was opened without a CertificateManager to authenticate the Server.",
+                    entry.EndpointUrl);
+            }
+            if (transport is IServerAuthentication { AuthenticatesServer: false })
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotSupported,
+                    "The transport to {0} cannot ask the CertificateManager about the Server on this platform.",
                     entry.EndpointUrl);
             }
             return transport;

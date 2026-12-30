@@ -155,6 +155,44 @@ namespace Opc.Ua.Types.Tests.Utils
         }
 
         /// <summary>
+        /// What a derived class changes is also found by the tables that share its strings, whichever
+        /// of them the strings come from.
+        /// </summary>
+        [Test]
+        public void ALongTableFindsWhatADerivedTableWithTheSameStringsChanged([Values] bool isDerivedBound)
+        {
+            var derived = new DerivedTable(Enumerable.Range(0, kLong).Select(ii => "urn:" + ii));
+            var table = new StringTable(Enumerable.Range(0, kLong).Select(ii => "urn:" + ii));
+            var third = new StringTable();
+            Assert.That(table.GetIndex("urn:3"), Is.EqualTo(3));
+            if (isDerivedBound)
+            {
+                derived.BindTo(table);
+            }
+            else
+            {
+                table.BindTo(derived);
+            }
+            third.BindTo(table);
+            Assert.That(third.GetIndex("urn:3"), Is.EqualTo(3));
+
+            derived.Replace(3, "a");
+
+            foreach (StringTable shared in new[] { table, third })
+            {
+                Assert.That(shared.GetIndex("a"), Is.EqualTo(3));
+                Assert.That(shared.GetIndexOrAppend("a"), Is.EqualTo(3));
+                Assert.That(shared.GetIndex("urn:3"), Is.EqualTo(-1));
+            }
+            Assert.That(table.Count, Is.EqualTo(kLong));
+
+            third.Detach();
+            derived.Replace(3, "b");
+            Assert.That(third.GetIndex("a"), Is.EqualTo(3));
+            Assert.That(table.GetIndex("b"), Is.EqualTo(3));
+        }
+
+        /// <summary>
         /// The table is not changed if not all of the URIs fit into it.
         /// </summary>
         [Test]

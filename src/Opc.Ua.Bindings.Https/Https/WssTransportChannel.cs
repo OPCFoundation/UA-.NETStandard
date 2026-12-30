@@ -58,7 +58,7 @@ namespace Opc.Ua.Bindings
     /// security and UA Binary encoding (the <c>opcua+uacp</c> WebSocket
     /// sub-protocol defined by OPC UA Part 6 §7.5.2).
     /// </summary>
-    public class WssTransportChannel : UaSCUaBinaryTransportChannel
+    public class WssTransportChannel : UaSCUaBinaryTransportChannel, IServerAuthentication
     {
         /// <summary>
         /// Create a new WSS transport channel.
@@ -95,6 +95,17 @@ namespace Opc.Ua.Bindings
         {
             m_factory = factory;
         }
+
+        /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        bool IServerAuthentication.AuthenticatesServer => true;
+#else
+        // TLS cannot ask the certificate validator, but the secure conversation does
+        bool IServerAuthentication.AuthenticatesServer =>
+            EndpointDescription.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
+            !string.IsNullOrEmpty(EndpointDescription.SecurityPolicyUri) &&
+            EndpointDescription.SecurityPolicyUri != SecurityPolicies.None;
+#endif
 
         /// <inheritdoc/>
         protected override void OnSettingsSaved(

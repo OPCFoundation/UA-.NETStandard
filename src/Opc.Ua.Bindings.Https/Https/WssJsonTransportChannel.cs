@@ -24,7 +24,8 @@ namespace Opc.Ua.Bindings
     /// channel always operates with <see cref="MessageSecurityMode.None"/>
     /// and relies on TLS at the WebSocket layer for transport security.
     /// </remarks>
-    public sealed class WssJsonTransportChannel : ITransportChannel, ISecureChannel, IResponsePolicyChannel
+    public sealed class WssJsonTransportChannel :
+        ITransportChannel, ISecureChannel, IResponsePolicyChannel, IServerAuthentication
     {
         /// <summary>
         /// Pseudo-scheme used internally by <see cref="ClientChannelManager"/>
@@ -98,6 +99,13 @@ namespace Opc.Ua.Bindings
 
         /// <inheritdoc/>
         public ChannelToken CurrentToken => new();
+
+        /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        bool IServerAuthentication.AuthenticatesServer => true;
+#else
+        bool IServerAuthentication.AuthenticatesServer => false; // see ConfigureClientTls
+#endif
 
         /// <inheritdoc/>
         public byte[] ChannelThumbprint => [];

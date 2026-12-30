@@ -1569,6 +1569,18 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             MessageSecurityMode.SignAndEncrypt,
             SecurityPolicies.Basic256Sha256,
             null)]
+        [TestCase("https+plain://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None, null)]
+        [TestCase(
+            "opc.https+plain://localhost:4840",
+            MessageSecurityMode.SignAndEncrypt,
+            SecurityPolicies.Basic256Sha256,
+            null)]
+        [TestCase("opc.wss+plain://localhost:4840", MessageSecurityMode.None, SecurityPolicies.None, null)]
+        [TestCase(
+            "https+plain://localhost:4840",
+            MessageSecurityMode.None,
+            SecurityPolicies.None,
+            Profiles.HttpsBinaryTransport)]
         [TestCase("localhost", MessageSecurityMode.SignAndEncrypt, SecurityPolicies.Basic256Sha256, null)]
         public async Task TheAccessTokenIsNotSentWithoutEncryptionAsync(
             string url,

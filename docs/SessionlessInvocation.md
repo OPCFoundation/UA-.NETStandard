@@ -333,6 +333,13 @@ client does not send a request over such a channel. If you create the client fro
 your own, or use your own `IClientChannelManager`, the channel has to check the trust and the
 host name.
 
+On .NET Framework, and with the .NET Standard build of the libraries, a WebSocket cannot ask
+the `CertificateManager` about the TLS certificate of the server: the operating system alone
+decides whether it is trusted. The factory refuses a WebSocket endpoint with
+`Bad_NotSupported` there, unless it has the profile `Profiles.UaWssTransport`, the mode
+SignAndEncrypt and a security policy. Use such an endpoint, or HTTPS or opc.tcp. The builds for
+.NET 8 and later do not have this limit.
+
 The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
 binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,
 and refuses those of the [REST binding](WebApi.md), which have no envelope.
@@ -460,7 +467,8 @@ into the header is sent instead. The client never sends a token over a channel
 that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`. The
 transport profile of the endpoint decides that together with its URL: an `https` URL
 does not encrypt the UA TCP transport, and a `ws` URL needs the profile
-`Profiles.UaWssTransport` and the mode SignAndEncrypt.
+`Profiles.UaWssTransport` and the mode SignAndEncrypt. A custom transport with another URL
+scheme counts as not encrypted.
 Leave it `null` if the certificate of the client application is sufficient
 (`AllowAnonymous`).
 

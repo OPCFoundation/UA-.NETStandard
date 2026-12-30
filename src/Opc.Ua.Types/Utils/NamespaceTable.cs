@@ -515,12 +515,11 @@ namespace Opc.Ua
         /// <remarks>
         /// A peer decides how many URIs it sends, and each is looked up. So a long table is not
         /// searched from its start every time. That needs to know all changes, but a derived class
-        /// can change the list itself.
+        /// can change the list itself, also that of the tables that share it.
         /// </remarks>
         private int FindIndex(string value, int startIndex)
         {
-            if (m_strings.Count >= kMinIndexedCount &&
-                (GetType() == typeof(NamespaceTable) || GetType() == typeof(StringTable)))
+            if (m_strings.Count >= kMinIndexedCount && !IsDerived && !m_storage.IsSharedWithDerived)
             {
                 if (!m_storage.GetIndexes(m_strings).TryGetValue(value, out int index))
                 {
@@ -533,6 +532,11 @@ namespace Opc.Ua
             }
             return m_strings.IndexOf(value, Math.Min(startIndex, m_strings.Count));
         }
+
+        /// <summary>
+        /// Whether the table is of a class that can change the list itself.
+        /// </summary>
+        private bool IsDerived => GetType() != typeof(NamespaceTable) && GetType() != typeof(StringTable);
 
         /// <summary>
         /// The number of strings from which on it is faster to look one up than to compare all.
@@ -562,6 +566,13 @@ namespace Opc.Ua
         {
             m_strings = canonical.m_strings;
             m_storage = canonical.m_storage;
+            if (IsDerived || canonical.IsDerived)
+            {
+                lock (m_syncRoot)
+                {
+                    m_storage.IsSharedWithDerived = true;
+                }
+            }
         }
 
         /// <summary>
@@ -684,6 +695,12 @@ namespace Opc.Ua
             /// looked up in a long table; <c>null</c> after a change that did not only append.
             /// </summary>
             internal Dictionary<string, int>? Indexes;
+
+            /// <summary>
+            /// Whether one of several tables with this storage is of a derived class, which can
+            /// change the strings without a change of <see cref="Indexes"/>.
+            /// </summary>
+            internal bool IsSharedWithDerived;
 
             /// <summary>
             /// Returns the index of each string, with those appended since the last call.
