@@ -28,7 +28,6 @@ namespace Opc.Ua.Client
             ITelemetryContext telemetry)
         {
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
-            m_channelManager = channelManager;
             m_channelFactory = new ChannelManagerSessionFactory(channelManager, telemetry)
             {
                 // an access token must not go to another Server
@@ -57,12 +56,9 @@ namespace Opc.Ua.Client
                 ct).ConfigureAwait(false);
             try
             {
-                if (SessionlessInvokeChannel.IsEncrypted(channel.EndpointDescription) && !CanAuthenticateServer())
+                if (SessionlessInvokeChannel.IsEncrypted(channel.EndpointDescription))
                 {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "The configuration has no CertificateManager to authenticate the Server at {0}.",
-                        channel.EndpointDescription.EndpointUrl!);
+                    RequireServerAuthentication(channel);
                 }
                 return new SessionlessClient(channel, m_channelFactory.Telemetry, options);
             }
@@ -74,19 +70,26 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Whether the channels check that the certificate of a Server is trusted. They do with
-        /// every handshake if the configuration they are created with has a CertificateManager.
-        /// Otherwise some accept every certificate and leave the check to a Session, which a
-        /// session-less client does not have.
+        /// Makes sure that the channel checks whether the certificate of the Server is trusted. It
+        /// does with every handshake if it was opened with a CertificateManager. Otherwise some
+        /// channels accept every certificate and leave the check to a Session, which a session-less
+        /// client does not have. A channel can be older than the CertificateManager of the
+        /// configuration, and can be replaced later, so the lease checks the one it uses.
         /// </summary>
-        private bool CanAuthenticateServer()
+        /// <exception cref="ServiceResultException">Nothing authenticates the Server.</exception>
+        private void RequireServerAuthentication(ITransportChannel channel)
         {
-            return m_configuration.CertificateManager != null &&
-                m_channelManager is not ClientChannelManager { Configuration.CertificateManager: null };
+            if (m_configuration.CertificateManager == null)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The configuration has no CertificateManager to authenticate the Server at {0}.",
+                    channel.EndpointDescription.EndpointUrl!);
+            }
+            (channel as ManagedTransportChannelLease)?.RequireCertificateValidator();
         }
 
         private readonly ApplicationConfiguration m_configuration;
-        private readonly IClientChannelManager m_channelManager;
         private readonly ChannelManagerSessionFactory m_channelFactory;
     }
 }

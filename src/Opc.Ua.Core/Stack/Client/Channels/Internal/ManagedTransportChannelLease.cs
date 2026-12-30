@@ -143,6 +143,39 @@ namespace Opc.Ua
                 entry.ReconnectGeneration == generation;
         }
 
+        /// <summary>
+        /// Refuses every request of this lease from now on if the transport it would be sent over
+        /// cannot tell whether the certificate of the Server is trusted. The transport can have been
+        /// opened before the configuration got a CertificateManager, or a new one after it lost it.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The current transport was opened without a
+        /// CertificateManager.</exception>
+        internal void RequireCertificateValidator()
+        {
+            Volatile.Write(ref m_requiresCertificateValidator, true);
+            GetTransport(Entry);
+        }
+
+        /// <summary>
+        /// Returns the transport of the entry if this lease can use it.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The lease requires a CertificateManager, and the
+        /// transport was opened without one.</exception>
+        private ITransportChannel? GetTransport(ChannelEntry entry)
+        {
+            ITransportChannel? transport = entry.GetUnderlying(out bool hasCertificateValidator);
+            if (transport != null &&
+                !hasCertificateValidator &&
+                Volatile.Read(ref m_requiresCertificateValidator))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The channel to {0} was opened without a CertificateManager to authenticate the Server.",
+                    entry.EndpointUrl);
+            }
+            return transport;
+        }
+
         internal void MarkReleased()
         {
             Interlocked.Exchange(ref m_active, 0);
@@ -164,7 +197,7 @@ namespace Opc.Ua
             {
                 throw TransportChannelBinding.InvalidBinding();
             }
-            ITransportChannel underlying = entry.Underlying ??
+            ITransportChannel underlying = GetTransport(entry) ??
                 throw TransportChannelBinding.InvalidBinding();
             if (underlying is not ITransportChannelBindingProvider provider)
             {
@@ -265,7 +298,7 @@ namespace Opc.Ua
 
                 ChannelEntry entry = Entry;
                 long generation = entry.ReconnectGeneration;
-                ITransportChannel? underlying = entry.Underlying
+                ITransportChannel? underlying = GetTransport(entry)
                     ?? throw ServiceResultException.Create(
                         StatusCodes.BadSecureChannelClosed,
                         "Channel has no underlying transport.");
@@ -562,6 +595,7 @@ namespace Opc.Ua
         private ChannelEntry m_entry;
         private int m_active;
         private int m_swapCount;
+        private bool m_requiresCertificateValidator;
         private readonly Lock m_participantLock = new();
         private IReconnectParticipant m_participant;
     }

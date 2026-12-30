@@ -327,8 +327,11 @@ connect anyway.
 The factory also needs a `CertificateManager`, in the configuration it gets and in that of
 the `ClientChannelManager`. Without a Session nothing else checks that the certificate of
 the server is trusted, so the factory refuses an encrypted endpoint with
-`Bad_ConfigurationError` otherwise. If you create the client from a channel of your own,
-that channel has to check the trust and the host name.
+`Bad_ConfigurationError` otherwise. Set the `CertificateManager` before anything connects to
+the server: the factory also refuses a channel that a Session has opened without one, and a
+client does not send a request over such a channel. If you create the client from a channel of
+your own, or use your own `IClientChannelManager`, the channel has to check the trust and the
+host name.
 
 The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
 binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,
