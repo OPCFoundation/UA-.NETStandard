@@ -350,6 +350,10 @@ manager can opt in to a smaller representation for optional inline data:
   failed calls and diagnostics. If it still cannot fit, the service fails
   with `BadResponseTooLarge` without calling the methods again.
 
+Other encodings do not reduce optional data: a Read or Call whose values or
+outputs exceed the limit fails with `BadResponseTooLarge`, and Publish has no
+budget (see [Transports](Transports.md)).
+
 #### Implementer contract
 
 The service methods on `IAsyncNodeManager` take the operations of one request that belong to the manager:

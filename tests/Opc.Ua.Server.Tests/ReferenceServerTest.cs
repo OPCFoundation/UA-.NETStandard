@@ -1406,10 +1406,9 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A binary encoded Browse whose references cannot fit the message size limit of
-        /// the server fails with BadResponseTooLarge, and a smaller one of the same node
-        /// succeeds. A JSON encoded request, whose encoding the binary lower bound does
-        /// not bound, has no response byte budget.
+        /// A Browse whose references cannot fit the message size limit of the server fails
+        /// with BadResponseTooLarge, and a smaller one of the same node succeeds, whatever
+        /// the encoding of the request is.
         /// </summary>
         [Test]
         public async Task BrowseWhoseReferencesExceedTheMessageSizeLimitFailsAsync()
@@ -1461,25 +1460,76 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
 
-            var jsonChannel = new SecureChannelContext(
+            foreach (RequestEncoding encoding in new[] { RequestEncoding.Json, RequestEncoding.Xml })
+            {
+                var otherServices = new ServerTestServices(m_server, CreateChannelContext(encoding));
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await otherServices.BrowseAsync(
+                        m_requestHeader, null!, 0, nodes).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge), encoding.ToString());
+
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                BrowseResponse within = await otherServices.BrowseAsync(
+                    m_requestHeader, null!, 0, [description]).ConfigureAwait(false);
+                Assert.That(within.Results[0], Is.EqualTo(single.Results[0]).Using<IEncodeable>(Utils.IsEqual));
+            }
+        }
+
+        /// <summary>
+        /// A Call whose outputs cannot fit the message size limit of the server fails with
+        /// BadResponseTooLarge, whatever the encoding of the request is.
+        /// </summary>
+        [TestCase(RequestEncoding.Binary)]
+        [TestCase(RequestEncoding.Json)]
+        [TestCase(RequestEncoding.Xml)]
+        public async Task CallWhoseOutputsExceedTheMessageSizeLimitFailsAsync(RequestEncoding encoding)
+        {
+            int ns = m_server.CurrentInstance.NamespaceUris.GetIndex(
+                "http://opcfoundation.org/Quickstarts/ReferenceServer");
+            Assert.That(ns, Is.GreaterThan(0));
+            // the output is the input after "hello ".
+            var input = new Variant(new string('x', (m_server.MessageContext.MaxMessageSize / 4) + 1));
+            var requests = new CallMethodRequest[4];
+            for (int ii = 0; ii < requests.Length; ii++)
+            {
+                requests[ii] = new CallMethodRequest
+                {
+                    ObjectId = new NodeId("Methods", (ushort)ns),
+                    MethodId = new NodeId("Methods_Hello", (ushort)ns),
+                    InputArguments = [input]
+                };
+            }
+            SecureChannelContext channel = CreateChannelContext(encoding);
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await m_server.CallAsync(
+                    channel, m_requestHeader, requests, RequestLifetime.None).ConfigureAwait(false));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+
+            m_requestHeader.Timestamp = DateTimeUtc.Now;
+            CallResponse within = await m_server.CallAsync(
+                channel, m_requestHeader, requests.AsSpan(0, 3).ToArray(), RequestLifetime.None).ConfigureAwait(false);
+            Assert.That(within.Results.Count, Is.EqualTo(3));
+            Assert.That(within.Results[2].StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        private SecureChannelContext CreateChannelContext(RequestEncoding encoding)
+        {
+            return new SecureChannelContext(
                 m_secureChannelContext.SecureChannelId,
                 m_secureChannelContext.EndpointDescription,
-                RequestEncoding.Json,
+                encoding,
                 m_secureChannelContext.ClientChannelCertificate.ToArray(),
                 m_secureChannelContext.ServerChannelCertificate.ToArray(),
                 m_secureChannelContext.ChannelThumbprint.ToArray(),
                 m_secureChannelContext.PeerAddress);
-            var jsonServices = new ServerTestServices(m_server, jsonChannel);
-            m_requestHeader.Timestamp = DateTimeUtc.Now;
-            BrowseResponse json = await jsonServices.BrowseAsync(
-                m_requestHeader, null!, 0, nodes).ConfigureAwait(false);
-            Assert.That(json.Results.Count, Is.EqualTo(nodes.Length));
         }
 
         /// <summary>
-        /// A binary encoded Read whose values cannot fit the message size limit of the
-        /// server fails with BadResponseTooLarge. A JSON encoded request has no response
-        /// byte budget.
+        /// A Read whose values cannot fit the message size limit of the server fails with
+        /// BadResponseTooLarge, whatever the encoding of the request is.
         /// </summary>
         [Test]
         public async Task ReadWhoseValuesExceedTheMessageSizeLimitFailsAsync()
@@ -1524,19 +1574,15 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
 
-            var jsonChannel = new SecureChannelContext(
-                m_secureChannelContext.SecureChannelId,
-                m_secureChannelContext.EndpointDescription,
-                RequestEncoding.Json,
-                m_secureChannelContext.ClientChannelCertificate.ToArray(),
-                m_secureChannelContext.ServerChannelCertificate.ToArray(),
-                m_secureChannelContext.ChannelThumbprint.ToArray(),
-                m_secureChannelContext.PeerAddress);
-            m_requestHeader.Timestamp = DateTimeUtc.Now;
-            ReadResponse json = await m_server.ReadAsync(
-                jsonChannel, m_requestHeader, 0, TimestampsToReturn.Neither,
-                nodes, RequestLifetime.None).ConfigureAwait(false);
-            Assert.That(json.Results.Count, Is.EqualTo(nodes.Length));
+            foreach (RequestEncoding encoding in new[] { RequestEncoding.Json, RequestEncoding.Xml })
+            {
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await m_server.ReadAsync(
+                        CreateChannelContext(encoding), m_requestHeader, 0, TimestampsToReturn.Neither,
+                        nodes, RequestLifetime.None).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge), encoding.ToString());
+            }
         }
 
         /// <summary>

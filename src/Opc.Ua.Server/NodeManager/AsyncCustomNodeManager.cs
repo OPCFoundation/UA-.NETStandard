@@ -6243,7 +6243,7 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             long limit)
         {
-            if (limit >= 0 && variable?.OmitValueOnResponseOverflow == true &&
+            if (context.FitsOptionalResults && variable?.OmitValueOnResponseOverflow == true &&
                 ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
                 !value.WrappedValue.IsNull)
             {
@@ -6253,7 +6253,7 @@ namespace Opc.Ua.Server
                 return 1;
             }
             operation.SetResult(value, error);
-            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value) : 0;
+            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value, context.ResponseEncoding) : 0;
         }
 
         /// <summary>
@@ -9308,7 +9308,7 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
                 if (method.OnResponseBudgetFallback is { } fallback &&
                     ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
-                    context.Execution.ResponseBytesRemaining >= 0)
+                    context.FitsOptionalResults)
                 {
                     MethodCallResultBuilder.RetainOutputs(
                         context, operation, result, fallback, Server.MessageContext, m_logger);
