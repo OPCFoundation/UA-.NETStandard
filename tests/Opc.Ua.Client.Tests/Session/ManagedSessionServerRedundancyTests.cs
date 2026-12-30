@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,6 +14,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Bindings;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Server;
@@ -1245,14 +1247,15 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
-        /// A recreate without a channel manager is cancelled while the Server of the previous
-        /// session does not answer the request that closes it: the cancelled recreate, which a
-        /// failover waits for, does not wait until that request times out.
+        /// Cancelling a recreate without a channel manager during Open or while closing the
+        /// previous session still attempts to close it without waiting for the previous Server to answer.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task CancelledRecreateDoesNotWaitForCloseOfPreviousSessionAsync(bool duringOpen)
         {
+            using var cancel = new CancellationTokenSource();
+            using var answer = new ManualResetEventSlim();
             // Starting the first servers of the process can take most of a minute on a busy machine.
             using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
@@ -1266,8 +1269,6 @@ namespace Opc.Ua.Client.Tests
             // Both limit the close request, which must not end by its timeout here.
             inner.KeepAliveInterval = 600_000;
             inner.TransportChannel.OperationTimeout = 600_000;
-            using var cancel = new CancellationTokenSource();
-            using var answer = new ManualResetEventSlim();
             var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             set.Primary.OnSessionClosing(() =>
             {
@@ -1276,8 +1277,29 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                // SessionCreated runs before the CreateSession response. A timer can fire after Open completes.
+                set.Backup.OnSessionCreated(cancel.Cancel);
             }
+            ActivitySource sessionSource = set.Telemetry.GetActivitySource(typeof(Session).Assembly);
+            ActivitySource transportSource = set.Telemetry.GetActivitySource(typeof(ClientRequestActivity).Assembly);
+            var closeAttempted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source == sessionSource || source == transportSource,
+                Sample = (ref _) => ActivitySamplingResult.AllData,
+                ActivityStarted = activity =>
+                {
+                    // The transport starts this activity before checking cancellation.
+                    // Closing the replacement belongs to OpenCoreAsync, not directly to the recreate.
+                    if (activity.Source == transportSource &&
+                        activity.Parent?.OperationName == "RecreateInPlaceCoreAsync" &&
+                        activity.GetTagItem(ClientRequestActivity.ServiceTag) is "CloseSession")
+                    {
+                        closeAttempted.TrySetResult(true);
+                    }
+                }
+            };
+            ActivitySource.AddActivityListener(listener);
             try
             {
                 Task recreate = inner.RecreateInPlaceAsync(
@@ -1287,16 +1309,23 @@ namespace Opc.Ua.Client.Tests
                     cancel.Token,
                     retirePreviousSession: true,
                     expectedPeerUri: set.Backup.ApplicationUri);
-                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                await cancel.CancelAsync().ConfigureAwait(false);
+                // Cancellation during Open can prevent the close request from reaching the old Server.
+                if (!duringOpen)
+                {
+                    await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    await cancel.CancelAsync().ConfigureAwait(false);
+                }
 
                 Task completed = await Task.WhenAny(
                     recreate, Task.Delay(TimeSpan.FromSeconds(15), timeout.Token)).ConfigureAwait(false);
 
                 Assert.That(completed, Is.SameAs(recreate));
                 Assert.That(answer.IsSet, Is.False);
+                Assert.That(cancel.IsCancellationRequested, Is.True);
                 Assert.That(recreate.Status == TaskStatus.RanToCompletion, Is.EqualTo(!duringOpen));
                 _ = recreate.Exception;
+                Assert.That(closeAttempted.Task.IsCompleted, Is.True,
+                    "The client must attempt to close the previous session.");
             }
             finally
             {
