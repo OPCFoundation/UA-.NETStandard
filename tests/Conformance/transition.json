@@ -4,7 +4,11 @@
   "fromCommit": "cdb4bcac55686a8e82c2c5d13d7e1c2b465e010a",
   "fromSources": "037158ff14b8247b044f5e34dabe4080a7870cab7875ec7d98d335c3199a2392",
   "fromEvidence": "a6fbee3e506f73f16ca58581491a8d0e6ac31a839eef11aa889ac5de6641c724",
-  "toSources": "bffd6e6679f3f9ffdd458503a6f89cdd8b4bf106ad4e151af704f0b1c3111f3a",
+  "stackEvidence": {
+    "bd40579dbc44f7b26890c84cbbf8cd07b1a52145": "44ad56138b2519946b7c84eb01eb59a1eb19711ef719bf532481ba9e377551fc",
+    "6f4fbc9c1bd1d658526751239e1582791cf4c55f": "d691cfdfdfd0a5038fe7c5169492ee4bd5012bf6d8e6c9939ff3e75e8b315219"
+  },
+  "toSources": "2b60c754837eec15a5b227240e1b415827413592d91655600898bc9b2daa957c",
   "revised": [
     "CTT-AI-Invoke-11",
     "CTT-AI-InvokeAsync-10",

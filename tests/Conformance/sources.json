@@ -2,6 +2,7 @@
   "SPDX-FileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
   "SPDX-License-Identifier": "MIT",
   "models": {
+    "src/Opc.Ua.ISA95/Design/Common/Opc.ISA95.NodeSet2.xml": "5d88efdaa05257472b2d141e4d330b68eee03012",
     "src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml": "f08f127ebbf7efbb334a34e03e4b201afcd21941",
     "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "caed66619ea1465d79b303be57a42ddf3d88fc88",
     "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeSet2.xml": "67d1c28244e98ec84fe4196a7e0183da6a19a20b",
@@ -18,6 +19,14 @@
     "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "56fb4417634cdd031119c8c153c1e8eb433d3473",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "808eeddde8fd1c99caef0c186bb3a1a36f7e014f",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "e4180bcb8e50248a566964294c3685c0fc4ecc02"
+  },
+  "requiredArtifacts": {
+    "WoT-ModelExchange": {
+      "model/Opc.Ua.WoT.NodeSet2.xml": "1cea44f1182bde872d473836fa3b50232228dcea",
+      "model/Opc.Ua.WoT.NodeIds.csv": "181e71b97047d554876e1a7e9259e9c7deef0803",
+      "model/Opc.Ua.WoT.Types.bsd": "7465e9397977f404ce3eefeefea2889f7b21187f",
+      "model/Opc.Ua.WoT.Types.xsd": "e404e3a4862cc6a7e5b88d509bfa68bcb68dbfb6"
+    }
   },
   "sources": {
     "ai-model-management": {

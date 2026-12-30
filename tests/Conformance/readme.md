@@ -12,12 +12,16 @@ The 1,640 procedures include 1,638 CTT cases and 2 Vision interoperability cases
 Test origins are relative to the initial coverage audit (`59a80cb1`). Enabled tests were
 previously outside the ordinary test suite. The CI execution artifact records outcomes by case.
 
-**Model alignment pending.** The following build inputs differ from the target edition.
+**Model alignment pending.** These inputs differ from the target edition or are missing.
 Strict acceptance requires the reviewed target bytes.
 
 - `src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml`
 - `src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml`
 - `src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv`
+- `WoT-ModelExchange: model/Opc.Ua.WoT.NodeSet2.xml`
+- `WoT-ModelExchange: model/Opc.Ua.WoT.NodeIds.csv`
+- `WoT-ModelExchange: model/Opc.Ua.WoT.Types.bsd`
+- `WoT-ModelExchange: model/Opc.Ua.WoT.Types.xsd`
 
 | Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |
 |---|---:|---:|---:|---:|---:|---:|

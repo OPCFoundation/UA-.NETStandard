@@ -52,6 +52,19 @@ def inventory(manifest):
     return parts, cases
 
 
+def pending_models(manifest):
+    """Distinguish a changed build file from an upstream model not yet included in the build."""
+    models = manifest["models"]
+    pending = [path for path, target in manifest.get("targetModels", {}).items() if models.get(path) != target]
+    for part, artifacts in manifest.get("requiredArtifacts", {}).items():
+        require(part in manifest["sources"] and artifacts, f"Invalid artifact owner: {part}")
+        for path, blob in artifacts.items():
+            require(re.fullmatch(r"[0-9a-f]{40}", blob), f"Invalid artifact pin: {path}")
+            if blob not in models.values():
+                pending.append(f"{part}: {path}")
+    return pending
+
+
 def observations(case):
     return {f"E{i + 1}" for i in range(case["results"])} | {
         f"S{line}" for line in case.get("supplementLines", [])
@@ -236,14 +249,15 @@ def compare(previous, current, *, revised=(), introduced=()):
                 f"{key}: new procedure is not automated")
 
 
-def compare_editions(previous_data, old_pins, current_pins, entries, transition):
+def compare_editions(previous_data, old_pins, current_pins, entries, transition, base=None):
     """Only apply the reviewed crosswalk to its exact pair of source manifests and original ledger."""
     previous = json.loads(previous_data, object_pairs_hook=unique_keys)["cases"]
     if old_pins == current_pins:
         compare(previous, entries)
         return
+    expected = transition.get("stackEvidence", {}).get(base, transition["fromEvidence"])
     require(digest(old_pins) == transition["fromSources"] and digest(current_pins) == transition["toSources"]
-            and digest(previous_data) == transition["fromEvidence"],
+            and digest(previous_data) == expected,
             "Changed source pins or evidence require a fresh baseline review")
     revised = {key for key in entries.keys() & previous.keys()
                if entries[key]["source"] != previous[key]["source"]}
@@ -286,7 +300,7 @@ def check_base(base, entries):
         data = subprocess.check_output(["git", "show", f"{base}:{relative}"], cwd=ROOT)
         pins = (directory / "sources.json").relative_to(ROOT).as_posix()
         old = subprocess.check_output(["git", "show", f"{base}:{pins}"], cwd=ROOT)
-        compare_editions(data, old, (HERE / "sources.json").read_bytes(), entries, load(HERE / "transition.json"))
+        compare_editions(data, old, (HERE / "sources.json").read_bytes(), entries, load(HERE / "transition.json"), base)
         return
 
 
@@ -424,7 +438,7 @@ def reports(parts, cases, entries, pending_models=()):
              "previously outside the ordinary test suite. The CI execution artifact records outcomes by case.",
              ""]
     if pending_models:
-        index.extend(["**Model alignment pending.** The following build inputs differ from the target edition.",
+        index.extend(["**Model alignment pending.** These inputs differ from the target edition or are missing.",
                       "Strict acceptance requires the reviewed target bytes.", ""])
         index.extend(f"- `{path}`" for path in pending_models)
         index.append("")
@@ -495,8 +509,7 @@ def main():
     args = parser.parse_args()
     manifest = load(HERE / "sources.json")
     parts, cases = inventory(manifest)
-    pending = [path for path, target in manifest.get("targetModels", {}).items()
-               if manifest["models"].get(path) != target]
+    pending = pending_models(manifest)
     entries = load(LEDGER)["cases"]
     expected = validate(cases, entries)
     if args.base:

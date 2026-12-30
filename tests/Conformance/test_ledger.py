@@ -273,6 +273,33 @@ class EvidenceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "lost a mapped"):
                 ledger.compare(self.entries, {"A": dict(row, tests=[], status="missing")})
 
+    def test_stack_transition_requires_the_exact_child_evidence_and_its_extra_trials(self):
+        previous = catalog.json.dumps({"cases": self.entries}).encode()
+        child = copy.deepcopy(self.entries)
+        child["A"]["tests"][0]["variants"].append("Read(2)")
+        child_data = catalog.json.dumps({"cases": child}).encode()
+        base = "a" * 40
+        transition = {"fromSources": catalog.digest(b"old"), "toSources": catalog.digest(b"new"),
+                      "fromEvidence": catalog.digest(previous), "stackEvidence": {base: catalog.digest(child_data)},
+                      "revised": [], "introduced": []}
+        ledger.compare_editions(child_data, b"old", b"new", child, transition, base)
+        with self.assertRaisesRegex(ValueError, "baseline review"):
+            ledger.compare_editions(previous, b"old", b"new", child, transition, base)
+        with self.assertRaisesRegex(ValueError, "baseline review"):
+            ledger.compare_editions(child_data, b"old", b"new", child, transition, "b" * 40)
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare_editions(child_data, b"old", b"new", self.entries, transition, base)
+
+    def test_missing_model_requires_the_exact_owner_blob_not_a_matching_filename(self):
+        manifest = {"models": {"other/Model.xml": "a" * 40}, "sources": {"Binding": {}},
+                    "requiredArtifacts": {"Binding": {"model/Model.xml": "b" * 40}}}
+        self.assertEqual(ledger.pending_models(manifest), ["Binding: model/Model.xml"])
+        manifest["models"]["sdk/Model.xml"] = "b" * 40
+        self.assertEqual(ledger.pending_models(manifest), [])
+        manifest["sources"].clear()
+        with self.assertRaisesRegex(ValueError, "artifact owner"):
+            ledger.pending_models(manifest)
+
     def test_strict_requires_complete_implementation_and_fresh_results(self):
         ledger.accept(self.entries, 2)
         with self.assertRaisesRegex(ValueError, "unaligned model"):

@@ -754,8 +754,13 @@ method. When a trial splits, list every replacement display name in an array.
 Each replacement must remain mapped and pass in every required lane. A `null`
 replacement retires a trial and requires a `retirementReasons` entry.
 When both manifests match, the normal per-observation regression checks apply.
+For a stacked branch, `stackEvidence` binds each reviewed predecessor commit
+to its own evidence digest. Its extra tests must pass the same comparison.
 `models` pins the actual SDK build. A different `targetModels` entry records
-an outstanding model change and prevents strict acceptance.
+an outstanding model change. `requiredArtifacts` lists additional owner files
+by source part and upstream path. Until each exact blob is among the verified
+build inputs, strict acceptance remains blocked. In particular, the WoT
+Connectivity NodeSet does not provide the separate Model Exchange annotation types.
 
 Review the fixture, preconditions, every action and observable result,
 conditional trials, roles and cleanup. Record the case in
