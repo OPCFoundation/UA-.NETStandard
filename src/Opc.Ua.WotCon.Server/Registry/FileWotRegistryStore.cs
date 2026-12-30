@@ -245,10 +245,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             PreparedFileCommit? prepared = null)
         {
             snapshot ??= WotRegistrySnapshot.Empty;
-            ValidatedCommit intended = prepared?.Validated ?? await ValidateIntendedSnapshotAsync(
+            ValidatedCommit intended = prepared?.Validated ??
+                await ValidateIntendedSnapshotAsync(
                     snapshot,
                     cancellationToken)
-                .ConfigureAwait(false);
+                    .ConfigureAwait(false);
             using StorageLock storageLock = await AcquireStorageLockAsync(cancellationToken)
                 .ConfigureAwait(false);
             if (m_expectedManifest is not { } expected ||
@@ -649,13 +650,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             if (manifest.SchemaVersion != CurrentSchemaVersion)
             {
-                string migration = manifest.SchemaVersion is >= 3 and <= 7
-                    ? $"Use {nameof(ExportMigratedManifestAsync)} on an offline copy. "
-                    : string.Empty;
                 throw new NotSupportedException(
                     $"WoT registry {manifestRole} '{manifestPath}' uses schema " +
                     $"{manifest.SchemaVersion}; expected schema {CurrentSchemaVersion}. " +
-                    migration + "The registry was left unchanged.");
+                    "The registry was left unchanged.");
             }
 
             List<string>? deferred = evidence is null ? null : [];
@@ -878,6 +876,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             CancellationToken cancellationToken)
         {
             RequireCollectionQualifiedXid(dto.UsesCollectionQualifiedXid);
+            if (dto.Validation is not null)
+            {
+                throw new InvalidDataException(
+                    $"WoT registry schema {CurrentSchemaVersion} does not support Resource-level Validation. " +
+                    "Validation belongs on each Version.");
+            }
             if (dto.AuthorityEstablished is null ||
                 dto.AuthorityEstablished.Value != WotRegistryIdentity.IsAbsoluteUri(dto.ThingId))
             {
@@ -1017,7 +1021,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                     };
                     if (committed)
                     {
-                        if (version.VersionId != dto.ActiveVersionId || !restoredVersion.HasContent ||
+                        if (version.VersionId != dto.ActiveVersionId ||
+                            !restoredVersion.HasContent ||
                             !versionIds.Contains(version.VersionId))
                         {
                             throw new InvalidDataException("The committed input has no matching active Version.");
@@ -1060,11 +1065,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             DateTime derivedMetaModifiedAt = loadedVersions.IsDefaultOrEmpty
                 ? derivedMetaCreatedAt
                 : loadedVersions.Max(version => version.ModifiedAt);
-            WoTValidationOutcomeDataType? validation = FromDto(dto.Validation) ??
-                loadedVersions.FirstOrDefault(version => string.Equals(
-                    version.VersionId,
-                    dto.DefaultVersionId ?? dto.DesiredVersionId,
-                    StringComparison.Ordinal))?.Validation;
             WotResourceVersion? selectedVersion = loadedVersions.FirstOrDefault(version =>
                 string.Equals(
                     version.VersionId,
@@ -1080,7 +1080,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 activeVersionId: dto.ActiveVersionId,
                 enabled: dto.Enabled,
                 loadState: (WoTLoadStateEnum)dto.LoadState,
-                validation: validation,
+                validation: selectedVersion?.Validation,
                 diagnostics: dto.Diagnostics is null
                     ? []
                     : ImmutableArray.Create(dto.Diagnostics),
@@ -1107,8 +1107,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                 var inputs = new List<WotResource>(dto.CommittedInputs.Length);
                 foreach (ResourceDto input in dto.CommittedInputs)
                 {
-                    if (input is null || input.CommittedInputs is not null || input.CommittedVersion is not null ||
-                        input.ActiveVersionId is not null || input.Enabled || input.Versions?.Length != 1)
+                    if (input is null ||
+                        input.CommittedInputs is not null ||
+                        input.CommittedVersion is not null ||
+                        input.ActiveVersionId is not null ||
+                        input.Enabled ||
+                        input.Versions?.Length != 1)
                     {
                         throw new InvalidDataException(
                             "A retained resolution input is not a flat exact-Version record.");
@@ -1305,8 +1309,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.ContentDigest != digestHex || dto.References is null ||
-                dto.OwnedModelUris is null || dto.RequiredModelUris is null || dto.DefinedNodeIds is null ||
+            if (dto.ContentDigest != digestHex ||
+                dto.References is null ||
+                dto.OwnedModelUris is null ||
+                dto.RequiredModelUris is null ||
+                dto.DefinedNodeIds is null ||
                 dto.Error is null)
             {
                 throw new InvalidDataException("Dependency metadata does not identify the exact Version content.");
@@ -1315,8 +1322,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.IndexVersion != WotResourceDependencies.CurrentIndexVersion || dto.DataTypeDefinitionIds is null ||
-                dto.DataTypeDefinitionNames is null || dto.References.Any(reference =>
+            if (dto.IndexVersion != WotResourceDependencies.CurrentIndexVersion ||
+                dto.DataTypeDefinitionIds is null ||
+                dto.DataTypeDefinitionNames is null ||
+                dto.References.Any(reference =>
                     reference.Lookup is not (WotResourceReferenceLookup.Document or
                         WotResourceReferenceLookup.DataTypeName or WotResourceReferenceLookup.DataTypeNodeId)))
             {
@@ -1391,8 +1400,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return null;
             }
-            if (dto.SourceVersionId != versionId || dto.RequestId is null ||
-                string.IsNullOrEmpty(dto.ResolvedAt) || dto.IsCommitted != committed ||
+            if (dto.SourceVersionId != versionId ||
+                dto.RequestId is null ||
+                string.IsNullOrEmpty(dto.ResolvedAt) ||
+                dto.IsCommitted != committed ||
                 dto.EffectiveInputDigest is null ||
                 ((committed || dto.EffectiveInputDigest.Length != 0) && !IsSha256Hex(dto.EffectiveInputDigest)))
             {
@@ -1414,8 +1425,10 @@ namespace Opc.Ua.WotCon.Server.Registry
 
         private static WotDependencyTargetPin FromDto(DependencyTargetDto dto)
         {
-            if (dto.VersionXid is null || dto.DocumentUri is null ||
-                dto.ContentDigest is null || !IsSha256Hex(dto.ContentDigest))
+            if (dto.VersionXid is null ||
+                dto.DocumentUri is null ||
+                dto.ContentDigest is null ||
+                !IsSha256Hex(dto.ContentDigest))
             {
                 throw new InvalidDataException("A dependency target is missing its exact content pin.");
             }
@@ -3501,7 +3514,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             public string[]? Diagnostics { get; set; }
 
             /// <summary>
-            /// Gets or sets legacy schema-3 validation metadata for the default Version.
+            /// Gets or sets the unsupported Resource-level field so the loader can reject it.
             /// </summary>
             public ValidationDto? Validation { get; set; }
 

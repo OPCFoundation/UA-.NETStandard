@@ -59,7 +59,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     Is.EqualTo(ServerDefaultRolePermissions.ReadOnly));
                 Assert.That(
                     (PermissionType)anonymous.Permissions &
-                        (PermissionType.Write | PermissionType.Call | PermissionType.AddNode),
+                    (PermissionType.Write | PermissionType.Call | PermissionType.AddNode),
                     Is.EqualTo(PermissionType.None));
                 Assert.That(
                     (PermissionType)authenticated.Permissions,
@@ -301,7 +301,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 await client.LoadClientConfigurationAsync(Path.Combine(root, "client")).ConfigureAwait(false);
                 string serverUrl = "opc.tcp://localhost:" +
-                    ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) + "/AnonymousAccess";
+                    ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) +
+                    "/AnonymousAccess";
 
                 NodeId folderId = default;
                 NodeId setpointId = default;

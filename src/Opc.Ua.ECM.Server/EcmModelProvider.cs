@@ -53,7 +53,7 @@ namespace Opc.Ua.ECM.Server
             ExpandedNodeId type,
             ISystemContext context)
         {
-            NodeId id = ExpandedNodeId.ToNodeId(type, context.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(type, context.NamespaceUris);
             foreach (NodeState node in nodes)
             {
                 if (node.NodeId == id)

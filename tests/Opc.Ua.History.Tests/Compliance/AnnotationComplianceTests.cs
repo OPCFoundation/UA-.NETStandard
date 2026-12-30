@@ -7,8 +7,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.Historian;
+using Opc.Ua.Client.TestFramework;
 
 namespace Opc.Ua.History.Tests.Compliance
 {
@@ -187,7 +187,7 @@ namespace Opc.Ua.History.Tests.Compliance
             // one interval per 1 s from FixedStart: maxValues + 10 intervals need a continuation point
             // when the server enforces MaxReturnDataValues.
             DateTime end = FixedStart.AddSeconds(maxValues + 10);
-            var details = Processed(FixedStart, end, 1000, null);
+            ReadProcessedDetails details = Processed(FixedStart, end, 1000, null);
             var counts = new List<DataValue>();
             HistoryReadResponse page = await ReadAsync(details, TimestampsToReturn.Source, [new() { NodeId = Node("Double") }]).ConfigureAwait(false);
             for (int pages = 0; ; pages++)

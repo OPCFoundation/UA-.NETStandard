@@ -156,7 +156,6 @@ namespace TestData
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-
 #if CONDITION_SAMPLES
             // start monitoring the system status.
             m_systemStatusCondition = FindPredefinedNode<TestSystemConditionState>(
@@ -567,5 +566,4 @@ namespace TestData
             Message = "Unexpected error monitoring system status.")]
         public static partial void UnexpectedErrorMonitoringSystemStatus(this ILogger logger, Exception exception);
     }
-
 }

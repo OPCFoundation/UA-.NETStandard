@@ -27,10 +27,10 @@ internal sealed partial class EndpointPickerDialog : Window
     {
         InitializeComponent();
 
-        var tree = this.RequiredControl<TreeView>("Tree");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        TreeView tree = this.RequiredControl<TreeView>("Tree");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         ArrayOf<PickerNode> roots = CreateNodes(endpoints, allowConfiguredIdentities);
         tree.ItemsSource = roots.ToArray();
@@ -93,9 +93,10 @@ internal sealed partial class EndpointPickerDialog : Window
             {
                 ok.IsEnabled = false;
                 status.Text = tree.SelectedItem is PickerNode n
-                    ? n.UnavailableReason ?? (n.TokenPolicy is null
-                        ? "This endpoint requires an explicit user-token policy. Expand it and select one."
-                        : "This caller has no configured identity-provider flow for the selected token type.")
+                    ? n.UnavailableReason ??
+                        (n.TokenPolicy is null
+                            ? "This endpoint requires an explicit user-token policy. Expand it and select one."
+                            : "This caller has no configured identity-provider flow for the selected token type.")
                     : "Pick an endpoint or expand and pick a user-token policy.";
             }
         }
@@ -144,8 +145,8 @@ internal sealed partial class EndpointPickerDialog : Window
                 IsSelectable = anonymous is not null && unavailable is null,
                 UnavailableReason = unavailable
             };
-            rootNode.IsNoneNone = ep.SecurityMode == MessageSecurityMode.None
-                && (ep.SecurityPolicyUri ?? string.Empty).EndsWith("#None", StringComparison.Ordinal);
+            rootNode.IsNoneNone = ep.SecurityMode == MessageSecurityMode.None &&
+                (ep.SecurityPolicyUri ?? string.Empty).EndsWith("#None", StringComparison.Ordinal);
 
             foreach (UserTokenPolicy pol in ep.UserIdentityTokens)
             {

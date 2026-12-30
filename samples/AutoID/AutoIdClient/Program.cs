@@ -74,8 +74,10 @@ if (StatusCode.IsGood(parameters.Status.Duration))
     AutoIdScanParameterStatus configured = await autoId.WriteScanParametersAsync(
         rfid, parameters.Parameters with { Duration = 0, Cycles = 0, DataAvailable = false }, ct)
         .ConfigureAwait(false);
-    if (StatusCode.IsBad(configured.Duration) || StatusCode.IsBad(configured.Cycles) ||
-        StatusCode.IsBad(configured.DataAvailable) || StatusCode.IsBad(configured.CodeType) ||
+    if (StatusCode.IsBad(configured.Duration) ||
+        StatusCode.IsBad(configured.Cycles) ||
+        StatusCode.IsBad(configured.DataAvailable) ||
+        StatusCode.IsBad(configured.CodeType) ||
         StatusCode.IsBad(configured.CodeTypes))
     {
         Console.Error.WriteLine("The server rejected one or more scan parameters.");

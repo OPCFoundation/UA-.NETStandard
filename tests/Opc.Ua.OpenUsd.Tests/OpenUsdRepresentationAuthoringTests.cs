@@ -310,7 +310,7 @@ namespace Opc.Ua.OpenUsd.Server.Tests
                 out ushort ns);
             var stageId = new NodeId(4242u, ns);
             var sourceId = new NodeId(77u, ns);
-            Guid definition = Guid.NewGuid();
+            var definition = Guid.NewGuid();
 
             OpenUsdLiveBindingState binding = rep.AddLiveBinding(
                 context,
@@ -347,7 +347,7 @@ namespace Opc.Ua.OpenUsd.Server.Tests
             OpenUsdRepresentationState rep = NewRepresentation(
                 out SystemContext context,
                 out ushort ns);
-            Guid definition = Guid.NewGuid();
+            var definition = Guid.NewGuid();
 
             OpenUsdComponentBindingState binding = rep.AddComponentBinding(
                 context,

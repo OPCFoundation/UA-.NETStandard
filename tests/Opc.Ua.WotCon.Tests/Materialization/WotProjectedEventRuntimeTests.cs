@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -63,8 +64,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
 
             CallMethodResult result = await service.CallAsync(condition.NodeId, alias.NodeId, [])
                 .ConfigureAwait(false);
@@ -96,8 +98,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
 
             CallMethodResult result = await service.CallAsync(condition.NodeId, alias.NodeId, [])
                 .ConfigureAwait(false);
@@ -139,8 +142,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From("Enable"))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From("Enable")) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
             switch (mutation)
             {
                 case "receiverRole":
@@ -201,14 +205,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task SecurityR38OccurrenceAliasRetainsAuthorizationAndExactEventRoutingAsync(string action)
         {
             var h = new EventHarness();
-            var (eventForm, _, _) = h.AddAlarm("a");
+            (WotCompiledForm? eventForm, MethodState _, MethodState _) = h.AddAlarm("a");
             if (action == "AddComment")
             {
                 h.AddOccurrence("a", action);
             }
             var upstream = new EventChannel(eventForm);
             h.Nodes.ChannelFactory.SetChannel(eventForm, upstream.Channel);
-            ByteString sourceEvent = ByteString.From([7, 8, 9]);
+            var sourceEvent = ByteString.From([7, 8, 9]);
             h.Invokes["a" + action].OnInvoke = (inputs, _) =>
             {
                 Assert.That(inputs, Has.Count.EqualTo(2));
@@ -226,8 +230,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(await pending.WaitAsync(s_timeout).ConfigureAwait(false), Is.True);
             ByteString localEvent = events.Current.EventId!.Value;
             ConditionState condition = h.Conditions.Nodes["a"];
-            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action))
-                as MethodState ?? throw new InvalidOperationException("The alias must be present.");
+            MethodState alias = condition.FindChild(h.Nodes.Builder.Context, QualifiedName.From(action)) as
+                MethodState ??
+                throw new InvalidOperationException("The alias must be present.");
             using var service = new AliasServiceHarness(h.Nodes);
             await service.Owner.AddressSpace.AddNodeAsync(h.Nodes.Root).ConfigureAwait(false);
             h.Nodes.Root.RolePermissions =
@@ -267,8 +272,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task SharedSourceReportsDistinctConditionsAndRoutesAcknowledgeAndConfirm()
         {
             var h = new EventHarness();
-            var (alarmA, acknowledgeA, _) = h.AddAlarm("a");
-            var (_, acknowledgeB, _) = h.AddAlarm("b");
+            (WotCompiledForm? alarmA, MethodState? acknowledgeA, MethodState _) = h.AddAlarm("a");
+            (WotCompiledForm _, MethodState? acknowledgeB, MethodState _) = h.AddAlarm("b");
             var upstream = new EventChannel(alarmA);
             h.Nodes.ChannelFactory.SetChannel(alarmA, upstream.Channel);
             ByteString occurrence = new(new byte[] { 1, 2, 3 });
@@ -292,11 +297,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             };
 
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             Assert.That(h.Nodes.ChannelFactory.OpenCount, Is.Zero);
             Assert.That(h.Publisher.Roots, Is.EqualTo(new[] { h.Nodes.Root.NodeId }));
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             upstream.Push(Notification("a", occurrence));
@@ -321,7 +326,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             BaseEventState afterAcknowledge = events.Current;
             Assert.That(Read(afterAcknowledge, "AckedState", "Id").TryGetValue(out bool acked) && acked, Is.True);
             Assert.That(Read(afterAcknowledge, "ConfirmedState", "Id")
-                .TryGetValue(out bool confirmed) && !confirmed, Is.True);
+                .TryGetValue(out bool confirmed) &&
+                !confirmed, Is.True);
 
             ConditionState condition = h.Conditions.Nodes["a"];
             MethodState? confirm = condition.FindMethod(
@@ -349,15 +355,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task DuplicateOccurrencesAreNotDeliveredAndRejectedOccurrencesCannotBeAcknowledged()
         {
             var h = new EventHarness(maxRoutes: 1);
-            var (form, acknowledge, _) = h.AddAlarm("a");
+            (WotCompiledForm? form, MethodState? acknowledge, MethodState _) = h.AddAlarm("a");
             var upstream = new EventChannel(form);
             h.Nodes.ChannelFactory.SetChannel(form, upstream.Channel);
             h.Invokes["aAcknowledge"].OnInvoke = (_, _) =>
                 new ValueTask<WotInvokeResult>(new WotInvokeResult(StatusCodes.Good));
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             WotNotification first = Notification("a", new ByteString(new byte[] { 1 }));
@@ -380,7 +386,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(h.Invokes["aAcknowledge"].InvokeCount, Is.EqualTo(1));
             Assert.That(upstream.Stopped, Is.EqualTo(1));
             IAsyncEnumerator<BaseEventState> retry = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var retryOwner = retry.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable retryOwner = retry.ConfigureAwait(false);
             ServiceResultException? unavailable = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await retry.MoveNextAsync().AsTask().WaitAsync(s_timeout).ConfigureAwait(false));
             Assert.That(unavailable!.StatusCode, Is.EqualTo(StatusCodes.BadTooManyOperations));
@@ -395,13 +401,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task LastConsumerStopsSubscriptionButRetainsRoutesAndChannelUntilGenerationDisposal()
         {
             var h = new EventHarness();
-            var (form, acknowledge, _) = h.AddAlarm("a");
+            (WotCompiledForm? form, MethodState? acknowledge, MethodState _) = h.AddAlarm("a");
             var upstream = new EventChannel(form);
             h.Nodes.ChannelFactory.SetChannel(form, upstream.Channel);
             h.Invokes["aAcknowledge"].OnInvoke = (_, _) =>
                 new ValueTask<WotInvokeResult>(new WotInvokeResult(StatusCodes.BadUserAccessDenied));
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             ByteString localId;
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
             await using (events.ConfigureAwait(false))
@@ -432,9 +438,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var h = new EventHarness();
             _ = h.AddAlarm("typed-a");
             _ = h.AddAlarm("typed-b");
-            using WotDocument firstDocument = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var firstDocument = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 """{"type":"object","properties":{"Reading":{"type":"integer","uav:dataTypeId":"i=5"}}}"""));
-            using WotDocument secondDocument = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var secondDocument = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 """{"type":"object","properties":{"Reading":{"type":"string","uav:dataTypeId":"i=12"}}}"""));
             WotPayloadSchema firstSchema = WotNodeSetConverter.CapturePayloadSchema(
                 firstDocument, Wot.WotAffordanceKind.Property, firstDocument.RootElement);
@@ -455,7 +461,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await using IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
             using var cancellation = new CancellationTokenSource();
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId, cancellation.Token);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> next = events.MoveNextAsync().AsTask();
             try
             {
@@ -503,13 +509,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task IncompleteNotificationFaultsTheStreamAndDisposesItsSubscription()
         {
             var h = new EventHarness();
-            var (form, _, _) = h.AddAlarm("a");
+            (WotCompiledForm? form, MethodState _, MethodState _) = h.AddAlarm("a");
             var upstream = new EventChannel(form);
             h.Nodes.ChannelFactory.SetChannel(form, upstream.Channel);
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             upstream.Push(new WotNotification(new DataValue(Variant.Null)));
@@ -526,7 +532,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task SubscriptionFailurePropagatesAndItsChannelRemainsGenerationOwned()
         {
             var h = new EventHarness();
-            var (form, _, _) = h.AddAlarm("a");
+            (WotCompiledForm? form, MethodState _, MethodState _) = h.AddAlarm("a");
             var channel = new FakeWotBindingChannel(form)
             {
                 OnSubscribeEvent = (_, _) => new ValueTask<IWotSubscription>(
@@ -534,9 +540,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             };
             h.Nodes.ChannelFactory.SetChannel(form, channel);
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             ServiceResultException? error = null;
 
             try
@@ -604,8 +610,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task IdenticalUpstreamEventIdsFromDifferentSourcesCannotCrossRoute()
         {
             var h = new EventHarness();
-            var (formA, _, _) = h.AddAlarm("a", "test://one");
-            var (formB, acknowledgeB, _) = h.AddAlarm("b", "test://two");
+            (WotCompiledForm? formA, MethodState _, MethodState _) = h.AddAlarm("a", "test://one");
+            (WotCompiledForm? formB, MethodState? acknowledgeB, MethodState _) = h.AddAlarm("b", "test://two");
             var sourceA = new EventChannel(formA);
             var sourceB = new EventChannel(formB);
             h.Nodes.ChannelFactory.SetChannel(formA, sourceA.Channel);
@@ -617,9 +623,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 return new ValueTask<WotInvokeResult>(new WotInvokeResult(StatusCodes.Good));
             };
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(h.Nodes.Root.NodeId);
-            await using var eventOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await Task.WhenAll(sourceA.Started.Task, sourceB.Started.Task).WaitAsync(s_timeout).ConfigureAwait(false);
             sourceA.Push(Notification("a", original));
@@ -647,16 +653,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task RetiringGenerationRoutesRemainAvailableUntilThatGenerationDisposes()
         {
             var old = new EventHarness();
-            var (oldForm, _, _) = old.AddAlarm("a");
+            (WotCompiledForm? oldForm, MethodState _, MethodState _) = old.AddAlarm("a");
             var upstream = new EventChannel(oldForm);
             old.Nodes.ChannelFactory.SetChannel(oldForm, upstream.Channel);
             var factory = new WotProjectionBindingRuntimeFactory(
                 old.Nodes.ChannelFactory, null, old.Publisher, old.Conditions,
                 new WotProjectionBindingRuntimeOptions());
             IAsyncDisposable oldRuntime = await old.WireAsync(factory).ConfigureAwait(false);
-            await using var oldOwner = oldRuntime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable oldOwner = oldRuntime.ConfigureAwait(false);
             IAsyncEnumerator<BaseEventState> events = old.Publisher.Open(old.Nodes.Root.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             ByteString original = new(new byte[] { 21 });
@@ -665,7 +671,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ByteString local = events.Current.EventId!.Value;
 
             var current = new EventHarness();
-            var (_, acknowledge, _) = current.AddAlarm("a");
+            (WotCompiledForm _, MethodState? acknowledge, MethodState _) = current.AddAlarm("a");
             foreach (FakeWotBindingChannel channel in current.Invokes.Values)
             {
                 old.Nodes.ChannelFactory.SetChannel(channel.Form, channel);
@@ -676,7 +682,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 return new ValueTask<WotInvokeResult>(new WotInvokeResult(StatusCodes.Good));
             };
             IAsyncDisposable currentRuntime = await current.WireAsync(factory).ConfigureAwait(false);
-            await using var currentOwner = currentRuntime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable currentOwner = currentRuntime.ConfigureAwait(false);
 
             ServiceResult whileRetiring = await CallAsync(current, acknowledge, [new Variant(local)])
                 .ConfigureAwait(false);
@@ -701,11 +707,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var h = new EventHarness();
             BaseObjectState leaf = h.Nodes.AddDetachedObject("leaf");
             leaf.AddReference(Ua.ReferenceTypeIds.HasNotifier, true, h.Nodes.Root.NodeId);
-            var (form, _, _) = h.AddAlarm("a", notifier: leaf);
+            (WotCompiledForm? form, MethodState _, MethodState _) = h.AddAlarm("a", notifier: leaf);
             var upstream = new EventChannel(form);
             h.Nodes.ChannelFactory.SetChannel(form, upstream.Channel);
             IAsyncDisposable runtime = await h.WireAsync().ConfigureAwait(false);
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             Assert.That(h.Publisher.Roots, Is.EqualTo(new[] { h.Nodes.Root.NodeId }));
             Assert.That(leaf.AreEventsMonitored, Is.False);
             h.Nodes.Root.SetAreEventsMonitored(h.Nodes.Builder.Context, true, true);
@@ -713,7 +719,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             int delivered = 0;
             h.Nodes.Root.OnReportEvent = (_, _, _) => delivered++;
             IAsyncEnumerator<BaseEventState> events = h.Publisher.Open(leaf.NodeId);
-            await using var eventsOwner = events.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable eventsOwner = events.ConfigureAwait(false);
             Task<bool> pending = events.MoveNextAsync().AsTask();
             await upstream.Started.Task.WaitAsync(s_timeout).ConfigureAwait(false);
             upstream.Push(Notification("a", new ByteString(new byte[] { 1 })));
@@ -844,7 +850,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             IAsyncDisposable runtime = await runtimeFactory.CreateAsync(nodes.Builder, [plan]).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The HTTP event runtime must be present.");
-            await using var runtimeOwner = runtime.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable runtimeOwner = runtime.ConfigureAwait(false);
             Assert.That(publisher.Roots, Is.EqualTo(new[] { nodes.Root.NodeId }));
             IAsyncEnumerator<BaseEventState> events = publisher.Open(nodes.Root.NodeId);
             await using (events.ConfigureAwait(false))
@@ -1452,7 +1458,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public async Task<CallMethodResult> CallAsync(
                 NodeId receiver, NodeId method, ArrayOf<Variant> arguments)
             {
-                var (results, _) = await m_master.CallAsync(m_operation,
+                (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> _) = await m_master.CallAsync(m_operation,
                 [
                     new CallMethodRequest { ObjectId = receiver, MethodId = method, InputArguments = arguments }
                 ]).ConfigureAwait(false);

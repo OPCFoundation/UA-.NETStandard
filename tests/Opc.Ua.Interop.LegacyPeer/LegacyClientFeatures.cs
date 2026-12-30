@@ -160,6 +160,13 @@ namespace Opc.Ua.Interop.LegacyPeer
                     AttributeId = Attributes.Value
                 });
                 filter.AddSelectClause(ObjectTypeIds.ConditionType, BrowseNames.Retain);
+                // Null for a condition without the optional ConfirmedState.
+                filter.SelectClauses.Add(new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.AcknowledgeableConditionType,
+                    BrowsePath = [new QualifiedName(BrowseNames.ConfirmedState), new QualifiedName(BrowseNames.Id)],
+                    AttributeId = Attributes.Value
+                });
             }
             filter.WhereClause.Push(FilterOperator.OfType, new LiteralOperand(
                 new Variant(condition ? ObjectTypeIds.AcknowledgeableConditionType : ObjectTypeIds.BaseEventType)));
@@ -556,7 +563,8 @@ namespace Opc.Ua.Interop.LegacyPeer
                     .CreateForRSA()
                 : X509CertificateLoader.LoadPkcs12FromFile(
                     certificatePath,
-                    string.Empty);
+                    string.Empty,
+                    X509KeyStorageFlags.DefaultKeySet);
             ISession session = await c.NewSessionAsync(new UserIdentity(user)).ConfigureAwait(false);
             try
             {

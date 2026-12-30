@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
 using Opc.Ua.WotCon.Tests.Materialization;
@@ -154,7 +155,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             using var service = new WotRegistryService();
             JsonObject document = Plan(kind);
             document["@type"] = type;
-            document.Remove("uav:projects");
+            document.Remove("wot:projects");
             WotUpsertResourceRequest request = Request(kind);
             request.Content = ByteString.From(Encoding.UTF8.GetBytes(document.ToJsonString()));
 
@@ -168,8 +169,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
         /// Verifies that current plan admission requires its complete plan header.
         /// </summary>
         [TestCase("@type")]
-        [TestCase("uav:scenario")]
-        [TestCase("uav:projects")]
+        [TestCase("wot:scenario")]
+        [TestCase("wot:projects")]
         public async Task CurrentPlanAdmissionRequiresItsCompletePlanHeader(string missing)
         {
             using var service = new WotRegistryService();
@@ -183,6 +184,37 @@ namespace Opc.Ua.WotCon.Tests.Registry
             Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Rejected));
             Assert.That(service.Current.Generation, Is.Zero);
             Assert.That(result.Diagnostics, Is.Not.Empty);
+        }
+
+        /// <summary>
+        /// Registry admission checks a direct selector without confusing ordinary TM event references with it.
+        /// </summary>
+        [TestCase("wot:ref", WoTOutcomeEnum.Rejected)]
+        [TestCase("tm:ref", WoTOutcomeEnum.Success)]
+        public async Task EventReferenceWithoutPointerIsOnlyInvalidAsSelector(string term, WoTOutcomeEnum expected)
+        {
+            const WoTDocumentKindEnum kind = WoTDocumentKindEnum.ThingDescription;
+            using var service = new WotRegistryService();
+            JsonObject document = Plan(kind);
+            document["wot:projects"]![0]!["type"] = "application/tm+json";
+            document["events"] = new JsonObject
+            {
+                ["alarm"] = new JsonObject
+                {
+                    [term] = "urn:registry:projection:source",
+                    ["forms"] = new JsonArray(new JsonObject
+                    {
+                        ["op"] = "subscribeevent", ["href"] = "https://example.test/alarms"
+                    })
+                }
+            };
+            WotUpsertResourceRequest request = Request(kind);
+            request.Content = ByteString.From(Encoding.UTF8.GetBytes(document.ToJsonString()));
+
+            WotRegistryMutationResult result = await service.UpsertResourceAsync(request).ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(expected));
+            Assert.That(service.Current.Generation, Is.EqualTo(expected == WoTOutcomeEnum.Success ? 1 : 0));
         }
 
         /// <summary>
@@ -252,7 +284,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 File.WriteAllText(manifestPath, manifest.ToJsonString());
 
                 await using PreparedWotTestRuntime runtime = await PreparedWotTestRuntime.StartAsync().ConfigureAwait(false);
-                var registrations = runtime.Lifecycle.Registrations;
+                ArrayOf<NodeManagerRegistration> registrations = runtime.Lifecycle.Registrations;
                 using FileWotRegistryStore restoredStore = storage.OpenStore();
                 using var service = new WotRegistryService(restoredStore);
                 if (storedKind != WoTDocumentKindEnum.ThingDescription)
@@ -509,7 +541,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
 
                 await using PreparedWotTestRuntime runtime =
                     await PreparedWotTestRuntime.StartAsync().ConfigureAwait(false);
-                var registrations = runtime.Lifecycle.Registrations;
+                ArrayOf<NodeManagerRegistration> registrations = runtime.Lifecycle.Registrations;
                 using FileWotRegistryStore restoredStore = storage.OpenStore();
                 using var service = new WotRegistryService(restoredStore);
 
@@ -570,16 +602,16 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 ["@context"] = "https://www.w3.org/2022/wot/td/v1.1",
                 ["@type"] = new JsonArray(
                     kind == WoTDocumentKindEnum.ThingModel ? "tm:ThingModel" : "Thing",
-                    "uav:projection"),
+                    "wot:projection"),
                 ["id"] = "urn:registry:projection:view",
                 ["title"] = "Projection view",
-                ["uav:scenario"] = "urn:scenario:projection",
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:scenario"] = "urn:scenario:projection",
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "source",
+                    ["wot:sourceName"] = "source",
                     ["href"] = "urn:registry:projection:source",
                     ["type"] = "application/td+json",
-                    ["uav:selectAll"] = true
+                    ["wot:selectAll"] = true
                 })
             };
         }
@@ -587,7 +619,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         private static JsonObject PlanWithoutRootRole(WoTDocumentKindEnum kind)
         {
             JsonObject document = Plan(kind);
-            document["@type"] = new JsonArray("uav:projection");
+            document["@type"] = new JsonArray("wot:projection");
             return document;
         }
 

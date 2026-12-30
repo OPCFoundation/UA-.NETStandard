@@ -21,7 +21,6 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class FileSystemWorkflowTests
 {
-
     private static void ArrangeImport(
         FileSystemProtocolTestDriver wire, NodeId id, string name, uint handle, byte[] bytes, Exception? failure = null)
     {

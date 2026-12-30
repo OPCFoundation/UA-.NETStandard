@@ -455,25 +455,28 @@ public sealed partial class CertificateManagerWorkflowTests
     [
         "add",
         "close",
-        "dispose",
+        "dispose"
     ];
+
     private static readonly string[] s_failedSourceDeleteLeavesTheSuccessfulDestinationCopyAndReleasExpected =
     [
         "delete",
         "close",
-        "dispose",
+        "dispose"
     ];
+
     private static readonly string[] s_enumerationFailureReleasesTheOwnedStoreAndClearsPreviouslySelExpected =
     [
         "enumerate",
         "close",
-        "dispose",
+        "dispose"
     ];
+
     private static readonly string[] s_configurationFailureCanBeRecoveredByAnExplicitRefreshWithoutOExpected =
     [
         "Application",
         "Trusted Peers",
         "Trusted Issuers",
-        "Rejected",
+        "Rejected"
     ];
 }

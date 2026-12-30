@@ -159,8 +159,9 @@ namespace Opc.Ua.Types.Tests.Wot
             target[member] = JsonNode.Parse(json);
 
             AssertArchiveConflict(
-                source, root, "/links/" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                conflictSuffix);
+                source, root, "/links/" +
+                    index.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    conflictSuffix);
         }
 
         /// <summary>
@@ -255,8 +256,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// Verifies that multiple ownership edges emit one affordance and retain both relations.
         /// </summary>
         /// <param name="inverseComponent">The inverse-component flag for this test case.</param>
-        /// <param name="inverseOrdered">The inverse-ordered flag for this test case.</param>
         /// <param name="method">The method flag for this test case.</param>
+        /// <param name="inverseOrdered">The inverse-ordered flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(false, false, true)]
         [TestCase(false, true, false)]
@@ -312,7 +313,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(readableDocument);
 
@@ -360,7 +361,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(readableDocument);
             Assert.That(result.Success, Is.True, Describe(result));
             UANode[] restored = result.Value!.Items!;
@@ -391,7 +392,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 property.Remove("uav:id");
             }
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -458,7 +459,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 ["r"] = companion ? "urn:test:relations" : "http://opcfoundation.org/UA/"
             };
             link["rel"] = companion ? "r:FedBy" : "r:HasSupertype";
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -483,7 +484,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject property = root["properties"]!["Samples"]!.AsObject();
             property["@context"] = new JsonObject { ["a"] = "http://opcfoundation.org/UA/" };
             property["uav:mapToType"] = "a:Double";
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -508,7 +509,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonNode carryingNode = declarationContext ? declaration : link;
             carryingNode["@context"] = new JsonObject { ["p"] = "urn:test:integration" };
             declaration["uav:browseName"] = "p:Left";
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -543,7 +544,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 candidate?["uav:dataTypeId"]?.GetValue<string>() == "nsu=urn:test:integration;i=3000")!;
             definition["@context"] = new JsonObject { ["p"] = "urn:test:integration" };
             definition["uav:dataTypeName"] = "p:Measurement";
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -666,7 +667,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("uav:objectType", false)]
         public async Task NamespaceZeroTypeBindingsUseAnAvailableDocumentClassAsync(string annotation, bool binds)
         {
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "{{annotation}}"],
@@ -833,7 +834,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static void AssertArchiveConflict(UANodeSet source, JsonObject root, string pointer)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using var document = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.Success, Is.False, Describe(result));
@@ -851,6 +852,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static readonly string[] s_componentDeclarationIds =
             ["nsu=urn:test:integration;i=1100", "nsu=urn:test:integration;i=1101"];
+
         private static readonly string[] s_componentTypeIds = ["ns=1;i=1000", "ns=2;i=2000"];
     }
 }

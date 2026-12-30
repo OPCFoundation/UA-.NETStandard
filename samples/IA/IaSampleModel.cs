@@ -68,6 +68,9 @@ namespace IndustrialAutomationSample
         /// <summary>
         /// Builds generated IA subtrees and binds providers before their node-manager registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="setup"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask BuildAsync(IDiPostSetupContext setup)
         {
             if (setup == null)
@@ -137,6 +140,9 @@ namespace IndustrialAutomationSample
         /// <summary>
         /// Completes readiness only after the actual server has started.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask OnServerStartedAsync(IServerContext server, CancellationToken cancellationToken = default)
         {
             if (server == null)
@@ -195,7 +201,7 @@ namespace IndustrialAutomationSample
             quantity.DataType = Opc.Ua.DataTypeIds.UInt32;
             quantity.ValueRank = ValueRanks.Scalar;
             owner.AddChild(quantity);
-            var builder = new IaStatisticsBuilder().AddComponent(quantity);
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddComponent(quantity);
             if (rolling)
             {
                 builder.WithCountWindow(3);
@@ -414,7 +420,8 @@ namespace IndustrialAutomationSample
                         folder.AddChild(environment);
                     })
                     .WithOptionalFields(IaCalibrationTargetFields.NextValidationDate |
-                        IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri)
+                        IaCalibrationTargetFields.Quality |
+                        IaCalibrationTargetFields.CertificateUri)
                     .Build();
                 DateTimeUtc acquired = DateTime.UtcNow;
                 DateTime nextValidation = DateTime.UtcNow.AddDays(365);

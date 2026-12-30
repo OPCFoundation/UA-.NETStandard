@@ -329,7 +329,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
 
         private static Isa95TypedValueInput Typed(BuiltInType type, string json, bool isArray = false)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return new Isa95TypedValueInput
             {
                 DataType = type,

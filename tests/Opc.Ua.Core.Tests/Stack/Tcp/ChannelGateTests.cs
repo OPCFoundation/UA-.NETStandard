@@ -35,7 +35,7 @@ namespace Opc.Ua.Core.Tests.Stack.Tcp
             var blocking = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
-            Task holder = Task.Run(async () =>
+            var holder = Task.Run(async () =>
             {
                 using (gate.Enter())
                 {
@@ -97,7 +97,7 @@ namespace Opc.Ua.Core.Tests.Stack.Tcp
 
             ChannelGate.Releaser held = await gate.EnterAsync().ConfigureAwait(false);
 
-            Task contender = Task.Run(async () =>
+            var contender = Task.Run(async () =>
             {
                 using (await gate.EnterAsync().ConfigureAwait(false))
                 {
@@ -147,7 +147,7 @@ namespace Opc.Ua.Core.Tests.Stack.Tcp
             // Started from inside the guarded region and deliberately not
             // disclaiming anything, which is what every fire-and-forget path
             // in the channel used to have to do.
-            Task detached = Task.Run(async () =>
+            var detached = Task.Run(async () =>
             {
                 started.TrySetResult(true);
 
@@ -246,7 +246,7 @@ namespace Opc.Ua.Core.Tests.Stack.Tcp
             holder.Start();
             Assert.That(holderEntered.Wait(TimeSpan.FromSeconds(5)), Is.True);
 
-            Task contender = Task.Run(async () =>
+            var contender = Task.Run(async () =>
             {
                 using (await gate.EnterAsync().ConfigureAwait(false))
                 {

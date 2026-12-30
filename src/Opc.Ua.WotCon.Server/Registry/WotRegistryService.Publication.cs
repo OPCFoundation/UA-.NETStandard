@@ -289,7 +289,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                     clearActiveVersion: activeVersionId is null,
                     clearValidation: projection.Validation is null,
                     clearRootNodeId: projection.RootNodeId.IsNull);
-                if (!projection.RetainPreviousActiveVersion && activeVersionId is not null &&
+                if (!projection.RetainPreviousActiveVersion &&
+                    activeVersionId is not null &&
                     projection.LoadState == WoTLoadStateEnum.Active)
                 {
                     updated = updated.WithCommittedVersion(updated.FindVersion(activeVersionId)
@@ -552,6 +553,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             private readonly TaskCompletionSource<bool> m_finished =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_state;
             private int m_disposed;
         }
@@ -709,12 +711,16 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
 
             private readonly Lock m_completionGate = new();
+
             private readonly TaskCompletionSource<bool> m_finished =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_disposeCompleted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private IWotRegistryPublicationValidation? m_validation;
             private int m_state;
             private int m_disposed;
@@ -994,10 +1000,13 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             private readonly Lock m_lifetime = new();
             private readonly List<IAsyncDisposable> m_publications = [];
+
             private readonly TaskCompletionSource<bool> m_finished =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private TaskCompletionSource<bool> m_prepared =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private IAsyncDisposable? m_unit;
             private bool m_preparing;
             private bool m_closing;

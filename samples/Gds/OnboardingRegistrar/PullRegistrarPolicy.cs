@@ -60,7 +60,8 @@ namespace OnboardingRegistrar
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (certificate.IsEmpty || !certificateUris.Contains(m_productInstanceUri) ||
+            if (certificate.IsEmpty ||
+                !certificateUris.Contains(m_productInstanceUri) ||
                 !certificateUris.Contains(m_applicationUri))
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);

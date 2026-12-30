@@ -712,10 +712,11 @@ namespace Opc.Ua.PubSub.Tests.Configuration
                 ((PubSubConfigurationIssue[]?)result.Issues) ?? [],
                 Has.None.Matches<PubSubConfigurationIssue>(
                     static i =>
-                        i is not null && i.Code is "PSC0050" or
-                        "PSC0051" or
-                        "PSC0052" or
-                        "PSC0053"));
+                        i is not null &&
+                        i.Code is "PSC0050" or
+                            "PSC0051" or
+                            "PSC0052" or
+                            "PSC0053"));
         }
 
         [Test]

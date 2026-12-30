@@ -21,7 +21,7 @@ namespace Opc.Ua.VisualInspection.Tests
             double expectedBoreMm,
             double expectedSlotMm)
         {
-            PngImage image = PngImage.Load(GetFixturePath(imageName));
+            var image = PngImage.Load(GetFixturePath(imageName));
             FeatureMeasurements measurements = MeasureFeatures(image);
 
             // These assertions prevent regenerated fixtures from silently changing the sample's verdicts.
@@ -41,7 +41,7 @@ namespace Opc.Ua.VisualInspection.Tests
             string imageName,
             VisualInspectionVerdict expectedVerdict)
         {
-            PngImage image = PngImage.Load(GetFixturePath(imageName));
+            var image = PngImage.Load(GetFixturePath(imageName));
             FeatureMeasurements measurements = MeasureFeatures(image);
 
             IReadOnlyList<CharacteristicMeasurement> actual = new[]
@@ -200,7 +200,7 @@ namespace Opc.Ua.VisualInspection.Tests
         private static IReadOnlyList<CharacteristicMeasurement> ReplaceOkMeasurement(
             CharacteristicMeasurement replacement)
         {
-            List<CharacteristicMeasurement> measurements = CreateOkMeasurements().ToList();
+            var measurements = CreateOkMeasurements().ToList();
             int index = measurements.FindIndex(measurement => measurement.Name == replacement.Name);
             Assert.That(index, Is.GreaterThanOrEqualTo(0), "test setup must replace a recipe characteristic");
             measurements[index] = replacement;
@@ -301,9 +301,9 @@ namespace Opc.Ua.VisualInspection.Tests
 
         private static readonly CharacteristicRecipe[] s_recipe =
         {
-            new CharacteristicRecipe("BoreDiameter", 12.00, 0.20, 0.20),
-            new CharacteristicRecipe("SlotWidth", 8.00, 0.15, 0.15),
-            new CharacteristicRecipe("EdgeOffset", 20.00, 0.25, 0.25)
+            new("BoreDiameter", 12.00, 0.20, 0.20),
+            new("SlotWidth", 8.00, 0.15, 0.15),
+            new("EdgeOffset", 20.00, 0.25, 0.25)
         };
     }
 

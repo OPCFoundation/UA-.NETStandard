@@ -176,7 +176,7 @@ namespace Opc.Ua.AMB.Tests
                 [serverB, serverA],
                 [target],
                 _ => []).ConfigureAwait(false);
-            var remoteReference = RemoteNode(local, serverB, target);
+            ExpandedNodeId remoteReference = RemoteNode(local, serverB, target);
             SetupLocalRemoteTraversalBrowse(
                 local,
                 [],
@@ -584,7 +584,7 @@ namespace Opc.Ua.AMB.Tests
             Func<NodeId, IEnumerable<ReferenceDescription>> graph,
             List<NodeId> browsed)
         {
-            var discoveryClient = CreateRemoteTraversalClient(session, null);
+            AmbClient discoveryClient = CreateRemoteTraversalClient(session, null);
             NodeId byProductInstance = discoveryClient.GetCategoryId(AssetAliasCategory.ByProductInstanceUri);
             NodeId byAssetId = discoveryClient.GetCategoryId(AssetAliasCategory.ByAssetId);
             var alias = new NodeId("local-discovery-alias", checked((ushort)session.Object.NamespaceUris
@@ -625,7 +625,7 @@ namespace Opc.Ua.AMB.Tests
             {
                 ClientConfiguration = new ClientConfiguration()
             };
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             foreach (string namespaceUri in namespaceUris)
             {
                 if (!string.Equals(namespaceUri, InstanceNamespace, StringComparison.Ordinal))
@@ -654,7 +654,7 @@ namespace Opc.Ua.AMB.Tests
                 Server = new ApplicationDescription { ApplicationUri = serverUri },
                 UserIdentityTokens = [new UserTokenPolicy()]
             };
-            EndpointConfiguration endpointConfiguration = EndpointConfiguration.Create(configuration);
+            var endpointConfiguration = EndpointConfiguration.Create(configuration);
             var endpoint = new ConfiguredEndpoint(
                 null,
                 endpointDescription,
@@ -744,7 +744,7 @@ namespace Opc.Ua.AMB.Tests
             cancellationToken.ThrowIfCancellationRequested();
             if (request is BrowseRequest browse)
             {
-                BrowseResult[] results = new BrowseResult[browse.NodesToBrowse.Count];
+                var results = new BrowseResult[browse.NodesToBrowse.Count];
                 for (int ii = 0; ii < results.Length; ii++)
                 {
                     BrowseDescription description = browse.NodesToBrowse[ii];
@@ -829,7 +829,7 @@ namespace Opc.Ua.AMB.Tests
             ConfigureRemoteTraversalSession(local, serverA, serverB);
             var bNode = new NodeId("depth-B", 4);
             ushort namespaceIndex = 4;
-            var cNodes = Enumerable.Range(2, lastLevel - 1)
+            NodeId[] cNodes = Enumerable.Range(2, lastLevel - 1)
                 .Select(level => new NodeId($"depth-{level}", namespaceIndex))
                 .ToArray();
             RemoteManagedSession remoteB = null!;
@@ -841,7 +841,7 @@ namespace Opc.Ua.AMB.Tests
                 node => node == bNode
                     ? [Reference(RemoteNode(remoteB, serverC, cNodes[0]))]
                     : []).ConfigureAwait(false);
-            var remoteC = await CreateRemoteManagedSessionAsync(
+            RemoteManagedSession remoteC = await CreateRemoteManagedSessionAsync(
                 serverC,
                 [InstanceNamespace],
                 [serverC, serverA, serverB],

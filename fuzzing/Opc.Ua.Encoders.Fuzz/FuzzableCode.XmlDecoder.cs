@@ -126,7 +126,7 @@ namespace Opc.Ua.Fuzzing
             {
                 return DecodeWithOracles(nameof(XmlDecoder), GetRemainingLength(stream), () =>
                 {
-                    using XmlReader reader = XmlReader.Create(stream, Utils.DefaultXmlReaderSettings());
+                    using var reader = XmlReader.Create(stream, Utils.DefaultXmlReaderSettings());
                     reader.MoveToContent();
                     using var decoder = new XmlDecoder(reader, MessageContext);
                     return decoder.DecodeMessage<IEncodeable>();

@@ -308,7 +308,8 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
             {
                 ushort next = reserveNetworkMessageNumbers is null
                     ? unchecked((ushort)(BinaryPrimitives.ReadUInt16LittleEndian(
-                        frame[info.NetworkMessageNumberOffset..]) + 1))
+                        frame[info.NetworkMessageNumberOffset..]) +
+                        1))
                     : reserveNetworkMessageNumbers(chunks.Count - 1);
                 for (int i = 1; i < chunks.Count; i++)
                 {

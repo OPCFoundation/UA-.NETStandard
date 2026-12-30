@@ -620,7 +620,7 @@ namespace Opc.Ua.Client.Tests
             using var sessionMock = SessionMock.Create();
             sessionMock.OperationLimits.MaxMonitoredItemsPerCall = 10;
 
-            ArrayOf<MonitoredItemCreateResult> firstBatch = Enumerable.Range(1, 10)
+            var firstBatch = Enumerable.Range(1, 10)
                 .Select(ii => new MonitoredItemCreateResult
                 {
                     StatusCode = ii == 5 ? StatusCodes.BadNodeIdUnknown : StatusCodes.Good,

@@ -351,7 +351,7 @@ namespace Opc.Ua.MachineTool.Tests
                                 new MachineToolEquipmentNode<ToolState>(foreign, resource));
                         }
                     }).BuildAsync().ConfigureAwait(false);
-            var builder = MachineToolEquipmentLifetimeTests.Builder(
+            MachineToolBuilder<MachineToolState> builder = MachineToolEquipmentLifetimeTests.Builder(
                 fixture, new InMemoryMachineToolProvider(snapshot), "WrongOwner")
                 .WithEquipment(new MachineToolEquipmentOptions
                 {
@@ -410,6 +410,5 @@ namespace Opc.Ua.MachineTool.Tests
                 Assert.That(resource.WorkCompleted, Is.True);
             }
         }
-
     }
 }

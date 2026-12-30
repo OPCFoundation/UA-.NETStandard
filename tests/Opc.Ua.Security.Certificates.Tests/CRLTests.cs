@@ -181,7 +181,7 @@ namespace Opc.Ua.Security.Certificates.Tests
                 .SetThisUpdate(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc))
                 .SetNextUpdate(new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc));
 
-            using RSA rsa = RSA.Create(2048);
+            using var rsa = RSA.Create(2048);
             var generator = X509SignatureGenerator.CreateForRSA(rsa, RSASignaturePadding.Pkcs1);
             byte[] expectedAlgorithm = generator.GetSignatureAlgorithmIdentifier(
                 HashAlgorithmName.SHA256);
@@ -427,7 +427,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             Assert.That(encodedSerial, Is.EqualTo(new BigInteger(0x8102030405060708UL)));
 
             // Verify X509CRL.IsRevoked matches a real certificate carrying the same high-bit serial.
-            using RSA leafKey = RSA.Create(2048);
+            using var leafKey = RSA.Create(2048);
             var req = new CertificateRequest(
                 "CN=HighBitSerialLeaf",
                 leafKey,
@@ -441,7 +441,7 @@ namespace Opc.Ua.Security.Certificates.Tests
                     DateTimeOffset.UtcNow.AddDays(-1),
                     DateTimeOffset.UtcNow.AddDays(30),
                     bigEndianSerial);
-            using Certificate leafCert = Certificate.FromRawData(leafX509.RawData);
+            using var leafCert = Certificate.FromRawData(leafX509.RawData);
 
             var copiedCrl = new X509CRL(builtCrl);
             var decodedCrl = new X509CRL(builtCrl.RawData);
@@ -621,7 +621,7 @@ namespace Opc.Ua.Security.Certificates.Tests
 
         private Certificate CreateSignedLeafWithBigEndianSerial(string subjectName, byte[] bigEndianSerial)
         {
-            using RSA leafKey = RSA.Create(2048);
+            using var leafKey = RSA.Create(2048);
             var req = new CertificateRequest(
                 subjectName,
                 leafKey,
@@ -660,7 +660,7 @@ namespace Opc.Ua.Security.Certificates.Tests
                 Is.EqualTo(negativeSerialLittleEndian));
 
             // Re-signing the decoded CRL must preserve the signed serial rather than rewriting it to positive.
-            CrlBuilder resignedBuilder = CrlBuilder.Create(decodedInitial);
+            var resignedBuilder = CrlBuilder.Create(decodedInitial);
             IX509CRL resignedCrl = X509PfxUtils.IsECDsaSignature(m_issuerCert)
                 ? resignedBuilder.CreateForECDsa(m_issuerCert)
                 : resignedBuilder.CreateForRSA(m_issuerCert);
@@ -693,7 +693,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             byte[] bigEndianSerial)
         {
             using ECDsa issuerKey = issuer.X509.GetECDsaPrivateKey()!;
-            X509SignatureGenerator generator = X509SignatureGenerator.CreateForECDsa(issuerKey);
+            var generator = X509SignatureGenerator.CreateForECDsa(issuerKey);
             return req.Create(
                 issuer.SubjectName,
                 generator,
@@ -807,7 +807,7 @@ namespace Opc.Ua.Security.Certificates.Tests
 
         private static byte[] EncodeTbs(CrlBuilder crlBuilder)
         {
-            using RSA rsa = RSA.Create();
+            using var rsa = RSA.Create();
             var generator = X509SignatureGenerator.CreateForRSA(rsa, RSASignaturePadding.Pkcs1);
             byte[] signatureAlgorithm = generator.GetSignatureAlgorithmIdentifier(
                 crlBuilder.HashAlgorithmName);

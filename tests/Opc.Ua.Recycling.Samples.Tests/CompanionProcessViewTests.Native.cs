@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using NUnit.Framework;
 using Microsoft.Extensions.Hosting;
+using NUnit.Framework;
 using Opc.Ua.AMB.Client;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
@@ -46,12 +46,12 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 return;
             }
             RegisterNativeModelTypes(session);
-            NodeId view = NodeId.Create(
+            var view = NodeId.Create(
                 Model.Objects.ProcessView, RecyclingModelMapping.NamespaceUri, session.NamespaceUris);
             StageSnapshot stage = snapshot.Stages[index];
             ArrayOf<ReferenceDescription> stages = await ChildrenAsync(session, view, cancellationToken)
                 .ConfigureAwait(false);
-            NodeId stageId = ExpandedNodeId.ToNodeId(stages.Span.ToArray().Single(
+            var stageId = ExpandedNodeId.ToNodeId(stages.Span.ToArray().Single(
                 item => item.BrowseName.Name == stage.Name).NodeId, session.NamespaceUris);
             NodeId equipmentId = await ChildAsync(
                 session, stageId, "Equipment", RecyclingModelMapping.NamespaceUri, cancellationToken)
@@ -162,11 +162,11 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 return;
             }
             Assert.That(equipment.Count, Is.EqualTo(stage.Index == 16 ? 2 : 1));
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, session.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, session.NamespaceUris);
             ArrayOf<ReferenceDescription> discovered = await ChildrenAsync(session, machines, ct).ConfigureAwait(false);
             foreach (ReferenceDescription device in equipment.Span.ToArray())
             {
-                NodeId id = ExpandedNodeId.ToNodeId(device.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(device.NodeId, session.NamespaceUris);
                 Assert.That(id.IdType, Is.EqualTo(IdType.String));
                 Assert.That(discovered.Contains(item =>
                     ExpandedNodeId.ToNodeId(item.NodeId, session.NamespaceUris) == id), Is.True);
@@ -188,9 +188,11 @@ namespace Opc.Ua.Recycling.Samples.Tests
                     target => ExpandedNodeId.ToNodeId(target, session.NamespaceUris) == bin)), Is.True);
                 Assert.That(assets.Contains(asset => asset.ReferencedNodes.Contains(
                     target => ExpandedNodeId.ToNodeId(target, session.NamespaceUris) == bed)), Is.True);
-                bool powered = stage.ElectricalDemandWatts > 0 && stage.State is not (
-                    EquipmentState.Unavailable or EquipmentState.Stopped or EquipmentState.ElectricalConstraint or
-                    EquipmentState.ThermalConstraint);
+
+                bool powered = stage.ElectricalDemandWatts > 0 &&
+                    stage.State is not (
+                        EquipmentState.Unavailable or EquipmentState.Stopped or EquipmentState.ElectricalConstraint or
+                        EquipmentState.ThermalConstraint);
                 await AssertNativeNumberAsync(session, bin, "AirFlow/ActualValue",
                     powered ? 60 : 0, snapshot.SourceTimestampUtc, ct).ConfigureAwait(false);
                 await AssertNativeNumberAsync(session, bed, "AirFlow/ActualValue",
@@ -283,7 +285,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         private static NodeId DeviceId(
             ArrayOf<ReferenceDescription> devices, ExpandedNodeId type, ManagedSession session)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(type, session.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(type, session.NamespaceUris);
             ReferenceDescription device = devices.Span.ToArray().Single(item =>
                 ExpandedNodeId.ToNodeId(item.TypeDefinition, session.NamespaceUris) == expected);
             return ExpandedNodeId.ToNodeId(device.NodeId, session.NamespaceUris);

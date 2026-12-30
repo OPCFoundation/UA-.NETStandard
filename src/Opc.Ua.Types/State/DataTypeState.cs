@@ -309,7 +309,7 @@ namespace Opc.Ua
                         // structures and unions carry a StructureDefinition, enumerations
                         // and option sets an EnumDefinition (Part 3 5.8.3).
                         if ((requiredKind == DefinitionKind.Structure &&
-                                definition is not StructureDefinition) ||
+                            definition is not StructureDefinition) ||
                             (requiredKind == DefinitionKind.Enum &&
                                 definition is not EnumDefinition))
                         {

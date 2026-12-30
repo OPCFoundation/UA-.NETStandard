@@ -391,7 +391,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task CustomEventCodecOwnsTheWireMeaningSelectionAndValueContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             ushort ns = context.NamespaceUris.GetIndexOrAppend("urn:custom-event");
             var time = new DateTimeUtc(2026, 8, 1, 12, 0, 0);
@@ -619,6 +619,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
               "Time":"2026-08-01T12:00:00Z","ReceiveTime":"2026-08-01T12:00:01Z","Message":"Hot","Severity":700
             }
             """;
+
         private static readonly TimeSpan s_timeout = TimeSpan.FromSeconds(10);
     }
 }

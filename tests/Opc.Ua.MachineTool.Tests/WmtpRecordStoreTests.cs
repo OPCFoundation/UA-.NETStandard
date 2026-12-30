@@ -59,8 +59,11 @@ namespace Opc.Ua.MachineTool.Tests
             }
             var query = new WmtpRecordQuery
             {
-                Selection = selection, FromIndex = 2, ToIndex = 4,
-                FromTime = Record(2).Timestamp, ToTime = Record(4).Timestamp
+                Selection = selection,
+                FromIndex = 2,
+                ToIndex = 4,
+                FromTime = Record(2).Timestamp,
+                ToTime = Record(4).Timestamp
             };
             ArrayOf<WMTPOutputDataType> selected = await store.ReadAsync(query).ConfigureAwait(false);
             Assert.That(selected.ConvertAll(record => record.Index).ToArray(), Is.EqualTo(new uint[] { 2, 3, 4 }));
@@ -198,7 +201,9 @@ namespace Opc.Ua.MachineTool.Tests
             var defaults = new WMTPOutputDataType
             {
                 EngineeringUnits = WmtpTestEquipment.Definition().EngineeringUnits,
-                ActualValue = 12.5, TypeOfMeasurement = 0, TypeOfSample = 0
+                ActualValue = 12.5,
+                TypeOfMeasurement = 0,
+                TypeOfSample = 0
             };
             await store.AppendAsync(defaults).ConfigureAwait(false);
             foreach (WMTPOutputDataType invalid in new WMTPOutputDataType[]
@@ -241,12 +246,18 @@ namespace Opc.Ua.MachineTool.Tests
             return new WMTPOutputDataType
             {
                 EngineeringUnits = WmtpTestEquipment.Definition().EngineeringUnits,
-                ActualValue = index + 0.5, TypeOfMeasurement = 0, TypeOfSample = 1,
+                ActualValue = index + 0.5,
+                TypeOfMeasurement = 0,
+                TypeOfSample = 1,
                 InstrumentRange = new Range { Low = -100, High = 200 },
-                EURange = new Range { Low = 0, High = 100 }, ValuePrecision = 0.125,
-                Definition = "actual test acquisition", SignalTag = "sensor-a",
+                EURange = new Range { Low = 0, High = 100 },
+                ValuePrecision = 0.125,
+                Definition = "actual test acquisition",
+                SignalTag = "sensor-a",
                 Timestamp = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(index),
-                Index = index, MeasurementPeriod = 50, InternalUpdateInterval = 25
+                Index = index,
+                MeasurementPeriod = 50,
+                InternalUpdateInterval = 25
             };
         }
     }

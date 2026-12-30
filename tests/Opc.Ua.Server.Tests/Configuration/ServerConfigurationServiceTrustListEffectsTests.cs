@@ -4,7 +4,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -631,7 +630,7 @@ namespace Opc.Ua.Server.Tests
                 ServiceResult result = await node.ApplyChanges!.InvokeOnCallAsync(
                     CreateAdminContextForSession(sessionId),
                     node.NodeId,
-                    ArrayOf<Variant>.Empty,
+                    [],
                     []).ConfigureAwait(false);
                 Assert.That(ServiceResult.IsGood(result), Is.True);
                 await manager.DrainPendingApplyChangesAsync().ConfigureAwait(false);
@@ -783,9 +782,9 @@ namespace Opc.Ua.Server.Tests
 
                 m_configManager.PushConfiguration.ApplyChanges.ReleaseDeferredWork();
 
-                Assert.That(
+                await Assert.ThatAsync(
                     async () => await drain.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false),
-                    Throws.InstanceOf<TimeoutException>());
+                    Throws.InstanceOf<TimeoutException>()).ConfigureAwait(false);
                 release.TrySetResult(true);
                 await drain.WaitAsync(limit).ConfigureAwait(false);
             }
@@ -885,7 +884,7 @@ namespace Opc.Ua.Server.Tests
                         cuts.Add(old.Thumbprint);
                         m_entered.TrySetResult(true);
                         await released.ConfigureAwait(false);
-                        return (IReadOnlyList<string>)[];
+                        return [];
                     });
                 return listener.Object;
             }
@@ -894,8 +893,10 @@ namespace Opc.Ua.Server.Tests
             private readonly ServerInternalData m_server;
             private readonly IReadOnlyList<ITransportListener> m_originalListeners;
             private readonly TimeSpan m_originalGrace;
+
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_released =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -1044,13 +1045,19 @@ namespace Opc.Ua.Server.Tests
             public bool HasOpenTrustListWriter => m_inner.HasOpenTrustListWriter;
 
             public void ValidateSessionCanParticipate(NodeId sessionId)
-                => m_inner.ValidateSessionCanParticipate(sessionId);
+            {
+                m_inner.ValidateSessionCanParticipate(sessionId);
+            }
 
             public void Stage(NodeId sessionId, PushConfigurationOperation operation)
-                => m_inner.Stage(sessionId, operation);
+            {
+                m_inner.Stage(sessionId, operation);
+            }
 
             public void SetTrustListWriteOpen(NodeId trustListId, bool isOpen)
-                => m_inner.SetTrustListWriteOpen(trustListId, isOpen);
+            {
+                m_inner.SetTrustListWriteOpen(trustListId, isOpen);
+            }
 
             public void OpenConfigurationFileWrite(NodeId configurationFileId, NodeId sessionId)
             {
@@ -1066,12 +1073,16 @@ namespace Opc.Ua.Server.Tests
             }
 
             public ArrayOf<PushConfigurationOperation> GetStagedOperations()
-                => m_inner.GetStagedOperations();
+            {
+                return m_inner.GetStagedOperations();
+            }
 
             public ValueTask<ServiceResult> ApplyChangesAsync(
                 NodeId sessionId,
                 CancellationToken cancellationToken = default)
-                => ApplyChangesAsync(sessionId, new PushConfigurationApplyEffects(), cancellationToken);
+            {
+                return ApplyChangesAsync(sessionId, new PushConfigurationApplyEffects(), cancellationToken);
+            }
 
             public async ValueTask<ServiceResult> ApplyChangesAsync(
                 NodeId sessionId,
@@ -1086,14 +1097,24 @@ namespace Opc.Ua.Server.Tests
             }
 
             public ServiceResult CancelChanges(NodeId sessionId)
-                => m_inner.CancelChanges(sessionId);
+            {
+                return m_inner.CancelChanges(sessionId);
+            }
 
             public void CancelForSessionClose(NodeId sessionId)
-                => m_inner.CancelForSessionClose(sessionId);
+            {
+                m_inner.CancelForSessionClose(sessionId);
+            }
 
-            public void Reset() => m_inner.Reset();
+            public void Reset()
+            {
+                m_inner.Reset();
+            }
 
-            public PushConfigurationTransactionSnapshot GetSnapshot() => m_inner.GetSnapshot();
+            public PushConfigurationTransactionSnapshot GetSnapshot()
+            {
+                return m_inner.GetSnapshot();
+            }
 
             private readonly IPushConfigurationTransactionCoordinator m_inner;
             private readonly Action m_afterApply;

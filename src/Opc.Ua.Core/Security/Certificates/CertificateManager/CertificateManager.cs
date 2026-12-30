@@ -1190,12 +1190,12 @@ namespace Opc.Ua
             trustList ??= TrustListIdentifier.Peers;
             bool useCache = options == null ||
                 (options.AcceptError == null &&
-                options.AutoAcceptUntrustedCertificates == null &&
-                options.RejectSHA1SignedCertificates == null &&
-                options.RejectUnknownRevocationStatus == null &&
-                options.MinimumCertificateKeySize == null &&
-                options.TrustScope == null &&
-                !options.ValidateForSigning);
+                    options.AutoAcceptUntrustedCertificates == null &&
+                    options.RejectSHA1SignedCertificates == null &&
+                    options.RejectUnknownRevocationStatus == null &&
+                    options.MinimumCertificateKeySize == null &&
+                    options.TrustScope == null &&
+                    !options.ValidateForSigning);
             using CertificateValidationCore.Borrow borrow = GetOrCreateCore(
                 trustList, useCache, options);
 

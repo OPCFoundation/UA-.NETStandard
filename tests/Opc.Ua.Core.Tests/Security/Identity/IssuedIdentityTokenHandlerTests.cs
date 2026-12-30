@@ -96,7 +96,7 @@ namespace Opc.Ua.Core.Tests.Security.Identity
             Assert.That(token.TokenData.ToArray(), Is.EqualTo(tokenData));
 
             var received = new IssuedIdentityTokenHandler(token);
-            using Nonce receiverNonce = Nonce.CreateNonce(SecurityPolicies.Basic256Sha256, serverNonce);
+            using var receiverNonce = Nonce.CreateNonce(SecurityPolicies.Basic256Sha256, serverNonce);
             await received.DecryptAsync(null!, receiverNonce, policy, context)
                 .ConfigureAwait(false);
 

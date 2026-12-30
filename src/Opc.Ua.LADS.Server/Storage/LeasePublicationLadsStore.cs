@@ -105,6 +105,9 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Gets the fixed group from a non-null token.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="token"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static string GetGroupIdentity(LeasePublicationToken token)
         {
             if (token == null)

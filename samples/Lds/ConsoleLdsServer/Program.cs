@@ -22,6 +22,7 @@ namespace Opc.Ua.Lds.Server.Console
     {
         private const string ApplicationName = "ConsoleLdsServer";
         private const string ConfigSectionName = "Lds.Server";
+
         private const string RegistrationStorePath =
             "%LocalApplicationData%/OPC Foundation/" + ApplicationName + "/registrations.json";
 

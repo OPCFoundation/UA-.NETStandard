@@ -72,7 +72,7 @@ namespace Opc.Ua.PubSub.Groups
                 string.IsNullOrEmpty(Name) ? $"writer-{DataSetWriterId}" : Name,
                 PubSubComponentKind.DataSetWriter,
                 telemetry?.CreateLogger<EventDataSetWriter>()
-                    ?? NullLogger<EventDataSetWriter>.Instance);
+                ?? NullLogger<EventDataSetWriter>.Instance);
         }
 
         /// <summary>

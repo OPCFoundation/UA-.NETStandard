@@ -143,7 +143,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 // The whole point of the refresh: a NodeId expressed in the
                 // new namespace must now resolve client side.
                 var expanded = new ExpandedNodeId(kRootNodeId, 0, kLiveNamespaceUri, 0);
-                NodeId resolved = ExpandedNodeId.ToNodeId(expanded, session.NamespaceUris);
+                var resolved = ExpandedNodeId.ToNodeId(expanded, session.NamespaceUris);
                 Assert.That(resolved.IsNull, Is.False);
                 Assert.That(resolved.NamespaceIndex, Is.EqualTo((ushort)liveIndex));
 

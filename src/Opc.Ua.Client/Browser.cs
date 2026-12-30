@@ -211,7 +211,7 @@ namespace Opc.Ua.Client
             };
 
             ArrayOf<BrowseDescription> nodesToBrowse = [nodeToBrowse];
-            BrowsePagingLimits limits = BrowsePagingLimits.Start(state, TimeProvider);
+            var limits = BrowsePagingLimits.Start(state, TimeProvider);
 
             // make the call to the server.
             BrowseResponse browseResponse = await session.BrowseAsync(
@@ -731,7 +731,7 @@ namespace Opc.Ua.Client
                         break;
                     }
 
-                    ArrayOf<ByteString> requested = continuationPoints.ToArrayOf();
+                    var requested = continuationPoints.ToArrayOf();
                     BrowseNextResponse next;
                     try
                     {

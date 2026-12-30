@@ -236,8 +236,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// Verifies that restored condition claims use actual native ancestry without demanding missing data.
         /// </summary>
         /// <param name="companionPin">The companion-pin flag for this test case.</param>
-        /// <param name="conditionAncestor">The condition-ancestor flag for this test case.</param>
         /// <param name="archive">The archive flag for this test case.</param>
+        /// <param name="conditionAncestor">The condition-ancestor flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(false, false, true)]
         [TestCase(false, true, false)]

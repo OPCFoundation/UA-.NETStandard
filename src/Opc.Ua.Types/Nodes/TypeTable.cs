@@ -537,7 +537,7 @@ namespace Opc.Ua
                     .Find(ReferenceTypeIds.HasEncoding, false, false, null);
                 for (int ii = 0; ii < encodings.Count; ii++)
                 {
-                    NodeId encodingId = ExpandedNodeId.ToNodeId(
+                    var encodingId = ExpandedNodeId.ToNodeId(
                         encodings[ii].TargetId, m_namespaceUris);
                     if (m_encodings.TryGetValue(encodingId, out TypeInfo? encodingOwner) &&
                         encodingOwner.NodeId != node.NodeId &&
@@ -746,8 +746,9 @@ namespace Opc.Ua
                     m_nodes.TryGetValue(subTypeId, out TypeInfo? capturedType) &&
                     ((capturedType.SuperType?.NodeId ?? NodeId.Null) !=
                         (superTypeInfo?.NodeId ?? NodeId.Null) ||
-                    (!browseName.IsNull && !capturedType.BrowseName.IsNull &&
-                        capturedType.BrowseName != browseName)))
+                        (!browseName.IsNull &&
+                        !capturedType.BrowseName.IsNull &&
+                            capturedType.BrowseName != browseName)))
                 {
                     throw new InvalidOperationException(
                         $"Type '{subTypeId}' cannot be redefined within a prepared candidate.");

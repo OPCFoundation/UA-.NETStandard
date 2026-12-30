@@ -1572,7 +1572,7 @@ namespace Opc.Ua.Wot
             }
             var references = new List<Reference>(owner.References ?? [])
             {
-                new Reference
+                new()
                 {
                     ReferenceType = "HasProperty",
                     IsForward = true,

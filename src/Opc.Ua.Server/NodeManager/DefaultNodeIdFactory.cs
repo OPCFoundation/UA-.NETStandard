@@ -411,6 +411,11 @@ namespace Opc.Ua.Server
         /// Thrown when <see cref="Mode"/> is
         /// <see cref="NodeIdAssignmentMode.None"/>.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         public virtual NodeId New(ISystemContext context, NodeState node)
         {
             if (context is null)
@@ -521,6 +526,9 @@ namespace Opc.Ua.Server
         /// Returns true when the node carries a browse path that a
         /// deterministic identifier can be derived from.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A node fails this test when it has no browse name, or when its
         /// parent is itself transient and carries no NodeId - an event
@@ -541,8 +549,8 @@ namespace Opc.Ua.Server
                 return false;
             }
 
-            return node is not BaseInstanceState { Parent: { } parent }
-                || !parent.NodeId.IsNull;
+            return node is not BaseInstanceState { Parent: { } parent } ||
+                !parent.NodeId.IsNull;
         }
 
         /// <summary>
@@ -1252,10 +1260,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private static uint ToIdentifier(ReadOnlySpan<byte> hash)
         {
-            uint identifier = ((uint)hash[0] << 24)
-                | ((uint)hash[1] << 16)
-                | ((uint)hash[2] << 8)
-                | hash[3];
+            uint identifier = ((uint)hash[0] << 24) |
+                ((uint)hash[1] << 16) |
+                ((uint)hash[2] << 8) |
+                hash[3];
 
             // identifier 0 is the null NodeId, so it can never be minted.
             return identifier != 0 ? identifier : uint.MaxValue;

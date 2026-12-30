@@ -62,7 +62,7 @@ namespace Opc.Ua.PubSub.Tests.Security
             services.AddSingleton<IPubSubSecurityKeyProvider>(CreateKeyProvider(DemoGroup));
 
             using ServiceProvider sp = services.BuildServiceProvider();
-            var resolver = sp.GetRequiredService<IPubSubSecurityWrapperResolver>();
+            IPubSubSecurityWrapperResolver resolver = sp.GetRequiredService<IPubSubSecurityWrapperResolver>();
 
             PubSubSecurityContext? context = resolver.Resolve(
                 SecuredConfiguration().Connections[0]);
@@ -154,7 +154,7 @@ namespace Opc.Ua.PubSub.Tests.Security
         {
             PubSubConfigurationDataType configuration = SecuredConfiguration();
             configuration.Connections[0].WriterGroups[0].SecurityKeyServices = [];
-            var builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
+            PubSubApplicationBuilder builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
                 .WithApplicationId("unknown-out-of-band-keys")
                 .UseConfiguration(configuration)
                 .UseAllStandardEncoders()

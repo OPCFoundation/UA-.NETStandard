@@ -32,7 +32,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             var fixture = new IaTestContext();
             BaseObjectState owner = fixture.Owner();
             BaseVariableState quantity = fixture.Quantity(owner);
-            var builder = new IaStatisticsBuilder().AddComponent(quantity);
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddComponent(quantity);
             switch (window)
             {
                 case 0:
@@ -51,11 +51,11 @@ namespace Opc.Ua.IA.Tests.Statistics
             using IaStatistics binding = window == 3
                 ? new IaStatistics(fixture.Context, owner, [quantity], Mock.Of<IIaStatisticsProvider>(), options)
                 : builder.Build(fixture.Context, owner, Mock.Of<IIaStatisticsProvider>());
-            NodeId expected = ExpandedNodeId.ToNodeId(
+            var expected = ExpandedNodeId.ToNodeId(
                 window == 0 ? ObjectTypeIds.IAggregateStatisticsType : ObjectTypeIds.IRollingStatisticsType,
                 fixture.Context.NamespaceUris);
             Assert.That(owner.ReferenceExists(Opc.Ua.ReferenceTypeIds.HasInterface, false, expected), Is.True);
-            NodeId reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
+            var reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
                 fixture.Context.NamespaceUris);
             Assert.That(owner.ReferenceExists(reference, false, quantity.NodeId), Is.True);
             Assert.That(quantity.ReferenceExists(reference, true, owner.NodeId), Is.True);
@@ -130,7 +130,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             provider.Setup(source => source.ResetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Snapshot(0));
             using IaStatistics binding = new IaStatisticsBuilder().AddGroup(group).AddComponent(quantity)
                 .Build(fixture.Context, owner, provider.Object);
-            NodeId reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
+            var reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
                 fixture.Context.NamespaceUris);
             Assert.That(owner.ReferenceExists(reference, false, group.NodeId), Is.True);
             Assert.That(owner.ReferenceExists(reference, false, quantity.NodeId), Is.False);
@@ -151,7 +151,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             BaseObjectState owner = fixture.Owner();
             BaseObjectState group = fixture.Owner("Group");
             BaseVariableState quantity = fixture.Quantity(group);
-            var builder = new IaStatisticsBuilder().AddGroup(group);
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddGroup(group);
             if (nestedCollection)
             {
                 builder.AddComponent(quantity);
@@ -223,14 +223,14 @@ namespace Opc.Ua.IA.Tests.Statistics
             }
             if (scenario == 7)
             {
-                NodeId statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType,
+                var statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType,
                     fixture.Context.NamespaceUris);
                 NodeId vendorInterface = new("StatisticsInterface", vendorNamespace);
                 table.AddSubtype(statisticsType, NodeId.Null);
                 table.AddSubtype(vendorInterface, statisticsType);
                 parent.AddReference(Opc.Ua.ReferenceTypeIds.HasInterface, false, vendorInterface);
             }
-            var builder = new IaStatisticsBuilder().AddGroup(group).AddComponent(quantity);
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddGroup(group).AddComponent(quantity);
             if (scenario != 2 && !attachment)
             {
                 builder.WithGroupTypeResolver(node => types.TryGetValue(node, out BaseObjectTypeState? value)
@@ -254,7 +254,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                 Assert.That(() => builder.Build(fixture.Context, owner, Mock.Of<IIaStatisticsProvider>()),
                     Throws.ArgumentException);
                 Assert.That(fixture.Children(owner), Is.Empty);
-                NodeId reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
+                var reference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
                     fixture.Context.NamespaceUris);
                 Assert.That(owner.ReferenceExists(reference, false, group.NodeId), Is.False);
             }
@@ -280,7 +280,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             table.AddSubtype(Opc.Ua.ObjectTypeIds.BaseObjectType, NodeId.Null);
             table.AddSubtype(type.NodeId, type.SuperTypeId);
             using var cancellation = new CancellationTokenSource();
-            var builder = new IaStatisticsBuilder().AddGroup(group).AddComponent(quantity)
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddGroup(group).AddComponent(quantity)
                 .WithGroupTypeResolver(_ =>
                 {
                     cancellation.Cancel();
@@ -443,11 +443,11 @@ namespace Opc.Ua.IA.Tests.Statistics
                 .ReturnsAsync(ServiceResult.Good);
             provider.Setup(item => item.ResetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(CombinedSnapshot(0));
             BaseVariableState[] configured = [reading, tag];
-            var builder = new IaStatisticsBuilder().AddComponent(statistic)
+            IaStatisticsBuilder builder = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication(new ArrayOf<BaseVariableState>(configured.AsMemory()))
                 .WithAggregate();
             configured[0] = statistic;
-            using var binding = builder.Build(fixture.Context, owner, provider.Object);
+            using IaStatistics binding = builder.Build(fixture.Context, owner, provider.Object);
             if (reset)
             {
                 await binding.RefreshAsync().ConfigureAwait(false);
@@ -540,7 +540,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                 1 => StatusCodes.UncertainLastUsableValue,
                 _ => StatusCodes.BadNoData
             };
-            var snapshot = Snapshot(0) with
+            IaStatisticsSnapshot snapshot = Snapshot(0) with
             {
                 Values = [new DataValue(Variant.Null, status, IaTestContext.Timestamp)],
                 CompanionValues = composition ? [new DataValue(Variant.Null, status, IaTestContext.Timestamp)] : default
@@ -558,7 +558,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             Task operation = reset
                 ? binding.ResetAsync(fixture.Context).AsTask()
                 : binding.RefreshAsync().AsTask();
-            if (severity == 0 || severity == 1 && !composition)
+            if (severity == 0 || (severity == 1 && !composition))
             {
                 await Assert.ThatAsync(async () => await operation.ConfigureAwait(false),
                     Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
@@ -610,7 +610,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                 }
             };
             provider.Setup(item => item.ReadAsync(It.IsAny<CancellationToken>())).ReturnsAsync(initial);
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             Variant start = binding.StartTime.Value;
@@ -674,7 +674,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             var provider = new Mock<IIaStatisticsProvider>(MockBehavior.Strict);
             provider.Setup(item => item.ReadAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Snapshot(9) with { CompanionValues = [Reading(19)] });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             IaStatisticsSnapshot next = Snapshot(0) with { CompanionValues = [Reading(19)] };
@@ -737,7 +737,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             var provider = new Mock<IIaStatisticsProvider>(MockBehavior.Strict);
             provider.Setup(item => item.ReadAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Snapshot(9) with { CompanionValues = [Reading(19)] });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             await Assert.ThatAsync(async () => await binding.RefreshAsync().ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
@@ -780,7 +780,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                     builder.WithCountWindow(10);
                     break;
             }
-            using var binding = builder.Build(fixture.Context, owner, provider.Object);
+            using IaStatistics binding = builder.Build(fixture.Context, owner, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             AssertValue(statistic, 9);
             AssertValue(companion, 19);
@@ -817,7 +817,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                     new DataValue(new Variant(localized), StatusCodes.Good, IaTestContext.Timestamp)
                 ]
             });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([bytes, text]).Build(fixture.Context, owner, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             buffer[0] = 99;
@@ -886,7 +886,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             var provider = new Mock<IIaStatisticsProvider>(MockBehavior.Strict);
             provider.Setup(item => item.ReadAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Snapshot(9) with { CompanionValues = [Reading(19)] });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             switch (invalid)
@@ -971,7 +971,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             provider.Setup(item => item.AuthorizeResetAsync(fixture.Context, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ServiceResult.Good);
             provider.Setup(item => item.ResetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(snapshot);
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             int notifications = 0;
             statistic.OnStateChangedAsync = (_, _, _, token) =>
@@ -1063,7 +1063,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             var acPp = new HostileAcPp();
             IEncodeable source = phasePair ? acPp : acPe;
             ExpandedNodeId typeId = phasePair ? ECM.DataTypeIds.AcPpDataType : ECM.DataTypeIds.AcPeDataType;
-            Variant invalid = Variant.From(new ExtensionObject(typeId, source));
+            var invalid = Variant.From(new ExtensionObject(typeId, source));
             if (existing)
             {
                 companion.WrappedValue = invalid;
@@ -1075,7 +1075,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                     CompanionValues = [new DataValue(existing ? Variant.From(19u) : invalid,
                         StatusCodes.Good, IaTestContext.Timestamp)]
                 });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(fixture.Context, owner, provider.Object);
             int notifications = 0;
             statistic.OnStateChangedAsync = (_, _, _, _) =>
@@ -1163,7 +1163,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                 order.Add("owner");
                 return default;
             };
-            Task operation = Task.Run(async () =>
+            var operation = Task.Run(async () =>
             {
                 Task notification;
                 if (reset)
@@ -1256,7 +1256,7 @@ namespace Opc.Ua.IA.Tests.Statistics
                     : binding.RefreshAsync(cleanup.Token).AsTask();
                 return default;
             };
-            Task operation = Task.Run(async () =>
+            var operation = Task.Run(async () =>
             {
                 if (reset)
                 {
@@ -1911,7 +1911,7 @@ namespace Opc.Ua.IA.Tests.Statistics
         public async Task DefaultNestingLimitPreservesBoundary(int offset)
         {
             int depth = DefaultEncodingLimits.MaxEncodingNestingLevels + offset;
-            Variant value = Variant.From(7u);
+            var value = Variant.From(7u);
             for (int i = 0; i < depth; i++)
             {
                 ArrayOf<Variant> elements = [value];
@@ -1943,7 +1943,7 @@ namespace Opc.Ua.IA.Tests.Statistics
         public async Task ServerNestingLimitPreservesBoundary(int limit)
         {
             var fixture = new IaTestContext();
-            ServiceMessageContext messages = ServiceMessageContext.Create(fixture.Context.Telemetry);
+            var messages = ServiceMessageContext.Create(fixture.Context.Telemetry);
             messages.MaxEncodingNestingLevels = limit;
             var server = new Mock<IServerInternal>(MockBehavior.Strict);
             server.SetupGet(item => item.Telemetry).Returns(fixture.Context.Telemetry);
@@ -1957,7 +1957,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             BaseVariableState quantity = fixture.Quantity(owner);
             quantity.DataType = Opc.Ua.DataTypeIds.BaseDataType;
             quantity.ValueRank = ValueRanks.Any;
-            Variant accepted = Variant.From(7u);
+            var accepted = Variant.From(7u);
             for (int i = 0; i < limit; i++)
             {
                 ArrayOf<Variant> elements = [accepted];
@@ -2485,7 +2485,7 @@ namespace Opc.Ua.IA.Tests.Statistics
             BaseVariableState quantity = fixture.Quantity(owner);
             quantity.DataType = Opc.Ua.DataTypeIds.BaseDataType;
             var provider = new Mock<IIaStatisticsProvider>();
-            Variant value = new Variant(new ExtensionObject(source));
+            var value = new Variant(new ExtensionObject(source));
             if (nested)
             {
                 value = new Variant(new DataValue(value, StatusCodes.Good, IaTestContext.Timestamp));
@@ -2792,16 +2792,28 @@ namespace Opc.Ua.IA.Tests.Statistics
             public override ExpandedNodeId XmlEncodingId => throw UnexpectedCall();
 
             /// <inheritdoc/>
-            public override void Encode(IEncoder encoder) => throw UnexpectedCall();
+            public override void Encode(IEncoder encoder)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override void Decode(IDecoder decoder) => throw UnexpectedCall();
+            public override void Decode(IDecoder decoder)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override bool IsEqual(IEncodeable? encodeable) => throw UnexpectedCall();
+            public override bool IsEqual(IEncodeable? encodeable)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override object Clone() => throw UnexpectedCall();
+            public override object Clone()
+            {
+                throw UnexpectedCall();
+            }
 
             /// <summary>
             /// Records and reports an unexpected call.
@@ -2833,16 +2845,28 @@ namespace Opc.Ua.IA.Tests.Statistics
             public override ExpandedNodeId XmlEncodingId => throw UnexpectedCall();
 
             /// <inheritdoc/>
-            public override void Encode(IEncoder encoder) => throw UnexpectedCall();
+            public override void Encode(IEncoder encoder)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override void Decode(IDecoder decoder) => throw UnexpectedCall();
+            public override void Decode(IDecoder decoder)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override bool IsEqual(IEncodeable? encodeable) => throw UnexpectedCall();
+            public override bool IsEqual(IEncodeable? encodeable)
+            {
+                throw UnexpectedCall();
+            }
 
             /// <inheritdoc/>
-            public override object Clone() => throw UnexpectedCall();
+            public override object Clone()
+            {
+                throw UnexpectedCall();
+            }
 
             /// <summary>
             /// Records and reports an unexpected call.

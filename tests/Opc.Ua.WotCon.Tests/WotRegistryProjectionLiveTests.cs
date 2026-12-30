@@ -1753,10 +1753,10 @@ namespace Opc.Ua.WotCon.Tests
             string json = "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":[\"" + rootType + "\",\"uav:projection\"]," +
-                "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"uav:scenario\":\"urn:scenario\"," +
-                "\"uav:projects\":[{\"uav:sourceName\":\"source\",\"href\":\"urn:source\"," +
-                "\"type\":\"application/td+json\",\"uav:selectAll\":true}]}";
+                "\"@type\":[\"" + rootType + "\",\"wot:projection\"]," +
+                "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"wot:scenario\":\"urn:scenario\"," +
+                "\"wot:projects\":[{\"wot:sourceName\":\"source\",\"href\":\"urn:source\"," +
+                "\"type\":\"application/td+json\",\"wot:selectAll\":true}]}";
             var content = ByteString.From(Encoding.UTF8.GetBytes(json));
 
             await resource.Proxy.UploadAsync(content).ConfigureAwait(false);
@@ -1790,11 +1790,12 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryResourceClient resource = allocation.Version;
             var content = ByteString.From(Encoding.UTF8.GetBytes(/*lang=json,strict*/ """
                 {
-                  "@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"uav:projection",
+                  "@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"wot:projection",
                   "uav:projectionKind":"ThingDescription",
-                  "id":"urn:draft-plan","title":"Plan","uav:scenario":"urn:scenario",
-                  "uav:projects":[
-                    {"uav:sourceName":"source","href":"urn:source","type":"application/td+json","uav:selectAll":true}
+                  "id":"urn:draft-plan","title":"Plan","wot:scenario":"urn:scenario",
+                  "wot:projects":[
+                    {"wot:sourceName":"source","href":"urn:source","type":"application/td+json",
+                      "wot:selectAll":true}
                   ]
                 }
                 """));
@@ -2538,7 +2539,9 @@ namespace Opc.Ua.WotCon.Tests
         {
             return ByteString.From(Encoding.UTF8.GetBytes(
                 "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"id\":\"urn:review:pump\"," +
-                "\"title\":\"" + title + "\",\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
+                "\"title\":\"" +
+                title +
+                "\",\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"security\":[\"nosec_sc\"]}"));
         }
 

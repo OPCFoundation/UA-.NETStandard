@@ -92,18 +92,27 @@ namespace Opc.Ua.GranulateDrying.Server
         /// <summary>
         /// Identifies a bin by its one-based number.
         /// </summary>
-        public static GranulateDryingTarget Bin(int number) => new(GranulateDryingTargetKind.Bin, number);
+        public static GranulateDryingTarget Bin(int number)
+        {
+            return new(GranulateDryingTargetKind.Bin, number);
+        }
 
         /// <summary>
         /// Identifies a desiccant bed by its one-based number.
         /// </summary>
-        public static GranulateDryingTarget Bed(int number) => new(GranulateDryingTargetKind.DesiccantBed, number);
+        public static GranulateDryingTarget Bed(int number)
+        {
+            return new(GranulateDryingTargetKind.DesiccantBed, number);
+        }
 
         /// <summary>
         /// Identifies a maintenance category by its one-based number.
         /// </summary>
-        public static GranulateDryingTarget Maintenance(int number) => new(GranulateDryingTargetKind.Maintenance,
+        public static GranulateDryingTarget Maintenance(int number)
+        {
+            return new(GranulateDryingTargetKind.Maintenance,
             number);
+        }
     }
 
     /// <summary>

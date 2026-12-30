@@ -4,9 +4,9 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Linq;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions.Fakes;
@@ -143,7 +143,7 @@ namespace Opc.Ua.Client.Subscriptions
                 .Returns(default(ValueTask));
             await using var subscription = new TestSubscription(
                 m_session, m_mockNotificationDataHandler.Object, m_completion, m_options, m_telemetry, 7);
-            Variant opaque = Variant.From(new ExtensionObject(new ExpandedNodeId(6001u, 2), ByteString.From(1, 2)));
+            var opaque = Variant.From(new ExtensionObject(new ExpandedNodeId(6001u, 2), ByteString.From(1, 2)));
             for (uint sequence = 1; sequence <= 2; sequence++)
             {
                 await subscription.OnPublishReceivedAsync(new NotificationMessage
@@ -352,7 +352,7 @@ namespace Opc.Ua.Client.Subscriptions
 
         private ExtensionObject DecodeDeferred(EventNotificationList notification)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.DeferNotificationBodies = true;
             using var encoder = new BinaryEncoder(context);
             encoder.WriteExtensionObject(null, new ExtensionObject(notification));
@@ -903,7 +903,7 @@ namespace Opc.Ua.Client.Subscriptions
 
         private ExtensionObject DecodeMalformedDeferred()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.DeferNotificationBodies = true;
             // an EventNotificationList (i=916) with a binary body of an impossible array length.
             byte[] encoded = [1, 0, 0x94, 0x03, 1, 7, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F, 1, 2, 3];

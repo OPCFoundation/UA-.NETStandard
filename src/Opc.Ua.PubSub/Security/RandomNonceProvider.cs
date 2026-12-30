@@ -105,7 +105,7 @@ namespace Opc.Ua.PubSub.Security
                     throw new ObjectDisposedException(nameof(RandomNonceProvider));
                 }
 
-                var identity = (keyId, Convert.ToBase64String(keyNonce.ToArray()));
+                (uint keyId, string) identity = (keyId, Convert.ToBase64String(keyNonce.ToArray()));
                 bool existing = m_messageCounts.TryGetValue(identity, out ulong messageCount);
                 if (!existing && m_messageCounts.Count >= MaxKeyContexts)
                 {

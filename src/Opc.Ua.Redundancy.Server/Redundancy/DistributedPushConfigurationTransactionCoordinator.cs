@@ -250,7 +250,8 @@ namespace Opc.Ua.Redundancy.Server
             NodeId owner = m_inner.OwnerSessionId;
             lock (m_stateLock)
             {
-                if (m_disposed || !IsLive(m_confirmation) ||
+                if (m_disposed ||
+                    !IsLive(m_confirmation) ||
                     (!Utils.IsEqual(owner, sessionId) &&
                         (!Utils.IsEqual(m_reservationOwner, sessionId) || !HasReservation())))
                 {
@@ -377,7 +378,8 @@ namespace Opc.Ua.Redundancy.Server
                 m_inner.ValidateSessionCanParticipate(sessionId);
                 lock (m_stateLock)
                 {
-                    if (IsLive(m_confirmation) && HasReservation() &&
+                    if (IsLive(m_confirmation) &&
+                        HasReservation() &&
                         !Utils.IsEqual(m_reservationOwner, sessionId))
                     {
                         ThrowTransactionPending();
@@ -486,8 +488,10 @@ namespace Opc.Ua.Redundancy.Server
             PushConfigurationOperation? completion,
             CancellationToken ct)
         {
-            if (!m_inner.HasOpenTrustListWriter && m_inner.IsTransactionActive &&
-                Utils.IsEqual(m_inner.OwnerSessionId, sessionId) && !HoldsLease)
+            if (!m_inner.HasOpenTrustListWriter &&
+                m_inner.IsTransactionActive &&
+                Utils.IsEqual(m_inner.OwnerSessionId, sessionId) &&
+                !HoldsLease)
             {
                 return StatusCodes.BadTransactionPending;
             }
@@ -547,7 +551,8 @@ namespace Opc.Ua.Redundancy.Server
             try
             {
                 LeaseConfirmation previous = GetConfirmation();
-                if (!IsLive(previous) || !await ConfirmLeadershipAsync(linked.Token).ConfigureAwait(false) ||
+                if (!IsLive(previous) ||
+                    !await ConfirmLeadershipAsync(linked.Token).ConfigureAwait(false) ||
                     !await TryWriteLeaseAsync(previous.Value, previous, linked.Token).ConfigureAwait(false))
                 {
                     ThrowTransactionPending();
@@ -742,7 +747,8 @@ namespace Opc.Ua.Redundancy.Server
 
         private bool IsLive(LeaseConfirmation proof)
         {
-            return !proof.Value.IsNull && NowTicks() < proof.Expiry &&
+            return !proof.Value.IsNull &&
+                NowTicks() < proof.Expiry &&
                 m_timeProvider.GetElapsedTime(proof.Timestamp) < m_leaseDuration;
         }
 
@@ -860,7 +866,9 @@ namespace Opc.Ua.Redundancy.Server
             long issuedTicks = BinaryPrimitives.ReadInt64LittleEndian(fields);
             long expiryTicks = BinaryPrimitives.ReadInt64LittleEndian(fields[sizeof(long)..]);
             return !fields[(2 * sizeof(long))..].SequenceEqual(s_emptyGuid) &&
-                issuedTicks >= 0 && expiryTicks > issuedTicks && expiryTicks <= nowTicks &&
+                issuedTicks >= 0 &&
+                expiryTicks > issuedTicks &&
+                expiryTicks <= nowTicks &&
                 expiryTicks - issuedTicks <= m_leaseDuration.Ticks;
         }
 

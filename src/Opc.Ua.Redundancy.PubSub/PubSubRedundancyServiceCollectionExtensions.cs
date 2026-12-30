@@ -130,7 +130,8 @@ namespace Opc.Ua.PubSub.Redundancy
                 throw new InvalidOperationException(
                     "Register an enrolled FreshnessProtectedKeyValueStore for coordinated PubSub records.");
             }
-            if (requireFence && store is FreshnessProtectedKeyValueStore &&
+            if (requireFence &&
+                store is FreshnessProtectedKeyValueStore &&
                 services.GetService<IPubSubActivationFenceProvider>() is null)
             {
                 throw new InvalidOperationException(

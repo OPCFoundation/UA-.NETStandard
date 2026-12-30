@@ -422,7 +422,8 @@ namespace Opc.Ua.Types.Tests.State
                 observedValue = request.Value.GetDouble();
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             var dv = new DataValue(
                 new Variant(99.5),
@@ -532,7 +533,7 @@ namespace Opc.Ua.Types.Tests.State
                 typeof(NodeState).GetMethod(nameof(NodeState.WriteAttributeAsync))!.IsVirtual,
                 Is.False);
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
@@ -577,7 +578,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task WriteAttributeAsyncGuardsCoreOverrideWithoutBaseCallAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.SkipBaseCore = true;
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
             var coreEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -620,7 +621,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task WriteAttributeAsyncDispatchesNonValueAttributesToCoreAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.WriteMask = AttributeWriteMask.DisplayName;
             variable.UserWriteMask = AttributeWriteMask.DisplayName;
             int asyncAdmissions = 0;
@@ -651,7 +652,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task CoreOverrideSameNodePublicWriteCancellationReleasesAdmissionAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.ValueSource = new CallbackValueSource(null, (_, _, _) =>
                 new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good)));
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
@@ -743,7 +744,7 @@ namespace Opc.Ua.Types.Tests.State
         {
             SystemContext context = CreateSystemContext();
             var originalTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 3);
-            var variable = CreateReadableVariable();
+            BaseDataVariableState variable = CreateReadableVariable();
             variable.Value = new Variant(1.0);
             variable.StatusCode = StatusCodes.Uncertain;
             variable.Timestamp = originalTimestamp;
@@ -817,7 +818,8 @@ namespace Opc.Ua.Types.Tests.State
                         }
                     }
                 });
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -867,7 +869,8 @@ namespace Opc.Ua.Types.Tests.State
             {
                 calls++;
                 return new ValueTask<AttributeWriteResult>(new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
             await variable.ClearChangeMasksAsync(context, false).ConfigureAwait(false);
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -937,7 +940,8 @@ namespace Opc.Ua.Types.Tests.State
                 observedRange = request.IndexRange;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             var sourceTimestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 4);
             var dv = new DataValue(
@@ -1152,6 +1156,8 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(accessChecks, Is.EqualTo(2));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(3.0));
         }
+
+
         /// <summary>
         /// A custom core calling base commits through the stored value or a callback source and
         /// releases admission after every write.
@@ -1160,7 +1166,7 @@ namespace Opc.Ua.Types.Tests.State
         public async Task BoundCoreOverrideCallingBaseCommitsAndReleasesAdmissionAsync()
         {
             SystemContext context = CreateSystemContext();
-            var variable = CreateCoreOverrideVariable();
+            CoreOverrideVariableState variable = CreateCoreOverrideVariable();
             variable.BindWriteOperationExecutor(CreateSerializedWriteExecutor());
 
             ServiceResult result = await variable.WriteAttributeAsync(
@@ -1189,6 +1195,8 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(variable.Value.GetDouble(), Is.EqualTo(4.0));
         }
+
+
         /// <summary>
         /// Unbound writes continue invoking synchronous handlers and committing their result.
         /// </summary>

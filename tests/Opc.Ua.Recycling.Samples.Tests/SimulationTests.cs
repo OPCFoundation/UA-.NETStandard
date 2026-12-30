@@ -57,7 +57,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         [TestCase("equipment-faults")]
         public void EveryScenarioIsDeterministicAndConservesEveryComponent(string scenario)
         {
-            RecyclingConfiguration configuration = RecyclingConfiguration.ForScenario(scenario);
+            var configuration = RecyclingConfiguration.ForScenario(scenario);
             CommittedSnapshot first = Run(configuration, 160);
             CommittedSnapshot second = Run(configuration, 160);
             Assert.That(second, Is.EqualTo(first));
@@ -95,14 +95,14 @@ namespace Opc.Ua.Recycling.Samples.Tests
         [Test]
         public void WashingDensityAndFiltrationDoNotRemoveColorSelectively()
         {
-            RecyclingConfiguration configuration = RecyclingConfiguration.ForScenario("sorter-drift");
+            var configuration = RecyclingConfiguration.ForScenario("sorter-drift");
             CommittedSnapshot result = Run(configuration, 160);
             Assert.That(result.Holds.Count, Is.GreaterThan(0));
             Assert.That(result.Packages.Span.ToArray().Any(
                 static package => package.Material.HoldIds.Count > 0), Is.True);
             foreach (MaterialExecution execution in result.History)
             {
-                if (execution.Stage is >= 8 and <= 11 or 17)
+                if (execution.Stage is (>= 8 and <= 11) or 17)
                 {
                     Assert.That(execution.Reject.ColoredPolymer, Is.Zero);
                     Assert.That(execution.Output.ColoredPolymer, Is.EqualTo(execution.Input.ColoredPolymer));
@@ -124,7 +124,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             var configuration = new RecyclingConfiguration { PlannedSourceBatches = 100 };
             var engine = new RecyclingEngine(configuration);
             CommittedSnapshot state = engine.CreateRun("bounded-run") with { Lifecycle = RunLifecycle.Running };
-            ArrayOf<RecyclingProcess> available = AllProcesses().Span.ToArray()
+            var available = AllProcesses().Span.ToArray()
                 .Where(static process => process != RecyclingProcess.Sorting).ToArrayOf();
             for (int i = 0; i < 80; i++)
             {

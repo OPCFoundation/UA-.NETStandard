@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -9,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Pumps;
 using Opc.Ua.Pumps.Client;
 
 namespace Opc.Ua.Mcp.Tools
@@ -263,7 +265,7 @@ namespace Opc.Ua.Mcp.Tools
                     values.ToArrayOf(), value => PumpsJson.Value(value, client.Session.MessageContext),
                     offset, maxResults);
                 var groups = new JsonObject();
-                foreach (var group in values.Groups)
+                foreach (KeyValuePair<string, PumpValueSet> group in values.Groups)
                 {
                     groups[group.Key] = group.Value.NodeId.ToString();
                 }
@@ -348,7 +350,7 @@ namespace Opc.Ua.Mcp.Tools
         /// </summary>
         private static NodeId ParseNode(string nodeId)
         {
-            NodeId parsed = NodeId.Parse(nodeId);
+            var parsed = NodeId.Parse(nodeId);
             return parsed.IsNull
                 ? throw new ArgumentException("A non-null node ID is required.", nameof(nodeId))
                 : parsed;

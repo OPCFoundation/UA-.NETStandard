@@ -80,7 +80,7 @@ internal sealed partial class EventSourceVm : ObservableObject
             State = "○ offline";
             return;
         }
-        var st = item.Status;
+        MonitoredItemStatus st = item.Status;
         if (st.Error is { } err && ServiceResult.IsBad(err))
         {
             State = $"BAD: {err.StatusCode}";
@@ -284,7 +284,10 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         return [addSrc, removeSrc, editFilter, clear, pause];
     }
 
-    public ValueTask DisposeAsync() => new(m_disposal ??= DisposeCoreAsync());
+    public ValueTask DisposeAsync()
+    {
+        return new(m_disposal ??= DisposeCoreAsync());
+    }
 
     private async Task DisposeCoreAsync()
     {
@@ -330,8 +333,8 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         // selected in the address-space tree, accept it directly without
         // popping a picker.
         NodeViewModel? node = m_host.Workspace.SelectedNode;
-        bool valid = node is not null
-            && node.NodeClass is NodeClass.Object or NodeClass.View;
+        bool valid = node is not null &&
+            node.NodeClass is NodeClass.Object or NodeClass.View;
         if (valid)
         {
             byte? notifier = await m_host.Browser
@@ -449,11 +452,13 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         IsPaused = !IsPaused;
     }
 
-    // Opens a flat-browse picker over the address space filtered to nodes
-    // with at least one outgoing GeneratesEvent reference, then opens the
-    // method-call or write-value dialog depending on the picked node class.
-    // No hardcoded NodeIds — works against any server that declares
-    // GeneratesEvent references for its event-source surface.
+    /// <summary>
+    /// Opens a flat-browse picker over the address space filtered to nodes
+    /// with at least one outgoing GeneratesEvent reference, then opens the
+    /// method-call or write-value dialog depending on the picked node class.
+    /// No hardcoded NodeIds — works against any server that declares
+    /// GeneratesEvent references for its event-source surface.
+    /// </summary>
     [RelayCommand]
     private async Task TriggerEventAsync()
     {
@@ -536,8 +541,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = id,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.GeneratesEvent,
@@ -549,9 +553,9 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             BrowseResponse br = await session
                 .BrowseAsync(null, null, 1, browse, CancellationToken.None)
                 .ConfigureAwait(false);
-            return br.Results.Count > 0
-                && !StatusCode.IsBad(br.Results[0].StatusCode)
-                && br.Results[0].References.Count > 0;
+            return br.Results.Count > 0 &&
+                !StatusCode.IsBad(br.Results[0].StatusCode) &&
+                br.Results[0].References.Count > 0;
         }
         catch
         {
@@ -714,7 +718,8 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
 
     private ClassicMonitoredItem CreateMonitoredItem(
         ITelemetryContext telemetry, NodeId nodeId, string displayName)
-        => new(telemetry, new ClassicMonitoredItemOptions
+    {
+        return new(telemetry, new ClassicMonitoredItemOptions
         {
             DisplayName = $"event:{displayName}",
             StartNodeId = nodeId,
@@ -725,6 +730,7 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
             DiscardOldest = true,
             Filter = BuildEventFilter(m_selectClauses, m_whereClause)
         });
+    }
 
     /// <summary>
     /// Seeds the tab with an initial event source. Used by the address-space "Show
@@ -732,7 +738,9 @@ internal sealed partial class EventViewPlugin : ObservableObject, IPlugin, IWork
     /// right-clicked node. The subscription is created on demand under the gate.
     /// </summary>
     public Task SeedSourceAsync(NodeId nodeId, string displayName)
-        => AddSourceCoreAsync(nodeId, displayName);
+    {
+        return AddSourceCoreAsync(nodeId, displayName);
+    }
 
     private async Task AddSourceCoreAsync(NodeId nodeId, string displayName)
     {

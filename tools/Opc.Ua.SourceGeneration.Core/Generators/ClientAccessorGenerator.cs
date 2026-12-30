@@ -103,8 +103,9 @@ namespace Opc.Ua.SourceGeneration
             string browseName,
             string methodName)
         {
-            DataTypeDesign datatype = variable.DataTypeNode ?? throw new InvalidOperationException(
-                $"Client variable '{receiver}.{methodName}' has no resolved data type.");
+            DataTypeDesign datatype = variable.DataTypeNode ??
+                throw new InvalidOperationException(
+                    $"Client variable '{receiver}.{methodName}' has no resolved data type.");
             string typeName = datatype.GetMethodArgumentTypeAsCode(
                 variable.ValueRank, string.Empty, m_context.ModelDesign.Namespaces, false);
             bool variant = typeName == "global::Opc.Ua.Variant";
@@ -177,8 +178,11 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         private string ProxyName(ObjectTypeDesign type)
         {
-            return "global::" + m_proxies.ResolveProxyNamespaceForType(type) + "." +
-                type.SymbolicName.Name + "Client";
+            return "global::" +
+                m_proxies.ResolveProxyNamespaceForType(type) +
+                "." +
+                type.SymbolicName.Name +
+                "Client";
         }
 
         /// <summary>

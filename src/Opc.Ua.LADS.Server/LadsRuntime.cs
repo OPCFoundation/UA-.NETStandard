@@ -147,10 +147,11 @@ namespace Opc.Ua.LADS.Server
             {
                 if (m_deviceSet == null)
                 {
-                    NodeId id = NodeId.Create(Opc.Ua.Di.Objects.DeviceSet, DiNodeManager.DiNamespaceUri, NamespaceUris);
-                    m_deviceSet = Manager.FindPredefinedNode(id) ?? throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "The DI DeviceSet is not available.");
+                    var id = NodeId.Create(Opc.Ua.Di.Objects.DeviceSet, DiNodeManager.DiNamespaceUri, NamespaceUris);
+                    m_deviceSet = Manager.FindPredefinedNode(id) ??
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadConfigurationError,
+                            "The DI DeviceSet is not available.");
                 }
                 return m_deviceSet;
             }
@@ -160,6 +161,9 @@ namespace Opc.Ua.LADS.Server
         /// Gets the runtime of the node manager of a build context, creating it on first use.
         /// </summary>
         /// <param name="buildContext">The Machinery build context.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="buildContext"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static LadsRuntime GetOrCreate(IMachineryBuildContext buildContext)
         {
             if (buildContext == null)
@@ -192,7 +196,7 @@ namespace Opc.Ua.LADS.Server
                         buildContext.GetService<ILadsStore>() ?? new InMemoryLadsStore(),
                         buildContext.GetService<ILadsNodeOperations>() ?? new LadsNodeOperations(),
                         buildContext.GetService<ILadsDeviceRegistry>() as LadsDeviceRegistry ??
-                            new LadsDeviceRegistry());
+                        new LadsDeviceRegistry());
                 })).Value;
             runtime.RegisterLifetime();
             return runtime;
@@ -343,8 +347,9 @@ namespace Opc.Ua.LADS.Server
                     {
                         failures.Add(cleanupFailure);
                     }
-                    orphaned |= registrationNodes != null && registrationNodes.Any(candidate =>
-                        ReferenceEquals(Manager.FindPredefinedNode(candidate.NodeId), candidate));
+                    orphaned |= registrationNodes != null &&
+                        registrationNodes.Any(candidate =>
+                            ReferenceEquals(Manager.FindPredefinedNode(candidate.NodeId), candidate));
                 }
                 if (orphaned)
                 {

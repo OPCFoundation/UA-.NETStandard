@@ -263,7 +263,8 @@ namespace Opc.Ua.Aot.Tests
                 options.IncludeUnsecurePolicyNone = true;
                 options.EndpointUrls.Clear();
                 options.EndpointUrls.Add("opc.tcp://localhost:" +
-                    AotServerFixtureSupport.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) + "/LadsAot");
+                    AotServerFixtureSupport.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) +
+                    "/LadsAot");
             }).AddLads(options =>
             {
                 options.Store = store;

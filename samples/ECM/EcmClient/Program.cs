@@ -47,7 +47,10 @@ double? pauseTime = null;
 if (pause != null)
 {
     if (!double.TryParse(pause, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ||
-        double.IsNaN(parsed) || double.IsInfinity(parsed) || parsed < 0)
+
+        double.IsNaN(parsed) ||
+        double.IsInfinity(parsed) ||
+        parsed < 0)
     {
         throw new ArgumentException("--pause-ms requires a finite nonnegative millisecond value.");
     }
@@ -77,7 +80,7 @@ try
     ManagedSession session = await host.Services
         .GetRequiredService<Func<CancellationToken, Task<ManagedSession>>>()(ct).ConfigureAwait(false);
     ITelemetryContext telemetry = host.Services.GetRequiredService<ITelemetryContext>();
-    NodeId deviceSet = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectIds.DeviceSet, session.NamespaceUris);
+    var deviceSet = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectIds.DeviceSet, session.NamespaceUris);
     bool found = false;
     if (measurementAction)
     {
@@ -99,7 +102,7 @@ try
                     await client.ResetStatisticsAsync(ct).ConfigureAwait(false);
                     Console.WriteLine("ResetStatistics completed for every statistic of the measurement point.");
                 }
-                var startTime = await client.ReadStatisticsStartTimeAsync(ct).ConfigureAwait(false);
+                ClientRead<DateTimeUtc> startTime = await client.ReadStatisticsStartTimeAsync(ct).ConfigureAwait(false);
                 Console.WriteLine(
                     $"StatisticsStartTime={startTime.Value:O}, quality={startTime.DataValue.StatusCode}");
                 var exported = await client.AcActiveEnergyTotalExportLp.ReadAsync(ct).ConfigureAwait(false);
@@ -109,7 +112,7 @@ try
                 Console.WriteLine(
                     $"E2 AcActiveEnergyTotalExportLp={exportedValue}, " +
                     $"quality={exported.DataValue.StatusCode}, source={exported.DataValue.SourceTimestamp:O}");
-                var charge = await client.DcElectricalCharge.ReadAsync(ct).ConfigureAwait(false);
+                ClientRead<float> charge = await client.DcElectricalCharge.ReadAsync(ct).ConfigureAwait(false);
                 string chargeValue = charge.HasValue
                     ? charge.Value.ToString(CultureInfo.InvariantCulture)
                     : "<no value>";
@@ -126,22 +129,22 @@ try
                     .WriteWithStatusAsync(applicationTag, ct).ConfigureAwait(false);
                 Console.WriteLine($"ApplicationTag write: {status}");
             }
-            var tag = await client.ApplicationTag.ReadAsync(ct).ConfigureAwait(false);
+            ClientRead<string> tag = await client.ApplicationTag.ReadAsync(ct).ConfigureAwait(false);
             Console.WriteLine(
                 $"ApplicationTag={(tag.HasValue ? tag.Value : "<no value>")}, " +
                 $"quality={tag.DataValue.StatusCode}, source={tag.DataValue.SourceTimestamp:O}");
             NodeId acCurrentId = await client.AcCurrentPe.ResolveAsync(ct).ConfigureAwait(false);
             if (!acCurrentId.IsNull)
             {
-                var reading = await client.AcCurrentPe.ReadAsync(ct).ConfigureAwait(false);
+                ClientRead<AcPeDataType> reading = await client.AcCurrentPe.ReadAsync(ct).ConfigureAwait(false);
                 Console.WriteLine(
-                    $"E0 AcCurrentPe={ (reading.HasValue ? reading.Value.ToString() : "<no value>") }, " +
+                    $"E0 AcCurrentPe={(reading.HasValue ? reading.Value.ToString() : "<no value>")}, " +
                     $"quality={reading.DataValue.StatusCode}, source={reading.DataValue.SourceTimestamp:O}");
             }
             NodeId activePowerId = await client.AcActivePowerTotal.ResolveAsync(ct).ConfigureAwait(false);
             if (!activePowerId.IsNull)
             {
-                var reading = await client.AcActivePowerTotal.ReadAsync(ct).ConfigureAwait(false);
+                ClientRead<float> reading = await client.AcActivePowerTotal.ReadAsync(ct).ConfigureAwait(false);
                 string value = reading.HasValue
                     ? reading.Value.ToString(CultureInfo.InvariantCulture)
                     : "<no value>";
@@ -152,7 +155,7 @@ try
             NodeId dcCurrentId = await client.DcCurrent.ResolveAsync(ct).ConfigureAwait(false);
             if (!dcCurrentId.IsNull)
             {
-                var reading = await client.DcCurrent.ReadAsync(ct).ConfigureAwait(false);
+                ClientRead<float> reading = await client.DcCurrent.ReadAsync(ct).ConfigureAwait(false);
                 string value = reading.HasValue
                     ? reading.Value.ToString(CultureInfo.InvariantCulture)
                     : "<no value>";
@@ -237,7 +240,7 @@ try
             watch.CancelAfter(TimeSpan.FromSeconds(10));
             try
             {
-                await foreach (var value in client.Standby.StandbyManagementStatusVariable()
+                await foreach (ClientRead<byte> value in client.Standby.StandbyManagementStatusVariable()
                     .ObserveAsync(cancellationToken: watch.Token).ConfigureAwait(false))
                 {
                     string state = value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "<no value>";
@@ -277,17 +280,17 @@ bool ReadFlag(string name)
 
 async ValueTask PrintWolMetadataAsync(EnergyDevicePowerOffTypeClient powerOff)
 {
-    var mac = await powerOff.WOLMagicPacketVariable().ReadAsync(ct).ConfigureAwait(false);
+    ClientRead<ByteString> mac = await powerOff.WOLMagicPacketVariable().ReadAsync(ct).ConfigureAwait(false);
     string address = mac.HasValue ? mac.Value.ToHexString() : "<no value>";
     Console.WriteLine($"WOL {powerOff.ObjectId}: MAC={address}, quality={mac.DataValue.StatusCode}");
-    var recovery = await powerOff.RegularTimeToOperateVariable().ReadAsync(ct).ConfigureAwait(false);
+    ClientRead<double> recovery = await powerOff.RegularTimeToOperateVariable().ReadAsync(ct).ConfigureAwait(false);
     string duration = recovery.HasValue ?
         recovery.Value.ToString(CultureInfo.InvariantCulture) : "<no value>";
     Console.WriteLine($"WOL recovery={duration} ms, quality={recovery.DataValue.StatusCode}");
-    var minimum = await powerOff.TimeMinPauseVariable().ReadAsync(ct).ConfigureAwait(false);
+    ClientRead<double> minimum = await powerOff.TimeMinPauseVariable().ReadAsync(ct).ConfigureAwait(false);
     duration = minimum.HasValue ? minimum.Value.ToString(CultureInfo.InvariantCulture) : "<no value>";
     Console.WriteLine($"WOL minimum pause={duration} ms, quality={minimum.DataValue.StatusCode}");
-    var power = await powerOff.ModePowerConsumptionVariable().ReadAsync(ct).ConfigureAwait(false);
+    ClientRead<uint> power = await powerOff.ModePowerConsumptionVariable().ReadAsync(ct).ConfigureAwait(false);
     string consumption = power.HasValue ? power.Value.ToString(CultureInfo.InvariantCulture) : "<no value>";
     Console.WriteLine($"WOL power={consumption} kW, quality={power.DataValue.StatusCode}");
 }

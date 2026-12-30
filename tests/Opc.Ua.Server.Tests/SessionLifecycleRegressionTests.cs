@@ -251,7 +251,7 @@ namespace Opc.Ua.Server.Tests
                     (uint total, bool consistent) = session.ReadDiagnostics(d => (
                         d.TotalRequestCount.TotalCount,
                         d.WriteCount.ErrorCount <= d.WriteCount.TotalCount &&
-                            d.UnauthorizedRequestCount <= d.TotalRequestCount.ErrorCount));
+                        d.UnauthorizedRequestCount <= d.TotalRequestCount.ErrorCount));
                     if (total < last || !consistent)
                     {
                         return false;
@@ -1259,7 +1259,6 @@ namespace Opc.Ua.Server.Tests
             public ISessionContinuationPoints InnerContinuationPoints => inner;
 
             public int MaxBrowse => inner.MaxBrowse;
-
 
             public void SaveBrowse(ContinuationPoint continuationPoint)
             {

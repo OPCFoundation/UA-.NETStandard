@@ -434,8 +434,8 @@ namespace Opc.Ua.Client.Tests.ManagedSession
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ApplicationConfiguration configuration = CreateClientConfiguration(telemetry);
-            ByteString pinned = ByteString.From([1, 1, 1]);
-            ByteString replaced = ByteString.From([2, 2, 2]);
+            var pinned = ByteString.From([1, 1, 1]);
+            var replaced = ByteString.From([2, 2, 2]);
             ConfiguredEndpoint sharedEndpoint = CreateEndpoint();
             sharedEndpoint.Description.ServerCertificate = pinned;
 
@@ -546,8 +546,8 @@ namespace Opc.Ua.Client.Tests.ManagedSession
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ApplicationConfiguration configuration = CreateClientConfiguration(telemetry);
-            ByteString pinned = ByteString.From([1, 1, 1]);
-            ByteString replaced = ByteString.From([2, 2, 2]);
+            var pinned = ByteString.From([1, 1, 1]);
+            var replaced = ByteString.From([2, 2, 2]);
             ConfiguredEndpoint sharedEndpoint = CreateEndpoint();
             sharedEndpoint.Description.ServerCertificate = pinned;
 

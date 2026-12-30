@@ -33,8 +33,10 @@ namespace Opc.Ua.Core.Security.Tests
         private const string Cu = "Auditing Base | ";
         private static readonly uint[] s_displayNameAndDescription = [Attributes.DisplayName, Attributes.Description];
         private static readonly uint[] s_unknownSubscription = [0x7fff_0001u];
+
         private static readonly string[] s_commentDisableEnable =
             [BrowseNames.TimedShelve, BrowseNames.Unshelve, BrowseNames.Disable, BrowseNames.Enable];
+
         private static readonly string[] s_bothUsers = ["user1", "user2"];
 
         [Test]
@@ -350,8 +352,8 @@ namespace Opc.Ua.Core.Security.Tests
         {
             ExpandedNodeId[] valid =
                 [Constants.ScalarStaticInt32, Constants.ScalarStaticDouble, Constants.ScalarStaticString];
-            NodeId unknown1 = new NodeId("AuditBase_Unknown_" + Guid.NewGuid().ToString("N"), 2);
-            NodeId unknown2 = new NodeId(Guid.NewGuid(), 2);
+            var unknown1 = new NodeId("AuditBase_Unknown_" + Guid.NewGuid().ToString("N"), 2);
+            var unknown2 = new NodeId(Guid.NewGuid(), 2);
 
             await using AuditEventRecorder recorder = await StartRecorderAsync(WriteFields).ConfigureAwait(false);
 
@@ -581,7 +583,6 @@ namespace Opc.Ua.Core.Security.Tests
             }
             return writes;
         }
-
 
         private static readonly (NodeId Type, string Name)[] HistoryFields =
         [
@@ -1026,7 +1027,7 @@ namespace Opc.Ua.Core.Security.Tests
             {
                 Assert.That(
                     e.Field(BrowseNames.SecureChannelId).TryGetValue(out string? channelId) &&
-                        !string.IsNullOrEmpty(channelId),
+                    !string.IsNullOrEmpty(channelId),
                     Is.True,
                     "Every ActivateSession event names its SecureChannel.");
                 channelIds.Add(channelId!);
@@ -1114,7 +1115,7 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(created[0].Field(BrowseNames.SecureChannelId).IsNull, Is.False, "SecureChannelId");
             Assert.That(
                 created[0].Field(BrowseNames.ClientCertificateThumbprint).TryGetValue(out string? thumbprint) &&
-                    !string.IsNullOrEmpty(thumbprint),
+                !string.IsNullOrEmpty(thumbprint),
                 Is.True,
                 "ClientCertificateThumbprint");
 
@@ -1382,7 +1383,8 @@ namespace Opc.Ua.Core.Security.Tests
 
             List<AuditEventRecord> events = await recorder.WaitForAsync(
                 e => e.EventType == ObjectTypeIds.AuditCertificateDataMismatchEventType &&
-                    e.Field(BrowseNames.InvalidUri).TryGetValue(out string? u) && u == wrongUri)
+                    e.Field(BrowseNames.InvalidUri).TryGetValue(out string? u) &&
+                    u == wrongUri)
                 .ConfigureAwait(false);
             Assert.That(events, Has.Count.EqualTo(1));
             Assert.That(events[0].Status, Is.False);
@@ -1461,7 +1463,8 @@ namespace Opc.Ua.Core.Security.Tests
 
             List<AuditEventRecord> events = await recorder.WaitForAsync(
                 e => e.EventType == ObjectTypeIds.AuditCancelEventType &&
-                    e.Field(BrowseNames.RequestHandle).TryGetValue(out uint h) && h == requestHandle)
+                    e.Field(BrowseNames.RequestHandle).TryGetValue(out uint h) &&
+                    h == requestHandle)
                 .ConfigureAwait(false);
             Assert.That(events, Has.Count.EqualTo(1), "Received: " + string.Join("\n", recorder.Received));
             Assert.That(events[0].Status, Is.True);
@@ -1871,6 +1874,5 @@ namespace Opc.Ua.Core.Security.Tests
                 await m_context.DisposeAsync().ConfigureAwait(false);
             }
         }
-
     }
 }

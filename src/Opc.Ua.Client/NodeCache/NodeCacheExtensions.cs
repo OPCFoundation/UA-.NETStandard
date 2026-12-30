@@ -261,7 +261,7 @@ namespace Opc.Ua
                     {
                         if (target.BrowseName == browseName)
                         {
-                            NodeId targetId = ExpandedNodeId.ToNodeId(
+                            var targetId = ExpandedNodeId.ToNodeId(
                                 target.NodeId,
                                 cache.NamespaceUris);
                             if (!targetId.IsNull)

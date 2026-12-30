@@ -39,7 +39,8 @@ namespace Opc.Ua.GMS.Tests
             IMachineryBuildContext context = GmsSystemTests.Context(fixture);
             var accessory = new GmsAccessory
             {
-                Key = "Rack", Kind = kind,
+                Key = "Rack",
+                Kind = kind,
                 Identification = new GmsItemIdentification(new LocalizedText("Rack manufacturer"), "Rack-1"),
                 IsAvailable = Sample(Variant.From(available), StatusCodes.UncertainSensorNotAccurate)
             };

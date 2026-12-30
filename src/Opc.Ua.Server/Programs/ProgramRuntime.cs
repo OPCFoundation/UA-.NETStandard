@@ -26,7 +26,8 @@ namespace Opc.Ua.Server.Programs
             Definition = definition;
             m_diagnostics.CreateSessionId = GetSessionId(context);
             m_diagnostics.CreateClientName = (context as ServerSystemContext)?.OperationContext?.Session
-                ?.ReadDiagnostics(static value => value.ClientDescription?.ApplicationName.Text) ?? string.Empty;
+                ?.ReadDiagnostics(static value => value.ClientDescription?.ApplicationName.Text) ??
+                string.Empty;
             SessionSystemContext internalContext = context is ServerSystemContext serverContext
                 ? new ServerSystemContext(serverContext.Server)
                 {
@@ -73,6 +74,13 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Attaches managed execution to a created, exclusively owned Program node.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="definition"/> is <see langword="null"/>;
+        /// <paramref name="node"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The caller indexes any newly materialized optional children after attachment.
         /// The termination callback only queues cleanup; it must not dispose the runtime inline.
@@ -173,6 +181,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Executes a control through the same argument validation and diagnostics as an OPC UA Call.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<MethodInvocationResult> ControlAsync(
             ISystemContext context,
             ProgramControlMethod control,
@@ -417,7 +428,8 @@ namespace Opc.Ua.Server.Programs
 
         private bool CanExecute(ProgramControlMethod control)
         {
-            return m_activated && !m_stopping &&
+            return m_activated &&
+                !m_stopping &&
                 (!m_observationFaulted || control == ProgramControlMethod.Reset) &&
                 Node.CurrentState?.StatusCode != StatusCodes.BadStateNotActive &&
                 TryTarget(CurrentState, control, out _) &&
@@ -511,7 +523,8 @@ namespace Opc.Ua.Server.Programs
                                 result = acceptance.Result;
                             }
                             terminated = ServiceResult.IsGood(result) &&
-                                target == ProgramState.Halted && m_started;
+                                target == ProgramState.Halted &&
+                                m_started;
                         }
                     }
                 }
@@ -684,6 +697,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Applies an internal stimulus. This also permits providers with an externally owned update loop.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="update"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ApplyUpdateAsync(
             ProgramExecutionUpdate update,
             CancellationToken cancellationToken = default)
@@ -715,7 +731,8 @@ namespace Opc.Ua.Server.Programs
             try
             {
                 bool startsRun = update.SubStateMachineId.IsNull &&
-                    CurrentState == ProgramState.Ready && update.TargetState == ProgramState.Running;
+                    CurrentState == ProgramState.Ready &&
+                    update.TargetState == ProgramState.Running;
                 if (m_stopping || !m_activated)
                 {
                     return StatusCodes.BadInvalidState;
@@ -773,8 +790,10 @@ namespace Opc.Ua.Server.Programs
                 result = await CommitAsync(m_context, machine, prepared, update.IntermediateResult,
                     update.FinalResults, null, null, default, startsRun ? () => BeginRun(update.RunId) : null)
                     .ConfigureAwait(false);
-                terminated = ServiceResult.IsGood(result) && ReferenceEquals(machine, Node) &&
-                    update.TargetState == ProgramState.Halted && m_started;
+                terminated = ServiceResult.IsGood(result) &&
+                    ReferenceEquals(machine, Node) &&
+                    update.TargetState == ProgramState.Halted &&
+                    m_started;
                 return result;
             }
             finally
@@ -839,6 +858,9 @@ namespace Opc.Ua.Server.Programs
         /// <summary>
         /// Publishes an accurate count or explicit bad quality when its wire representation is exhausted.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> is <see langword="null"/>.
+        /// </exception>
         internal static void PublishRecycleCount(PropertyState<int> variable, long recycleCount)
         {
             if (variable is null)
@@ -860,8 +882,9 @@ namespace Opc.Ua.Server.Programs
         private static T Required<T>(T? value)
             where T : class
         {
-            return value ?? throw new ServiceResultException(StatusCodes.BadConfigurationError,
-                "A mandatory Program model element is missing.");
+            return value ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A mandatory Program model element is missing.");
         }
 
         private static NodeId GetSessionId(ISystemContext context)
@@ -917,8 +940,10 @@ namespace Opc.Ua.Server.Programs
         private readonly SemaphoreSlim m_gate = new(1, 1);
         private readonly CancellationTokenSource m_lifetime = new();
         private readonly Lock m_disposalLock = new();
+
         private readonly TaskCompletionSource<bool> m_drained =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly Dictionary<ProgramControlMethod, MethodState> m_methods = [];
         private IProgramExecution? m_execution;
         private Task m_observation = Task.CompletedTask;

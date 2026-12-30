@@ -273,5 +273,4 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryProjectionHandle handle,
             CancellationToken ct = default);
     }
-
 }

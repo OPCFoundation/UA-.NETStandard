@@ -307,7 +307,7 @@ namespace Opc.Ua.Pumps.Tests
                 {
                     Assert.That(observed, Is.SameAs(failure));
                     Assert.That(binding.Alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
-                    Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.False);
+                    Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.True, "changed in one step");
                     Assert.That(reported, Is.False);
                 });
             }
@@ -321,11 +321,11 @@ namespace Opc.Ua.Pumps.Tests
         }
 
         /// <summary>
-        /// A failed notification leaves live mutations visible but does not suppress the next input evaluation.
+        /// A failed notification leaves the complete new state, whose event the next evaluation delivers.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task EvaluationRetriesIncompleteStateAfterNotificationFailureAsync(bool returnToNormal)
+        public async Task EvaluationReportsCompleteStateAfterNotificationFailureAsync(bool returnToNormal)
         {
             IPumpGroupBuilder group = m_pump.Supervision(BrowseNames.SupervisionMechanics);
             group.SetDiscrete(BrowseNames.BearingFault, false);
@@ -355,7 +355,7 @@ namespace Opc.Ua.Pumps.Tests
                 await binding.EvaluateAsync());
             Assert.That(observed, Is.SameAs(failure));
             Assert.That(binding.Alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
-            Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.False);
+            Assert.That(binding.Alarm.ActiveState!.Id!.Value, Is.True);
             Assert.That(reports, Is.Zero);
             if (returnToNormal)
             {
@@ -370,9 +370,10 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(binding.Alarm.AckedState!.Id!.Value, Is.False);
             }
             Assert.That(notifications, Is.GreaterThanOrEqualTo(2));
-            Assert.That(reports, Is.EqualTo(1));
+            int expected = returnToNormal ? 2 : 1;
+            Assert.That(reports, Is.EqualTo(expected), "the active state is not lost");
             await binding.EvaluateAsync();
-            Assert.That(reports, Is.EqualTo(1), "only a completed update may suppress duplicates");
+            Assert.That(reports, Is.EqualTo(expected), "no duplicates");
         }
 
         /// <summary>
@@ -529,7 +530,7 @@ namespace Opc.Ua.Pumps.Tests
             finally
             {
                 release.TrySetResult(true);
-                Task drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
+                var drain = Task.WhenAll(evaluation, queued, disposal ?? binding.DisposeAsync().AsTask());
                 Task finished = await Task.WhenAny(drain, Task.Delay(TimeSpan.FromSeconds(10)));
                 Assert.That(finished, Is.SameAs(drain), "all admitted evaluations and disposal must finish");
                 await drain;
@@ -648,17 +649,14 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(ServiceResult.IsGood(suppression), Is.True, suppression.ToString());
             }
             ServiceResult shelving = await alarm.ShelvingState!.TimedShelve!.CallAsync(
-                m_fixture.Manager.SystemContext, alarm.NodeId, [Variant.From(60_000d)], errors, output);
+                m_fixture.Manager.SystemContext, alarm.NodeId, [Variant.From(1_000d)], errors, output);
             Assert.That(ServiceResult.IsGood(shelving), Is.True, shelving.ToString());
             Assert.That(alarm.ShelvingState.CurrentState!.Id!.Value,
-                Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_TimedShelved));
-            Assert.That(alarm.OnTimedUnshelve, Is.Not.Null);
-            ServiceResult expiration = alarm.OnTimedUnshelve(m_fixture.Manager.SystemContext, alarm);
-            Assert.That(ServiceResult.IsGood(expiration), Is.True, expiration.ToString());
+                Is.EqualTo(Ua.ObjectIds.ShelvedStateMachineType_TimedShelved));
+            Assert.That(() => alarm.ShelvingState.CurrentState.Id.Value,
+                Is.EqualTo(Ua.ObjectIds.ShelvedStateMachineType_Unshelved).After(30_000, 20));
             Assert.Multiple(() =>
             {
-                Assert.That(alarm.ShelvingState.CurrentState.Id.Value,
-                    Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_Unshelved));
                 Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.Zero);
                 Assert.That(alarm.SuppressedState!.Id!.Value, Is.EqualTo(suppressed));
                 Assert.That(alarm.SuppressedOrShelved!.Value, Is.EqualTo(suppressed));

@@ -248,7 +248,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             (WotMaterializationCoordinator coordinator, WotResource source, WotResource unrelated, WotResource view) =
                 await CreateViewFootprintViolationAsync().ConfigureAwait(false);
-            using var lifetime = coordinator;
+            using WotMaterializationCoordinator lifetime = coordinator;
             WotRegistrySnapshot before = m_registry.Current;
 
             WotRefreshResult result = await coordinator.RefreshAsync(new WotRefreshRequest
@@ -278,7 +278,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             (WotMaterializationCoordinator coordinator, WotResource source, WotResource unrelated, WotResource view) =
                 await CreateViewFootprintViolationAsync().ConfigureAwait(false);
-            using var lifetime = coordinator;
+            using WotMaterializationCoordinator lifetime = coordinator;
             WotResource independent = await AddAsync("aaa-independent").ConfigureAwait(false);
             WotRegistrySnapshot before = m_registry.Current;
 
@@ -316,7 +316,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await UpsertStockSourceAsync(false).ConfigureAwait(false);
             await AddStockViewAsync("child", false).ConfigureAwait(false);
             WotRegistrySnapshot before = m_registry.Current;
-            ArrayOf<string> namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
+            var namespaces = m_server.CurrentInstance.NamespaceUris.ToArrayOf();
             using var cancellation = new CancellationTokenSource();
             probe.OnRuntimeCreated = cancellation.Cancel;
             WotRefreshRequest request = HandoffRequest("cancelled-dry-run");

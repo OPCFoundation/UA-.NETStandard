@@ -29,7 +29,8 @@ namespace Opc.Ua.LADS.Client
                 foreach (ReferenceDescription reference in references)
                 {
                     NodeId nodeId = ToNodeId(reference.NodeId);
-                    if (nodeId.IsNull || seen.Contains(nodeId) ||
+                    if (nodeId.IsNull ||
+                        seen.Contains(nodeId) ||
                         !await IsTypeOfAsync(reference.TypeDefinition, ObjectTypeIds.LADSDeviceType, cancellationToken)
                             .ConfigureAwait(false))
                     {
@@ -227,7 +228,8 @@ namespace Opc.Ua.LADS.Client
             foreach (ReferenceDescription reference in references)
             {
                 NodeId nodeId = ToNodeId(reference.NodeId);
-                if (nodeId.IsNull || !seen.Add(nodeId) ||
+                if (nodeId.IsNull ||
+                    !seen.Add(nodeId) ||
                     !await IsTypeOfAsync(reference.TypeDefinition, ObjectTypeIds.FunctionType, cancellationToken)
                         .ConfigureAwait(false))
                 {

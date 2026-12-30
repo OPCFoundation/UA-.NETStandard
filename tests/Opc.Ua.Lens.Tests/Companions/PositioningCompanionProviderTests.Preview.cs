@@ -164,8 +164,8 @@ namespace UaLens.Tests.Companions
                     LocalPosition = new ThreeDCartesianCoordinates { X = index / 2, Y = index % 2 },
                     GlobalPosition = new Gpos.S3DGeographicCoordinateDataType
                     {
-                        Longitude = (index / 2) * 0.000008983152841195214,
-                        Latitude = (index % 2) * 0.000009043694770503822
+                        Longitude = index / 2 * 0.000008983152841195214,
+                        Latitude = index % 2 * 0.000009043694770503822
                     }
                 })
             ];
@@ -282,8 +282,10 @@ namespace UaLens.Tests.Companions
                 Is.EqualTo(CompanionOperationSafety.ReadOnly));
         }
 
-        private static ArrayOf<CompanionValue> PreviewCoordinates(double x = 0, double y = 0, double z = 0) =>
-            [new("x", Variant.From(x)), new("y", Variant.From(y)), new("z", Variant.From(z))];
+        private static ArrayOf<CompanionValue> PreviewCoordinates(double x = 0, double y = 0, double z = 0)
+        {
+            return [new("x", Variant.From(x)), new("y", Variant.From(y)), new("z", Variant.From(z))];
+        }
 
         private static (CompanionTarget Zone, NodeId Points) AddZone(
             PositioningContext test, bool threeDimensional = true)
@@ -349,7 +351,10 @@ namespace UaLens.Tests.Companions
         {
             public DateTimeOffset Now { get; set; } = new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
 
-            public override DateTimeOffset GetUtcNow() => Now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return Now;
+            }
         }
     }
 }

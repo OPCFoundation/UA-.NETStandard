@@ -42,7 +42,7 @@ namespace Opc.Ua.Mcp
                         ["maxItems"] = 500,
                         ["description"] = "Predecessor NodeIds; use the recipe NodeId for a starting element."
                     };
-                    using JsonDocument document = JsonDocument.Parse(schema.ToJsonString());
+                    using var document = JsonDocument.Parse(schema.ToJsonString());
                     tool.InputSchema = document.RootElement.Clone();
                 }
                 return result;

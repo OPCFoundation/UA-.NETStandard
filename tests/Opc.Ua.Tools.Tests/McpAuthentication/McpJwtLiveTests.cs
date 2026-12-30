@@ -248,8 +248,10 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
             string input = header + "." + encoded;
             byte[] signature = signer.SignData(
                 Encoding.ASCII.GetBytes(input), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            return input + "." + Convert.ToBase64String(signature)
-                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            return input +
+                "." +
+                Convert.ToBase64String(signature)
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
 
         /// <summary>

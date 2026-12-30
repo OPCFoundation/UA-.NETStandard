@@ -78,7 +78,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             if (hostForms)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = Forms("https://host.test/{device}");
             }
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, source).ConfigureAwait(false);
@@ -115,7 +115,7 @@ namespace Opc.Ua.Types.Tests.Wot
             source["properties"]!["Value"]!["forms"] = Forms("value/{device}");
             if (hostForms)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = Forms("https://host.test/{device}");
             }
 
@@ -145,7 +145,7 @@ namespace Opc.Ua.Types.Tests.Wot
             if (hostForms)
             {
                 source["uriVariables"] = new JsonObject { ["device"] = UriVariable("source-only") };
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = Forms("https://host.test/{device}");
             }
             else
@@ -257,7 +257,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 new JsonObject { ["device"] = UriVariable("override") };
             if (hostForms)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = Forms("https://host.test/{device}");
             }
             var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
@@ -329,7 +329,7 @@ namespace Opc.Ua.Types.Tests.Wot
             source["properties"]!["Value"]!["forms"] = Forms("value/{device}");
             if (hostForms)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = Forms("https://host.test/{device}");
             }
             const string first = "\"device\":{\"type\":\"string\",\"default\":\"original\"}";
@@ -402,19 +402,19 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject plan = Plan();
             var second = new JsonObject
             {
-                ["uav:sourceName"] = "other",
+                ["wot:sourceName"] = "other",
                 ["href"] = otherHref,
                 ["type"] = "application/td+json"
             };
             if (reverse)
             {
-                plan["uav:projects"]!.AsArray().Insert(0, second);
+                plan["wot:projects"]!.AsArray().Insert(0, second);
             }
             else
             {
-                plan["uav:projects"]!.AsArray().Add(second);
+                plan["wot:projects"]!.AsArray().Add(second);
             }
-            plan["properties"]!["other"] = new JsonObject { ["tm:ref"] = otherHref + "#/properties/Value" };
+            plan["properties"]!["other"] = new JsonObject { ["wot:ref"] = otherHref + "#/properties/Value" };
             var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
             documents.Setup(value => value.ResolveThingAsync(
                     SourceHref, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))

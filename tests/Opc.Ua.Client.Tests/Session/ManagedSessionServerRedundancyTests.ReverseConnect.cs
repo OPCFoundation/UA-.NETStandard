@@ -803,9 +803,12 @@ namespace Opc.Ua.Client.Tests
 
             private readonly IReverseConnectionAvailability m_inner;
             private readonly ConcurrentDictionary<string, int> m_requests = new(StringComparer.Ordinal);
+
             private readonly ConcurrentDictionary<string, ITransportWaitingConnection> m_connections =
                 new(StringComparer.Ordinal);
+
             private readonly ConcurrentQueue<ITransportWaitingConnection> m_supplied = new();
+
             private readonly ConcurrentDictionary<string, IReadOnlyList<Uri>> m_announced =
                 new(StringComparer.Ordinal);
         }

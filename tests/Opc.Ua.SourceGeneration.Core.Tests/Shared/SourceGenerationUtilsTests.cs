@@ -154,6 +154,7 @@ namespace Opc.Ua.SourceGeneration.Shared.Tests
             Assert.That(expression, Is.InstanceOf<LiteralExpressionSyntax>(), code);
             Assert.That(((LiteralExpressionSyntax)expression).Token.ValueText, Is.EqualTo(expected), code);
         }
+
         /// <summary>
         /// Tests that IsNull returns the expected result for various XmlQualifiedName inputs.
         /// </summary>

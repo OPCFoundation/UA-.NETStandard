@@ -1,25 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Linq;
@@ -46,7 +26,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task SparseModeNumbersUseRankTwoModeThenStateIndexing()
         {
-            var (admin, node, clock) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState? node, ManualTimeProvider? clock) = Create();
             await admin.RecordStateAsync(7, PackMLStateNumbers.Execute);
             clock.Advance(TimeSpan.FromSeconds(3));
             await admin.RefreshAsync();
@@ -63,7 +43,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task FractionalSecondsSurviveRefreshAndDuplicateStateNotifications()
         {
-            var (admin, node, clock) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState? node, ManualTimeProvider? clock) = Create();
             await admin.RecordStateAsync(7, PackMLStateNumbers.Execute);
             clock.Advance(TimeSpan.FromMilliseconds(600));
             await admin.RefreshAsync();
@@ -87,7 +67,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task ReenteringStateResetsCurrentButPreservesCumulativeTime()
         {
-            var (admin, _, clock) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState _, ManualTimeProvider? clock) = Create();
             await admin.RecordStateAsync(1, PackMLStateNumbers.Execute);
             clock.Advance(TimeSpan.FromSeconds(2));
             await admin.RecordStateAsync(1, PackMLStateNumbers.Held);
@@ -107,7 +87,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task TimersRollAtInt32MaximumAndResetStartsNewEpoch()
         {
-            var (admin, _, clock) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState _, ManualTimeProvider? clock) = Create();
             await admin.RecordStateAsync(7, PackMLStateNumbers.Execute);
             clock.Advance(TimeSpan.FromSeconds(int.MaxValue - 1));
             PackMLAdministrationSnapshot before = await admin.CaptureAsync();
@@ -135,11 +115,11 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task RestartRestoresCumulativeTimersWithoutCountingDowntimeOrReplayingState()
         {
-            var (first, _, firstClock) = Create();
+            (PackMLAdministration? first, PackMLAdminObjectState _, ManualTimeProvider? firstClock) = Create();
             await first.RecordStateAsync(7, PackMLStateNumbers.Execute);
             firstClock.Advance(TimeSpan.FromSeconds(12));
             PackMLAdministrationSnapshot saved = await first.CaptureAsync();
-            var (second, _, secondClock) = Create();
+            (PackMLAdministration? second, PackMLAdminObjectState _, ManualTimeProvider? secondClock) = Create();
             secondClock.Advance(TimeSpan.FromDays(3));
             await second.RestoreAsync(saved);
             secondClock.Advance(TimeSpan.FromSeconds(5));
@@ -160,7 +140,7 @@ namespace Opc.Ua.PackML.Tests
         [TestCase(int.MaxValue)]
         public async Task InvalidPersistedValueDoesNotPartiallyRestore(int invalid)
         {
-            var (admin, _, clock) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState _, ManualTimeProvider? clock) = Create();
             await admin.RecordStateAsync(1, PackMLStateNumbers.Execute);
             clock.Advance(TimeSpan.FromSeconds(4));
             PackMLAdministrationSnapshot valid = await admin.CaptureAsync();
@@ -176,7 +156,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task RestoreRejectsTransposedAndWrongSizedStateMatrices()
         {
-            var (admin, _, _) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState _, ManualTimeProvider _) = Create();
             PackMLAdministrationSnapshot valid = await admin.CaptureAsync();
             await Assert.ThatAsync(
                 async () => await admin.RestoreAsync(valid with { StateCurrentTime = new int[20, 8] }),
@@ -190,7 +170,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task ResetClearsCountButPreservesAccCountAndProviderOwnedStructures()
         {
-            var (admin, node, _) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState? node, ManualTimeProvider _) = Create();
             var count = new PackMLCountDataType { Count = 5, AccCount = 100 };
             await admin.ApplyAsync(new PackMLAdministrationData
             {
@@ -210,7 +190,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task AdministrationExtentsAreCapacityNotPopulationAndRejectBeforePublication()
         {
-            var (admin, node, _) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState? node, ManualTimeProvider _) = Create();
             var extents = new PackMLAdministrationExtents { Alarms = 4, Warnings = 3, StopReasons = 1 };
             var sample = new PackMLAdministrationData
             {
@@ -238,7 +218,7 @@ namespace Opc.Ua.PackML.Tests
         [Test]
         public async Task NullAdministrationStructuresAreRejectedBeforeAnyFieldChanges()
         {
-            var (admin, node, _) = Create();
+            (PackMLAdministration? admin, PackMLAdminObjectState? node, ManualTimeProvider _) = Create();
             var sample = new PackMLAdministrationData
             {
                 MachineDesignSpeed = 80,

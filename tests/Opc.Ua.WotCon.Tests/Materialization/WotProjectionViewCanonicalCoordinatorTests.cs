@@ -152,16 +152,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "https://www.w3.org/2022/wot/td/v1.1",
                 {"uav":"http://opcfoundation.org/UA/WoT-Binding/","tm":"https://www.w3.org/2019/wot/tm#"}
               ],
-              "@type":["Thing","uav:projection"],
+              "@type":["Thing","wot:projection"],
               "id":"urn:c2:view",
               "title":"Canonical View",
-              "uav:scenario":"urn:c2:scenario",
+              "wot:scenario":"urn:c2:scenario",
               "uav:id":"nsu=urn:c2:views;s=AuthoredView",
               "securityDefinitions":{"none":{"scheme":"nosec"}},
               "security":"none",
-              "uav:projects":[
-                {"uav:sourceName":"source","href":"urn:c2:source","type":"application/td+json",
-                 "uav:routing":"source","uav:selectAll":true}
+              "wot:projects":[
+                {"wot:sourceName":"source","href":"urn:c2:source","type":"application/td+json",
+                 "wot:routing":"source","wot:selectAll":true}
               ]
             }
             """;

@@ -105,7 +105,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             Assert.That(value.GetProperty("forms")[0].GetProperty("href").GetString(), Is.EqualTo(expectedHref));
             Assert.That(value.GetProperty("minimum").GetInt32(), Is.EqualTo(10));
             Assert.That(value.GetProperty("maximum").GetInt32(), Is.EqualTo(20));
-            Assert.That(value.GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(value.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo("https://source.test/model.json#/properties/Value"));
             Assert.That(value.GetProperty("forms")[0].GetProperty("security").EnumerateArray()
                 .Select(scheme => scheme.GetString()), Is.EqualTo(s_hostSecurity));
@@ -133,7 +133,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
 
             private static JsonElement CreateForm(string href)
             {
-                using JsonDocument document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
+                using var document = JsonDocument.Parse(new JsonObject { ["href"] = href }.ToJsonString());
                 return document.RootElement.Clone();
             }
         }
@@ -154,18 +154,19 @@ namespace Opc.Ua.WotCon.Tests.Hosting
         private const string Plan = /*lang=json,strict*/ """
             {
               "@context":"https://www.w3.org/2022/wot/td/v1.1",
-              "@type":["Thing","uav:projection"],
+              "@type":["Thing","wot:projection"],
               "id":"https://host.test/plan.json","base":"https://host.test/runtime/","title":"Host",
-              "uav:scenario":"urn:scenario:host-forms",
+              "wot:scenario":"urn:scenario:host-forms",
               "security":"host","securityDefinitions":{"host":{"scheme":"basic"}},
-              "uav:projects":[
+              "wot:projects":[
                 {
-                  "uav:sourceName":"source","href":"https://source.test/model.json",
-                  "type":"application/td+json","uav:selectAll":true,"uav:routing":"projection"
+                  "wot:sourceName":"source","href":"https://source.test/model.json",
+                  "type":"application/td+json","wot:selectAll":true,"wot:routing":"projection"
                 }
               ]
             }
             """;
+
         private const string Source = /*lang=json,strict*/ """
             {
               "@context":"https://www.w3.org/2022/wot/td/v1.1",
@@ -179,6 +180,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
               }
             }
             """;
+
         private static readonly string[] s_hostSecurity = ["q:p:host"];
     }
 }

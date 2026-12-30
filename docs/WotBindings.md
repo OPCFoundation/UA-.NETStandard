@@ -53,7 +53,7 @@ This document starts with the bindings that ship today and how to register them,
 - [Related documentation](#related-documentation)
 - [Conformance to OPC 10101 (Binding and Projections)](#conformance-to-opc-10101-binding-and-projections)
   - [OPC 10101-1 (WoT Binding)](#opc-10101-1-wot-binding)
-  - [OPC 10101-2 (WoT Projections)](#opc-10101-2-wot-projections)
+  - [OPC 10101-2 (Projection mapping)](#opc-10101-2-projection-mapping)
   - [Conversion entry points](#conversion-entry-points)
   - [Independent readable models](#independent-readable-models)
   - [Identity and preservation](#identity-and-preservation)
@@ -487,12 +487,12 @@ does not permit an Int64 argument where the Method requires Int32.
 
 #### Runtime extensions and source-routed projections
 
-`uav:callObjectId` and `uav:resolvedFrom` are not published 1.0 vocabulary.
+`uav:callObjectId` and `wot:resolvedFrom` are not published 1.0 vocabulary.
 The receiver-selection extension is described in the table. A projection's source
 location alone cannot establish which Object owns its Method, so planning requires
 the original ownership evidence retained by the live resolver's `WotDocument`.
 Pass that document to the planner. If only serialized projected JSON remains,
-resolve the original documents again; `uav:resolvedFrom` cannot reconstruct that
+resolve the original documents again; `wot:resolvedFrom` cannot reconstruct that
 evidence.
 
 Selecting this mode does not enable the converter's `AllowNonPortableIdentifiers`
@@ -697,7 +697,7 @@ to carry the facts into the immutable plan. Nested imports retain these facts.
 An existing explicit value, including an invalid one, remains unchanged and takes
 precedence. Explicit imported ObjectType receivers, including the standard
 ConditionRefresh receiver, retain their existing explicit-Call behavior.
-Neither `uav:resolvedFrom` alone nor local `uav:componentOf` arrays supply authority.
+Neither `wot:resolvedFrom` alone nor local `uav:componentOf` arrays supply authority.
 
 **Persisted resolved-only JSON does not retain these source facts.** Re-parsing it
 therefore rejects an omitted receiver, rather than inferring from the projection
@@ -1714,17 +1714,19 @@ Opaque metadata/configuration objects retain their own 65,536 compact-received
 UTF-8-byte, depth-32, and 256-top-level-key bounds. The `uav:nodes` record grammar
 has a separate namespace and is not readable Binding vocabulary.
 
-### OPC 10101-2 (WoT Projections)
+### OPC 10101-2 (Projection mapping)
 
-The current official draft defines one conformance unit, **WoT-Projection**.
-It is qualified as `2:WoT-Projection` in Binding profile closures, not counted
-among Part 1's eleven units. The stack has the following implementation and
+The stack's Binding profile closures refer to **WoT-Projection** as
+`2:WoT-Projection`. See [projection plans](WotCon.md#authoring-projection-views)
+for the common vocabulary and the distinction between a plan's `wot:ref`
+selector and ordinary TD/TM references. The stack has the following implementation and
 regression-test paths; these are partial evidence, not a complete requirement
 audit or executable CTT result.
 
 | Contract | Implementation | Existing evidence |
 | --- | --- | --- |
 | Ordinary TD/TM plan envelopes and result roles | `WotProjection`, registry admission | `WotProjectionPlanFormatTests.ResolvedProjectionHasTheDeclaredOutputKindAndNoPlanControl` |
+| Selector admission and retained source references | `WotProjection`, `WotProjectionResolver` | `WotProjectionSelectionTests.MalformedEventSelectorNeverBecomesLocal`, `EventTypeReferenceIsNotASelector`, `ProjectionSelectionMatchesResolvedSourceUri` |
 | Ordered selection, enumerated-over-bulk precedence and local overrides | `WotProjectionResolver` | `WotProjectionResolverTests.EnumeratedSelectionWinsOverBulkAndReportsDrop`, `LocalAffordancesOverrideSelectionsAndRetainOrdinaryReferencesAsync` |
 | Source routing, provenance, effective context and security ownership | `WotProjectionResolver` and its dependency closure | `WotProjectionResolverTests.SourceRoutingAbsolutizesFormAndCopiesSecurityClosure`, `BulkProvenanceIsHrefPlusPointer`, `WotProjectionSecurityTests.LocalAffordanceSecurityRetainsProjectionOwnershipAsync` |
 | Canonical Views over existing local/imported Nodes, stable identities and owned-node counts | `WotProjectionViewBuilder`, `LifecycleWotViewProjectionHost`, materialization coordinator | `WotProjectionViewCanonicalLiveTests.ProjectionLocalAffordancesJoinImportedMembersAndOverrideCollisionsAsync`, `ProjectionGeneratedLocalIdentitiesAndCountsRemainResourceScopedAsync` |

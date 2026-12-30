@@ -13,6 +13,7 @@ using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
+using X509AuthorityKeyIdentifierExtension = Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension;
 
 namespace Opc.Ua.Core.Tests.Security.Certificates
 {
@@ -149,7 +150,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 "CN=R15 Leaf", publicKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(
-                X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment |
+                X509KeyUsageFlags.DigitalSignature |
+                X509KeyUsageFlags.KeyEncipherment |
                 X509KeyUsageFlags.DataEncipherment, true));
             request.CertificateExtensions.Add(issuer.BuildAuthorityKeyIdentifier());
             using X509Certificate2 native = request.Create(
@@ -2017,8 +2019,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             if (missingSerialNumber != null)
             {
                 request.CertificateExtensions.Add(
-                    new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
-                        null!, name, missingSerialNumber));
+                    new X509AuthorityKeyIdentifierExtension(null!, name, missingSerialNumber));
             }
             using X509Certificate2 publicOnly = request.Create(
                 name,
@@ -2053,7 +2054,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .Create("CN=CVC Signature Leaf")
                 .SetNotBefore(s_leafFrom)
                 .SetNotAfter(s_leafTo)
-                .AddExtension(new Opc.Ua.Security.Certificates.X509AuthorityKeyIdentifierExtension(
+                .AddExtension(new X509AuthorityKeyIdentifierExtension(
                     keyIdentifier!, authorityIssuer!, authoritySerialNumber))
                 .SetIssuer(issuer)
                 .SetRSAKeySize(2048)

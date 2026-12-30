@@ -447,7 +447,8 @@ namespace Opc.Ua.Wot.Exporter.Tests
                    "second":{"uav:id":"nsu=https://models.example.com/pump;i=2","uav:mapToType":"i=5"},
                    "a/b~":{"uav:id":"nsu=https://models.example.com/pump;i=10","uav:mapToType":"i=5",
                      "tm:ref":"#/properties/second","default":{"tm:ref":"#/properties/second"},
-                     "uav:withUnit":"/properties/second","uav:resolvedFrom":"#/properties/second",
+                     "wot:ref":"#/properties/second",
+                     "uav:withUnit":"/properties/second","wot:resolvedFrom":"#/properties/second",
                      "uav:instanceOfDeclaration":["#/properties/second"]}},
                  "links":[{"rel":"related","href":"#/properties/a~1b~0"}],
                  "tm:optional":["/properties/a~1b~0","/properties/second"]}
@@ -463,8 +464,9 @@ namespace Opc.Ua.Wot.Exporter.Tests
                 Is.EqualTo(["/properties/Link", "/properties/Link_2"]));
             JsonElement link = root.GetProperty("properties").GetProperty("Link");
             Assert.That(link.GetProperty("tm:ref").GetString(), Is.EqualTo("#/properties/Link_2"));
+            Assert.That(link.GetProperty("wot:ref").GetString(), Is.EqualTo("#/properties/Link_2"));
             Assert.That(link.GetProperty("uav:withUnit").GetString(), Is.EqualTo("/properties/Link_2"));
-            Assert.That(link.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo("#/properties/Link_2"));
+            Assert.That(link.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo("#/properties/Link_2"));
             Assert.That(link.GetProperty("uav:instanceOfDeclaration")[0].GetString(),
                 Is.EqualTo("#/properties/Link_2"));
             Assert.That(root.GetProperty("links")[0].GetProperty("href").GetString(),

@@ -866,8 +866,10 @@ namespace Opc.Ua.Client
             {
                 options = State;
                 revision = m_targetRevision;
-                if (Status.Created || Status.Creating ||
-                    string.IsNullOrEmpty(options.RelativePath) || !ResolvedNodeId.IsNull)
+                if (Status.Created ||
+                    Status.Creating ||
+                    string.IsNullOrEmpty(options.RelativePath) ||
+                    !ResolvedNodeId.IsNull)
                 {
                     return false;
                 }
@@ -1382,6 +1384,7 @@ namespace Opc.Ua.Client
         private readonly Lock m_cache = new();
         private MonitoredItemDataCache? m_dataCache;
         private MonitoredItemEventCache? m_eventCache;
+
         private IEncodeable? LastNotification =>
             m_hasLastDataChange ? m_lastDataChange :
             m_hasLastEvent ? m_lastEvent :

@@ -490,7 +490,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
                     window.savedIcon = window.savedProcess.querySelector("use");
                 }
                 """).ConfigureAwait(false);
-            var box = await sorting.BoundingBoxAsync().ConfigureAwait(false)
+            LocatorBoundingBoxResult box = await sorting.BoundingBoxAsync().ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The real SVG process is not visible.");
             await fixture.Page.Mouse.MoveAsync(box.X + 35, box.Y + 30).ConfigureAwait(false);
             await fixture.Page.Mouse.DownAsync().ConfigureAwait(false);
@@ -526,7 +526,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
             await fixture.Page.EvaluateAsync("""
                 () => { window.savedCommandButton = document.querySelector("[data-testid='process-disable']"); }
                 """).ConfigureAwait(false);
-            var box = await disable.BoundingBoxAsync().ConfigureAwait(false)
+            LocatorBoundingBoxResult box = await disable.BoundingBoxAsync().ConfigureAwait(false)
                 ?? throw new InvalidOperationException("The action button is not visible.");
             await fixture.Page.Mouse.MoveAsync(box.X + 15, box.Y + 10).ConfigureAwait(false);
             await fixture.Page.Mouse.DownAsync().ConfigureAwait(false);

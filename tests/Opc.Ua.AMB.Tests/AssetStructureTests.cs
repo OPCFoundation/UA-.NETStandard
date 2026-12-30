@@ -74,13 +74,13 @@ namespace Opc.Ua.AMB.Tests
                 .ConfigureAwait(false);
             await using AmbHostedServer serverScope = server;
             ushort instances = server.Manager.InstanceNamespaceIndex;
-            NodeId hierarchicalContains = server.ToNodeId(ReferenceTypeIds.HierarchicalContains);
-            NodeId operationalContains = server.ToNodeId(ReferenceTypeIds.OperationalContains);
+            var hierarchicalContains = server.ToNodeId(ReferenceTypeIds.HierarchicalContains);
+            var operationalContains = server.ToNodeId(ReferenceTypeIds.OperationalContains);
 
             IReadOnlyList<ReferenceDescription> roots = await server
                 .BrowseAsync(server.ToNodeId(ObjectIds.HierarchicalLocations), Ua.ReferenceTypeIds.Organizes)
                 .ConfigureAwait(false);
-            NodeId plant = server.ToNodeId(roots.Single(reference => reference.BrowseName.Name == "Plant1").NodeId);
+            var plant = server.ToNodeId(roots.Single(reference => reference.BrowseName.Name == "Plant1").NodeId);
             NodeId hall = await ChildAsync(server, plant, "Hall3").ConfigureAwait(false);
             NodeId line = await ChildAsync(server, hall, "Line2").ConfigureAwait(false);
             IReadOnlyList<ReferenceDescription> contained = await server
@@ -127,8 +127,8 @@ namespace Opc.Ua.AMB.Tests
                         .LocatedIn(AssetLocationKind.Operational, "Cooling"))
                 .ConfigureAwait(false);
             await using AmbHostedServer serverScope = server;
-            NodeId hierarchicalContains = server.ToNodeId(ReferenceTypeIds.HierarchicalContains);
-            NodeId operationalContains = server.ToNodeId(ReferenceTypeIds.OperationalContains);
+            var hierarchicalContains = server.ToNodeId(ReferenceTypeIds.HierarchicalContains);
+            var operationalContains = server.ToNodeId(ReferenceTypeIds.OperationalContains);
             NodeId hall = await server.AssetManagement
                 .DefineLocationAsync(AssetLocationKind.Hierarchical, "Plant1/Hall3")
                 .ConfigureAwait(false);
@@ -390,7 +390,7 @@ namespace Opc.Ua.AMB.Tests
             IReadOnlyList<ReferenceDescription> entries = await server
                 .BrowseAsync(requirements.NodeId, Ua.ReferenceTypeIds.Organizes)
                 .ConfigureAwait(false);
-            NodeId supplyVoltage = server.ToNodeId(entries.Single().NodeId);
+            var supplyVoltage = server.ToNodeId(entries.Single().NodeId);
             BaseVariableState entry = await server.FindNodeAsync<BaseVariableState>(supplyVoltage)
                 .ConfigureAwait(false);
             IReadOnlyList<ReferenceDescription> classified = await server
@@ -830,69 +830,100 @@ namespace Opc.Ua.AMB.Tests
         private sealed class LegacyAssetBuilder : IAssetBuilder
         {
             /// <inheritdoc/>
-            public IAssetBuilder WithConfigurableAssetId(string? defaultAssetId = null) =>
+            public IAssetBuilder WithConfigurableAssetId(string? defaultAssetId = null)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithDeviceHealth(
                 DeviceHealthEnumeration initial = DeviceHealthEnumeration.NORMAL,
-                bool deriveFromAlarms = false) => throw new NotSupportedException();
+                bool deriveFromAlarms = false)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithHealthAlarm(
                 string name,
                 AssetHealthAlarmKind kind,
-                AmbConditionClass conditionClass) => throw new NotSupportedException();
+                AmbConditionClass conditionClass)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithMaintenance(
                 string name,
                 AmbConditionClass conditionClass,
                 Action<MaintenanceActivityDetails>? configure = null,
-                Func<MaintenanceStateKind, CancellationToken, ValueTask>? onStateChangedAsync = null) =>
+                Func<MaintenanceStateKind, CancellationToken, ValueTask>? onStateChangedAsync = null)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder WithDocumentationLinks(Action<IDocumentationLinksBuilder> configure) =>
+            public IAssetBuilder WithDocumentationLinks(Action<IDocumentationLinksBuilder> configure)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithVersionInformation(
                 string? hardwareRevision = null,
                 string? softwareRevision = null,
-                int? revisionCounter = null) => throw new NotSupportedException();
+                int? revisionCounter = null)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithLocation(
                 AssetLocationKind kind,
                 string? value = null,
-                bool writable = false) => throw new NotSupportedException();
+                bool writable = false)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
             public IAssetBuilder WithLocalTime(
                 short offset,
                 bool daylightSavingInOffset = false,
-                bool writable = false) => throw new NotSupportedException();
+                bool writable = false)
+            {
+                throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder LocatedIn(AssetLocationKind kind, string path) =>
+            public IAssetBuilder LocatedIn(AssetLocationKind kind, string path)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder ClassifiedAs(ExpandedNodeId dictionaryEntry) =>
+            public IAssetBuilder ClassifiedAs(ExpandedNodeId dictionaryEntry)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder WithRequirements(Action<IAssetEntriesBuilder> configure) =>
+            public IAssetBuilder WithRequirements(Action<IAssetEntriesBuilder> configure)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder WithCapabilities(Action<IAssetEntriesBuilder> configure) =>
+            public IAssetBuilder WithCapabilities(Action<IAssetEntriesBuilder> configure)
+            {
                 throw new NotSupportedException();
+            }
 
             /// <inheritdoc/>
-            public IAssetBuilder RelatesTo(NodeId referenceTypeId, NodeId target) =>
+            public IAssetBuilder RelatesTo(NodeId referenceTypeId, NodeId target)
+            {
                 throw new NotSupportedException();
+            }
         }
 
         private static NodeId FunctionalGroup(IAssetManagementSetupContext context)

@@ -108,7 +108,8 @@ namespace CompanionSuite
                 MachineToolRuntime<MachineToolState> machine = await context.AddMachineTool(name)
                     .WithIdentification(identity => Identify(identity, name))
                     .WithProvider(new InMemoryMachineToolProvider(observations))
-                    .WithFeatures(MachineToolFeatures.Production | MachineToolFeatures.Tools |
+                    .WithFeatures(MachineToolFeatures.Production |
+                        MachineToolFeatures.Tools |
                         MachineToolFeatures.MachineryState)
                     .BuildAsync(ct).ConfigureAwait(false);
                 m_resources.Add(machine);
@@ -267,7 +268,8 @@ namespace CompanionSuite
                     {
                         InitiallyReady = true,
                         InitiallySimulated = true,
-                        Features = MachineVisionFeatures.Results | MachineVisionFeatures.Folders |
+                        Features = MachineVisionFeatures.Results |
+                            MachineVisionFeatures.Folders |
                             MachineVisionFeatures.FileTransfer
                     }, cancellationToken: ct).ConfigureAwait(false);
                 m_resources.Add(inspection);

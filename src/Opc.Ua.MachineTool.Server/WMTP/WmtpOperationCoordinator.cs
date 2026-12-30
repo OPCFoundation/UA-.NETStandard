@@ -158,7 +158,7 @@ namespace Opc.Ua.MachineTool.Server
             }
             CallbackFrame? previous = s_executing.Value;
             s_executing.Value = new CallbackFrame(this, previous);
-            using CancellationTokenSource abort = CancellationTokenSource.CreateLinkedTokenSource(
+            using var abort = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken, m_shutdown.Token);
             try
             {

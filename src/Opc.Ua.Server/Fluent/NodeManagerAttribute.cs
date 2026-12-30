@@ -67,8 +67,8 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The <c>protected (INodeProviderContext, ApplicationConfiguration,
-        /// string[])</c> constructor is emitted either way. Chain to it
+        /// The <code>protected (INodeProviderContext, ApplicationConfiguration,
+        /// string[])</code> constructor is emitted either way. Chain to it
         /// from your own constructor; passing <c>null</c> for its
         /// <c>namespaceUris</c> argument adopts
         /// <c>DefaultNamespaceUris()</c>, and passing an array of your own

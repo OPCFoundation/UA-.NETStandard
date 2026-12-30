@@ -50,7 +50,8 @@ namespace Opc.Ua.IA.Server
                 ReferenceMeasurementInstruments = source.ReferenceMeasurementInstruments.ConvertAll(
                     static identifier => IaValueCopy.Own(identifier))
             };
-            if (state.Identification == null || state.CalibrationTargetFeatures == null ||
+            if (state.Identification == null ||
+                state.CalibrationTargetFeatures == null ||
                 state.CalibrationTargetCategory == null)
             {
                 throw new ArgumentException(
@@ -340,7 +341,8 @@ namespace Opc.Ua.IA.Server
             var names = new HashSet<QualifiedName>();
             foreach (BaseInstanceState child in children)
             {
-                if (child.BrowseName.IsNull || string.IsNullOrWhiteSpace(child.BrowseName.Name) ||
+                if (child.BrowseName.IsNull ||
+                    string.IsNullOrWhiteSpace(child.BrowseName.Name) ||
                     !names.Add(child.BrowseName))
                 {
                     throw new ArgumentException(
@@ -397,7 +399,8 @@ namespace Opc.Ua.IA.Server
                 Variant owned;
                 if (value.TryGetValue(out ExtensionObject extension) &&
                     extension.TryGetValue(out IEncodeable? body) &&
-                    body is Range range && range.GetType() == typeof(Range))
+                    body is Range range &&
+                    range.GetType() == typeof(Range))
                 {
                     owned = Variant.FromStructure(new Range { Low = range.Low, High = range.High });
                 }

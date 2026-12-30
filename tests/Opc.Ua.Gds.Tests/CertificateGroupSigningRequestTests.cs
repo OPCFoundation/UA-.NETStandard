@@ -295,7 +295,7 @@ namespace Opc.Ua.Gds.Tests
                     [],
                     [],
                     CreateSigningRequest(null)).ConfigureAwait(false);
-                ByteString der = ByteString.From(issued.RawData.AsSpan());
+                var der = ByteString.From(issued.RawData.AsSpan());
 
                 await using var certificates = new CertificateManager(telemetry);
                 certificates.RegisterTrustList(
@@ -408,7 +408,7 @@ namespace Opc.Ua.Gds.Tests
             ByteString validCsr = CreateSigningRequest(null);
             byte[] tamperedCsrBytes = validCsr.ToArray();
             tamperedCsrBytes[^1] ^= 0x01;
-            ByteString tamperedCsr = ByteString.From(tamperedCsrBytes);
+            var tamperedCsr = ByteString.From(tamperedCsrBytes);
 
             ServiceResultException exception = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await certificateGroup.SigningRequestForAuthenticatedEvidenceAsync(

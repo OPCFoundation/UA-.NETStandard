@@ -138,7 +138,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                             WotRegistryGroups.ThingModels, "retained-input")!.DefaultVersion!;
                         ByteString input = contents[dependency.DigestHex];
                         consumed.Add(input);
-                        using JsonDocument document = JsonDocument.Parse(input.Memory);
+                        using var document = JsonDocument.Parse(input.Memory);
                         bool original = document.RootElement.GetProperty("title").GetString() ==
                             "urn:retained-input-1";
                         m_converter.SetNodeCount(resource.ResourceId, original ? 2 : 3);
@@ -181,7 +181,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await SetUnitDependencyAsync(peer, model.ResourceId).ConfigureAwait(false);
                 selection = [UnitSelector(source), UnitSelector(peer)];
             }
-            ByteString committedInput = ByteString.From(TestMaterialization.Tm("urn:retained-input"));
+            var committedInput = ByteString.From(TestMaterialization.Tm("urn:retained-input"));
             var expectedInputs = new List<ByteString>();
             host.BeforeCommit = () =>
             {
@@ -310,7 +310,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             try
             {
-                NodeId extra = ExpandedNodeId.ToNodeId(
+                var extra = ExpandedNodeId.ToNodeId(
                     new ExpandedNodeId(5002u, ModelUri(source)), restarted.Namespaces);
                 ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                     [
@@ -338,7 +338,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(events, Is.Empty);
                 if (activeInput)
                 {
-                    NodeId root = ExpandedNodeId.ToNodeId(
+                    var root = ExpandedNodeId.ToNodeId(
                         new ExpandedNodeId(5000u, ModelUri(model)), restarted.Namespaces);
                     ReadResponse existing = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                         [new ReadValueId { NodeId = root, AttributeId = Attributes.NodeClass }],

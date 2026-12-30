@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -59,7 +61,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     }
                 ]
             };
-            ByteString content = ByteString.From(
+            var content = ByteString.From(
                 Encoding.UTF8.GetBytes("""{"uav:id":"nsu=urn:split-event;s=Owner"}"""));
             context.AddNodeSet(source.Xid, owner, new ExpandedNodeId("Owner", ns), content);
             if (typePresent)
@@ -256,7 +258,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
             WotResource selected = registry.Current.AllResources().Single(resource => resource.ResourceId == "child");
 
-            var closures = await WotDependencyGraph.BuildClosuresAsync(
+            ImmutableArray<WotDependencyClosure> closures = await WotDependencyGraph.BuildClosuresAsync(
                 registry.Current, [selected], 64,
                 (version, _) => new ValueTask<ByteString>(contents[version.DigestHex]), CancellationToken.None)
                 .ConfigureAwait(false);
@@ -285,7 +287,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             IAsyncDisposable? runtime = await factory.CreateAsync(h.Builder, [plan]).ConfigureAwait(false);
             Assert.That(runtime, Is.Not.Null);
-            await using var owner = runtime!.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable owner = runtime!.ConfigureAwait(false);
             Assert.That(h.Builder.Node(method.NodeId).Node, Is.SameAs(method));
             Assert.That(method.OnCall, Is.Null);
             Assert.That(method.Executable, Is.True);
@@ -396,7 +398,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await AddAsync(registry, "instance", WoTDocumentKindEnum.ThingDescription, content).ConfigureAwait(false);
             WotResource selected = registry.Current.AllResources().Single();
 
-            var closures = await WotDependencyGraph.BuildClosuresAsync(
+            ImmutableArray<WotDependencyClosure> closures = await WotDependencyGraph.BuildClosuresAsync(
                 registry.Current, [selected], 64,
                 (_, _) => new ValueTask<ByteString>(ByteString.From(content)), CancellationToken.None)
                 .ConfigureAwait(false);
@@ -553,7 +555,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             const string otherNamespace = "urn:ownership:other";
             var context = new WotProjectionDeclarationContext(
                 WotRegistrySnapshot.Empty, 64, (_, _) => throw new InvalidOperationException());
-            ByteString document = ByteString.From(Encoding.UTF8.GetBytes("{}"));
+            var document = ByteString.From(Encoding.UTF8.GetBytes("{}"));
             var first = new UANodeSet
             {
                 NamespaceUris = [kNativeNamespace, otherNamespace],
@@ -664,7 +666,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             var references = new List<Reference>
             {
-                new Reference { ReferenceType = "HasTypeDefinition", Value = "i=58" }
+                new() { ReferenceType = "HasTypeDefinition", Value = "i=58" }
             };
             if (ownership is not ("Readable" or "ParentNodeId"))
             {

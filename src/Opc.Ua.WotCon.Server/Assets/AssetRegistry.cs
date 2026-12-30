@@ -143,8 +143,8 @@ namespace Opc.Ua.WotCon.Server.Assets
         /// Returns <see cref="StatusCodes.BadBrowseNameDuplicated"/> if
         /// <paramref name="assetName"/> is already in use.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="assetName">The asset name.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<(ServiceResult Status, NodeId AssetId)> CreateAssetAsync(
             string assetName,
             CancellationToken ct)
@@ -197,8 +197,8 @@ namespace Opc.Ua.WotCon.Server.Assets
         /// <summary>
         /// Deletes the asset and removes all of its nodes.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="assetId">The asset identifier.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="callerContext">
         /// The executing request's context, or <c>null</c> when called outside a server request.
         /// </param>
@@ -381,7 +381,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                         NodeId.Null);
                 }
 
-                ByteString content = ByteString.From(
+                var content = ByteString.From(
                     JsonSerializer.SerializeToUtf8Bytes(td, ThingDescriptionJsonContext.Default.ThingDescription));
                 var candidate = new AssetEntry(assetName, new IWoTAssetState(null)
                 {
@@ -607,11 +607,11 @@ namespace Opc.Ua.WotCon.Server.Assets
         /// Rebuilds an asset while retaining its authoritative source document.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="entry">The asset entry.</param>
         /// <param name="td">The thing description.</param>
         /// <param name="content">The byte string.</param>
         /// <param name="persistOnSuccess">The persist-on-success flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         internal async ValueTask<ServiceResult> RebuildAsync(
             AssetEntry entry,
             ThingDescription td,
@@ -924,7 +924,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             bool mapped = WotPropertyMapper.TryMap(property, out NodeId dataType, out int valueRank);
             ushort ns = m_manager.AssetNamespaceIndex;
             NodeId nodeId = m_manager.AllocateChildNodeId(entry.Name, "props", name);
-            NodeId hasWotComponent = ExpandedNodeId.ToNodeId(
+            var hasWotComponent = ExpandedNodeId.ToNodeId(
                 ReferenceTypeIds.HasWoTComponent,
                 m_manager.Server.NamespaceUris);
 

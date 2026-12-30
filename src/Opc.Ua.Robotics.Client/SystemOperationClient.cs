@@ -150,7 +150,8 @@ namespace Opc.Ua.Robotics.Client
             {
                 ControllerTypeClient controller = new(Session, m_controllerNodeId, Telemetry);
                 operation = await controller.GetSystemOperationAsync(Telemetry, cancellationToken)
-                    .ConfigureAwait(false) ?? throw new ServiceResultException(
+                    .ConfigureAwait(false) ??
+                    throw new ServiceResultException(
                         StatusCodes.BadNotFound,
                         $"Controller '{m_controllerNodeId}' does not expose SystemOperation.");
             }

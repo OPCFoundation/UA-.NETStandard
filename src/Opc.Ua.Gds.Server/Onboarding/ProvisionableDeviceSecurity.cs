@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.IO;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -587,9 +588,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
             ProvisionableDeviceCredentials detached = SnapshotCredentials(credentials);
             SessionRequestContext dispatch = await SessionRequestContext.CaptureConfidentialAsync(
                 registrarSession, cancellationToken).ConfigureAwait(false);
-            await using var lifetime = dispatch.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = dispatch.ConfigureAwait(false);
             ITransportChannel channel = dispatch.Session.TransportChannel;
-            ByteString capturedPeer = ByteString.From(channel.ServerChannelCertificate.AsSpan());
+            var capturedPeer = ByteString.From(channel.ServerChannelCertificate.AsSpan());
             if (capturedPeer.IsEmpty)
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -599,7 +600,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
             }
-            ByteString peer = ByteString.From(chain[0].RawData.AsSpan());
+            var peer = ByteString.From(chain[0].RawData.AsSpan());
             if (!string.Equals(channel.EndpointDescription.Server.ApplicationUri,
                     expectedRegistrarApplicationUri, StringComparison.Ordinal) ||
                 !X509Utils.GetApplicationUrisFromCertificate(chain[0]).Contains(expectedRegistrarApplicationUri))
@@ -761,8 +762,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 Checkpoint installed = await LoadAsync(ct).ConfigureAwait(false);
                 if (installed.Stage != ProvisionableDeviceSecurityStage.Installed ||
-                    installed.PullAttemptId != attemptId || !installed.StoreApplied ||
-                    installed.Peer != expected.Peer || installed.Credentials == null ||
+
+                    installed.PullAttemptId != attemptId ||
+                    !installed.StoreApplied ||
+                    installed.Peer != expected.Peer ||
+                    installed.Credentials == null ||
                     !SameCredentials(installed.Credentials, expected.Credentials!))
                 {
                     throw new ServiceResultException(
@@ -800,8 +804,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         IProvisionableDevicePullInstallationJournal? journal = null;
                         if (checkpoint.PullAttemptId != Guid.Empty)
                         {
-                            journal = m_pullJournal ?? throw new ServiceResultException(
-                                StatusCodes.BadNotSupported, "No pull installation journal is registered.");
+
+                            journal = m_pullJournal ??
+                                throw new ServiceResultException(
+                                    StatusCodes.BadNotSupported, "No pull installation journal is registered.");
                             if (checkpoint.Stage == ProvisionableDeviceSecurityStage.Installing)
                             {
                                 await journal.RequireReceivedAsync(
@@ -911,7 +917,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     Checkpoint checkpoint = await LoadAsync(cancellationToken).ConfigureAwait(false);
                     if (!ReferenceEquals(epoch, m_applicationEpoch) ||
-                        checkpoint.Stage != ProvisionableDeviceSecurityStage.Installed || m_stateRequiresRecovery)
+
+                        checkpoint.Stage != ProvisionableDeviceSecurityStage.Installed ||
+                        m_stateRequiresRecovery)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadInvalidState, "The application's device deployment is not installed.");
@@ -1089,7 +1097,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
             ProvisionableDeviceCredentials left,
             ProvisionableDeviceCredentials right)
         {
-            return left.TrustList != null && right.TrustList != null &&
+
+            return left.TrustList != null &&
+                right.TrustList != null &&
                 left.Certificate == right.Certificate &&
                 left.IssuerCertificates.Span.SequenceEqual(right.IssuerCertificates.Span) &&
                 left.TrustList.SpecifiedLists == right.TrustList.SpecifiedLists &&
@@ -1194,7 +1204,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                     return;
                 case ProvisionableDeviceSecurityStage.Installed:
-                    using (Certificate certificate = Certificate.FromRawData(peer))
+                    using (var certificate = Certificate.FromRawData(peer))
                     using (var chain = new CertificateCollection { certificate })
                     {
                         CertificateValidationResult result = await m_certificates.ValidateAsync(
@@ -1215,7 +1225,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         private async ValueTask ValidateCredentialsAsync(
             ProvisionableDeviceCredentials credentials, CancellationToken ct)
         {
-            using Certificate certificate = Certificate.FromRawData(credentials.Certificate);
+            using var certificate = Certificate.FromRawData(credentials.Certificate);
             if (!X509Utils.GetApplicationUrisFromCertificate(certificate).Contains(m_applicationUri))
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateUriInvalid);
@@ -1223,7 +1233,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             using var chain = new CertificateCollection { certificate };
             foreach (ByteString encoded in credentials.IssuerCertificates)
             {
-                using Certificate issuer = Certificate.FromRawData(encoded);
+                using var issuer = Certificate.FromRawData(encoded);
                 chain.Add(issuer);
             }
             CertificateValidationResult result = await m_certificates.ValidateAsync(
@@ -1266,6 +1276,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Reads server-owned channel evidence rather than accepting a caller-supplied certificate or fingerprint.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static ByteString GetPeer(ISystemContext context)
         {
             if (context == null)
@@ -1285,7 +1298,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
             }
-            using Certificate peer = Certificate.FromRawData(channel.ClientChannelCertificate);
+            using var peer = Certificate.FromRawData(channel.ClientChannelCertificate);
             return ByteString.From(peer.RawData.AsSpan());
         }
 
@@ -1372,7 +1385,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     throw new InvalidDataException("The device security checkpoint version or application is invalid.");
                 }
                 int stageCode = decoder.ReadInt32(null);
-                if (stageCode < 0 || stageCode > (int)ProvisionableDeviceSecurityStage.Configuring ||
+
+                if (stageCode < 0 ||
+                    stageCode > (int)ProvisionableDeviceSecurityStage.Configuring ||
                     (version == 1 && stageCode == (int)ProvisionableDeviceSecurityStage.Configuring))
                 {
                     throw new InvalidDataException("The device security checkpoint stage is invalid.");
@@ -1408,7 +1423,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                     pullAttemptId = version >= 4 ? decoder.ReadGuid(null) : Guid.Empty;
                     if (pullAttemptId != Guid.Empty &&
-                        stage == ProvisionableDeviceSecurityStage.Installed && !storeApplied)
+
+                        stage == ProvisionableDeviceSecurityStage.Installed &&
+                        !storeApplied)
                     {
                         throw new InvalidDataException("Installed pull security must have verified applied stores.");
                     }

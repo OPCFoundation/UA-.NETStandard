@@ -40,7 +40,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             foreach (string name in names)
             {
-                using WotDocument document = WotDocument.Parse(ReadExample(name));
+                using var document = WotDocument.Parse(ReadExample(name));
                 Assert.That(
                     document.RootElement.ValueKind,
                     Is.EqualTo(JsonValueKind.Object),
@@ -74,7 +74,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 foreach (string resource in names)
                 {
                     string name = ShortName(resource);
-                    using WotDocument document = WotDocument.Parse(ReadExample(name));
+                    using var document = WotDocument.Parse(ReadExample(name));
                     var options = new WotNodeSetConverterOptions
                     {
                         ConformanceMode = WotConformanceMode.Strict
@@ -82,9 +82,9 @@ namespace Opc.Ua.Types.Tests.Wot
                     WotConversionResult<UANodeSet> result =
                         WotNodeSetConverter.ToNodeSetResult(document, options);
 
-                    if (WotProjection.IsProjection(document) &&
-                        document.TryGetUav("projectionKind", out _))
+                    if (document.TryGetUav("projectionKind", out _))
                     {
+                        Assert.That(WotProjection.IsProjection(document), Is.False, name);
                         Assert.That(result.Value, Is.Null, name);
                         Assert.That(result.Diagnostics.Any(diagnostic =>
                             diagnostic.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
@@ -92,12 +92,21 @@ namespace Opc.Ua.Types.Tests.Wot
                         retiredFormatFixtures.Add(name);
                         continue;
                     }
+                    if (name is ResolvedExample or "14-asset-instance-resolved.jsonld" or
+                        "20-asset-model-resolved.jsonld")
+                    {
+                        Assert.That(result.Diagnostics.Where(IsConformanceDiagnostic),
+                            Has.Some.Matches<WotDiagnostic>(d => d?.Code == WotDiagnosticCode.UnknownVocabularyTerm &&
+                                d.Message.Contains("uav:scenario", StringComparison.Ordinal)), name);
+                        continue;
+                    }
 
                     Assert.That(
                         result.Diagnostics.Where(IsConformanceDiagnostic).ToList(),
                         Is.Empty,
                         $"Example '{name}' should carry no conformance diagnostic:" +
-                        Environment.NewLine + DescribeErrors(result.Diagnostics));
+                        Environment.NewLine +
+                        DescribeErrors(result.Diagnostics));
 
                     if (ClaimsConversion(document))
                     {
@@ -106,7 +115,8 @@ namespace Opc.Ua.Types.Tests.Wot
                             result.Value,
                             Is.Not.Null,
                             $"Example '{name}' claims a profile that includes WoT-Modeller, so " +
-                            "it has to convert:" + Environment.NewLine +
+                            "it has to convert:" +
+                            Environment.NewLine +
                             DescribeErrors(result.Diagnostics));
                     }
 
@@ -205,7 +215,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void PredictiveMaintenanceExampleIsRecognisedAsAProjection()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadCurrentProjectionExample());
 
             Assert.That(WotProjection.IsProjection(document), Is.True);
@@ -228,7 +238,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ResolvedViewExampleIsNotAProjection()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadExample(ResolvedExample));
 
             // The resolved view is an ordinary Thing Description: a consumer
@@ -239,9 +249,9 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task PredictiveMaintenanceProjectionResolvesToThePublishedViewAsync()
         {
-            using WotDocument projection = WotDocument.Parse(
+            using var projection = WotDocument.Parse(
                 ReadCurrentProjectionExample());
-            using WotDocument expected = WotDocument.Parse(
+            using var expected = WotDocument.Parse(
                 ReadExample(ResolvedExample));
 
             var resolver = new WotProjectionResolver(new EmbeddedExampleResolver());
@@ -259,7 +269,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             // The specification's expected view names exactly these affordances,
             // which together exercise all three selection forms: an enumerated
-            // tm:ref, a predicate over property affordances, and a whole-document
+            // wot:ref, a predicate over property affordances, and a whole-document
             // selection whose names carry the "device" prefix.
             Assert.That(
                 actual.Properties.Keys.OrderBy(k => k, StringComparer.Ordinal),
@@ -268,13 +278,13 @@ namespace Opc.Ua.Types.Tests.Wot
                 "The resolved view should name the affordances the specification expects.");
 
             Assert.That(WotProjection.IsProjection(actual), Is.False,
-                "A resolved view carries no uav:projection marker.");
+                "A resolved view carries no wot:projection marker.");
         }
 
         [Test]
         public async Task ResolvedViewCarriesProvenanceForEverySelectionAsync()
         {
-            using WotDocument projection = WotDocument.Parse(
+            using var projection = WotDocument.Parse(
                 ReadCurrentProjectionExample());
 
             var resolver = new WotProjectionResolver(new EmbeddedExampleResolver());
@@ -288,7 +298,7 @@ namespace Opc.Ua.Types.Tests.Wot
             foreach (KeyValuePair<string, JsonElement> affordance in actual.Properties)
             {
                 Assert.That(
-                    affordance.Value.TryGetProperty("uav:resolvedFrom", out JsonElement from),
+                    affordance.Value.TryGetProperty("wot:resolvedFrom", out JsonElement from),
                     Is.True,
                     $"'{affordance.Key}' should name where it was resolved from.");
                 Assert.That(
@@ -297,17 +307,17 @@ namespace Opc.Ua.Types.Tests.Wot
                     $"'{affordance.Key}' should carry a non-empty provenance reference.");
             }
 
-            // The enumerated selection's provenance is the tm:ref exactly as
+            // The enumerated selection's provenance is the wot:ref exactly as
             // authored, so a derived artifact names an origin that resolves.
             Assert.That(
-                actual.Properties["pumpSpeed"].GetProperty("uav:resolvedFrom").GetString(),
+                actual.Properties["pumpSpeed"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo("./01-opcua-td-pump.jsonld#/properties/pumpSpeed"));
         }
 
         [Test]
         public async Task BulkSelectionAppliesThePrefixWithAnUpperCasedSourceNameAsync()
         {
-            using WotDocument projection = WotDocument.Parse(
+            using var projection = WotDocument.Parse(
                 ReadCurrentProjectionExample());
 
             var resolver = new WotProjectionResolver(new EmbeddedExampleResolver());
@@ -329,7 +339,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task CarriedFormsBringTheirSecurityClosureUnderQualifiedNamesAsync()
         {
-            using WotDocument projection = WotDocument.Parse(
+            using var projection = WotDocument.Parse(
                 ReadCurrentProjectionExample());
             var resolver = new WotProjectionResolver(new EmbeddedExampleResolver());
             WotConversionResult<WotDocument> result = await resolver
@@ -369,11 +379,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static byte[] ReadCurrentProjectionExample()
         {
-            using JsonDocument fixture = JsonDocument.Parse(ReadExample(ProjectionExample));
-            JsonObject projection = JsonNode.Parse(fixture.RootElement.GetRawText())!.AsObject();
-            projection["@type"] = new JsonArray("Thing", "uav:projection");
-            projection.Remove("uav:projectionKind");
-            return Encoding.UTF8.GetBytes(projection.ToJsonString());
+            return Encoding.UTF8.GetBytes(WotProjectionResolverTests.PreparePredictiveProjection());
         }
 
         private static string DescribeErrors(IReadOnlyList<WotDiagnostic> diagnostics)
@@ -403,12 +409,12 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static JsonNode ReadLocalBindingContextFixture()
         {
-            var assembly = typeof(WotSpecExampleTests).Assembly;
+            Assembly assembly = typeof(WotSpecExampleTests).Assembly;
             string resource = assembly.GetManifestResourceNames().Single(name =>
                 name.EndsWith(".opc-ua-wot-binding.context.jsonld", StringComparison.Ordinal));
             using Stream stream = assembly.GetManifestResourceStream(resource)
                 ?? throw new InvalidOperationException("The local binding context fixture is not embedded.");
-            using JsonDocument document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream);
             Assert.That(document.RootElement.GetProperty("@id").GetString(), Is.EqualTo(WotVocabulary.BindingContext));
             return JsonNode.Parse(document.RootElement.GetProperty("@context").GetRawText())!;
         }
@@ -460,7 +466,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task TypeBindingExampleBindsTheProjectedObjectToTheNamedTypeAsync()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(TypeBindingExample));
+            using var document = WotDocument.Parse(ReadExample(TypeBindingExample));
 
             // The fixture binds by both forms of type reference, so it only
             // converts against a local context that holds the type it names.
@@ -506,7 +512,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task ConditionExampleConvertsWithoutSection13DiagnosticsAsync()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(ConditionExample));
+            using var document = WotDocument.Parse(ReadExample(ConditionExample));
             using var context = new WotEventTypeTestContext(
                 "nsu=http://example.com/demo/pump;i=6001",
                 "i=2955",
@@ -529,7 +535,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task ConditionExampleRequiresAuthoritativeOccurrenceDeclarationContext()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(ConditionExample));
+            using var document = WotDocument.Parse(ReadExample(ConditionExample));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, new EmbeddedExampleResolver())
@@ -550,7 +556,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ConditionExampleWithoutAResolverReportsTheUnresolvedSelection()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(ConditionExample));
+            using var document = WotDocument.Parse(ReadExample(ConditionExample));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -569,7 +575,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void DataTypeExampleMaterializesEveryDefinition()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(DataTypeExample));
+            using var document = WotDocument.Parse(ReadExample(DataTypeExample));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -621,7 +627,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(flags.Definition!.IsOptionSet, Is.True);
             Assert.That(
                 flags.References!.Any(r => r.ReferenceType == "HasSubtype" &&
-                    !r.IsForward && r.Value == "i=7"),
+                    !r.IsForward &&
+                    r.Value == "i=7"),
                 Is.True);
 
             // A subtyped-value kind is not expressible as an IsUnion flag, so
@@ -653,7 +660,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(linked.NodeId, Does.Not.Contain("DataTypes/"));
             Assert.That(
                 linked.References!.Any(r => r.ReferenceType == "HasEncoding" &&
-                    r.IsForward && r.Value!.Contains(
+                    r.IsForward &&
+                    r.Value!.Contains(
                         "s=DataTypes/LinkedNodeDataType/Default Binary",
                         StringComparison.Ordinal)),
                 Is.True,
@@ -685,7 +693,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void MaterializedDataTypeDefinitionsAreNotAlsoResidue()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(DataTypeExample));
+            using var document = WotDocument.Parse(ReadExample(DataTypeExample));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -718,7 +726,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void DataTypesSurviveTheRoundTripReadably()
         {
-            using WotDocument authored = WotDocument.Parse(ReadExample(DataTypeExample));
+            using var authored = WotDocument.Parse(ReadExample(DataTypeExample));
             UANodeSet first = WotNodeSetConverter.ToNodeSet(authored);
 
             using WotDocument document = WotNodeSetConverter.FromNodeSet(first);
@@ -791,7 +799,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void VariableNamingADefinitionCarriesThatDataType()
         {
-            using WotDocument document = WotDocument.Parse(ReadExample(DataTypeExample));
+            using var document = WotDocument.Parse(ReadExample(DataTypeExample));
 
             UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(document);
 
@@ -845,7 +853,6 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private const string ResourcePrefix = "Wot.Assets.";
-        private const string ProjectionExample = "07-projection-predictive-maintenance.jsonld";
         private const string ResolvedExample = "08-projection-resolved.jsonld";
         private const string ConditionExample = "21-condition-limit-alarm.jsonld";
         private const string TypeBindingExample = "22-type-binding-and-instance-reference.jsonld";
@@ -877,15 +884,13 @@ namespace Opc.Ua.Types.Tests.Wot
             "18-model-group-alarms.jsonld",
             "19-model-group-management.jsonld"
         ];
+
         private static readonly string[] s_standaloneExamples =
         [
             "03-nodeset-preservation-envelope.jsonld",
             "04-type-reference-modelling-rule.jsonld",
             "05-native-node-model.jsonld",
             "06-anchored-paths-and-device-identity.jsonld",
-            "08-projection-resolved.jsonld",
-            "14-asset-instance-resolved.jsonld",
-            "20-asset-model-resolved.jsonld",
             "23-datatype-definitions.jsonld",
             "24-localized-text-fallback.jsonld",
             "25-reference-type-node.jsonld",

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using NUnit.Framework;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -163,19 +163,19 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             var stage = new UsdStage("S")
             {
-                Documentation = "stage doc is ignored",
+                Documentation = "stage doc is ignored"
             };
             var prim = new UsdPrim("X", "Xform")
             {
                 Kind = UsdPrimKindEnum.Component,
                 Active = withNonComposedState,
-                Instanceable = withNonComposedState,
+                Instanceable = withNonComposedState
             };
             var attr = new UsdAttribute("v", "int")
             {
                 Value = UsdValue.From(1L),
                 Live = withNonComposedState,
-                Interpolation = withNonComposedState ? "vertex" : null,
+                Interpolation = withNonComposedState ? "vertex" : null
             };
             prim.Attributes.Add(attr);
             if (withNonComposedState)

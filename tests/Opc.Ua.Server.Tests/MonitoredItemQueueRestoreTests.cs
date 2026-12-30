@@ -286,7 +286,7 @@ namespace Opc.Ua.Server.Tests
             item.AsData().QueueValue(new DataValue(Variant.From(2)), ServiceResult.Good);
             Assert.That(queue.Stored, Is.EqualTo(s_storedValue), "the staged queue keeps its stored contents");
 
-            Task commit = Task.Run(item.CommitQueueRestore);
+            var commit = Task.Run(item.CommitQueueRestore);
             Task enqueue = Task.CompletedTask;
             Task first;
             try

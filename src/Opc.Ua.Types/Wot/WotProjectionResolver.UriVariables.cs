@@ -13,7 +13,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -291,7 +291,7 @@ namespace Opc.Ua.Wot
                     }
                 }
                 var visited = new HashSet<string>(StringComparer.Ordinal);
-                JsonObject? definitions = m_root["securityDefinitions"] as JsonObject;
+                var definitions = m_root["securityDefinitions"] as JsonObject;
                 while (pending.Count != 0)
                 {
                     string name = pending.Pop();

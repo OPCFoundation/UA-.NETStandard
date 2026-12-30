@@ -586,9 +586,10 @@ namespace Opc.Ua.OpenUsd.Scene
                 {
                     // Addition is commutative, so the result does not depend on the order the
                     // entries enumerate in, which is what keeps this consistent with Equals.
-                    combined = unchecked(combined + HashCode.Combine(
-                        StringComparer.Ordinal.GetHashCode(entry.Key),
-                        entry.Value.GetHashCode()));
+                    combined = unchecked(combined +
+                        HashCode.Combine(
+                            StringComparer.Ordinal.GetHashCode(entry.Key),
+                            entry.Value.GetHashCode()));
                 }
             }
             return combined;

@@ -629,8 +629,8 @@ namespace Opc.Ua.Machinery.Tests.Integration
                     await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(25), ct))
                         .ConfigureAwait(false),
                     Is.SameAs(pending),
-                    "Calling ZeroPointAdjustment has to report the event to a "
-                        + "subscribed client.");
+                    "Calling ZeroPointAdjustment has to report the event to a " +
+                    "subscribed client.");
                 Assert.That(await pending.ConfigureAwait(false), Is.True);
             }
             finally
@@ -698,8 +698,8 @@ namespace Opc.Ua.Machinery.Tests.Integration
                     await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(25), ct))
                         .ConfigureAwait(false),
                     Is.SameAs(pending),
-                    "An event reported on the Notifications add-in has to reach a "
-                        + "subscribed client.");
+                    "An event reported on the Notifications add-in has to reach a " +
+                    "subscribed client.");
                 Assert.That(await pending.ConfigureAwait(false), Is.True);
                 Assert.That(
                     events.Current.Message.Text,
@@ -1904,7 +1904,6 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 Manager = server.NodeManager.AsyncNodeManagers.OfType<MachineryNodeManager>().Single();
                 await base.OnNodeManagerStartedAsync(server, cancellationToken).ConfigureAwait(false);
             }
-
         }
 
         /// <summary>

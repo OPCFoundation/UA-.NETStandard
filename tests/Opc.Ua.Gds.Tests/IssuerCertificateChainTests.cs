@@ -169,7 +169,7 @@ namespace Opc.Ua.Gds.Tests
                 DateTimeOffset.UtcNow.AddDays(-1),
                 DateTimeOffset.UtcNow.AddMonths(6),
                 [1, 2, 3, 4]);
-            using Certificate publicCa = Certificate.FromRawData(signedCa.RawData);
+            using var publicCa = Certificate.FromRawData(signedCa.RawData);
             using Certificate ca = publicCa.CopyWithPrivateKey(key);
             using Certificate leaf = CreateLeaf(ca);
 

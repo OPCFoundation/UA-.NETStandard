@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Select(_ => new Mock<IAsyncNodeManager>().Object)
                 .ToArray();
 
-            OwnerPartition partition = OwnerPartition.Create(operationCount);
+            var partition = OwnerPartition.Create(operationCount);
             try
             {
                 for (int ii = 0; ii < operationCount; ii++)
@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     // leave every 7th operation unrouted.
                     if (ii % 7 != 3)
                     {
-                        partition.Assign(ii, owners[(ii * 5) % ownerCount]);
+                        partition.Assign(ii, owners[ii * 5 % ownerCount]);
                     }
                 }
                 partition.BeginPlacement();
@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     int ownerIndex = Array.IndexOf(owners, entry.Key);
                     int[] expected = Enumerable.Range(0, operationCount)
-                        .Where(ii => ii % 7 != 3 && (ii * 5) % ownerCount == ownerIndex)
+                        .Where(ii => ii % 7 != 3 && ii * 5 % ownerCount == ownerIndex)
                         .ToArray();
                     Assert.That(entry.Value, Is.EqualTo(expected));
                 }
@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             IAsyncNodeManager failing = new Mock<IAsyncNodeManager>().Object;
             IAsyncNodeManager healthy = new Mock<IAsyncNodeManager>().Object;
-            OwnerPartition partition = OwnerPartition.Create(2);
+            var partition = OwnerPartition.Create(2);
             try
             {
                 partition.Assign(0, failing);
@@ -113,7 +113,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public void NoRoutedOperationsInvokesNothing()
         {
-            OwnerPartition partition = OwnerPartition.Create(3);
+            var partition = OwnerPartition.Create(3);
             try
             {
                 partition.BeginPlacement();

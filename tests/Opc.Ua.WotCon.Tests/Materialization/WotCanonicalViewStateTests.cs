@@ -204,12 +204,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotCanonicalViewState retired = WotProjectionViewBuilder.PrepareCanonicalGraph(
                 context, initial, [], ["parent", "child"]).State;
 
-            ByteString encoded = retired.ToByteString();
+            var encoded = retired.ToByteString();
 
             Assert.That(encoded.IsNull, Is.False);
             Assert.That(encoded.Length, Is.GreaterThan(0), "An encoded empty active image is not absent history.");
             byte[] callerBytes = encoded.Span.ToArray();
-            WotCanonicalViewState restored = WotCanonicalViewState.Parse(ByteString.From(callerBytes));
+            var restored = WotCanonicalViewState.Parse(ByteString.From(callerBytes));
             callerBytes[0] = 0;
             Assert.That(restored.ToByteString(), Is.EqualTo(encoded));
             Assert.That(restored.Nodes, Is.Empty);
@@ -328,7 +328,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 mismatch == "server" ? "urn:c2:other-server" : "urn:c2:logical-server",
                 mismatch == "allocation" ? "urn:c2:other-allocation" : kAllocationNamespace,
                 namespaces, sources);
-            ByteString encoded = LinkedState().ToByteString();
+            var encoded = LinkedState().ToByteString();
 
             Assert.That(() => WotCanonicalViewState.Restore(encoded, context), Throws.TypeOf<FormatException>());
         }
@@ -348,7 +348,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "urn:c2:logical-server", kAllocationNamespace, namespaces,
                 [new WotCanonicalViewSource(member, NodeClass.Variable)]);
 
-            WotCanonicalViewState restored = WotCanonicalViewState.Restore(initial.ToByteString(), context);
+            var restored = WotCanonicalViewState.Restore(initial.ToByteString(), context);
             WotCanonicalViewPreparation prepared = WotProjectionViewBuilder.PrepareCanonicalGraph(
                 context, restored,
                 [
@@ -388,7 +388,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             JsonObject versionProperty = json["nodes"]!.AsArray().Select(node => node!.AsObject()).Single(
                 node => node["role"]!.GetValue<int>() == (int)WotCanonicalViewNodeRole.ViewVersion);
             versionProperty["versionValue"] = uint.MaxValue;
-            WotCanonicalViewState atMaximum = WotCanonicalViewState.Parse(JsonBytes(json));
+            var atMaximum = WotCanonicalViewState.Parse(JsonBytes(json));
 
             WotCanonicalViewState changed = WotProjectionViewBuilder.PrepareCanonicalGraph(
                 context, atMaximum, [Request(ns, "counter", "Counter", [second], [])], []).State;
@@ -450,7 +450,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ushort ns = namespaces.GetIndexOrAppend(kNamespace);
             var context = new WotCanonicalViewGraphContext(
                 "urn:c2:logical-server", kAllocationNamespace, namespaces, []);
-            WotViewProjectionPlan plan = WotViewProjectionPlan.CreateCanonical(
+            var plan = WotViewProjectionPlan.CreateCanonical(
                 "urn:c2:scenario", WotDocumentKind.ThingDescription, [], []);
             var request = new WotViewProjectionRequest(
                 "closure", "unassigned", new NodeId("Resource/unassigned", ns), NodeId.Null, plan);
@@ -464,7 +464,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ushort nextNs = nextNamespaces.GetIndexOrAppend(kNamespace);
             var nextContext = new WotCanonicalViewGraphContext(
                 "urn:c2:logical-server", kAllocationNamespace, nextNamespaces, []);
-            WotCanonicalViewState restored = WotCanonicalViewState.Restore(initial.ToByteString(), nextContext);
+            var restored = WotCanonicalViewState.Restore(initial.ToByteString(), nextContext);
             var nextRequest = new WotViewProjectionRequest(
                 "new-refresh-closure", "unassigned", new NodeId("Resource/unassigned", nextNs), NodeId.Null, plan);
 
@@ -550,7 +550,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public void InvalidGraphPreparationFailsWithoutChangingExpectedState(string invalid)
         {
             WotCanonicalViewState previous = LinkedState();
-            ByteString before = previous.ToByteString();
+            var before = previous.ToByteString();
             var namespaces = new NamespaceTable();
             ushort ns = namespaces.GetIndexOrAppend(kNamespace);
             var member = new NodeId("Reading", ns);
@@ -597,7 +597,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public void InvalidCanonicalBatchCannotChangeTheExpectedPublication(string invalid)
         {
             WotCanonicalViewState previous = LinkedState();
-            ByteString before = previous.ToByteString();
+            var before = previous.ToByteString();
             var namespaces = new NamespaceTable();
             ushort ns = namespaces.GetIndexOrAppend(kNamespace);
             var member = new NodeId("Reading", ns);
@@ -686,7 +686,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ArrayOf<NodeId> members,
             ArrayOf<WotCanonicalViewLink> links)
         {
-            WotViewProjectionPlan plan = WotViewProjectionPlan.CreateCanonical(
+            var plan = WotViewProjectionPlan.CreateCanonical(
                 "urn:c2:scenario", WotDocumentKind.ThingDescription, members, links);
             return new WotViewProjectionRequest(
                 "closure", resource, new NodeId("Resource/" + resource, ns), new NodeId(view, ns), plan);

@@ -653,7 +653,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 }
                 return;
             }
-            while (m_refreshParametersAfterTransfer &&  Volatile.Read(ref m_currentOptions) is { } options)
+            while (m_refreshParametersAfterTransfer && Volatile.Read(ref m_currentOptions) is { } options)
             {
                 // GetMonitoredItems supplies handles, not revised parameters. Reapply
                 // the saved parameters without recreating the item or changing its mode.

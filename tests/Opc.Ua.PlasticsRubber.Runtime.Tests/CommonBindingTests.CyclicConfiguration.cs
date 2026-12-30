@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
+using Moq.Language.Flow;
 using NUnit.Framework;
 using Opc.Ua.PlasticsRubber.Server;
 
@@ -249,8 +250,11 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             CyclicJobConfiguration old = SeedOldCyclicConfiguration(node, false);
             var provider = new Mock<ICyclicJobConfigurationProvider>(MockBehavior.Strict);
             await using var binding = new CyclicJobInformationBinding(node, m_context, provider.Object, AllowAccess());
-            CyclicJobConfiguration input = ConfigurationRequest(2) with { JobName = name!,
-                ExpectedCycleTime = duration };
+            CyclicJobConfiguration input = ConfigurationRequest(2) with
+            {
+                JobName = name!,
+                ExpectedCycleTime = duration
+            };
 
             SetCyclicJobDataMethodStateResult result = await InvokeCyclicConfigurationAsync(node, input)
                 .ConfigureAwait(false);
@@ -282,8 +286,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             }
             var provider = new Mock<ICyclicJobConfigurationProvider>(MockBehavior.Strict);
             var policy = new Mock<IPlasticsRubberAccessPolicy>(MockBehavior.Strict);
-            ServiceResultException denied = ServiceResultException.Create(StatusCodes.BadUserAccessDenied, "Denied.");
-            ServiceResultException rejected = ServiceResultException.Create(StatusCodes.BadResourceUnavailable,
+            var denied = ServiceResultException.Create(StatusCodes.BadUserAccessDenied, "Denied.");
+            var rejected = ServiceResultException.Create(StatusCodes.BadResourceUnavailable,
                 "Rejected.");
             var error = new InvalidOperationException("Configuration store failed.");
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -316,7 +316,8 @@ namespace Opc.Ua.Security.Pkcs11.Tests
                 .Returns((List<IObjectAttribute> search) =>
                 {
                     CheckSession();
-                    if (!m_loggedIn && !ExternallyLoggedIn &&
+                    if (!m_loggedIn &&
+                        !ExternallyLoggedIn &&
                         ValueOf(search, (ulong)CKA.CKA_CLASS) == (ulong)CKO.CKO_PRIVATE_KEY)
                     {
                         return [];
@@ -695,7 +696,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             ECParameters ecc = m_eccKey.ExportParameters(false);
             byte[] point = [0x04, .. ecc.Q.X!, .. ecc.Q.Y!];
             byte[] curve;
-            using (Certificate eccCertificate = Certificate.FromRawData(EccCertificate))
+            using (var eccCertificate = Certificate.FromRawData(EccCertificate))
             {
                 curve = eccCertificate.PublicKey.EncodedParameters?.RawData ??
                     throw new InvalidOperationException("The ECC test certificate carries no curve parameters.");
@@ -844,7 +845,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
             ECParameters parameters = signer.ExportParameters(false);
             byte[] point = [0x04, .. parameters.Q.X!, .. parameters.Q.Y!];
             byte[] curve;
-            using (Certificate eccCertificate = Certificate.FromRawData(EccCertificate))
+            using (var eccCertificate = Certificate.FromRawData(EccCertificate))
             {
                 // The token's ECC key is P-256 too, so its certificate names the same curve.
                 curve = eccCertificate.PublicKey.EncodedParameters!.RawData;
@@ -984,7 +985,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
                 BytesOf(template, (ulong)CKA.CKA_ID) ?? [],
                 StringOf(template, (ulong)CKA.CKA_LABEL) ?? string.Empty,
                 BytesOf(template, (ulong)CKA.CKA_VALUE) ??
-                    throw new Pkcs11Exception("CreateObject", CKR.CKR_TEMPLATE_INCOMPLETE))
+                throw new Pkcs11Exception("CreateObject", CKR.CKR_TEMPLATE_INCOMPLETE))
             {
                 Extra = extra
             });

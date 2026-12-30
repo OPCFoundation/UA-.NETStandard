@@ -506,8 +506,9 @@ namespace Opc.Ua.PubSub.Security.Sks
                 bool changed = state.NextTokenId != nextTokenId ||
                     state.CurrentIndex != group.CurrentKeyIndex ||
                     state.Keys.Count != group.Keys.Count;
-                if (changed && !await store.TryCommitSecurityGroupAsync(Snapshot(state), revision, cancellationToken)
-                    .ConfigureAwait(false))
+                if (changed &&
+                    !await store.TryCommitSecurityGroupAsync(Snapshot(state), revision, cancellationToken)
+                        .ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -915,5 +916,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             uint tokenId,
             [UserIdentity] string? caller);
     }
-
 }

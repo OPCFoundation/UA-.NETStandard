@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -59,9 +60,9 @@ namespace Opc.Ua.OneFuzz
             start.Environment.Remove("DOTNET_STARTUP_HOOKS");
             using var process = new Process { StartInfo = start };
             var stdout = new FileStream(stdoutPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            await using var stdoutDisposal = stdout.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable stdoutDisposal = stdout.ConfigureAwait(false);
             var stderr = new FileStream(stderrPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-            await using var stderrDisposal = stderr.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable stderrDisposal = stderr.ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             if (!process.Start())
             {
@@ -101,7 +102,7 @@ namespace Opc.Ua.OneFuzz
                     $"Replay exited without a completion receipt for {target.Id}; zero skips are required.");
             }
 
-            using JsonDocument result = JsonDocument.Parse(
+            using var result = JsonDocument.Parse(
                 await File.ReadAllBytesAsync(resultPath).ConfigureAwait(false));
             JsonElement receipt = result.RootElement;
             JsonElement completed = receipt.GetProperty("inputs");
@@ -149,7 +150,7 @@ namespace Opc.Ua.OneFuzz
             }
 
             var output = new FileStream(resultPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            await using var outputDisposal = output.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable outputDisposal = output.ConfigureAwait(false);
             using var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = true });
             writer.WriteStartObject();
             writer.WriteString("target", target.Id);
@@ -172,7 +173,7 @@ namespace Opc.Ua.OneFuzz
         internal static async Task<string> HashFileAsync(string path)
         {
             FileStream stream = File.OpenRead(path);
-            await using var streamDisposal = stream.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable streamDisposal = stream.ConfigureAwait(false);
             byte[] hash = await SHA256.HashDataAsync(stream).ConfigureAwait(false);
             return Convert.ToHexStringLower(hash);
         }

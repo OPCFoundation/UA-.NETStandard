@@ -242,7 +242,8 @@ namespace Opc.Ua.Di.Tests
             using ServiceProvider provider = services.BuildServiceProvider();
             IDiModelProvider[] resolved = provider.GetServices<IDiModelProvider>().ToArray();
             string[] namespaces = provider.GetRequiredService<DiNodeManagerFactory>()
-                .NamespacesUris.ToArray() ?? [];
+                .NamespacesUris.ToArray() ??
+                [];
 
             Assert.Multiple(() =>
             {
@@ -276,17 +277,26 @@ namespace Opc.Ua.Di.Tests
             /// <summary>
             /// Records a loading callback.
             /// </summary>
-            public void AddPredefinedNodes(NodeStateCollection nodes, ISystemContext context) => Calls++;
+            public void AddPredefinedNodes(NodeStateCollection nodes, ISystemContext context)
+            {
+                Calls++;
+            }
 
             /// <summary>
             /// Makes distinct instances value-equal.
             /// </summary>
-            public override bool Equals(object? obj) => obj is EqualProvider;
+            public override bool Equals(object? obj)
+            {
+                return obj is EqualProvider;
+            }
 
             /// <summary>
             /// Gets the shared equality hash.
             /// </summary>
-            public override int GetHashCode() => 1;
+            public override int GetHashCode()
+            {
+                return 1;
+            }
         }
 
         /// <summary>

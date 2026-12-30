@@ -171,11 +171,11 @@ namespace Opc.Ua
                     }
                 }
             }
-            Dictionary<ExpandedNodeId, IEncodeableType> structures = merged.m_encodeableTypes
+            var structures = merged.m_encodeableTypes
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
-            Dictionary<ExpandedNodeId, IEnumeratedType> enumerations = merged.m_enumeratedTypes
+            var enumerations = merged.m_enumeratedTypes
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
-            Dictionary<XmlQualifiedName, IType> names = merged.m_xmlNameToType
+            var names = merged.m_xmlNameToType
                 .ToDictionary(entry => entry.Key, entry => entry.Value);
             foreach (KeyValuePair<ExpandedNodeId, IEncodeableType> entry in proposed.m_encodeableTypes)
             {
@@ -286,7 +286,8 @@ namespace Opc.Ua
                 (existing is IEncodeableType) != (candidate is IEncodeableType) ||
                 (existing is IEnumeratedType) != (candidate is IEnumeratedType) ||
                 (existing is IDataTypeDefinitionSource) != (candidate is IDataTypeDefinitionSource) ||
-                (existing is IDataTypeDefinitionSource current && candidate is IDataTypeDefinitionSource next &&
+                (existing is IDataTypeDefinitionSource current &&
+                    candidate is IDataTypeDefinitionSource next &&
                     !current.GetDataTypeDefinition(namespaceUris).IsEqual(next.GetDataTypeDefinition(namespaceUris))))
             {
                 throw new InvalidOperationException(
@@ -362,6 +363,7 @@ namespace Opc.Ua
                     : !current.ContainsKey(key);
             }
         }
+
         private long m_revision
         {
             get => m_storage.Revision;

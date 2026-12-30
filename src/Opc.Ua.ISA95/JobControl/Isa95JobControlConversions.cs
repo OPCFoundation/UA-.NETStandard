@@ -139,6 +139,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Projects a Job Control V1 job order onto a neutral job order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="order"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Isa95JobOrder FromV1Order(V1.ISA95JobOrderDataType order)
         {
             if (order == null)
@@ -164,6 +167,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Projects a Job Control V2 job order onto a neutral job order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="order"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Isa95JobOrder FromV2Order(V2.ISA95JobOrderDataType order)
         {
             if (order == null)
@@ -192,6 +198,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <see cref="Isa95JobResponse.ReceivedAt"/> field is left at its default
         /// and set by the engine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="response"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Isa95JobResponse FromV1Response(V1.ISA95JobResponseDataType response)
         {
             if (response == null)
@@ -219,6 +228,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <see cref="Isa95JobResponse.ReceivedAt"/> field is left at its default
         /// and set by the engine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="response"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Isa95JobResponse FromV2Response(
             V2.ISA95JobResponseDataType response,
             ushort v2NamespaceIndex)
@@ -249,6 +261,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Materializes a neutral job response as a Job Control V1 job response.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="response"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static V1.ISA95JobResponseDataType ToV1Response(Isa95JobResponse response)
         {
             if (response == null)
@@ -274,6 +289,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Materializes a neutral job response as a Job Control V2 job response.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="response"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static V2.ISA95JobResponseDataType ToV2Response(
             Isa95JobResponse response,
             ushort v2NamespaceIndex)
@@ -338,6 +356,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Materializes a neutral job order as a Job Control V2 job order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="order"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static V2.ISA95JobOrderDataType ToV2Order(Isa95JobOrder order)
         {
             if (order == null)
@@ -406,6 +427,9 @@ namespace Opc.Ua.ISA95.JobControl
         /// <summary>
         /// Materializes a neutral job order as a Job Control V1 job order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="order"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static V1.ISA95JobOrderDataType ToV1Order(Isa95JobOrder order)
         {
             if (order == null)

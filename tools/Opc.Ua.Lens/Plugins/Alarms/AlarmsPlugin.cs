@@ -350,14 +350,17 @@ internal sealed partial class AlarmsPlugin : ObservableObject, IPlugin, IWorkspa
 
     private AlarmSource NormalizeSource()
     {
-        if (string.IsNullOrWhiteSpace(SourceId) || SourceId.Length > AlarmLimits.IdentifierLength ||
-            !ExpandedNodeId.TryParse(SourceId, out ExpandedNodeId source) || source.IsNull || source.ServerIndex != 0)
+        if (string.IsNullOrWhiteSpace(SourceId) ||
+            SourceId.Length > AlarmLimits.IdentifierLength ||
+            !ExpandedNodeId.TryParse(SourceId, out ExpandedNodeId source) ||
+            source.IsNull ||
+            source.ServerIndex != 0)
         {
             throw new ArgumentException("Enter a valid local event source NodeId or namespace-URI ExpandedNodeId.");
         }
         if (source.NamespaceIndex != 0 && string.IsNullOrEmpty(source.NamespaceUri) && m_host.Session is { } session)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(source, session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(source, session.NamespaceUris);
             source = NodeId.ToExpandedNodeId(local, session.NamespaceUris);
         }
         return new AlarmSource(source.ToString(), SourceName);

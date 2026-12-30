@@ -231,7 +231,8 @@ namespace Opc.Ua.Server
                 {
                     foreach (Step step in m_steps)
                     {
-                        if (!step.Executing && step.Action is not null &&
+                        if (!step.Executing &&
+                            step.Action is not null &&
                             IsSuperseded(step.Generations, step.RequireOriginalView))
                         {
                             MarkSuperseded(step);
@@ -496,7 +497,6 @@ namespace Opc.Ua.Server
 
             /// <summary>The publication revision for manager-independent callbacks.</summary>
             private long m_revision;
-
         }
 
         /// <summary>Protects the server-owned reconciliation set.</summary>

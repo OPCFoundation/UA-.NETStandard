@@ -16,6 +16,17 @@ namespace Opc.Ua.Wot
     internal static class WotVocabulary
     {
         public const string VocabularyNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+
+        /// <summary>
+        /// Namespace shared by the protocol-independent WoT terms.
+        /// </summary>
+        public const string CommonNamespace = "http://opcfoundation.org/UA/WoT#";
+
+        /// <summary>
+        /// The common WoT vocabulary context, which includes the TD 1.1 context.
+        /// </summary>
+        public const string CommonContext = "https://opcfoundation.org/UA/WoT/1.1/opc-wot-common.context.jsonld";
+
         public const string OpcUaNamespace = "http://opcfoundation.org/UA/";
         public const string NodeSetXmlNamespace = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
         public const string NodeSetContentType = "application/opcua-nodeset+xml";
@@ -43,7 +54,9 @@ namespace Opc.Ua.Wot
         public const string BindingContext =
             "http://opcfoundation.org/UA/WoT-Binding/v1.1/opc-ua-wot-binding.context.jsonld";
 
-        // Reference types (base namespace).
+        /// <summary>
+        /// Reference types (base namespace).
+        /// </summary>
         public const string HasSubtype = "i=45";
         public const string HasProperty = "i=46";
         public const string HasComponent = "i=47";
@@ -68,17 +81,23 @@ namespace Opc.Ua.Wot
         /// </summary>
         public const string HasInterface = "i=17603";
 
-        // Type-annotation term for an event affordance projecting a UA EventType.
+        /// <summary>
+        /// Type-annotation term for an event affordance projecting a UA EventType.
+        /// </summary>
         public const string EventTypeAnnotation = "uav:eventType";
 
         // Type-annotation term marking a document as a projection document,
         // which declares rather than defines its affordances (OPC 10101-2).
-        public const string ProjectionAnnotation = "uav:projection";
+        public const string ProjectionAnnotation = "wot:projection";
 
-        // Link relation naming an organized projection group (OPC 10101-2).
+        /// <summary>
+        /// Link relation naming an organized projection group (OPC 10101-2).
+        /// </summary>
         public const string OrganizesRel = "ua:Organizes";
 
-        // Term naming the group an organizing link reaches (OPC 10101-2).
+        /// <summary>
+        /// Term naming the group an organizing link reaches (OPC 10101-2).
+        /// </summary>
         public const string RefNameAnnotation = "uav:refName";
 
         /// <summary>
@@ -179,13 +198,15 @@ namespace Opc.Ua.Wot
             return false;
         }
 
-        // HasComponent subtypes (base namespace) that carry stronger semantics
-        // than plain HasComponent and must be pinned by a link whose rel is
-        // the ReferenceType model name (WoT Binding Section 5.3). Keyed by both the reference-type
-        // BrowseName and its base-namespace NodeId; the value is the canonical
-        // base-namespace ExpandedNodeId used for the typed link's uav:refId.
-        // HasComponent and HasProperty are intentionally excluded: they are the
-        // baseline parent-child forms surfaced directly as affordances.
+        /// <summary>
+        /// HasComponent subtypes (base namespace) that carry stronger semantics
+        /// than plain HasComponent and must be pinned by a link whose rel is
+        /// the ReferenceType model name (WoT Binding Section 5.3). Keyed by both the reference-type
+        /// BrowseName and its base-namespace NodeId; the value is the canonical
+        /// base-namespace ExpandedNodeId used for the typed link's uav:refId.
+        /// HasComponent and HasProperty are intentionally excluded: they are the
+        /// baseline parent-child forms surfaced directly as affordances.
+        /// </summary>
         private static readonly Dictionary<string, string> s_hasComponentSubtypes =
             new(StringComparer.Ordinal)
             {
@@ -193,7 +214,9 @@ namespace Opc.Ua.Wot
                 [HasOrderedComponent] = HasOrderedComponent
             };
 
-        // Base types (base namespace).
+        /// <summary>
+        /// Base types (base namespace).
+        /// </summary>
         public const string BaseObjectType = "i=58";
         public const string BaseVariableType = "i=62";
         public const string BaseDataVariableType = "i=63";
@@ -210,11 +233,13 @@ namespace Opc.Ua.Wot
         public const string Number = "i=26";
         public const string UriString = "i=23751";
 
-        // Modelling rules (base namespace). The two placeholder identifiers are
-        // not adjacent and are not in name order: OPC 10000-5 assigns
-        // OptionalPlaceholder 11508 and MandatoryPlaceholder 11510, and 11509
-        // is not a ModellingRule Object at all. Both lookup tables below derive
-        // from these constants, so every mapping path shares one definition.
+        /// <summary>
+        /// Modelling rules (base namespace). The two placeholder identifiers are
+        /// not adjacent and are not in name order: OPC 10000-5 assigns
+        /// OptionalPlaceholder 11508 and MandatoryPlaceholder 11510, and 11509
+        /// is not a ModellingRule Object at all. Both lookup tables below derive
+        /// from these constants, so every mapping path shares one definition.
+        /// </summary>
         public const string ModellingRuleMandatory = "i=78";
         public const string ModellingRuleOptional = "i=80";
         public const string ModellingRuleMandatoryPlaceholder = "i=11510";

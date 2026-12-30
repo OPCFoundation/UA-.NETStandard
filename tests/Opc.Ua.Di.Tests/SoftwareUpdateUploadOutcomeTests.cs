@@ -151,6 +151,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         private static readonly byte[] s_payload = [1, 3, 5, 7, 9];
+
         /// <summary>
         /// Expected method sequence when the update file is generated but Open cannot be accepted.
         /// </summary>
@@ -286,6 +287,7 @@ namespace Opc.Ua.Di.Tests
             public NodeId CompletionId { get; init; }
             public string? HeaderFailure { get; init; }
             public string? InvalidCommit { get; init; }
+
             /// <summary>
             /// Gets the simulated status, diagnostic or output problem applied to the Open response.
             /// </summary>

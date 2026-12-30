@@ -226,7 +226,6 @@ namespace Opc.Ua.Pcap.Bindings
             {
                 m_logger.ObserverOnFrameSentFailed(ex);
             }
-
         }
     }
 
@@ -243,5 +242,4 @@ namespace Opc.Ua.Pcap.Bindings
             Message = "CapturingByteTransport: observer.OnFrameSent threw.")]
         public static partial void ObserverOnFrameSentFailed(this ILogger logger, Exception exception);
     }
-
 }

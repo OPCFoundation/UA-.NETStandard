@@ -226,6 +226,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion.Workflows
         private ServiceProvider m_services = null!;
         private ServerFixture<ReferenceServer> m_fixture = null!;
         private string m_root = null!;
+
         /// <summary>The fixture-owned client configuration and application certificates.</summary>
         private ClientFixture? m_client;
     }

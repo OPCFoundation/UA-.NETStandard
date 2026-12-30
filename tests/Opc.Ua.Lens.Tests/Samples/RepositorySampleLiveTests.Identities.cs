@@ -156,7 +156,7 @@ namespace UaLens.Tests.Samples
                                 ? UserTokenType.Certificate : UserTokenType.UserName;
                             UserTokenPolicy policy = endpoint.UserIdentityTokens.ToList()
                                 .Single(value => value.TokenType == type);
-                            ConnectionProfile profile = ConnectionProfile.Create(endpoint, policy,
+                            var profile = ConnectionProfile.Create(endpoint, policy,
                                 SubscriptionEngineKind.ChannelV2, identityName: "owned-operator",
                                 certificateIdentity: certificateIdentity ? reference : null);
                             if (reverseConnect)
@@ -320,7 +320,7 @@ namespace UaLens.Tests.Samples
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadIdentityTokenRejected)).ConfigureAwait(false);
             Assert.That(connection.CurrentSession, Is.Null);
-            var rotated = profile with
+            ConnectionProfile rotated = profile with
             {
                 CertificateIdentity = profile.CertificateIdentity! with { Thumbprint = replacement.Thumbprint }
             };
@@ -343,7 +343,7 @@ namespace UaLens.Tests.Samples
                 userStorePath, CertificateStoreType.Directory, false).OpenStore(telemetry);
             for (int kind = 0; kind < 3; kind++)
             {
-                var builder = CertificateBuilder.Create("CN=UaLens ineligible user key");
+                ICertificateBuilder builder = CertificateBuilder.Create("CN=UaLens ineligible user key");
                 DateTime now = DateTime.UtcNow;
                 if (kind == 0)
                 {
@@ -361,7 +361,7 @@ namespace UaLens.Tests.Samples
                 await keys.AddAsync(certificate, ct: token).ConfigureAwait(false);
                 using CertificateCollection stored = await keys.EnumerateAsync(token).ConfigureAwait(false);
                 Assert.That(stored.Any(value => value.Thumbprint == certificate.Thumbprint), Is.True);
-                var rejected = valid with
+                ConnectionProfile rejected = valid with
                 {
                     CertificateIdentity = valid.CertificateIdentity! with { Thumbprint = certificate.Thumbprint }
                 };

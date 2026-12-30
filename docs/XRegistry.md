@@ -249,11 +249,11 @@ The logical Resource is also a `ResourceType`, but is not one of its own Version
    compatibility with longer, already-normalized legacy Version ids.
 3. Because `ResourceType` **is a `FileType`**, the document is streamed with the standard
    `Write`/`Read` file Methods against the handle — there is no registry-specific transfer.
-4. **`Close`** compares the staged bytes with the committed bytes captured immediately before
-   `Open`. Only a successful Close with an accepted, byte-different write commits the document,
-   increments that Version's `Epoch`, updates its `ModifiedAt`, and publishes or updates the
-   reference-counted Opaque fast-path node. Clean, aborted, rejected, empty, and byte-identical
-   closes perform no store rewrite and change no metadata.
+4. **`Close`** commits content staged by a nonempty `Write` or an explicit `Open` with
+   `EraseExisting`. A successful commit increments the exact Version's `Epoch` once and updates
+   `ModifiedAt`, even when the bytes match. The Opaque fast-path node is reused when the content
+   key matches. Closing without staged content, abandoning a transfer or failing a precommit check
+   leaves the committed document and metadata unchanged.
 5. **`Delete(ExpectedEpoch)`** on an exact Version uses its `Epoch` and deletes only that Version,
    even when it is the default or its VersionId equals the ResourceId. Logical Resource Delete
    uses `MetaEpoch` and removes its Versions; Group Delete uses the Group's `Epoch`.
@@ -276,8 +276,10 @@ but does not repeat the create operation or its events.
 Meta fields on generic exact-Version nodes remain synchronized compatibility views, not independent
 owners. A default-only selection change advances Meta, not either Version's epoch. Version content
 or label changes advance only that Version's owned state; if it is the default, the logical view is
-updated too. Byte-identical accepted writes followed by Close and identical label additions leave
-owned epochs/timestamps unchanged and emit no mutation events.
+updated too. A committing `Close` emits `VersionUpdated` and, for the default Version, a
+`ResourceUpdated` with the same time and Version epoch when events are enabled. It does not
+advance `MetaEpoch`. An exhausted Version counter rejects the commit with `Bad_OutOfRange`
+before storage changes.
 
 Each new Version starts at `Epoch = 1` with `CreatedAt` and `ModifiedAt` set to the same captured
 instant, including first-Version creation through an empty GetOrCreate. Resource Meta has its own
@@ -377,11 +379,9 @@ carries the Unicode data notice.
 
 ### File open modes
 
-The generic registrar's handle returned by `CreateResource` / `GetOrCreateResource` uses **EraseExisting**
-semantics — a newly created version starts empty. `GetOrCreateResource` returns a write handle for an
-*existing* version too, so a caller can replace its document in the same call; a caller that only
-wanted to look the version up closes that handle without writing, which releases it and leaves the
-resource untouched.
+The generic registrar's handle returned by `CreateResource` / `GetOrCreateResource` starts with
+an empty upload buffer. A nonempty `Write` stages a replacement. Closing that registration handle
+without writing releases it without erasing an existing document.
 
 Reopening a version with the inherited `Open` uses the standard `FileType` mode bits (OPC 10000-5 §C:
 Read = 1, Write = 2, EraseExisting = 4, Append = 8):
@@ -399,8 +399,10 @@ A mode requesting neither read nor write, reserved mode bits, `EraseExisting` or
 with `Bad_NotWritable`, and a read open while that writer is active fails with `Bad_NotReadable`.
 Existing readers also exclude a writer, including across logical/direct aliases. A handle is valid
 only on the file object *and* the Session that opened it, and a Session's handles are
-released when it closes. `EraseExisting` stages an empty buffer but does not mutate the committed
-file until a dirty `Close`.
+released when it closes. An explicit `Open` with `EraseExisting` stages an empty document.
+Closing it without a `Write` commits that empty document. A valid `Write` with a null or empty
+`ByteString` returns `Good` without moving the cursor, staging content or canceling an earlier
+erase or write. Without earlier staging, `Close` then changes no metadata and emits no event.
 
 `GetPosition` and `SetPosition` return `Bad_InvalidArgument` for unknown, closed, or foreign-session
 handles (OPC 10000-20, 4.2.6 and 4.2.7), without moving a cursor or consuming the owner's handle.
@@ -487,8 +489,9 @@ Whole-document publication uses the optional `IXRegistryAtomicResourceStore.Repl
 implemented by both stock stores. An offset-only store supports initial uploads, but the registrar
 must first remove any **uncommitted** bytes left by a failed upload and failed compensating cleanup.
 If that cleanup still fails, `Close` fails without writing or publishing the retry. Replacing
-**committed** content requires the atomic capability and otherwise returns `Bad_NotSupported`;
-the registrar never deletes established content to emulate atomic replacement.
+**committed** content with different bytes requires the atomic capability and otherwise returns
+`Bad_NotSupported`. An offset-only store can retain identical bytes while the Version advances.
+The registrar never deletes established content to emulate atomic replacement.
 
 `Opc.Ua.WotCon.Server` is a worked example: `WotBlobResourceStore` implements this interface over
 the `{root}/{digest}.bin` layout the WoT registry has always written, so a domain registry can adopt
@@ -769,8 +772,18 @@ This support alone is not a claim of Full, XREG-Federation or WOTC-Federation co
 and mirrored on its generic Version files. The logical `Labels` container forwards mutations to
 the default Version using that Version's epoch. Meta label Methods use `MetaEpoch`, update only Resource Meta, and emit
 `ResourceUpdated`. Adding or removing a Version advances Resource Meta; modifying Version bytes or
-Version labels does not. Repeating an identical label is a no-op; removing a missing label returns
-`Bad_NotFound` without moving owned state or emitting a mutation event.
+Version labels does not.
+
+`AddAttribute` uses the exact label key as the `BrowseName` text. Keys must contain 1 to 512
+Unicode scalar values and no C0 or C1 controls. Invalid keys return `Bad_InvalidArgument`. The
+label value may be empty. Each successful `AddAttribute` advances the owning counter once, even
+when it sets the existing value.
+
+Both Methods check a nonzero `ExpectedEpoch` against the committed counter immediately before
+the update. A stale or unavailable counter returns `Bad_InvalidState`. Zero skips the comparison.
+After that check, `RemoveAttribute` returns `Bad_InvalidArgument` for a missing label, even at the
+maximum counter. A change that would increment `UInt32.MaxValue` returns `Bad_OutOfRange`.
+Rejected calls leave labels, counters and modification times unchanged and emit no mutation event.
 
 ### Native xRegistry events
 

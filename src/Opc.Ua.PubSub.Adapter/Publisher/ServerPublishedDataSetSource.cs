@@ -270,5 +270,4 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
                 "continuing with configured field types and retrying next cycle.")]
         public static partial void MetadataResolutionFailed(this ILogger logger, Exception exception, string? name);
     }
-
 }

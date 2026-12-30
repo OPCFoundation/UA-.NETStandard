@@ -36,6 +36,9 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Creates or retrieves the owner-scoped runtime with an optional image file binder.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The first call selects options and binder; subsequent calls share that runtime.
         /// </remarks>

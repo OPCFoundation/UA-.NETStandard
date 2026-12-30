@@ -279,7 +279,9 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
                 m_createdBefore = Certificate.InstancesCreated;
             }
 
-            // Unlike MemoryManager.Memory, CreateMemory does not call GetSpan to obtain a length.
+            /// <summary>
+            /// Unlike MemoryManager.Memory, CreateMemory does not call GetSpan to obtain a length.
+            /// </summary>
             public ReadOnlyMemory<byte> Input => CreateMemory(m_input?.Length ?? 1);
 
             public InvalidOperationException Failure { get; } =

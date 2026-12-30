@@ -12,8 +12,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.Security.Certificates;
 
 namespace Opc.Ua.OpenUsd.Connector
@@ -25,9 +25,9 @@ namespace Opc.Ua.OpenUsd.Connector
     /// streams live values into a <see cref="UsdFileSink"/> (an override <c>live.usda</c>).
     /// With <c>--view</c> it additionally opens a viewport on the composed stage and fans
     /// the same values into it, so the twin animates on screen in the same process.
-    /// Invoked as <c>Opc.Ua.OpenUsd.Connector [--server &lt;url&gt;] [--out &lt;live.usda&gt;]
+    /// Invoked as <code>Opc.Ua.OpenUsd.Connector [--server &lt;url&gt;] [--out &lt;live.usda&gt;]
     /// [--seconds N] [--view] [--camera &lt;primPath&gt;]
-    /// [--renderer &lt;Auto|Storm|D3D12|Vulkan&gt;]</c>. Absent <c>--camera</c>, the
+    /// [--renderer &lt;Auto|Storm|D3D12|Vulkan&gt;]</code>. Absent <c>--camera</c>, the
     /// viewport opens on the first camera the served stage authors.
     /// </summary>
     public static class OpenUsdConnectorRunner
@@ -124,7 +124,12 @@ namespace Opc.Ua.OpenUsd.Connector
             }
         }
 
-        // Excluded because this opens a live OPC UA Session against a running server and the parser decisions are tested.
+        /// <summary>
+        /// Runs the connector against a live OPC UA server.
+        /// </summary>
+        /// <param name="args">The connector command-line arguments.</param>
+        /// <returns>The process exit code.</returns>
+        /// <remarks>Command-line parsing is tested separately from the live session.</remarks>
         [ExcludeFromCodeCoverage]
         public static async Task<int> RunAsync(string[] args)
         {
@@ -518,11 +523,13 @@ namespace Opc.Ua.OpenUsd.Connector
                     out commandValue);
         }
 
-        // Writes a self-contained stage.usda that composes the connector's live override
-        // over every server-delivered root layer, all now local in the cache directory.
-        // Every sublayer it authors is the cache-relative path of a root layer that
-        // TryValidateFetchedClosure inspected, and live.usda is recreated empty, so the
-        // stage cannot pull in anything that was not checked in this run.
+        /// <summary>
+        /// Writes a self-contained stage.usda that composes the connector's live override
+        /// over every server-delivered root layer, all now local in the cache directory.
+        /// Every sublayer it authors is the cache-relative path of a root layer that
+        /// TryValidateFetchedClosure inspected, and live.usda is recreated empty, so the
+        /// stage cannot pull in anything that was not checked in this run.
+        /// </summary>
         internal static bool TryWriteStageUsda(
             string cacheDir,
             IReadOnlyList<OpenUsdConnector.FetchedAsset> fetched,
@@ -552,7 +559,9 @@ namespace Opc.Ua.OpenUsd.Connector
                 }
                 string full = Path.GetFullPath(asset.LocalPath);
                 string? relative = GetCacheRelativePath(cacheRoot, full);
-                if (relative == null || !closure.Contains(full) ||
+
+                if (relative == null ||
+                    !closure.Contains(full) ||
                     !full.EndsWith(".usda", StringComparison.OrdinalIgnoreCase) ||
                     !UsdAssetPaths.IsSafeRelativePath(relative))
                 {
@@ -746,7 +755,7 @@ namespace Opc.Ua.OpenUsd.Connector
             OpenUsdConnectorOptions? connectorOptions,
             ITelemetryContext telemetry)
         {
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, fileSink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, fileSink, enableCommands);
             try
@@ -856,7 +865,9 @@ namespace Opc.Ua.OpenUsd.Connector
                     string? target = UsdAssetPaths.IsSafeRelativePath(assetPath)
                         ? UsdAssetPaths.Resolve(full, assetPath)
                         : null;
-                    if (target == null || !files.Contains(target) ||
+
+                    if (target == null ||
+                        !files.Contains(target) ||
                         (!target.EndsWith(".usda", StringComparison.OrdinalIgnoreCase) && !IsImageTexture(target)))
                     {
                         refusal = $"The served layer '{asset.Identifier}' references '{assetPath}', which is " +
@@ -886,7 +897,9 @@ namespace Opc.Ua.OpenUsd.Connector
                 code == StatusCodes.BadSecurityChecksFailed;
         }
 
-        // Excluded because it writes to the operator's trusted certificate store after a live connect.
+        /// <summary>
+        /// Excluded because it writes to the operator's trusted certificate store after a live connect.
+        /// </summary>
         [ExcludeFromCodeCoverage]
         private static async Task PersistTrustedServerCertificateAsync(
             ApplicationConfiguration config, TrustOnFirstUse trust, string pkiRoot)
@@ -995,7 +1008,7 @@ namespace Opc.Ua.OpenUsd.Connector
             OpenUsdConnectorOptions? connectorOptions,
             ITelemetryContext telemetry)
         {
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, sink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, sink, enableCommands);
             try
@@ -1138,7 +1151,7 @@ namespace Opc.Ua.OpenUsd.Connector
             var sink = new CompositeUsdSink(
                 fileSink,
                 new UsdViewportValueSink(stageSink));
-            var connector = connectorOptions != null
+            OpenUsdConnector connector = connectorOptions != null
                 ? new OpenUsdConnector(session, sink, connectorOptions, telemetry)
                 : new OpenUsdConnector(session, sink, enableCommands);
             try
@@ -1161,7 +1174,9 @@ namespace Opc.Ua.OpenUsd.Connector
             }
         }
 
-        // Excluded because issuing the command requires a live connector binding; command-value parsing is tested.
+        /// <summary>
+        /// Excluded because issuing the command requires a live connector binding; command-value parsing is tested.
+        /// </summary>
         [ExcludeFromCodeCoverage]
         private static async Task IssueCommandIfRequestedAsync(
             OpenUsdConnector connector,
@@ -1180,7 +1195,9 @@ namespace Opc.Ua.OpenUsd.Connector
                 : "Command binding not found or write rejected.");
         }
 
-        // Excluded because this closes and disposes a live OPC UA Session plus its certificate manager.
+        /// <summary>
+        /// Excluded because this closes and disposes a live OPC UA Session plus its certificate manager.
+        /// </summary>
         [ExcludeFromCodeCoverage]
         private static async Task CloseAsync(ISession session, ApplicationConfiguration config)
         {
@@ -1189,7 +1206,9 @@ namespace Opc.Ua.OpenUsd.Connector
             await DisposeCertificateManagerAsync(config).ConfigureAwait(false);
         }
 
-        // Excluded because it drains and disposes the live certificate manager.
+        /// <summary>
+        /// Excluded because it drains and disposes the live certificate manager.
+        /// </summary>
         [ExcludeFromCodeCoverage]
         private static async Task DisposeCertificateManagerAsync(ApplicationConfiguration config)
         {
@@ -1245,6 +1264,8 @@ namespace Opc.Ua.OpenUsd.Connector
                 preferredLocales: default,
                 ct: ct).ConfigureAwait(false);
         }
+
+
         /// <summary>
         /// The prim path of the camera a served stage wants a viewer to open on.
         /// </summary>

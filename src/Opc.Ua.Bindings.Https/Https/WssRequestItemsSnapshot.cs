@@ -49,11 +49,13 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Checks both middleware results and principals assigned directly by the host.
         /// </summary>
-        internal static bool HasAuthenticationState(HttpContext context) =>
-            context.Features.Get<AuthenticationAttempt>() != null ||
+        internal static bool HasAuthenticationState(HttpContext context)
+        {
+            return context.Features.Get<AuthenticationAttempt>() != null ||
             context.Features.Get<IAuthenticationFeature>() != null ||
             context.Features.Get<IAuthenticateResultFeature>() != null ||
             context.User.Identities.Any(static identity => identity.IsAuthenticated);
+        }
 
         /// <summary>
         /// Identifies scalar values safe to share between isolated requests and tickets.

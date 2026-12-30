@@ -23,7 +23,6 @@ namespace UaLens.Tests.Subscriptions;
 
 public sealed partial class ChannelV2EngineAdapterTests
 {
-
     private static MonitoredItemConfig Item(int id, bool events = false)
     {
         return new MonitoredItemConfig

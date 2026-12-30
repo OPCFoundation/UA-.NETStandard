@@ -346,8 +346,9 @@ internal sealed class BenchTopology : IAsyncDisposable
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     NodeId node = pool[slot % pool.Count];
-                    string key = "bench-" + Interlocked.Increment(ref m_itemKeySeq)
-                        .ToString(CultureInfo.InvariantCulture);
+                    string key = "bench-" +
+                        Interlocked.Increment(ref m_itemKeySeq)
+                            .ToString(CultureInfo.InvariantCulture);
                     IBenchItem? item;
                     try
                     {

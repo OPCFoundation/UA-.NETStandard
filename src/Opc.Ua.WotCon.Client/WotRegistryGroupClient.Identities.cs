@@ -22,10 +22,10 @@ namespace Opc.Ua.WotCon.Client
         /// <summary>
         /// Creates a TD Resource/Version from its exact ThingId using the generated typed Method.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="thingId">The thing ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRegistryResourceAllocation> CreateThingDescriptionResourceAsync(
             string thingId,
             string versionId = "",
@@ -39,10 +39,10 @@ namespace Opc.Ua.WotCon.Client
         /// <summary>
         /// Creates a TM Resource/Version from its exact ModelId using the generated typed Method.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="modelId">The model ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRegistryResourceAllocation> CreateThingModelResourceAsync(
             string modelId,
             string versionId = "",
@@ -56,10 +56,10 @@ namespace Opc.Ua.WotCon.Client
         /// <summary>
         /// Resolves or creates a TD Resource/Version with independent logical and Version creation flags.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="thingId">The thing ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<(WotRegistryResourceAllocation Resource, bool CreatedResource, bool CreatedVersion)>
             GetOrCreateThingDescriptionResourceAsync(
                 string thingId,
@@ -74,10 +74,10 @@ namespace Opc.Ua.WotCon.Client
         /// <summary>
         /// Resolves or creates a TM Resource/Version with independent logical and Version creation flags.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="modelId">The model ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<(WotRegistryResourceAllocation Resource, bool CreatedResource, bool CreatedVersion)>
             GetOrCreateThingModelResourceAsync(
                 string modelId,
@@ -94,10 +94,10 @@ namespace Opc.Ua.WotCon.Client
         /// requests a new Version; returned identifiers are the server's committed allocation.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="sourceId">The source ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<WotRegistryResourceAllocation> CreateDocumentResourceAsync(
             string sourceId,
             string versionId = "",
@@ -113,10 +113,10 @@ namespace Opc.Ua.WotCon.Client
         /// Resolves or creates using this receiver's kind. Empty VersionId selects an existing default.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="sourceId">The source ID.</param>
         /// <param name="versionId">The version ID.</param>
         /// <param name="requestFileOpen">The request-file-open flag supplied by the caller.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<(WotRegistryResourceAllocation Resource, bool CreatedResource, bool CreatedVersion)>
             GetOrCreateDocumentResourceAsync(
                 string sourceId,
@@ -149,8 +149,9 @@ namespace Opc.Ua.WotCon.Client
                 {
                     WotRegistryResourceAllocation result = Allocation(
                         logical, version, resourceId, assignedVersion, handle, createdVersion);
-                    if (!createdVersion && await result.Version.HasContentAsync(
-                        operation?.Owner.Client as ISession ?? Session, ct).ConfigureAwait(false) == false)
+                    if (!createdVersion &&
+                        await result.Version.HasContentAsync(
+                            operation?.Owner.Client as ISession ?? Session, ct).ConfigureAwait(false) == false)
                     {
                         result.Version.MarkPendingStructuralVersion();
                     }

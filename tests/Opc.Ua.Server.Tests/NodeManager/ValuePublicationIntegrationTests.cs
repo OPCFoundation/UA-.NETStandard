@@ -167,7 +167,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             uint subscriptionId = await SubscribeAsync(1, cancellationToken).ConfigureAwait(false);
             await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
-            var item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
+            MonitoredItem item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
             m_manager.Value.Value = 2;
             Task observation = m_manager.WaitForValuePublicationAsync([m_manager.Job], cancellationToken).AsTask();
             Assert.That((await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false))
@@ -193,7 +193,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             uint subscriptionId = await SubscribeAsync(
                 3, cancellationToken, discardOldest: discardOldest).ConfigureAwait(false);
             await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
-            var item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
+            MonitoredItem item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
             item.AsData().QueueValue(new DataValue(10), ServiceResult.Good);
             item.AsData().QueueValue(new DataValue(11), ServiceResult.Good);
             m_manager.Value.Value = 12;
@@ -223,7 +223,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             uint subscriptionId = await SubscribeAsync(
                 3, cancellationToken, discardOldest: discardOldest).ConfigureAwait(false);
             await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
-            var item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
+            MonitoredItem item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
             DateTime timestamp = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             var finalValue = new DataValue(Variant.From(42), StatusCodes.Good, timestamp, timestamp);
             var intermediateValue = new DataValue(Variant.From(11), StatusCodes.Good, timestamp, timestamp);
@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             uint subscriptionId = await SubscribeAsync(
                 2, cancellationToken, discardOldest: discardOldest).ConfigureAwait(false);
             await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
-            var item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
+            MonitoredItem item = m_manager.GetItem(m_monitoredItemIds[subscriptionId]);
             item.AsData().QueueValue(new DataValue(10), ServiceResult.Good);
             item.AsData().QueueValue(new DataValue(11), ServiceResult.Good);
             m_manager.Value.Value = 12;

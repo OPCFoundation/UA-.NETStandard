@@ -440,22 +440,26 @@ public sealed partial class FileSystemWorkflowTests
     private static readonly string[] s_fsNodeLoadRefreshAndFailureReplaceTheExactChildSnapshotExpected =
     [
         "Archive",
-        "counts.csv",
+        "counts.csv"
     ];
+
     private static readonly string[] s_fsNodeLoadRefreshAndFailureReplaceTheExactChildSnapshotExpected2 =
     [
         "dir",
-        "file",
+        "file"
     ];
+
     private static readonly string[] s_fsNodeLoadRefreshAndFailureReplaceTheExactChildSnapshotExpected3 =
     [
         "/Archive",
-        "/counts.csv",
+        "/counts.csv"
     ];
+
     private static readonly string[] s_fsNodeLoadRefreshAndFailureReplaceTheExactChildSnapshotExpected4 =
     [
-        "counts.csv",
+        "counts.csv"
     ];
+
     private static readonly string[] s_fileMetadataUsesWireValuesAndPreservesLastSuccessfulSnapshotOExpected =
     [
         "Size",
@@ -464,24 +468,28 @@ public sealed partial class FileSystemWorkflowTests
         "OpenCount",
         "MimeType",
         "MaxByteStringLength",
-        "LastModifiedTime",
+        "LastModifiedTime"
     ];
+
     private static readonly string[] s_deleteRequiresScopedConsentAndRefreshesTheSelectedParentExpected =
     [
-        "keep.txt",
+        "keep.txt"
     ];
+
     private static readonly string[] s_deleteRequiresScopedConsentAndRefreshesTheSelectedParentExpected2 =
     [
         "target",
-        "keep.txt",
+        "keep.txt"
     ];
+
     private static readonly string[] s_createFolderUsesTheSelectedFilesParentAndOnlyTheAcceptedNameExpected =
     [
         "existing.bin",
-        "Reports",
+        "Reports"
     ];
+
     private static readonly string[] s_createFolderUsesTheSelectedFilesParentAndOnlyTheAcceptedNameExpected2 =
     [
-        "existing.bin",
+        "existing.bin"
     ];
 }

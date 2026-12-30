@@ -71,7 +71,7 @@ namespace Opc.Ua.AI.Tests
             InvokeMethodStateResult result = await InvokeAsync(nm, nm.PrimaryDeploymentId)
                 .ConfigureAwait(false);
 
-            var primaryModel = nm.FindPredefinedNode<ModelState>(ModelOf(nm, nm.PrimaryDeploymentId));
+            ModelState primaryModel = nm.FindPredefinedNode<ModelState>(ModelOf(nm, nm.PrimaryDeploymentId));
 
             Assert.Multiple(() =>
             {
@@ -235,7 +235,7 @@ namespace Opc.Ua.AI.Tests
             AINodeManager nm,
             NodeId deploymentId)
         {
-            var deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
 
             return await deployment.Invoke!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -253,11 +253,11 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         private static NodeId ModelOf(AINodeManager nm, NodeId deploymentId)
         {
-            var deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
             var references = new System.Collections.Generic.List<IReference>();
             deployment.GetReferences(nm.SystemContext, references);
 
-            NodeId usesModel = ExpandedNodeId.ToNodeId(
+            var usesModel = ExpandedNodeId.ToNodeId(
                 Opc.Ua.AI.ReferenceTypeIds.UsesModel,
                 nm.SystemContext.NamespaceUris);
 
@@ -276,7 +276,7 @@ namespace Opc.Ua.AI.Tests
 
         private static uint FailuresOf(AINodeManager nm, NodeId deploymentId)
         {
-            var deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(deploymentId);
             return deployment.ConsecutiveFailures?.Value ?? 0;
         }
 

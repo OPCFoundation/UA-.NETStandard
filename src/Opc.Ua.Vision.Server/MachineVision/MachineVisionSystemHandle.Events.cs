@@ -357,7 +357,7 @@ namespace Opc.Ua.Vision.Server
 
         private void BindConditionMethod(ConditionEntry entry, AddCommentMethodState method)
         {
-            var handler = method.OnCall ??
+            AddCommentMethodStateMethodCallHandler handler = method.OnCall ??
                 throw new InvalidOperationException("The standard condition handler was not initialized.");
             if (ReferenceEquals(method, entry.Condition.Confirm))
             {

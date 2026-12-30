@@ -15,6 +15,9 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// <summary>
         /// Computes the facets for which <paramref name="controller"/> declares the required structure.
         /// </summary>
+        /// <exception cref="System.ArgumentNullException">
+        /// <paramref name="controller"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Clause 12.2 facet rows mix structural requirements with behavioural requirements. This calculator checks
         /// structural evidence available in the materialised address space and the controller capability declaration:

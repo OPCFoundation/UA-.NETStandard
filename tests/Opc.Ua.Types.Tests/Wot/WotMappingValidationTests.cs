@@ -25,7 +25,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true)]
         public void RuntimeMappingNeedsExplicitIdentifierLeniency(bool lenient)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -58,7 +58,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true)]
         public void IdentifierLeniencyDoesNotAcceptMalformedNodeIds(bool lenient)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -124,7 +124,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"My Device (v2) - Test!\"}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             UAObjectType root = (result.Value?.Items?.OfType<UAObjectType>().FirstOrDefault())!;
@@ -150,7 +150,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"!@#$%^&*()=+[]{}|;':,./<>?\"}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             UAObjectType root = (result.Value?.Items?.OfType<UAObjectType>().FirstOrDefault())!;
@@ -168,7 +168,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"MyType\",\"uav:browseName\":\"1:MyType\"," +
                 "\"uav:hasComponent\":[\"nsu=urn:test;i=99\",\"nsu=urn:test;i=100\"]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.Value, Is.Not.Null);
@@ -190,7 +190,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"MyType\",\"uav:browseName\":\"1:MyType\"," +
                 "\"uav:componentOf\":[\"nsu=urn:test;i=50\"]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.Value, Is.Not.Null);
@@ -212,7 +212,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"T\",\"uav:browseName\":\"1:T\"," +
                 "\"links\":[{\"rel\":\"uav:unknownBindingRel\",\"href\":\"urn:x\"}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(
@@ -233,7 +233,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"T\",\"uav:browseName\":\"1:T\"," +
                 "\"links\":[{\"rel\":\"unbound:SomeRel\",\"href\":\"urn:x\",\"uav:refId\":\"i=47\"}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(
@@ -254,7 +254,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:mapToTypeName\":\"not-a-compact-name\"," +
                 "\"uav:mapToType\":\"i=58\"}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(
@@ -275,7 +275,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"T\",\"uav:browseName\":\"1:T\"," +
                 "\"uav:mapToTypeName\":\"ua:BaseObjectType\"}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(
@@ -316,7 +316,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"title\":\"SpeedType\",\"uav:browseName\":\"1:SpeedType\"," +
                 "\"uav:id\":\"nsu=urn:test;i=3001\"}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.Value, Is.Not.Null);

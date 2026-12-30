@@ -95,7 +95,7 @@ namespace OnboardingRegistrar
 
             ApplicationConfiguration configuration = m_configurationFactory() ??
                 throw new InvalidOperationException("The client application configuration is not initialized.");
-            EndpointConfiguration endpointConfiguration = EndpointConfiguration.Create(configuration);
+            var endpointConfiguration = EndpointConfiguration.Create(configuration);
             endpointConfiguration.OperationTimeout = 15000;
             using DiscoveryClient discovery = await DiscoveryClient.CreateAsync(
                 configuration,

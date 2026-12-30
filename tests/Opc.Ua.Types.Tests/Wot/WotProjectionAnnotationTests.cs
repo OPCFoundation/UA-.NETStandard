@@ -21,7 +21,7 @@ namespace Opc.Ua.Types.Tests.Wot
     /// A projection declares affordances; it does not define them. Restating a
     /// schema member would let a view publish a description of a Node that
     /// disagrees with the Node, so the set of members an annotation may carry
-    /// is closed in the same way the <c>uav:select</c> predicate set is.
+    /// is closed in the same way the <c>wot:select</c> predicate set is.
     /// </remarks>
     [TestFixture]
     [Category("WoT")]
@@ -43,6 +43,9 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("\"properties\":{\"nested\":{\"type\":\"number\"}}")]
         [TestCase("\"uav:browseName\":\"pump:Something\"")]
         [TestCase("\"uav:modellingRule\":\"Mandatory\"")]
+        [TestCase("\"uav:semanticId\":\"http://example.com/ontology/Signal\"")]
+        [TestCase("\"uav:metadata\":{\"http://example.com/x\":1}")]
+        [TestCase("\"tm:ref\":\"./types.tm.json#/properties/other\"")]
         public void AForbiddenAnnotationIsReported(string annotation)
         {
             using var document = WotDocument.Parse(
@@ -67,8 +70,6 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("\"description\":\"A condition signal.\"")]
         [TestCase("\"descriptions\":{\"en\":\"A condition signal.\"}")]
         [TestCase("\"@type\":\"http://example.com/ontology/ConditionSignal\"")]
-        [TestCase("\"uav:semanticId\":\"http://example.com/ontology/Signal\"")]
-        [TestCase("\"uav:metadata\":{\"http://example.com/x\":1}")]
         [TestCase("\"forms\":[{\"href\":\"https://example.com/x\"}]")]
         [TestCase("\"security\":\"nosec_sc\"")]
         public void APermittedAnnotationIsAccepted(string annotation)
@@ -140,7 +141,6 @@ namespace Opc.Ua.Types.Tests.Wot
             using var document = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(Projection(
                     "\"title\":\"Condition signal\"," +
-                    "\"uav:semanticId\":\"http://example.com/ontology/Signal\"," +
                     "\"@type\":\"http://example.com/ontology/ConditionSignal\"," +
                     "\"forms\":[{\"href\":\"https://example.com/signal\"," +
                     "\"op\":[\"readproperty\"]}]")));
@@ -162,8 +162,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     speed.GetProperty("title").GetString(),
                     Is.EqualTo("Condition signal"));
                 Assert.That(
-                    speed.GetProperty("uav:semanticId").GetString(),
-                    Is.EqualTo("http://example.com/ontology/Signal"));
+                    speed.GetProperty("@type").EnumerateArray().Select(token => token.GetString()),
+                    Is.EquivalentTo(s_expectedTypes));
                 Assert.That(
                     speed.GetProperty("type").GetString(),
                     Is.EqualTo("number"),
@@ -234,7 +234,7 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// A <c>uav:namePrefix</c> upper-cases the first character of the
+        /// A <c>wot:namePrefix</c> upper-cases the first character of the
         /// source name (OPC 10101-2), so <c>serialNumber</c> and
         /// <c>SerialNumber</c> in one source both become
         /// <c>deviceSerialNumber</c> in the view. Two bulk selections of the
@@ -265,7 +265,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.Multiple(() =>
             {
                 Assert.That(
-                    selected.GetProperty("uav:resolvedFrom").GetString(),
+                    selected.GetProperty("wot:resolvedFrom").GetString(),
                     Does.Contain("/properties/SerialNumber"),
                     "'SerialNumber' sorts before 'serialNumber' by Unicode code point, so " +
                     "the order is total and both implementations keep the same definition.");
@@ -287,26 +287,26 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"tm\":\"https://www.w3.org/2019/wot/tm#\"}]," +
-                "\"@type\":[\"Thing\",\"uav:projection\"]," +
+                "\"@type\":[\"Thing\",\"wot:projection\"]," +
                 "\"id\":\"urn:dev:opcua:view:annotations\"," +
                 "\"title\":\"Annotation view\"," +
-                "\"uav:scenario\":\"http://example.com/scenario/Annotations\"," +
+                "\"wot:scenario\":\"http://example.com/scenario/Annotations\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"security\":\"nosec_sc\"," +
-                "\"uav:projects\":[{\"uav:sourceName\":\"pump\"," +
+                "\"wot:projects\":[{\"wot:sourceName\":\"pump\"," +
                 "\"href\":\"./source.jsonld\",\"type\":\"application/td+json\"," +
-                "\"uav:routing\":\"" +
+                "\"wot:routing\":\"" +
                 routing +
                 "\"}]," +
                 "\"properties\":{\"pumpSpeed\":{" +
-                "\"tm:ref\":\"./source.jsonld#/properties/pumpSpeed\"," +
+                "\"wot:ref\":\"./source.jsonld#/properties/pumpSpeed\"," +
                 annotation +
                 "}}}";
         }
 
         /// <summary>
         /// A source whose two property affordances differ only in the case of
-        /// their first character, so a <c>uav:namePrefix</c> gives both the
+        /// their first character, so a <c>wot:namePrefix</c> gives both the
         /// same name in the view.
         /// </summary>
         private const string CollidingSourceJson =
@@ -333,16 +333,16 @@ namespace Opc.Ua.Types.Tests.Wot
             "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
             "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
             "\"tm\":\"https://www.w3.org/2019/wot/tm#\"}]," +
-            "\"@type\":[\"Thing\",\"uav:projection\"]," +
+            "\"@type\":[\"Thing\",\"wot:projection\"]," +
             "\"id\":\"urn:dev:opcua:view:prefixed\"," +
             "\"title\":\"Prefixed view\"," +
-            "\"uav:scenario\":\"http://example.com/scenario/Prefixed\"," +
+            "\"wot:scenario\":\"http://example.com/scenario/Prefixed\"," +
             "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
             "\"security\":\"nosec_sc\"," +
-            "\"uav:projects\":[{\"uav:sourceName\":\"device\"," +
+            "\"wot:projects\":[{\"wot:sourceName\":\"device\"," +
             "\"href\":\"./collide.jsonld\",\"type\":\"application/td+json\"," +
-            "\"uav:routing\":\"source\",\"uav:namePrefix\":\"device\"," +
-            "\"uav:selectAll\":true}]}";
+            "\"wot:routing\":\"source\",\"wot:namePrefix\":\"device\"," +
+            "\"wot:selectAll\":true}]}";
 
         private const string SourceJson =
             "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
@@ -389,7 +389,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Encoding.UTF8.GetBytes(Projection(annotation)));
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
 
             Assert.Multiple(() =>
             {
@@ -435,5 +435,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(WotProjection.IsProjection(view), Is.False);
             });
         }
+
+        private static readonly string[] s_expectedTypes =
+            ["uav:variable", "http://example.com/ontology/ConditionSignal"];
     }
 }

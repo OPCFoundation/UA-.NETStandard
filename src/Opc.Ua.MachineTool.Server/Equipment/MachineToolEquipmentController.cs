@@ -56,7 +56,10 @@ namespace Opc.Ua.MachineTool.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask DisposeAsync() => m_publisher.DisposeAsync();
+        public ValueTask DisposeAsync()
+        {
+            return m_publisher.DisposeAsync();
+        }
 
         /// <summary>
         /// Gets whether this execution is a staging or publication callback owned by the module.
@@ -76,8 +79,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Gets the actual prospective tools for sibling prognosis validation, including newly created subtypes.
         /// </summary>
-        internal Dictionary<string, ToolNodes> GetPreparedTools(PreparedUpdate prepared) =>
-            prepared.Batch.Tools ?? m_tools;
+        internal Dictionary<string, ToolNodes> GetPreparedTools(PreparedUpdate prepared)
+        {
+            return prepared.Batch.Tools ?? m_tools;
+        }
 
         /// <summary>
         /// Runs a direct transaction using the same staging and lifecycle as the containing runtime.
@@ -105,8 +110,9 @@ namespace Opc.Ua.MachineTool.Server
             {
                 return;
             }
-            ToolListState list = State.Tools ?? m_context.Context.CreateInstanceOfToolListType(
-                State, ModelName(BrowseNames.Tools));
+            ToolListState list = State.Tools ??
+                m_context.Context.CreateInstanceOfToolListType(
+                    State, ModelName(BrowseNames.Tools));
             batch.Root = list;
             batch.ReportChanges = Has(MachineToolFeatures.DynamicTools);
             if (State.Tools == null)
@@ -131,7 +137,8 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     m_publisher.Remove(batch, previous.State);
                 }
-                else if (!next.ContainsKey(key) && previous.Parent is MultiToolState multi &&
+                else if (!next.ContainsKey(key) &&
+                    previous.Parent is MultiToolState multi &&
                     next.ContainsKey(multi.BrowseName.Name!))
                 {
                     m_publisher.Remove(batch, previous.State);
@@ -203,7 +210,7 @@ namespace Opc.Ua.MachineTool.Server
             Batch batch, BaseObjectState parent, QualifiedName name, MachineToolTool observation,
             CancellationToken cancellationToken)
         {
-            BaseToolState? existing = parent.FindChild(m_context.Context, name) as BaseToolState;
+            var existing = parent.FindChild(m_context.Context, name) as BaseToolState;
             switch (observation.Kind)
             {
                 case MachineToolToolKind.Tool:
@@ -275,9 +282,9 @@ namespace Opc.Ua.MachineTool.Server
             {
                 node.AddLocation(m_context.Context);
             }
-            if ((node.Identifier != null) != (observation.Identifier != null) ||
-                (node.Name != null) != (observation.Name != null) ||
-                (node.Location != null) != (observation.Location != null))
+            if (node.Identifier != null != (observation.Identifier != null) ||
+                node.Name != null != (observation.Name != null) ||
+                node.Location != null != (observation.Location != null))
             {
                 throw Invalid("The factory selected a base-tool member without its provider observation.");
             }
@@ -300,10 +307,10 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     tool.AddToolLife(m_context.Context);
                 }
-                if ((tool.ControlIdentifier2 != null) != control.ControlIdentifier2.HasValue ||
-                    (tool.LastUsage != null) != !control.LastUsage.IsNull ||
-                    (tool.PlannedForOperating != null) != control.PlannedForOperating.HasValue ||
-                    (tool.ToolLife != null) != (observation.Life.Count > 0))
+                if (tool.ControlIdentifier2 != null != control.ControlIdentifier2.HasValue ||
+                    tool.LastUsage != null != !control.LastUsage.IsNull ||
+                    tool.PlannedForOperating != null != control.PlannedForOperating.HasValue ||
+                    tool.ToolLife != null != (observation.Life.Count > 0))
                 {
                     throw Invalid("Every selected ToolType member needs an explicit provider observation.");
                 }
@@ -364,7 +371,7 @@ namespace Opc.Ua.MachineTool.Server
             {
                 QualifiedName name = LifeName(value);
                 expected.Add(name);
-                ToolLifeState? life = tool.ToolLife!.FindChild(m_context.Context, name) as ToolLifeState;
+                var life = tool.ToolLife!.FindChild(m_context.Context, name) as ToolLifeState;
                 if (life == null)
                 {
                     if (!created)
@@ -409,14 +416,15 @@ namespace Opc.Ua.MachineTool.Server
                         life.AddLimitValue(m_context.Context);
                     }
                 }
-                if ((life.StartValue != null) != !value.StartValue.IsNull ||
-                    (life.WarningValue != null) != !value.WarningValue.IsNull ||
-                    (life.LimitValue != null) != !value.LimitValue.IsNull)
+                if (life.StartValue != null != !value.StartValue.IsNull ||
+                    life.WarningValue != null != !value.WarningValue.IsNull ||
+                    life.LimitValue != null != !value.LimitValue.IsNull)
                 {
                     throw Invalid("A tool-life optional member has no matching provider sample.");
                 }
-                if (!value.Value.WrappedValue.IsNull && !m_context.Context.TypeTable.IsTypeOf(
-                    new NodeId((uint)value.Value.WrappedValue.TypeInfo.BuiltInType), life.DataType))
+                if (!value.Value.WrappedValue.IsNull &&
+                    !m_context.Context.TypeTable.IsTypeOf(
+                        new NodeId((uint)value.Value.WrappedValue.TypeInfo.BuiltInType), life.DataType))
                 {
                     throw Invalid("The numeric representation does not match the derived tool-life declaration.");
                 }
@@ -491,20 +499,27 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Resolves a mandatory generated MachineTool-qualified scalar.
         /// </summary>
-        private BaseVariableState Child(NodeState parent, string name) =>
-            parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
-                throw Invalid($"A generated equipment node has no mandatory {name}.");
+        private BaseVariableState Child(NodeState parent, string name)
+        {
+            return parent.FindChild(m_context.Context, ModelName(name)) as BaseVariableState ??
+            throw Invalid($"A generated equipment node has no mandatory {name}.");
+        }
 
         /// <summary>
         /// Qualifies a standard MachineTool browse name.
         /// </summary>
-        private QualifiedName ModelName(string name) =>
-            new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        private QualifiedName ModelName(string name)
+        {
+            return new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        }
 
         /// <summary>
         /// Qualifies an application slot key.
         /// </summary>
-        private QualifiedName InstanceName(string name) => new(name, m_context.InstanceNamespaceIndex);
+        private QualifiedName InstanceName(string name)
+        {
+            return new(name, m_context.InstanceNamespaceIndex);
+        }
 
         /// <summary>
         /// Resolves a life entry's explicitly selected namespace.
@@ -523,7 +538,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Tests an explicitly selected equipment capability.
         /// </summary>
-        private bool Has(MachineToolFeatures feature) => (m_options.Features & feature) != 0;
+        private bool Has(MachineToolFeatures feature)
+        {
+            return (m_options.Features & feature) != 0;
+        }
 
         /// <summary>
         /// An actual generated tool and the immutable observation which selected its schema.

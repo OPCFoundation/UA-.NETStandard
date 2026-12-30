@@ -25,7 +25,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             string json = await PkiTools.GetPkiStorePathsAsync(
                 McpTestEnvironment.SessionManager).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(root.TryGetProperty("error", out _), Is.False);
@@ -55,7 +55,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 store).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
             JsonElement certificates = GetRequiredProperty(root, "certificates");
 
@@ -90,8 +90,8 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 kMissingThumbprint).ConfigureAwait(false);
 
-            using JsonDocument trustDocument = JsonDocument.Parse(trustJson);
-            using JsonDocument removeDocument = JsonDocument.Parse(removeJson);
+            using var trustDocument = JsonDocument.Parse(trustJson);
+            using var removeDocument = JsonDocument.Parse(removeJson);
 
             Assert.That(
                 GetRequiredProperty(trustDocument.RootElement, "error").GetBoolean(),
@@ -130,7 +130,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     McpTestEnvironment.SessionManager,
                     certificate.Thumbprint).ConfigureAwait(false);
 
-                using JsonDocument trustDocument = JsonDocument.Parse(trustJson);
+                using var trustDocument = JsonDocument.Parse(trustJson);
                 JsonElement trustRoot = trustDocument.RootElement;
 
                 Assert.That(
@@ -146,7 +146,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     McpTestEnvironment.SessionManager,
                     certificate.Thumbprint).ConfigureAwait(false);
 
-                using JsonDocument removeDocument = JsonDocument.Parse(removeJson);
+                using var removeDocument = JsonDocument.Parse(removeJson);
                 Assert.That(
                     GetRequiredProperty(removeDocument.RootElement, "success")
                         .GetBoolean(),

@@ -176,7 +176,7 @@ namespace Opc.Ua.Robotics.Tests
             ErrorPolicyEnum leftPolicy, ErrorPolicyEnum rightPolicy, bool cancelRecovery)
         {
             IntentControllerHostOptions options = DefaultOptions();
-            options.RetainedTerminalOperations = 1;
+            options.MaxHeldOperations = 5;
             HostHarness harness = CreateHost(options);
             harness.Executor.MaxConcurrentIntents = 2;
             harness.Executor.CanCancelHandler = execution => execution.IntentId == "undo-left";

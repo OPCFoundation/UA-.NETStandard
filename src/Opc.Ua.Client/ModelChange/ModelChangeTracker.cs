@@ -581,8 +581,8 @@ namespace Opc.Ua.Client.ModelChange
             // the standard control record, without discovery or changing the event.
             if (entry.CapturePolicy is not ComplexValueOrigin origin ||
                 (entry.TypeId != DataTypeIds.ModelChangeStructureDataType &&
-                entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultBinary &&
-                entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultXml))
+                    entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultBinary &&
+                    entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultXml))
             {
                 return null;
             }

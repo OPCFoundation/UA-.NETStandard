@@ -68,7 +68,7 @@ namespace Opc.Ua.GMS.Tests
             Dictionary<NodeId, NodeState> nodes = LoadNodes(context);
             XElement root = ReadModel();
             string[] namespaces = ReadNamespaces(root);
-            Dictionary<string, string> aliases = root.Element(s_ns + "Aliases")!.Elements()
+            var aliases = root.Element(s_ns + "Aliases")!.Elements()
                 .ToDictionary(alias => (string)alias.Attribute("Alias")!, alias => alias.Value);
             var missing = new List<string>();
 
@@ -110,7 +110,7 @@ namespace Opc.Ua.GMS.Tests
             Dictionary<NodeId, NodeState> nodes = LoadNodes(context);
             XElement root = ReadModel();
             string[] namespaces = ReadNamespaces(root);
-            Dictionary<string, string> aliases = root.Element(s_ns + "Aliases")!.Elements()
+            var aliases = root.Element(s_ns + "Aliases")!.Elements()
                 .ToDictionary(alias => (string)alias.Attribute("Alias")!, alias => alias.Value);
 
             foreach (XElement declaration in root.Elements().Where(node =>

@@ -224,7 +224,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 }
                 ServiceResult validation = WotEndpointValidator.Validate(
                     candidate.EndpointUrl, request.EndpointPolicy, out Uri? normalized);
-                if (ServiceResult.IsBad(validation) || normalized is null ||
+                if (ServiceResult.IsBad(validation) ||
+                    normalized is null ||
                     string.IsNullOrEmpty(normalized.Host))
                 {
                     continue;

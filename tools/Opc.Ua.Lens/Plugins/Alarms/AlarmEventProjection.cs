@@ -79,7 +79,8 @@ internal sealed class AlarmEventProjection
     public AlarmUpdate Decode(ArrayOf<Variant> fields, uint partitionId)
     {
         if (fields.Count != Filter.SelectClauses.Count ||
-            !fields[m_eventTypeIndex].TryGetValue(out NodeId eventType) || eventType.IsNull)
+            !fields[m_eventTypeIndex].TryGetValue(out NodeId eventType) ||
+            eventType.IsNull)
         {
             return Invalid(partitionId, "An event did not match the selected alarm field layout.");
         }
@@ -99,7 +100,8 @@ internal sealed class AlarmEventProjection
         {
             return Invalid(partitionId, "The server reported EventQueueOverflow; condition state may be missing.");
         }
-        if (!fields[ConditionIdIndex].TryGetValue(out NodeId conditionId) || conditionId.IsNull ||
+        if (!fields[ConditionIdIndex].TryGetValue(out NodeId conditionId) ||
+            conditionId.IsNull ||
             !fields[m_branchIdIndex].TryGetValue(out NodeId branchId) ||
             !fields[m_retainIndex].TryGetValue(out bool retain))
         {
@@ -127,9 +129,12 @@ internal sealed class AlarmEventProjection
             decoded = m_registry.DecodeAs(family, values);
         }
         if (decoded is not ConditionTypeRecord condition ||
-            condition.EventId.IsNull || condition.EventId.Length is 0 or > AlarmLimits.EventIdLength ||
-            !IsBounded(conditionId) || !IsBounded(branchId) ||
-            !IsBounded(condition.SourceNode) || !IsBounded(eventType))
+            condition.EventId.IsNull ||
+            condition.EventId.Length is 0 or > AlarmLimits.EventIdLength ||
+            !IsBounded(conditionId) ||
+            !IsBounded(branchId) ||
+            !IsBounded(condition.SourceNode) ||
+            !IsBounded(eventType))
         {
             return Invalid(partitionId, "An alarm's identifiers were missing or exceeded document limits.");
         }
@@ -184,7 +189,8 @@ internal sealed class AlarmEventProjection
         for (int i = 0; i < m_registry.StandardFields.Length; i++)
         {
             QualifiedName[] path = m_registry.StandardFields[i];
-            if (path.Length == (child is null ? 1 : 2) && path[0].Name == name &&
+            if (path.Length == (child is null ? 1 : 2) &&
+                path[0].Name == name &&
                 (child is null || path[1].Name == child))
             {
                 return i;

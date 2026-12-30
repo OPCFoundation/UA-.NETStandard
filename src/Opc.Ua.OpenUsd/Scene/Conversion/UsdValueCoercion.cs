@@ -336,7 +336,6 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return UsdValue.FromArray(grouped.ToArrayOf());
         }
 
-
         private static bool TryScalar(UsdValue value, BuiltInType elementType, out Variant result)
         {
             result = default;

@@ -179,7 +179,7 @@ namespace Opc.Ua.ECM.IntegrationTests
             await using var streaming = new StreamingSubscription(manager!);
             int stage = 0;
             var observed = new List<byte>();
-            await foreach (var value in m_client.Standby.StandbyManagementStatusVariable()
+            await foreach (ClientRead<byte> value in m_client.Standby.StandbyManagementStatusVariable()
                 .ObserveAsync(streaming, cancellationToken: timeout.Token).ConfigureAwait(false))
             {
                 Assert.That(value.DataValue.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -259,7 +259,7 @@ namespace Opc.Ua.ECM.IntegrationTests
         [Test]
         public async Task StandaloneWolDiscoveryAndSleepUseGeneratedProxy()
         {
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
             var found = new List<EcmWolClient>();
             await foreach (EcmWolClient client in EcmWolClient.DiscoverAsync(
                 m_session, deviceSet, NUnitTelemetryContext.Create()).ConfigureAwait(false))
@@ -323,7 +323,7 @@ namespace Opc.Ua.ECM.IntegrationTests
                     return new ValueTask<bool>(true);
                 },
                 cancellationToken: timeout.Token).ConfigureAwait(false);
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
             EcmMeasurementClient? discovered = null;
             await foreach (EcmMeasurementClient candidate in EcmMeasurementClient.DiscoverAsync(
                 m_session, deviceSet, NUnitTelemetryContext.Create(), timeout.Token).ConfigureAwait(false))
@@ -348,7 +348,7 @@ namespace Opc.Ua.ECM.IntegrationTests
             Assert.That(activePower.DataValue.StatusCode, Is.EqualTo(StatusCodes.UncertainLastUsableValue));
             Assert.That(activePower.DataValue.SourceTimestamp, Is.EqualTo((DateTimeUtc)acquired));
 
-            var dcCurrent = await discovered.DcCurrent.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<float> dcCurrent = await discovered.DcCurrent.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(dcCurrent.HasValue, Is.True);
             Assert.That(dcCurrent.Value, Is.EqualTo(24.75f));
             Assert.That(dcCurrent.DataValue.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -395,9 +395,9 @@ namespace Opc.Ua.ECM.IntegrationTests
             Assert.That(start.Value, Is.EqualTo((DateTimeUtc)restarted));
             export = await client.AcActiveEnergyTotalExportLp.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(export.Value, Is.Zero);
-            var power = await client.AcActivePowerTotal.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<float> power = await client.AcActivePowerTotal.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(power.Value, Is.EqualTo(15.5f));
-            var tag = await client.ApplicationTag.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<string> tag = await client.ApplicationTag.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(tag.Value, Is.EqualTo("statistics/initial"));
         }
 
@@ -427,8 +427,8 @@ namespace Opc.Ua.ECM.IntegrationTests
                 Reading(BrowseNames.AcReactiveEnergyTotalImportHp, Variant.From(4.0000004d), DoubleType(), acquired));
             EcmMeasurementClient client = await CreateMeasurementAsync(provider, timeout.Token).ConfigureAwait(false);
 
-            var voltage = await client.AcVoltagePe.ReadAsync(timeout.Token).ConfigureAwait(false);
-            var lines = await client.AcVoltagePp.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<AcPeDataType> voltage = await client.AcVoltagePe.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<AcPpDataType> lines = await client.AcVoltagePp.ReadAsync(timeout.Token).ConfigureAwait(false);
             var factor = await client.AcPowerFactorPe.ReadAsync(timeout.Token).ConfigureAwait(false);
             var exported = await client.AcActiveEnergyTotalExportHp.ReadAsync(timeout.Token).ConfigureAwait(false);
 
@@ -461,8 +461,8 @@ namespace Opc.Ua.ECM.IntegrationTests
                 Reading(BrowseNames.DcRelativeCharge, Variant.From(80f), FloatType(), started));
             EcmMeasurementClient client = await CreateMeasurementAsync(provider, timeout.Token).ConfigureAwait(false);
 
-            var power = await client.DcActivePower.ReadAsync(timeout.Token).ConfigureAwait(false);
-            var charge = await client.DcRelativeCharge.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<float> power = await client.DcActivePower.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<float> charge = await client.DcRelativeCharge.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(power.Value, Is.EqualTo(480f));
             Assert.That(charge.Value, Is.EqualTo(80f));
 
@@ -501,7 +501,7 @@ namespace Opc.Ua.ECM.IntegrationTests
             Assert.That(modelIndex, Is.GreaterThanOrEqualTo(0));
             Assert.That(client.MeasurementPoint.ObjectId.NamespaceIndex, Is.Not.EqualTo((ushort)modelIndex));
             Assert.That(client.MeasurementPoint.ObjectId.NamespaceIndex, Is.EqualTo(m_manager.InstanceNamespaceIndex));
-            var voltage = await client.DcVoltage.ReadAsync(timeout.Token).ConfigureAwait(false);
+            ClientRead<float> voltage = await client.DcVoltage.ReadAsync(timeout.Token).ConfigureAwait(false);
             Assert.That(voltage.Value, Is.EqualTo(3f));
         }
 
@@ -521,7 +521,7 @@ namespace Opc.Ua.ECM.IntegrationTests
                     return new ValueTask<bool>(true);
                 },
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Di.ObjectIds.DeviceSet, m_session.NamespaceUris);
             await foreach (EcmMeasurementClient candidate in EcmMeasurementClient.DiscoverAsync(
                 m_session, deviceSet, NUnitTelemetryContext.Create(), cancellationToken).ConfigureAwait(false))
             {
@@ -742,7 +742,8 @@ namespace Opc.Ua.ECM.IntegrationTests
             private static bool IsStatistic(string name)
             {
                 return name.Contains("Energy", StringComparison.Ordinal) ||
-                    name == BrowseNames.DcElectricalCharge || name == BrowseNames.DcRelativeCharge;
+                    name == BrowseNames.DcElectricalCharge ||
+                    name == BrowseNames.DcRelativeCharge;
             }
 
             /// <summary>The StartTime before the first reset.</summary>
@@ -754,6 +755,7 @@ namespace Opc.Ua.ECM.IntegrationTests
             /// <summary>The current readings.</summary>
             private EcmMeasurementReading[] m_readings;
         }
+
         /// <summary>
         /// Advances provider time without timing-dependent physical transitions.
         /// </summary>

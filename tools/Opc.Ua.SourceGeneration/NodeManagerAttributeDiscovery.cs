@@ -165,7 +165,7 @@ namespace Opc.Ua.SourceGeneration
                     is TypeDeclarationSyntax tds &&
                     tds.Modifiers.Any(SyntaxKind.PartialKeyword));
 
-            LocationInfo location = LocationInfo.From(symbol.Locations.FirstOrDefault());
+            var location = LocationInfo.From(symbol.Locations.FirstOrDefault());
 
             // The generated manager and factory are emitted as top-level
             // types of the class's namespace, so a nested or generic class

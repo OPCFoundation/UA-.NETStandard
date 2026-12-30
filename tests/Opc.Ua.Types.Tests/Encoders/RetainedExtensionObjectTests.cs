@@ -36,7 +36,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var optedIn = new ServiceMessageContext(eager, eager.Telemetry) { ExtensionObjectCapturePolicy = policy };
             var copy = new ServiceMessageContext(optedIn, eager.Telemetry);
             optedIn.ExtensionObjectCapturePolicy = null;
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(eager.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(eager.Telemetry);
             unknown.ExtensionObjectCapturePolicy = policy;
             Argument argument = CreateArgument();
             byte[] wire = Encode(encoding, eager, e => e.WriteExtensionObject("F", new ExtensionObject(argument)));
@@ -272,7 +272,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext();
             byte[] wire = Encode(
                 encoding, context, e => e.WriteExtensionObject("F", new ExtensionObject(CreateArgument())));
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(context.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(context.Telemetry);
             unknown.ExtensionObjectCapturePolicy = new Policy { VariantsOnly = true };
             using IDecoder decoder = Open(encoding, unknown, wire, parser);
             ServiceResultException? failure = Assert.Throws<ServiceResultException>(
@@ -344,7 +344,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.MaxEncodingNestingLevels = 4;
             const string field = "\"Value\":{\"UaType\":16,\"Value\":\"<a><b><c/></b></a>\"}";
             string json = "{\"F\":{\"UaTypeId\":\"i=88901\"," +
-                (separateBody ? "\"UaBody\":{" + field + "}" : field) + "}}";
+                (separateBody ? "\"UaBody\":{" + field + "}" : field) +
+                "}}";
             using var decoder = new JsonDecoder(json, context, new JsonDecoderOptions { ParseStrict = false });
             ExtensionObject retained = decoder.ReadExtensionObject("F");
             Assert.That(retained.TryDecodeRetained(context, out IEncodeable? value), Is.True);
@@ -497,7 +498,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void CompactJsonRetainsDefaultInstanceBeforeDiscovery()
         {
             ServiceMessageContext known = CreateContext();
-            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
+            var unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
             var policy = new Policy();
             known.ExtensionObjectCapturePolicy = policy;
             unknown.ExtensionObjectCapturePolicy = policy;
@@ -605,7 +606,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void UnvisitableParentCannotHideANestedCapture()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.Factory.AddEncodeableType(typeof(JsonAuditRegressionTests.Wrapper));
             context.ExtensionObjectCapturePolicy = new Policy();
             using var decoder = new JsonDecoder(
@@ -741,7 +742,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var budget = new DecoderRecoveries();
             int limit = BinaryDecoder.GetEncodeableLimit(context, bytes.Length);
             Assert.That(budget.TryCountEncodeables(limit - 1, limit), Is.True);
-            ExtensionObject body = ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
+            var body = ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
                 argument.BinaryEncodingId, ByteString.From(bytes), new Policy(), recoveries: budget));
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<IEncodeable?> first = ResolveAsync();
@@ -879,26 +880,32 @@ namespace Opc.Ua.Types.Tests.Encoders
             /// Gets a value indicating whether capture is restricted to extension objects inside Variants.
             /// </summary>
             public bool VariantsOnly { get; init; }
+
             /// <summary>
             /// Gets the policy to attach to matching bodies instead of this selector.
             /// </summary>
             public Policy? Selected { get; init; }
+
             /// <summary>
             /// Gets or sets whether forwarding must fail with an encoding error.
             /// </summary>
             public bool RejectWrites { get; set; }
+
             /// <summary>
             /// Gets the number of forwarding attempts accepted by the policy.
             /// </summary>
             public int Writes { get; private set; }
+
             /// <summary>
             /// Gets the field name supplied on the most recent capture decision.
             /// </summary>
             public string? LastField { get; private set; }
+
             /// <summary>
             /// Gets the type identifier from the last accepted forwarding attempt.
             /// </summary>
             public ExpandedNodeId WrittenId { get; private set; }
+
             /// <summary>
             /// Gets the body encoding from the last accepted forwarding attempt.
             /// </summary>

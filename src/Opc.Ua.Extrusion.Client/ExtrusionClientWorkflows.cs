@@ -38,6 +38,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the actual extrusion-specific Machinery item state, including its execution submachine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ExtrusionMachineryItemState_StateMachineTypeClient> ItemStateAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -46,8 +49,9 @@ namespace Opc.Ua.Extrusion.Client
             {
                 throw new ArgumentNullException(nameof(device));
             }
-            var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw Missing("MachineryBuildingBlocks");
+            FolderTypeClient blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
+                .ConfigureAwait(false) ??
+                throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
                 blocks, Machinery.Namespaces.Machinery, Machinery.BrowseNames.MachineryItemState, cancellationToken)
                 .ConfigureAwait(false);
@@ -59,6 +63,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the independent Machinery operation-mode state machine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<MachineryOperationModeStateMachineTypeClient> OperationModeAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -67,8 +74,9 @@ namespace Opc.Ua.Extrusion.Client
             {
                 throw new ArgumentNullException(nameof(device));
             }
-            var blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw Missing("MachineryBuildingBlocks");
+            FolderTypeClient blocks = await device.GetMachineryBuildingBlocksAsync(device.Telemetry, cancellationToken)
+                .ConfigureAwait(false) ??
+                throw Missing("MachineryBuildingBlocks");
             NodeId node = await ClientModelAccess.ResolveAsync(
                 blocks, Machinery.Namespaces.Machinery, Machinery.BrowseNames.MachineryOperationMode, cancellationToken)
                 .ConfigureAwait(false);
@@ -80,6 +88,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the complete OPC 40083 production-dataset protocol on this device's existing session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ProductionDatasetClient> ProductionDatasetsAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -90,7 +101,7 @@ namespace Opc.Ua.Extrusion.Client
             }
             ProductionDatasetManagementTypeClient management = await device.GetProductionDatasetManagementAsync(
                 device.Telemetry, cancellationToken).ConfigureAwait(false)
-                    ?? throw Missing("ProductionDatasetManagement");
+                ?? throw Missing("ProductionDatasetManagement");
             return new ProductionDatasetClient(
                 ClientModelAccess.RequireSession(device), management.ObjectId);
         }
@@ -98,6 +109,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Resets selected common maintenance through the generated method proxy.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="device"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask ResetMaintenanceAsync(
             this ExtrusionDeviceTypeClient device,
             CancellationToken cancellationToken = default)
@@ -107,7 +121,8 @@ namespace Opc.Ua.Extrusion.Client
                 throw new ArgumentNullException(nameof(device));
             }
             MaintenanceTypeClient maintenance = await device.GetMaintenanceAsync(
-                device.Telemetry, cancellationToken).ConfigureAwait(false) ?? throw Missing("Maintenance");
+                device.Telemetry, cancellationToken).ConfigureAwait(false) ??
+                throw Missing("Maintenance");
             await maintenance.ResetAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -133,8 +148,9 @@ namespace Opc.Ua.Extrusion.Client
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             Require(notifier);
-            IStreamingSubscription effective = streaming ?? (Session as ManagedSession)?.DefaultStreaming ??
-                throw new InvalidOperationException("Supply a streaming subscription or use a ManagedSession.");
+            IStreamingSubscription effective = streaming ??
+                (Session as ManagedSession)?.DefaultStreaming ??
+                    throw new InvalidOperationException("Supply a streaming subscription or use a ManagedSession.");
             var registry = new EventRecordDecoderRegistry();
             registry.TryRegister(Opc.Ua.ObjectTypeIds.BaseEventType,
                 BaseEventTypeRecord.Decoder.StandardFields, BaseEventTypeRecord.Decoder.Decode);
@@ -154,13 +170,15 @@ namespace Opc.Ua.Extrusion.Client
                 }
                 paths.Add(path.ToArrayOf());
             }
-            ArrayOf<ArrayOf<QualifiedName>> fieldPaths = paths.ToArrayOf();
+            var fieldPaths = paths.ToArrayOf();
             await foreach (EventNotification notification in effective.SubscribeEventsAsync(
                 notifier, filter, options, cancellationToken).ConfigureAwait(false))
             {
                 Variant[] fields = notification.Fields.Span.ToArray();
                 EventRecord? decoded = registry.Decode(fields);
-                if (decoded == null && eventTypeIndex >= 0 && eventTypeIndex < fields.Length &&
+                if (decoded == null &&
+                    eventTypeIndex >= 0 &&
+                    eventTypeIndex < fields.Length &&
                     fields[eventTypeIndex].TryGetValue(out NodeId type))
                 {
                     var visited = new HashSet<NodeId>();

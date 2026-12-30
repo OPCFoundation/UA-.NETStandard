@@ -34,10 +34,12 @@ namespace Robotics
         private const string RobotsScopePrimPath = "/Cell/Robots";
         private const string ToolSuffix = "/Base/J1/J2/J3/J4/J5/J6/Flange/Tool";
 
-        // Axis table of the reference robot, a KUKA KR 16-2. The limits are the published
-        // software limits; the home values are a plausible ready pose and match the
-        // defaults authored into robot.usda so the asset looks right when opened on its
-        // own. LinkPrimPath and RotateOp are the binding contract with the USD asset.
+        /// <summary>
+        /// Axis table of the reference robot, a KUKA KR 16-2. The limits are the published
+        /// software limits; the home values are a plausible ready pose and match the
+        /// defaults authored into robot.usda so the asset looks right when opened on its
+        /// own. LinkPrimPath and RotateOp are the binding contract with the USD asset.
+        /// </summary>
         private static readonly (
             string Name,
             string LinkPrimPath,
@@ -127,6 +129,9 @@ namespace Robotics
         /// Builds the cell and its callbacks without starting the sample animations.
         /// </summary>
         /// <returns>Whether the robot cell was fully materialised.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<bool> ConfigureAddressSpaceAsync(
             IRoboticsBuildContext context,
             CancellationToken cancellationToken)

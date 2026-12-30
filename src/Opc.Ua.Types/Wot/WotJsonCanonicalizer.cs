@@ -240,6 +240,11 @@ namespace Opc.Ua.Wot
         /// </summary>
         /// <param name="text">The destination.</param>
         /// <param name="value">The string value.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="text"/> is <see langword="null"/>;
+        /// <paramref name="value"/> is <see langword="null"/>.
+        /// </exception>
         public static void AppendString(StringBuilder text, string value)
         {
             if (text is null)

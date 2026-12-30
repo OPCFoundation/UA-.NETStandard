@@ -237,10 +237,13 @@ namespace Opc.Ua.Robotics.Server
         private static readonly ConditionalWeakTable<
             DiNodeManager,
             RoboticsBuildCoordinator> s_managerCoordinators = new();
+
         private readonly Dictionary<ushort, NamespaceNodeIdReservations>
             m_nodeIdReservations = [];
+
         private readonly Dictionary<NodeId, HashSet<QualifiedName>>
             m_rootBrowseNameReservations = [];
+
         private readonly Lock m_lock = new();
 
         private sealed class NamespaceNodeIdReservations

@@ -86,10 +86,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 "https://www.w3.org/2022/wot/td/v1.1",
                 { "uav": "http://opcfoundation.org/UA/WoT-Binding/" }
               ],
-              "@type": ["Thing", "uav:projection"],
+              "@type": ["Thing", "wot:projection"],
               "id": "urn:view:empty",
               "title": "Empty",
-              "uav:scenario": "http://example.com/scenario/Empty"
+              "wot:scenario": "http://example.com/scenario/Empty"
             }
             """;
             ParseProjection(json, out List<WotDiagnostic> diagnostics);
@@ -120,7 +120,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AManifestEntryMissingItsRequiredKeysIsReported()
         {
             WotProjection projection = ParseProjection(
-                Projection(sources: /*lang=json,strict*/ """[ { "uav:sourceName": "a" } ]"""),
+                Projection(sources: /*lang=json,strict*/ """[ { "wot:sourceName": "a" } ]"""),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid);
@@ -154,7 +154,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AnUnknownRoutingIsReported()
         {
             ParseProjection(
-                Projection(sources: Source(extra: """, "uav:routing": "elsewhere" """)),
+                Projection(sources: Source(extra: """, "wot:routing": "elsewhere" """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid);
@@ -164,7 +164,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ProjectionRoutingIsAccepted()
         {
             WotProjection projection = ParseProjection(
-                Projection(sources: Source(extra: """, "uav:routing": "projection" """)),
+                Projection(sources: Source(extra: """, "wot:routing": "projection" """)),
                 out List<WotDiagnostic> diagnostics);
 
             Assert.That(diagnostics, Is.Empty);
@@ -175,7 +175,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void AMalformedSourceDigestIsReported()
         {
             ParseProjection(
-                Projection(sources: Source(extra: """, "uav:sourceDigest": "md5:abcd" """)),
+                Projection(sources: Source(extra: """, "wot:sourceDigest": "md5:abcd" """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid);
@@ -185,7 +185,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ANonBooleanSelectAllIsReported()
         {
             ParseProjection(
-                Projection(sources: Source(extra: """, "uav:selectAll": "yes" """)),
+                Projection(sources: Source(extra: """, "wot:selectAll": "yes" """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -195,7 +195,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ANonArraySelectIsReported()
         {
             ParseProjection(
-                Projection(sources: Source(extra: """, "uav:select": 7 """)),
+                Projection(sources: Source(extra: """, "wot:select": 7 """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -205,7 +205,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ANonObjectSelectEntryIsReported()
         {
             ParseProjection(
-                Projection(sources: Source(extra: """, "uav:select": [ 7 ] """)),
+                Projection(sources: Source(extra: """, "wot:select": [ 7 ] """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -216,7 +216,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             ParseProjection(
                 Projection(sources: Source(
-                    extra: """, "uav:select": [ { "uav:affordanceKind": "gadget" } ] """)),
+                    extra: """, "wot:select": [ { "wot:affordanceKind": "gadget" } ] """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -227,7 +227,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             ParseProjection(
                 Projection(sources: Source(
-                    extra: """, "uav:select": [ { "uav:semanticId": 5 } ] """)),
+                    extra: """, "wot:select": [ { "uav:semanticId": 5 } ] """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -240,7 +240,7 @@ namespace Opc.Ua.Types.Tests.Wot
             // decidable by inspection.
             ParseProjection(
                 Projection(sources: Source(
-                    extra: """, "uav:select": [ { "uav:whatever": "x" } ] """)),
+                    extra: """, "wot:select": [ { "uav:whatever": "x" } ] """)),
                 out List<WotDiagnostic> diagnostics);
 
             AssertHas(diagnostics, WotDiagnosticCode.ProjectionSelectorInvalid);
@@ -258,7 +258,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 WotProjection projection = ParseProjection(
                     Projection(sources: Source(
-                        extra: $$""", "uav:select": [ { "uav:affordanceKind": "{{token}}" } ] """)),
+                        extra: $$""", "wot:select": [ { "wot:affordanceKind": "{{token}}" } ] """)),
                     out List<WotDiagnostic> diagnostics);
 
                 Assert.That(diagnostics, Is.Empty, $"'{token}' is a valid affordance kind.");
@@ -286,12 +286,12 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         [Test]
-        public void AProjectedAffordanceWithTmRefBecomesAReference()
+        public void AProjectedAffordanceWithWotRefBecomesAReference()
         {
             string json = Projection(affordances: """
-              "properties": { "alpha": { "tm:ref": "urn:sourceA#/properties/alpha" } },
-              "actions": { "run": { "tm:ref": "urn:sourceA#/actions/run" } },
-              "events": { "tick": { "tm:ref": "urn:sourceA#/events/tick" } },
+              "properties": { "alpha": { "wot:ref": "urn:sourceA#/properties/alpha" } },
+              "actions": { "run": { "wot:ref": "urn:sourceA#/actions/run" } },
+              "events": { "tick": { "wot:ref": "urn:sourceA#/events/tick" } },
             """);
             WotProjection projection = ParseProjection(json, out List<WotDiagnostic> diagnostics);
 
@@ -327,7 +327,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument document = Parse(json);
             diagnostics = [];
             var projection = WotProjection.Parse(document, diagnostics);
-            Assert.That(projection, Is.Not.Null, "The document carries uav:projection.");
+            Assert.That(projection, Is.Not.Null, "The document carries wot:projection.");
             return projection;
         }
 
@@ -353,7 +353,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return $$"""
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "{{mediaType}}"
               {{extra}}
@@ -374,7 +374,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             string scenarioLine = scenario is null
                 ? string.Empty
-                : "\"uav:scenario\": \"" + scenario + "\",";
+                : "\"wot:scenario\": \"" + scenario + "\",";
             return $$"""
             {
               "@context": [
@@ -383,13 +383,13 @@ namespace Opc.Ua.Types.Tests.Wot
                   "ua": "http://opcfoundation.org/UA/",
                   "tm": "https://www.w3.org/2019/wot/tm#" }
               ],
-              "@type": ["Thing", "uav:projection"],
+              "@type": ["Thing", "wot:projection"],
               "id": "urn:view:simple",
               "title": "Simple view",
               {{scenarioLine}}
               {{links}}
               {{affordances}}
-              "uav:projects": {{sources ?? Source()}}
+              "wot:projects": {{sources ?? Source()}}
             }
             """;
         }
@@ -400,7 +400,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument document = Parse(Projection());
             var diagnostics = new List<WotDiagnostic>();
 
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
 
             Assert.Multiple(() =>
             {
@@ -418,13 +418,13 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             string json = Projection();
             json = json.Replace(
-                "\"@type\": [\"Thing\", \"uav:projection\"]",
-                "\"@type\": [\"uav:projection\"]",
+                "\"@type\": [\"Thing\", \"wot:projection\"]",
+                "\"@type\": [\"wot:projection\"]",
                 StringComparison.Ordinal);
 
             using WotDocument document = Parse(json);
             var diagnostics = new List<WotDiagnostic>();
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             WotDiagnostic? error = diagnostics.Find(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
                 diagnostic.Severity == WotDiagnosticSeverity.Error);

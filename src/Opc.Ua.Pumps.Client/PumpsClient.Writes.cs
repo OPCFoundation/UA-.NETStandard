@@ -13,6 +13,9 @@ namespace Opc.Ua.Pumps.Client
         /// <summary>
         /// Writes the user-assigned asset identifier. The server controls authorization and retention.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="assetId"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask WriteAssetIdAsync(
             NodeId pump,
             string assetId,
@@ -55,6 +58,9 @@ namespace Opc.Ua.Pumps.Client
         /// <summary>
         /// Writes the application-assigned location, not the manufacturer's physical address.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="location"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask WriteLocationAsync(
             NodeId pump,
             string location,

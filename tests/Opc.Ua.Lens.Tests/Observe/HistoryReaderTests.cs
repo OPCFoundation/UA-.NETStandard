@@ -121,7 +121,7 @@ public sealed class HistoryReaderTests
         {
             HistoryProtocolTestDriver.ReadCall call = driver.Reads[i];
             AssertRead(call, cancellation.Token);
-            var details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(call.Details);
+            ReadRawModifiedDetails details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(call.Details);
             Assert.That(details, Is.TypeOf<ReadRawModifiedDetails>());
             Assert.That((DateTime)details.StartTime, Is.EqualTo(s_start));
             Assert.That((DateTime)details.EndTime, Is.EqualTo(s_start.AddMinutes(5)));
@@ -154,7 +154,7 @@ public sealed class HistoryReaderTests
         {
             HistoryProtocolTestDriver.ReadCall call = driver.Reads[i];
             AssertRead(call, cancellation.Token);
-            var details = WorkflowAssertions.GetEncodeable<ReadProcessedDetails>(call.Details);
+            ReadProcessedDetails details = WorkflowAssertions.GetEncodeable<ReadProcessedDetails>(call.Details);
             Assert.That(details.AggregateType.ToArray(), Is.EqualTo(new[] { aggregate }));
             Assert.That(details.ProcessingInterval, Is.EqualTo(2500));
             Assert.That((DateTime)details.StartTime, Is.EqualTo(s_start));
@@ -188,7 +188,7 @@ public sealed class HistoryReaderTests
         foreach (HistoryProtocolTestDriver.ReadCall call in driver.Reads)
         {
             AssertRead(call, cancellation.Token);
-            var details = WorkflowAssertions.GetEncodeable<ReadAtTimeDetails>(call.Details);
+            ReadAtTimeDetails details = WorkflowAssertions.GetEncodeable<ReadAtTimeDetails>(call.Details);
             Assert.That(details.ReqTimes.IsNull, Is.False);
             Assert.That(details.ReqTimes.ToList().Select(time => (DateTime)time), Is.EqualTo(requested));
             Assert.That(details.UseSimpleBounds, Is.True);
@@ -582,7 +582,7 @@ public sealed class HistoryReaderTests
             Assert.That(call.Timestamps, Is.EqualTo(TimestampsToReturn.Source));
             Assert.That(call.Token, Is.EqualTo(cancellation.Token));
             Assert.That(call.Release, Is.False);
-            var details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(call.Details);
+            ReadRawModifiedDetails details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(call.Details);
             Assert.That((DateTime)details.StartTime, Is.EqualTo(s_start.AddMilliseconds(-1)));
             Assert.That((DateTime)details.EndTime, Is.EqualTo(s_start.AddSeconds(8).AddMilliseconds(1)));
             Assert.That(details.ReturnBounds, Is.False);
@@ -597,7 +597,7 @@ public sealed class HistoryReaderTests
     [TestCase("array")]
     public async Task AnnotationsMatchDataValueSourceTimestampNotAnnotationTime(string representation)
     {
-        var driver = AnnotationDriver();
+        HistoryProtocolTestDriver driver = AnnotationDriver();
         var annotation = new Annotation
         {
             Message = "校正",
@@ -650,7 +650,7 @@ public sealed class HistoryReaderTests
         };
         var previous = new Annotation { Message = "retained" };
         var row = new HistoryRow(s_start, s_start, new Variant(35), StatusCodes.Good) { Annotation = previous };
-        var driver = AnnotationDriver();
+        HistoryProtocolTestDriver driver = AnnotationDriver();
         driver.Read = _ => new ValueTask<HistoryReadResponse>(HistoryProtocolTestDriver.Page(
             [new DataValue(payload, StatusCodes.Good, s_start, s_start)]));
 
@@ -733,7 +733,7 @@ public sealed class HistoryReaderTests
     [TestCase("canceled")]
     public async Task OptionalAnnotationReadFailureReleasesCursorAndPreservesPrimaryRows(string outcome)
     {
-        var driver = AnnotationDriver();
+        HistoryProtocolTestDriver driver = AnnotationDriver();
         var annotation = new Annotation { Message = "first page", UserName = "operator", AnnotationTime = s_start };
         driver.Read = call =>
         {
@@ -787,7 +787,7 @@ public sealed class HistoryReaderTests
     [Test]
     public async Task AnnotationsUseExactSourceTicksAndLastDuplicateRowAndValueWin()
     {
-        var driver = AnnotationDriver();
+        HistoryProtocolTestDriver driver = AnnotationDriver();
         HistoryRow[] rows =
         [
             new(s_start, s_start, new Variant(10), StatusCodes.Good),
@@ -832,13 +832,17 @@ public sealed class HistoryReaderTests
         Assert.That(element.IncludeSubtypes, Is.False);
     }
 
-    private static Task<List<HistoryRow>> ReadAsync(HistoryReader reader, CancellationToken token) =>
-        reader.ReadRawAsync(s_variable, s_timestamp, s_timestamp.AddMinutes(1), false, false, 0, token);
-
-    private static HistoryReadResponse PrimaryPage() => new()
+    private static Task<List<HistoryRow>> ReadAsync(HistoryReader reader, CancellationToken token)
     {
-        ResponseHeader = new ResponseHeader(),
-        Results =
+        return reader.ReadRawAsync(s_variable, s_timestamp, s_timestamp.AddMinutes(1), false, false, 0, token);
+    }
+
+    private static HistoryReadResponse PrimaryPage()
+    {
+        return new()
+        {
+            ResponseHeader = new ResponseHeader(),
+            Results =
         [
             new HistoryReadResult
             {
@@ -848,13 +852,17 @@ public sealed class HistoryReaderTests
                 })
             }
         ]
-    };
+        };
+    }
 
-    private static HistoryReadResponse Page(ByteString cursor = default) => new()
+    private static HistoryReadResponse Page(ByteString cursor = default)
     {
-        ResponseHeader = new ResponseHeader(),
-        Results = [new HistoryReadResult { ContinuationPoint = cursor }]
-    };
+        return new()
+        {
+            ResponseHeader = new ResponseHeader(),
+            Results = [new HistoryReadResult { ContinuationPoint = cursor }]
+        };
+    }
 
     private static Mock<ISession> Session(
         Func<bool, ArrayOf<HistoryReadValueId>, CancellationToken, ValueTask<HistoryReadResponse>> read)
@@ -940,36 +948,42 @@ public sealed class HistoryReaderTests
     private static readonly string[] s_annotationChangesNotifyBothProjectionsOnlyWhenReferenceChangeExpected =
     [
         "Annotation",
-        "DisplayAnnotation",
+        "DisplayAnnotation"
     ];
+
     private static readonly string[] s_annotationChangesNotifyBothProjectionsOnlyWhenReferenceChangeExpected2 =
     [
         "Annotation",
         "DisplayAnnotation",
         "Annotation",
-        "DisplayAnnotation",
+        "DisplayAnnotation"
     ];
+
     private static readonly string[] s_annotationLookupUsesMappedPropertyAndPaddedRangeExpected =
     [
         "late point  —  A",
-        "early point  —  B",
+        "early point  —  B"
     ];
+
     private static readonly double[] s_annotationLookupUsesMappedPropertyAndPaddedRangeExpected2 =
     [
         11d,
-        7d,
+        7d
     ];
+
     private static readonly double[] s_annotationsMatchDataValueSourceTimestampNotAnnotationTimeExpected =
     [
         10d,
-        20d,
+        20d
     ];
+
     private static readonly double[] s_annotationsUseExactSourceTicksAndLastDuplicateRowAndValueWinExpected =
     [
         10d,
         11d,
-        12d,
+        12d
     ];
+
     private static readonly NodeId s_variable = new("variable", 2);
     private static readonly ArrayOf<int> s_numericArray = [1, 2];
     private static readonly NodeId s_annotations = new("annotations", 2);

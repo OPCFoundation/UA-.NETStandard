@@ -497,7 +497,7 @@ namespace Opc.Ua.PADIM.Tests
             var root = new NodeId("device", 1);
             var signal = new NodeId("vendor-signal", 1);
             var vendorType = new NodeId("vendor-type", 1);
-            NodeId required = ExpandedNodeId.ToNodeId(ObjectTypeIds.SignalType, session.Object.NamespaceUris);
+            var required = ExpandedNodeId.ToNodeId(ObjectTypeIds.SignalType, session.Object.NamespaceUris);
             var cache = new Mock<INodeCache>();
             cache.Setup(c => c.IsTypeOfAsync(vendorType, required, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);

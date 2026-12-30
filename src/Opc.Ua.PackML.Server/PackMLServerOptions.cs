@@ -67,7 +67,8 @@ namespace Opc.Ua.PackML.Server
         internal void Validate()
         {
             if (!Uri.TryCreate(NamespaceUri, UriKind.Absolute, out _) ||
-                NamespaceUri == Namespaces.PackML || NamespaceUri == Ua.Namespaces.OpcUa)
+                NamespaceUri == Namespaces.PackML ||
+                NamespaceUri == Ua.Namespaces.OpcUa)
             {
                 throw new ArgumentException("PackML instances require a distinct absolute application namespace.");
             }

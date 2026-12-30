@@ -357,8 +357,10 @@ namespace Opc.Ua.ISA95.JobControl
             foreach (V2.ISA95StateDataType entry in state)
             {
                 RelativePath path = entry.BrowsePath;
-                if (path != null && path.Elements.Count != 0 &&
-                    path.Elements[0] is { } element && IsSubstateMachine(element.TargetName.Name))
+                if (path != null &&
+                    path.Elements.Count != 0 &&
+                    path.Elements[0] is { } element &&
+                    IsSubstateMachine(element.TargetName.Name))
                 {
                     return element.TargetName.NamespaceIndex;
                 }

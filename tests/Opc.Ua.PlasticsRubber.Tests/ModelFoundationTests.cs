@@ -134,7 +134,7 @@ namespace Opc.Ua.PlasticsRubber.Tests
                 Assert.That(nodes.TryGetValue(id, out NodeState? node), Is.True, sourceId);
                 NodeState loaded = node!;
                 string browseName = (string)declaration.Attribute("BrowseName")!;
-                QualifiedName declaredName = QualifiedName.Parse(browseName);
+                var declaredName = QualifiedName.Parse(browseName);
                 ushort sourceIndex = declaredName.NamespaceIndex;
                 string? localName = declaredName.Name;
                 Assert.Multiple(() =>

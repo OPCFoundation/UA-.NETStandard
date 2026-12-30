@@ -163,7 +163,7 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(added.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadBrowseNameDuplicated));
-                Assert.That(removed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
+                Assert.That(removed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(ordinary.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
                 Assert.That(labels.FindChild(nm.SystemContext, fixedMetadata.BrowseName), Is.SameAs(fixedMetadata));
                 Assert.That(fixedMetadata.Value, Is.EqualTo("fixed"));
@@ -175,30 +175,74 @@ namespace Opc.Ua.XRegistry.Tests
         [TestCase("group")]
         [TestCase("version")]
         [TestCase("meta")]
-        public async Task IdenticalLabelUpdatesAndMissingRemovalsDoNotAdvanceTheEpochAsync(string owner)
+        public async Task IdenticalUpdatesAdvanceTheEpochButMissingRemovalsDoNotAsync(string owner)
         {
             using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync()
                 .ConfigureAwait(false);
             (AttributesState labels, PropertyState<uint> epoch) = await LabelsOfAsync(nm, owner)
                 .ConfigureAwait(false);
-            await labels.AddAttribute!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", 0).ConfigureAwait(false);
+            var context = new NodeCallbackContext(nm.SystemContext);
+            AddAttributeMethodStateResult first = await labels.AddAttribute!.OnCall!(
+                context, labels.AddAttribute, labels.NodeId, "owner", "plant-1", 0).ConfigureAwait(false);
+            Assert.That(first.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
             uint before = epoch.Value;
 
-            AddAttributeMethodStateResult unchanged = await labels.AddAttribute.OnCall!(
-                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", before).ConfigureAwait(false);
+            AddAttributeMethodStateResult repeated = await labels.AddAttribute.OnCall!(
+                context, labels.AddAttribute, labels.NodeId, "owner", "plant-1", before).ConfigureAwait(false);
+            Assert.That(repeated.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
+            Assert.That(epoch.Value, Is.EqualTo(before + 1));
             AddAttributeMethodStateResult stale = await labels.AddAttribute.OnCall!(
-                new NodeCallbackContext(nm.SystemContext), labels.AddAttribute, labels.NodeId, "owner", "plant-1", before + 1).ConfigureAwait(false);
+                context, labels.AddAttribute, labels.NodeId, "owner", "plant-1", before).ConfigureAwait(false);
             RemoveAttributeMethodStateResult missing = await labels.RemoveAttribute!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext), labels.RemoveAttribute, labels.NodeId, "missing", before).ConfigureAwait(false);
+                context, labels.RemoveAttribute, labels.NodeId, "missing", before + 1).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
-                Assert.That(unchanged.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
                 Assert.That(stale.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(missing.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
-                Assert.That(epoch.Value, Is.EqualTo(before));
+                Assert.That(missing.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(epoch.Value, Is.EqualTo(before + 1));
             });
+        }
+
+        [TestCase("registry")]
+        [TestCase("group")]
+        [TestCase("version")]
+        [TestCase("meta")]
+        public async Task LabelKeysCountScalarsAndRejectControlsWithoutRenamingAsync(string owner)
+        {
+            using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync().ConfigureAwait(false);
+            (AttributesState labels, PropertyState<uint> epoch) = await LabelsOfAsync(nm, owner)
+                .ConfigureAwait(false);
+            var context = new NodeCallbackContext(nm.SystemContext);
+            string key = new string('x', 509) + " \U0001F600\u00a0";
+            uint before = epoch.Value;
+            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCall!(
+                context, labels.AddAttribute, labels.NodeId, key, string.Empty, before).ConfigureAwait(false);
+            Assert.That(added.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
+            Assert.That(epoch.Value, Is.EqualTo(before + 1));
+            var name = new QualifiedName(key, NamespaceIndex(nm));
+            var property = (PropertyState<string>)labels.FindChild(nm.SystemContext, name)!;
+            Assert.That(property.BrowseName.Name, Is.EqualTo(key));
+            var children = new List<BaseInstanceState>();
+            labels.GetChildren(nm.SystemContext, children);
+
+            string[] invalid = [key + "x", "\0", "a\u001fb", "\u007f", "\u0080", "\u009f", "\ud800", "\udfff"];
+            foreach (string candidate in invalid)
+            {
+                AddAttributeMethodStateResult rejected = await labels.AddAttribute.OnCall!(
+                    context, labels.AddAttribute, labels.NodeId, candidate, "changed", before + 1)
+                    .ConfigureAwait(false);
+                var after = new List<BaseInstanceState>();
+                labels.GetChildren(nm.SystemContext, after);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(rejected.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                    Assert.That(after, Is.EquivalentTo(children));
+                    Assert.That(labels.FindChild(nm.SystemContext, name), Is.SameAs(property));
+                    Assert.That(property.Value, Is.Empty);
+                    Assert.That(epoch.Value, Is.EqualTo(before + 1));
+                });
+            }
         }
 
         [Test]
@@ -268,23 +312,87 @@ namespace Opc.Ua.XRegistry.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(removed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
+                Assert.That(removed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(nm.Find(fixedMethod.NodeId), Is.SameAs(fixedMethod));
                 Assert.That(registry.Epoch.Value, Is.EqualTo(epoch));
             });
         }
 
         [Test]
-        public async Task RemoveAttributeReportsNotFoundForAnUnknownKeyAsync()
+        public async Task RemoveAttributeChecksTheGuardBeforeReportingAnUnknownKeyAsync()
         {
             using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync()
                 .ConfigureAwait(false);
             RegistryState registry = Registry(nm);
 
-            RemoveAttributeMethodStateResult result =
-                await RemoveAsync(nm, registry, "missing", registry.Epoch!.Value).ConfigureAwait(false);
+            uint epoch = registry.Epoch!.Value;
+            RemoveAttributeMethodStateResult stale = await RemoveAsync(nm, registry, "missing", epoch + 1)
+                .ConfigureAwait(false);
+            RemoveAttributeMethodStateResult missing = await RemoveAsync(nm, registry, "missing", epoch)
+                .ConfigureAwait(false);
 
-            Assert.That(result.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadNotFound));
+            Assert.Multiple(() =>
+            {
+                Assert.That(stale.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(missing.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(registry.Epoch.Value, Is.EqualTo(epoch));
+            });
+        }
+
+        [Test]
+        public async Task GuardedLabelCallsRejectUnavailableCountersButZeroIsAValueAsync()
+        {
+            using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync().ConfigureAwait(false);
+            RegistryState registry = Registry(nm);
+            registry.Epoch!.Value = 0;
+            AddAttributeMethodStateResult seeded = await AddAsync(nm, registry, "owner", "plant-1", 0)
+                .ConfigureAwait(false);
+            Assert.That(seeded.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
+            Assert.That(registry.Epoch.Value, Is.EqualTo(1u));
+            bool changed = false;
+            AddAttributeMethodStateResult added = await nm.OnAddAttributeAsync(
+                registry.Labels!, null, "owner", "plant-2", 1, () => changed = true).ConfigureAwait(false);
+            RemoveAttributeMethodStateResult removed = await nm.OnRemoveAttributeAsync(
+                registry.Labels!, null, "owner", 1, () => changed = true).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(added.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(removed.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(FindLabel(nm, registry, "owner")!.Value, Is.EqualTo("plant-1"));
+                Assert.That(registry.Epoch.Value, Is.EqualTo(1u));
+                Assert.That(changed, Is.False);
+            });
+        }
+
+        [Test]
+        public async Task LastLabelIncrementSucceedsButFurtherUpdatesCannotWrapAsync()
+        {
+            using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync().ConfigureAwait(false);
+            RegistryState registry = Registry(nm);
+            registry.Epoch!.Value = uint.MaxValue - 1;
+            AddAttributeMethodStateResult seeded = await AddAsync(
+                nm, registry, "owner", "plant-1", uint.MaxValue - 1).ConfigureAwait(false);
+            Assert.That(seeded.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.Good));
+            Assert.That(registry.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            PropertyState<string> original = FindLabel(nm, registry, "owner")!;
+
+            AddAttributeMethodStateResult same = await AddAsync(nm, registry, "owner", "plant-1", 0)
+                .ConfigureAwait(false);
+            AddAttributeMethodStateResult replace = await AddAsync(nm, registry, "owner", "plant-2", uint.MaxValue)
+                .ConfigureAwait(false);
+            RemoveAttributeMethodStateResult remove = await RemoveAsync(nm, registry, "owner", 0)
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(same.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadOutOfRange));
+                Assert.That(replace.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadOutOfRange));
+                Assert.That(remove.ServiceResult.StatusCode.Code, Is.EqualTo(StatusCodes.BadOutOfRange));
+                Assert.That(FindLabel(nm, registry, "owner"), Is.SameAs(original));
+                Assert.That(nm.Find(original.NodeId), Is.SameAs(original));
+                Assert.That(original.Value, Is.EqualTo("plant-1"));
+                Assert.That(registry.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            });
         }
 
         [Test]

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Client;
@@ -331,7 +332,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     }
                     if (m_reportPending)
                     {
-                        var errors = await m_lifetime.m_subscription.SetMonitoringModeAsync(
+                        List<ServiceResult?>? errors = await m_lifetime.m_subscription.SetMonitoringModeAsync(
                             MonitoringMode.Reporting, [m_lifetime.m_item], token).ConfigureAwait(false);
                         if (errors is not null)
                         {

@@ -116,7 +116,7 @@ namespace Opc.Ua.Wot.Exporter
         {
             foreach ((string member, JsonNode? value) in node.ToArray())
             {
-                if (member is "tm:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "uav:resolvedFrom" &&
+                if (member is "tm:ref" or "wot:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "wot:resolvedFrom" &&
                     String(node, member) is { } reference)
                 {
                     if (member == "uav:actsOn" && !reference.AsSpan().StartsWith("/", StringComparison.Ordinal))
@@ -138,7 +138,8 @@ namespace Opc.Ua.Wot.Exporter
                     }
                 }
                 else if (member is "properties" or "actions" or "events" or "schemaDefinitions" or
-                    "uriVariables" or "$defs" or "definitions" or "patternProperties" && value is JsonObject map)
+                    "uriVariables" or "$defs" or "definitions" or "patternProperties" &&
+                    value is JsonObject map)
                 {
                     foreach (JsonObject child in map.Select(entry => entry.Value).OfType<JsonObject>())
                     {

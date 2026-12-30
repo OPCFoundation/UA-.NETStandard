@@ -160,7 +160,8 @@ namespace Opc.Ua.Server.FileSystem
             {
                 OpenFile? openFile = m_table.FindNoLock(fileHandle)?.State;
                 if (openFile != null &&
-                    !openFile.Closing && openFile.SessionId.Equals(sessionId) &&
+                    !openFile.Closing &&
+                    openFile.SessionId.Equals(sessionId) &&
                     (openFile.Mode & requiredMode) == requiredMode)
                 {
                     return openFile.Stream;
@@ -741,7 +742,10 @@ namespace Opc.Ua.Server.FileSystem
         /// <summary>
         /// Requests cancellation and waits up to the configured lifecycle deadline.
         /// </summary>
-        public ValueTask CloseSessionAsync(NodeId sessionId) => WaitForCleanupAsync(BeginShutdown(sessionId));
+        public ValueTask CloseSessionAsync(NodeId sessionId)
+        {
+            return WaitForCleanupAsync(BeginShutdown(sessionId));
+        }
 
         /// <inheritdoc/>
         public void Dispose()
@@ -750,12 +754,18 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         /// <inheritdoc/>
-        public ValueTask DisposeAsync() => WaitForCleanupAsync(BeginShutdown(default, all: true));
+        public ValueTask DisposeAsync()
+        {
+            return WaitForCleanupAsync(BeginShutdown(default, all: true));
+        }
 
         /// <summary>
         /// Requests shutdown without invoking arbitrary provider disposal on the lifecycle caller's thread.
         /// </summary>
-        internal Task RequestShutdown() => BeginShutdown(default, all: true);
+        internal Task RequestShutdown()
+        {
+            return BeginShutdown(default, all: true);
+        }
 
         private OpenFile? Find(NodeId session, uint id, byte mode)
         {
@@ -827,9 +837,14 @@ namespace Opc.Ua.Server.FileSystem
             {
                 // Inline idle cleanup has no provider request left to cancel. In particular, do not
                 // queue the legacy CancelAsync polyfill before releasing an already-drained reservation.
-                if (cancel && (defer || m_disposed || !file.LinkedOpenCancellation ||
-                    file.Active != 0 || !file.Opened.Task.IsCompleted) &&
-                    !file.Finished && file.Cancellation == null)
+                if (cancel &&
+                    (defer ||
+                    m_disposed ||
+                    !file.LinkedOpenCancellation ||
+                        file.Active != 0 ||
+                    !file.Opened.Task.IsCompleted) &&
+                    !file.Finished &&
+                    file.Cancellation == null)
                 {
                     cancellation = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     file.Cancellation = cancellation.Task;

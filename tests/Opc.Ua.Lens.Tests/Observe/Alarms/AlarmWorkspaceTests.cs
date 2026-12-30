@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -19,7 +20,7 @@ public sealed class AlarmWorkspaceTests
     public async Task StartsOneObservationAndRefreshWithoutAnyOperatorMutation()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
 
         await context.StartAsync().ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
@@ -36,7 +37,7 @@ public sealed class AlarmWorkspaceTests
     public async Task CommandTargetsConditionAndSelectedBranchLatestEventNotSource()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition(1, branch: 42)).ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition(2, branch: 42)).ConfigureAwait(false);
@@ -61,7 +62,7 @@ public sealed class AlarmWorkspaceTests
     public async Task RejectedCommandIsVisibleAndDoesNotChangeOrRetryState(StatusCode statusCode, int outcome)
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.Observation.Execute = (_, _) => throw new ServiceResultException(statusCode);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
@@ -80,7 +81,7 @@ public sealed class AlarmWorkspaceTests
     public async Task CloseCancelsInFlightCommandAndReleasesObservationExactlyOnce()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.Observation.Execute = async (_, token) =>
             await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
@@ -103,7 +104,7 @@ public sealed class AlarmWorkspaceTests
     public async Task ConcurrentMutationsAreRejectedInsteadOfQueued()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.Observation.Execute = async (_, token) =>
             await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
@@ -128,7 +129,7 @@ public sealed class AlarmWorkspaceTests
     public async Task StopCancelsPendingOpenBeforeReturning()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         CancellationToken observed = default;
         context.Backend.Setup(backend => backend.OpenAsync(
@@ -155,7 +156,7 @@ public sealed class AlarmWorkspaceTests
     public async Task RefreshMethodSuccessAloneDoesNotClaimCompleteState()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
 
@@ -174,7 +175,7 @@ public sealed class AlarmWorkspaceTests
     public async Task FailedRefreshIsIncompleteAndRetainsCapturedConditions()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.Observation.Refresh = _ => throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
 
         await context.StartAsync().ConfigureAwait(false);
@@ -190,7 +191,7 @@ public sealed class AlarmWorkspaceTests
     public async Task RefreshRequiredDuringRefreshIsCoalescedUntilTheCurrentEnd()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         context.Observation.Publish(new AlarmUpdate(AlarmUpdateKind.RefreshStart, 11));
         context.Observation.Publish(new AlarmUpdate(AlarmUpdateKind.RefreshRequired, 11));
@@ -206,7 +207,7 @@ public sealed class AlarmWorkspaceTests
     public async Task ReplacementReleasesOldObservationAndRefreshesWithoutReplayingCommands()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
         var replacement = new FakeAlarmObservation();
@@ -236,7 +237,7 @@ public sealed class AlarmWorkspaceTests
     public async Task RecoveryRequestsRefreshButNeverAcknowledges()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
         context.Observation.Publish(new AlarmUpdate(AlarmUpdateKind.Unavailable, Detail: "Disconnected"));
@@ -253,7 +254,7 @@ public sealed class AlarmWorkspaceTests
     public async Task OutOfBandQueueLossIsVisibleEvenIfNoMoreEventsArrive()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
         context.Observation.DroppedUpdates = 17;
@@ -272,7 +273,7 @@ public sealed class AlarmWorkspaceTests
     public async Task ExplicitSelectionRevisionCannotSilentlyMutateANewerEvent()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition(1)).ConfigureAwait(false);
         ByteString displayed = context.Workspace.Snapshot().Conditions.ToList().Single().Condition.EventId;
@@ -291,7 +292,7 @@ public sealed class AlarmWorkspaceTests
     public async Task ResetDropsVolatileStateWithoutStartingASecondObservation()
     {
         var context = new AlarmTestContext();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.StartAsync().ConfigureAwait(false);
         await context.SendAsync(AlarmTestData.Condition()).ConfigureAwait(false);
 

@@ -84,10 +84,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     await registry.InitializeAsync();
                     (_, source) = await RegisterPairAsync(registry);
                     WotRegistrySnapshot before = registry.Current;
-                    var groups = before.Groups;
+                    ImmutableDictionary<string, WotResourceGroup> groups = before.Groups;
                     foreach (WotResourceGroup group in before.Groups.Values)
                     {
-                        var resources = group.Resources;
+                        ImmutableDictionary<string, WotResource> resources = group.Resources;
                         foreach (WotResource resource in group.Resources.Values)
                         {
                             var versions = resource.Versions.Select(version => new WotResourceVersion(
@@ -327,7 +327,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task CaptureRetainsBytesAndSemanticSccAcrossStoreChanges()
         {
             using var registry = new WotRegistryService();
-            ByteString original = ByteString.From(Encoding.UTF8.GetBytes("""
+            var original = ByteString.From(Encoding.UTF8.GetBytes("""
                 {"id":"urn:a","title":"A","links":[{"rel":"ua:ConnectedTo","href":"urn:b"}]}
                 """));
             WotRegistryMutationResult a = await registry.UpsertResourceAsync(new WotUpsertResourceRequest

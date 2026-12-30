@@ -98,7 +98,7 @@ namespace Opc.Ua.Mcp.Tools
                     StatusCodes.BadBrowseNameDuplicated, $"The DI child '{browseName}' is ambiguous.");
             }
             BrowsePathTarget target = result.Targets[0];
-            NodeId child = ExpandedNodeId.ToNodeId(target.TargetId, proxy.Session.MessageContext.NamespaceUris);
+            var child = ExpandedNodeId.ToNodeId(target.TargetId, proxy.Session.MessageContext.NamespaceUris);
             if (target.RemainingPathIndex != uint.MaxValue || target.TargetId.ServerIndex != 0 || child.IsNull)
             {
                 throw new ServiceResultException(

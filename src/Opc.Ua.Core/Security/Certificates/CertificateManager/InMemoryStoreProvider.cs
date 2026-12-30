@@ -235,6 +235,7 @@ namespace Opc.Ua
 
         private readonly Dictionary<string, CertificateIdentifierCollectionStore> m_stores =
             new(StringComparer.OrdinalIgnoreCase);
+
         private readonly Lock m_lock = new();
         private bool m_disposed;
     }

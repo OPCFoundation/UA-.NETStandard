@@ -153,7 +153,7 @@ namespace Opc.Ua
             {
                 store.Open(OpenFlags.ReadWrite);
                 using X509Certificate2 x509ForCheck = X509CertificateLoader.LoadCertificate(certificate.RawData);
-                using CertificateCollection snapshot = CertificateCollection.From(m_getCertificates(store));
+                using var snapshot = CertificateCollection.From(m_getCertificates(store));
                 if (!snapshot.Any(existing => Utils.IsEqual(existing.RawData, certificate.RawData)))
                 {
                     if (certificate.HasPrivateKey && !NoPrivateKeys)
@@ -232,7 +232,7 @@ namespace Opc.Ua
             {
                 store.Open(OpenFlags.ReadWrite);
 
-                using CertificateCollection snapshot = CertificateCollection.From(m_getCertificates(store));
+                using var snapshot = CertificateCollection.From(m_getCertificates(store));
                 foreach (Certificate certificate in snapshot)
                 {
                     if (certificate.Thumbprint == thumbprint)
@@ -255,7 +255,7 @@ namespace Opc.Ua
             store.Open(OpenFlags.ReadOnly);
 
             using var collection = new CertificateCollection();
-            using CertificateCollection snapshot = CertificateCollection.From(m_getCertificates(store));
+            using var snapshot = CertificateCollection.From(m_getCertificates(store));
 
             foreach (Certificate certificate in snapshot)
             {
@@ -523,5 +523,4 @@ namespace Opc.Ua
             global::System.Exception? exception,
             string? storeName);
     }
-
 }

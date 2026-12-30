@@ -53,7 +53,7 @@ namespace Opc.Ua.SourceGeneration
                 EmbeddedText.Create("SelfContained.tm.json", json),
                 new NodesetFileOptions(),
                 CancellationToken.None);
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             WotConversionResult<UANodeSet> conversion = WotNodeSetConverter.ToNodeSetResult(document);
 
             string expectedXml = WriteNodeSet(conversion.Value!);

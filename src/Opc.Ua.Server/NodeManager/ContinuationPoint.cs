@@ -62,6 +62,9 @@ namespace Opc.Ua.Server
         /// disposed.
         /// </summary>
         /// <param name="releaseOwner">The callback invoked once when the continuation point is disposed.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="releaseOwner"/> is <see langword="null"/>.
+        /// </exception>
         internal void SetOwnerRelease(Action releaseOwner)
         {
             if (releaseOwner is null)

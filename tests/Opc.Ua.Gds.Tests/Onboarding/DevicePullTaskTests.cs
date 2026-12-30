@@ -182,7 +182,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 new DeviceSampleOptions(new ConfigurationBuilder().AddInMemoryCollection(values).Build()),
                 security, registrars, Mock.Of<IProvisionableDeviceRuntime>(),
                 Mock.Of<IOpcUaApplicationConfigurationProvider>(), workflow,
-                sessions ?? new DevicePullSession(
+                sessions ??
+                new DevicePullSession(
                     _ => throw new AssertionException("Session connection was not admitted.")));
         }
 

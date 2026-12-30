@@ -135,10 +135,10 @@ namespace Opc.Ua.Fuzzing
                 AppContext.BaseDirectory,
                 "Testcases",
                 seedName.ToLowerInvariant() + "." + extension);
-            using var source = File.OpenRead(path);
+            using FileStream source = File.OpenRead(path);
             using var buffer = new MemoryStream();
             await source.CopyToAsync(buffer).ConfigureAwait(false);
-            ByteString actual = ByteString.From(buffer.ToArray());
+            var actual = ByteString.From(buffer.ToArray());
 
             // XmlWriter indents with Environment.NewLine, so generated XML is CRLF on
             // Windows and LF on Linux. The corpus is stored byte-for-byte (see

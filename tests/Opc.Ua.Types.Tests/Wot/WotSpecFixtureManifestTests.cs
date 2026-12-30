@@ -33,7 +33,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ManifestPinsEveryEmbeddedExample()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
             IReadOnlyList<string> embedded = EmbeddedExampleNames();
 
             Assert.Multiple(() =>
@@ -48,7 +48,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void EveryEmbeddedExampleMatchesItsRecordedHash()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -64,7 +64,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ManifestPinsTheOfficialSpecificationBaseline()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -83,7 +83,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void FixtureNumberingHasNoGaps()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -99,9 +99,9 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         [Test]
-        public void LocalContextFixtureUsesKnownTerms()
+        public void LocalContextFixtureOnlyDiffersByRetiredProjectionTerms()
         {
-            using JsonDocument context = JsonDocument.Parse(
+            using var context = JsonDocument.Parse(
                 ReadEmbeddedExample("opc-ua-wot-binding.context.jsonld"));
             Assert.That(
                 context.RootElement.GetProperty("@id").GetString(),
@@ -112,7 +112,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 .Where(name => name.StartsWith("uav:", StringComparison.Ordinal) &&
                     !WotBindingConformance.IsKnownTerm(name))
                 .ToArray();
-            Assert.That(missing, Is.Empty);
+            Assert.That(missing, Is.EquivalentTo(s_retiredTerms));
         }
 
         internal static string Sha256Hex(byte[] bytes)
@@ -159,6 +159,12 @@ namespace Opc.Ua.Types.Tests.Wot
 
         internal const string ManifestFileName = "spec-examples.manifest.json";
         private const string ResourcePrefix = "Wot.Assets.";
+        private static readonly string[] s_retiredTerms =
+        [
+            "uav:projection", "uav:scenario", "uav:projects", "uav:sourceName", "uav:routing",
+            "uav:sourceDigest", "uav:namePrefix", "uav:selectAll", "uav:select", "uav:affordanceKind",
+            "uav:resolvedFrom"
+        ];
     }
 
     /// <summary>
@@ -188,7 +194,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     StringComparison.Ordinal));
             using Stream stream = assembly.GetManifestResourceStream(resource)
                 ?? throw new InvalidOperationException("The fixture manifest is not embedded.");
-            using JsonDocument document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream);
             JsonElement root = document.RootElement;
             JsonElement baseline = root.GetProperty("baseline");
             var files = new List<WotSpecFixtureEntry>();

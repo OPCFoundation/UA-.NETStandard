@@ -55,6 +55,9 @@ namespace Opc.Ua.Server.Fluent
         /// <exception cref="ServiceResultException">
         /// The node is not a variable, or it already has a source.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="source"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void SetSource(NodeState node, VariableValueSource source)
         {
             if (source == null)
@@ -74,6 +77,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <exception cref="ServiceResultException">
         /// The node is not a method, or it already has a handler.
+        /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>.
         /// </exception>
         public static void SetCall(NodeState node, MethodCallHandler handler)
         {

@@ -55,7 +55,7 @@ namespace Opc.Ua.Subscriptions.Tests
                         return null;
                     }
                 });
-            Task requeueTask = Task.Run(
+            var requeueTask = Task.Run(
                 () =>
                 {
                     start.SignalAndWait();
@@ -135,7 +135,7 @@ namespace Opc.Ua.Subscriptions.Tests
                     start.SignalAndWait();
                     return queue.TryClaimForTransfer(subscription, session, out _);
                 });
-            Task requeueTask = Task.Run(
+            var requeueTask = Task.Run(
                 () =>
                 {
                     start.SignalAndWait();

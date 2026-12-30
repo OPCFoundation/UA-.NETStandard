@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using Avalonia;
@@ -27,7 +28,7 @@ namespace UaLens.Views
             this.RequiredControl<TextBlock>("IssuerLabel").Text = cert.Issuer;
             using (var certWrapper = new Opc.Ua.Security.Certificates.Certificate(cert.RawData))
             {
-                var applicationUris = X509Utils.GetApplicationUrisFromCertificate(certWrapper);
+                IReadOnlyList<string> applicationUris = X509Utils.GetApplicationUrisFromCertificate(certWrapper);
                 this.RequiredControl<TextBlock>("AppUriLabel").Text =
                     applicationUris.Count == 0 ? "(none)" : applicationUris[0];
             }

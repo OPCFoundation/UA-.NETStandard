@@ -645,6 +645,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
         {
             private readonly TaskCompletionSource<bool> m_done =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_calls;
             private int m_expected = int.MaxValue;
 

@@ -72,8 +72,12 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
                 provider.TraceWriteLine("write denied");
                 m_listener.Flush();
                 string expected =
-                    "Could not write to trace file. Error=" + failure.Message + Environment.NewLine +
-                    "FilePath=" + filePath + Environment.NewLine;
+                    "Could not write to trace file. Error=" +
+                    failure.Message +
+                    Environment.NewLine +
+                    "FilePath=" +
+                    filePath +
+                    Environment.NewLine;
                 Assert.That(m_output.ToString(), Is.EqualTo(expected));
             }
             finally

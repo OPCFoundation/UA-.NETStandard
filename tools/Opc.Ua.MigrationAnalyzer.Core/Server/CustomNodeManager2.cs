@@ -50,7 +50,8 @@ namespace Opc.Ua.Server
     /// takes <see cref="Lock"/> waits forever.
     /// </para>
     /// </remarks>
-    [Obsolete(MigrationShim.Removed + "Derive from AsyncCustomNodeManager, describe the address space in " +
+    [Obsolete(MigrationShim.Removed +
+        "Derive from AsyncCustomNodeManager, describe the address space in " +
         "DefineAddressSpace and override its asynchronous hooks." +
         MigrationShim.NodeManagerGuide)]
     public class CustomNodeManager2 : AsyncCustomNodeManager, INodeManager
@@ -153,15 +154,18 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The server the node manager runs in.
         /// </summary>
-        [Obsolete(MigrationShim.Removed + "Use Context, the INodeProviderContext of the node manager." +
+        [Obsolete(MigrationShim.Removed +
+            "Use Context, the INodeProviderContext of the node manager." +
             MigrationShim.NodeManagerGuide)]
         public new IServerInternal Server => base.Server;
 
         /// <summary>
         /// The lock the 2.0.3 subclasses take around their own state.
         /// </summary>
-        [Obsolete(MigrationShim.Removed + "The stack does not take this lock in 2.1; guard the node manager's " +
-            "own state with a lock of its own." + MigrationShim.NodeManagerGuide)]
+        [Obsolete(MigrationShim.Removed +
+            "The stack does not take this lock in 2.1; guard the node manager's " +
+            "own state with a lock of its own." +
+            MigrationShim.NodeManagerGuide)]
         public object Lock { get; } = new object();
 
         /// <summary>
@@ -177,7 +181,8 @@ namespace Opc.Ua.Server
         /// <returns>The NodeId of the created node.</returns>
         /// <exception cref="ArgumentNullException"><paramref name="instance"/> is <c>null</c>.</exception>
         /// <exception cref="ServiceResultException">The parent is not a node of this manager.</exception>
-        [Obsolete(MigrationShim.Removed + "Use await AddressSpace.CreateInstanceAsync(...)." +
+        [Obsolete(MigrationShim.Removed +
+            "Use await AddressSpace.CreateInstanceAsync(...)." +
             MigrationShim.NodeManagerGuide)]
         public NodeId CreateNode(
             ServerSystemContext context,
@@ -265,7 +270,8 @@ namespace Opc.Ua.Server
         /// <param name="externalReferences">
         /// Receives the references to add to nodes of other node managers.
         /// </param>
-        [Obsolete(MigrationShim.Removed + "Override DefineAddressSpace and add a Configure step." +
+        [Obsolete(MigrationShim.Removed +
+            "Override DefineAddressSpace and add a Configure step." +
             MigrationShim.NodeManagerGuide)]
         public virtual void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
         {
@@ -280,7 +286,8 @@ namespace Opc.Ua.Server
         /// <param name="assembly">The assembly with the resource.</param>
         /// <param name="resourcePath">The resource path.</param>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(MigrationShim.Removed + "Call definition.AddNodeSetResource in DefineAddressSpace." +
+        [Obsolete(MigrationShim.Removed +
+            "Call definition.AddNodeSetResource in DefineAddressSpace." +
             MigrationShim.NodeManagerGuide)]
         public virtual void LoadPredefinedNodes(
             ISystemContext context,
@@ -302,7 +309,8 @@ namespace Opc.Ua.Server
         /// none.
         /// </summary>
         /// <param name="context">The system context.</param>
-        [Obsolete(MigrationShim.Removed + "Call definition.AddNodes in DefineAddressSpace." +
+        [Obsolete(MigrationShim.Removed +
+            "Call definition.AddNodes in DefineAddressSpace." +
             MigrationShim.NodeManagerGuide)]
         protected virtual NodeStateCollection? LoadPredefinedNodes(ISystemContext context)
         {
@@ -316,7 +324,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(MigrationShim.Removed + "Call definition.AddNodes in DefineAddressSpace." +
+        [Obsolete(MigrationShim.Removed +
+            "Call definition.AddNodes in DefineAddressSpace." +
             MigrationShim.NodeManagerGuide)]
         protected virtual void LoadPredefinedNodes(
             ISystemContext context,
@@ -341,7 +350,8 @@ namespace Opc.Ua.Server
         /// <param name="context">The system context.</param>
         /// <param name="predefinedNode">The predefined node.</param>
         /// <returns>The node to register.</returns>
-        [Obsolete(MigrationShim.Removed + "Use definition.OnInstanceOf or definition.OnNode in DefineAddressSpace." +
+        [Obsolete(MigrationShim.Removed +
+            "Use definition.OnInstanceOf or definition.OnNode in DefineAddressSpace." +
             MigrationShim.NodeManagerGuide)]
         protected virtual NodeState AddBehaviourToPredefinedNode(ISystemContext context, NodeState predefinedNode)
         {
@@ -357,7 +367,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
-        [Obsolete(MigrationShim.Removed + "Use AddressSpace.AddNode or definition.AddNodes." +
+        [Obsolete(MigrationShim.Removed +
+            "Use AddressSpace.AddNode or definition.AddNodes." +
             MigrationShim.NodeManagerGuide)]
         protected virtual void AddPredefinedNode(ISystemContext context, NodeState node)
         {
@@ -436,7 +447,8 @@ namespace Opc.Ua.Server
         /// <param name="context">The system context.</param>
         /// <param name="node">The node.</param>
         /// <param name="referencesToRemove">Unused: the editor removes the references to other managers.</param>
-        [Obsolete(MigrationShim.Removed + "Use await AddressSpace.RemoveNodeAsync(node)." +
+        [Obsolete(MigrationShim.Removed +
+            "Use await AddressSpace.RemoveNodeAsync(node)." +
             MigrationShim.NodeManagerGuide)]
         protected virtual void RemovePredefinedNode(
             ISystemContext context,
@@ -452,7 +464,8 @@ namespace Opc.Ua.Server
         /// does nothing.
         /// </summary>
         /// <param name="externalReferences">The references to add to nodes of other node managers.</param>
-        [Obsolete(MigrationShim.Removed + "The activation adds the reverse references." +
+        [Obsolete(MigrationShim.Removed +
+            "The activation adds the reverse references." +
             MigrationShim.NodeManagerGuide)]
         protected virtual void AddReverseReferences(IDictionary<NodeId, IList<IReference>> externalReferences)
         {
@@ -998,7 +1011,8 @@ namespace Opc.Ua.Server
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly,
                 null,
                 parameters,
-                null) ?? throw new MissingMethodException(nameof(CustomNodeManager2), name);
+                null) ??
+                throw new MissingMethodException(nameof(CustomNodeManager2), name);
             return (hook, method.MetadataToken);
         }
 

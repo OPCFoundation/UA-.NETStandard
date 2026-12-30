@@ -42,8 +42,10 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     {
                         continue;
                     }
-                    bool isType = HasType(root, "uav:objectType") || HasType(root, "uav:variableType") ||
-                        HasType(root, "uav:dataType") || HasType(root, "uav:referenceType") ||
+                    bool isType = HasType(root, "uav:objectType") ||
+                        HasType(root, "uav:variableType") ||
+                        HasType(root, "uav:dataType") ||
+                        HasType(root, "uav:referenceType") ||
                         HasType(root, "uav:eventType");
                     var owner = new NodeOwner(document.ResourceId, isType,
                         HasType(root, "uav:referenceType"), isRoot: true);
@@ -52,8 +54,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         throw new InvalidOperationException(
                             $"Multiple root documents own the local node '{normalized}'.");
                     }
-                    if (isType && WotNodeSetConverter.TryDescribeProjectedType(
-                        parsed, out string namespaceUri, out string browseName, out _))
+                    if (isType &&
+                        WotNodeSetConverter.TryDescribeProjectedType(
+                            parsed, out string namespaceUri, out string browseName, out _))
                     {
                         AddName(namespaceUri, browseName, normalized);
                         if (WotNodeSetConverter.TryDescribeProjectedReferenceType(
@@ -107,7 +110,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         {
                             continue;
                         }
-                        if (property.Name is "href" or "tm:ref" or "uav:componentOf" or "uav:propertyOf")
+                        if (property.Name is "href" or "tm:ref" or "wot:ref" or "uav:componentOf" or "uav:propertyOf")
                         {
                             bool requireNode = property.Name != "href" ||
                                 relation is "uav:componentOf" or "ua:ComponentOf" or "tm:extends" or
@@ -124,8 +127,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                                 AddNodeReference(reference, requireNode: true);
                             }
                         }
-                        else if (property.Name == "@type" && !pinnedType ||
-                            property.Name == "rel" && !value.TryGetProperty("uav:refId", out _))
+                        else if ((property.Name == "@type" && !pinnedType) ||
+                            (property.Name == "rel" && !value.TryGetProperty("uav:refId", out _)))
                         {
                             foreach (string name in Strings(property.Value))
                             {
@@ -180,7 +183,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     }
                     if (!m_nodeOwners.TryGetValue(nodeId, out NodeOwner? owner))
                     {
-                        if (requireNode && ExpandedNodeId.TryParse(nodeId, out ExpandedNodeId target) &&
+                        if (requireNode &&
+                            ExpandedNodeId.TryParse(nodeId, out ExpandedNodeId target) &&
                             !string.IsNullOrEmpty(target.NamespaceUri))
                         {
                             throw new InvalidOperationException(
@@ -379,7 +383,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
             private static string? ReadString(JsonElement value, string name)
             {
                 return value.ValueKind == JsonValueKind.Object &&
-                    value.TryGetProperty(name, out JsonElement member) && member.ValueKind == JsonValueKind.String
+                    value.TryGetProperty(name, out JsonElement member) &&
+                    member.ValueKind == JsonValueKind.String
                         ? member.GetString()
                         : null;
             }
@@ -416,16 +421,19 @@ namespace Opc.Ua.WotCon.Tests.Samples
 
             private static readonly string[] s_documentIdentityTerms = ["id", "@id"];
             private static readonly string[] s_ownedAffordanceMaps = ["properties", "actions"];
+
             private static readonly string[] s_dataTypeDeclarationTerms =
             [
                 "uav:dataTypeId", "uav:binaryEncodingId", "uav:xmlEncodingId", "uav:jsonEncodingId"
             ];
+
             private static readonly HashSet<string> s_nodeReferenceTerms = new(StringComparer.Ordinal)
             {
                 "uav:mapToType", "uav:typeDefinitionId", "uav:conditionTypeId", "uav:refId",
                 "uav:dataTypeId", "uav:fieldDataTypeId", "uav:binaryEncodingId", "uav:xmlEncodingId",
                 "uav:jsonEncodingId"
             };
+
             private readonly Dictionary<string, DependencyDocument> m_documents = new(StringComparer.Ordinal);
             private readonly Dictionary<string, string> m_documentAliases = new(StringComparer.Ordinal);
             private readonly Dictionary<string, NodeOwner> m_nodeOwners = new(StringComparer.Ordinal);

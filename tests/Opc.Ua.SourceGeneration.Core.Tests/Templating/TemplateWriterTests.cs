@@ -3730,6 +3730,7 @@ namespace Opc.Ua.SourceGeneration.Templating.Tests
 
             Assert.That(stringWriter.ToString(), Is.EqualTo("// x0 a b"));
         }
+
         /// <summary>
         /// A formatted argument is a value too: a line break in it cannot end
         /// a comment that the format text opened.

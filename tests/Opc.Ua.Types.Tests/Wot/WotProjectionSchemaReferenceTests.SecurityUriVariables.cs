@@ -161,7 +161,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             else
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = new JsonArray(form);
             }
             return (plan, source, owner, form);

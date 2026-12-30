@@ -69,7 +69,7 @@ namespace Opc.Ua.Wot
         /// </summary>
         /// <param name="document">The document to test.</param>
         /// <returns>
-        /// <c>true</c> when the document carries <c>uav:projection</c> in its
+        /// <c>true</c> when the document carries <c>wot:projection</c> in its
         /// <c>@type</c>.
         /// </returns>
         /// <exception cref="ArgumentNullException">
@@ -90,25 +90,33 @@ namespace Opc.Ua.Wot
         /// Determines whether a JSON <c>@type</c> value carries the projection role.
         /// </summary>
         /// <param name="type">The string or array from the document's <c>@type</c> member.</param>
-        /// <returns><c>true</c> when the value contains <c>uav:projection</c>.</returns>
+        /// <returns><c>true</c> when the value contains <c>wot:projection</c>.</returns>
         public static bool IsProjectionType(JsonElement type)
         {
             if (type.ValueKind == JsonValueKind.String)
             {
-                return string.Equals(type.GetString(), WotVocabulary.ProjectionAnnotation, StringComparison.Ordinal);
+                return IsProjectionMarker(type.GetString());
             }
             if (type.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement token in type.EnumerateArray())
                 {
                     if (token.ValueKind == JsonValueKind.String &&
-                        string.Equals(token.GetString(), WotVocabulary.ProjectionAnnotation, StringComparison.Ordinal))
+                        IsProjectionMarker(token.GetString()))
                     {
                         return true;
                     }
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Recognizes the compact and expanded spellings of the common projection role.
+        /// </summary>
+        internal static bool IsProjectionMarker(string? token)
+        {
+            return token == WotVocabulary.ProjectionAnnotation || token == WotVocabulary.CommonNamespace + "projection";
         }
 
         /// <summary>
@@ -141,6 +149,12 @@ namespace Opc.Ua.Wot
             {
                 return null;
             }
+            if (HasRetiredControls(document))
+            {
+                diagnostics.Add(new WotDiagnostic(
+                    WotDiagnosticSeverity.Error, WotDiagnosticCode.ProjectionManifestInvalid,
+                    "A projection plan cannot carry retired projection controls."));
+            }
 
             ArrayOf<WotProjectionManifestSource> sources = ReadSources(document, diagnostics);
             ArrayOf<WotProjectionReference> references = ReadReferences(
@@ -154,6 +168,14 @@ namespace Opc.Ua.Wot
                 LocalAffordances = locals,
                 OrganizingLinks = ReadOrganizingLinks(document)
             };
+        }
+
+        /// <summary>
+        /// Identifies obsolete plan controls for rejection, never for plan detection or kind inference.
+        /// </summary>
+        internal static bool HasRetiredControls(WotDocument document)
+        {
+            return document.TryGetUav("projectionKind", out _) || document.TryGetUav("projects", out _);
         }
 
         private static WotDocumentKind ReadResultKind(
@@ -198,13 +220,13 @@ namespace Opc.Ua.Wot
             WotDocument document,
             List<WotDiagnostic> diagnostics)
         {
-            if (!document.TryGetUav("scenario", out JsonElement scenario) ||
+            if (!document.RootElement.TryGetProperty("wot:scenario", out JsonElement scenario) ||
                 scenario.ValueKind != JsonValueKind.String)
             {
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionScenarioMissing,
-                    "A projection document shall declare uav:scenario as an " +
+                    "A projection document shall declare wot:scenario as an " +
                     "absolute IRI naming the purpose the view serves."));
                 return string.Empty;
             }
@@ -214,7 +236,7 @@ namespace Opc.Ua.Wot
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionScenarioMissing,
-                    $"The uav:scenario '{value}' is not an absolute IRI.",
+                    $"The wot:scenario '{value}' is not an absolute IRI.",
                     new WotLocation(reference: value)));
             }
             return value;
@@ -224,7 +246,7 @@ namespace Opc.Ua.Wot
             WotDocument document,
             List<WotDiagnostic> diagnostics)
         {
-            if (!document.TryGetUav("projects", out JsonElement projects) ||
+            if (!document.RootElement.TryGetProperty("wot:projects", out JsonElement projects) ||
                 projects.ValueKind != JsonValueKind.Array ||
                 projects.GetArrayLength() == 0)
             {
@@ -232,7 +254,7 @@ namespace Opc.Ua.Wot
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionManifestInvalid,
                     "A projection document shall declare a non-empty " +
-                    "uav:projects manifest naming the documents it projects."));
+                    "wot:projects manifest naming the documents it projects."));
                 return default;
             }
 
@@ -245,7 +267,7 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ProjectionManifestInvalid,
-                        "Every uav:projects entry shall be an object."));
+                        "Every wot:projects entry shall be an object."));
                     continue;
                 }
                 WotProjectionManifestSource? source = ReadSource(entry, diagnostics);
@@ -258,7 +280,7 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ProjectionManifestInvalid,
-                        $"The uav:sourceName '{source.SourceName}' is declared " +
+                        $"The wot:sourceName '{source.SourceName}' is declared " +
                         "more than once; it shall be unique in the manifest.",
                         new WotLocation(reference: source.SourceName)));
                     continue;
@@ -272,7 +294,7 @@ namespace Opc.Ua.Wot
             JsonElement entry,
             List<WotDiagnostic> diagnostics)
         {
-            string? sourceName = GetString(entry, "uav:sourceName");
+            string? sourceName = GetString(entry, "wot:sourceName");
             string? href = GetString(entry, "href");
             string? mediaType = GetString(entry, "type");
             if (string.IsNullOrEmpty(sourceName) ||
@@ -282,7 +304,7 @@ namespace Opc.Ua.Wot
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionManifestInvalid,
-                    "A uav:projects entry shall declare uav:sourceName, href " +
+                    "A wot:projects entry shall declare wot:sourceName, href " +
                     "and type."));
                 return null;
             }
@@ -297,9 +319,21 @@ namespace Opc.Ua.Wot
                     new WotLocation(reference: sourceName)));
                 return null;
             }
+            foreach (JsonProperty member in entry.EnumerateObject())
+            {
+                if (member.Name is "uav:sourceName" or "uav:routing" or "uav:selectAll" or "uav:select" or
+                    "uav:namePrefix" or "uav:sourceDigest" or "uav:compatibilityLine" or "uav:minVersion" or
+                    "tm:minVersion" or "td:minVersion")
+                {
+                    diagnostics.Add(new WotDiagnostic(
+                        WotDiagnosticSeverity.Error, WotDiagnosticCode.ProjectionManifestInvalid,
+                        $"The source manifest does not admit '{member.Name}'.",
+                        new WotLocation(reference: sourceName)));
+                }
+            }
 
             WotProjectionRouting routing = WotProjectionRouting.Source;
-            string? routingValue = ReadOptionalString(entry, "uav:routing", sourceName!, diagnostics);
+            string? routingValue = ReadOptionalString(entry, "wot:routing", sourceName!, diagnostics);
             if (routingValue is not null)
             {
                 if (string.Equals(routingValue, "projection", StringComparison.Ordinal))
@@ -311,25 +345,25 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ProjectionManifestInvalid,
-                        $"The uav:routing '{routingValue}' shall be 'source' " +
+                        $"The wot:routing '{routingValue}' shall be 'source' " +
                         "or 'projection'.",
                         new WotLocation(reference: sourceName)));
                 }
             }
 
-            string? digest = ReadOptionalString(entry, "uav:sourceDigest", sourceName!, diagnostics);
+            string? digest = ReadOptionalString(entry, "wot:sourceDigest", sourceName!, diagnostics);
             if (digest is not null && !IsSha256Digest(digest))
             {
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionManifestInvalid,
-                    $"The uav:sourceDigest '{digest}' shall have the form " +
+                    $"The wot:sourceDigest '{digest}' shall have the form " +
                     "sha-256:<hex>.",
                     new WotLocation(reference: sourceName)));
             }
 
             bool selectAll = false;
-            if (entry.TryGetProperty("uav:selectAll", out JsonElement selectAllValue))
+            if (entry.TryGetProperty("wot:selectAll", out JsonElement selectAllValue))
             {
                 if (selectAllValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
                 {
@@ -340,7 +374,7 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ProjectionSelectorInvalid,
-                        "uav:selectAll shall be a boolean.",
+                        "wot:selectAll shall be a boolean.",
                         new WotLocation(reference: sourceName)));
                 }
             }
@@ -352,7 +386,7 @@ namespace Opc.Ua.Wot
                 MediaType = mediaType!,
                 Routing = routing,
                 SourceDigest = digest,
-                NamePrefix = ReadOptionalString(entry, "uav:namePrefix", sourceName!, diagnostics),
+                NamePrefix = ReadOptionalString(entry, "wot:namePrefix", sourceName!, diagnostics),
                 SelectAll = selectAll,
                 Filters = ReadFilters(entry, sourceName!, diagnostics)
             };
@@ -363,7 +397,7 @@ namespace Opc.Ua.Wot
             string sourceName,
             List<WotDiagnostic> diagnostics)
         {
-            if (!entry.TryGetProperty("uav:select", out JsonElement select))
+            if (!entry.TryGetProperty("wot:select", out JsonElement select))
             {
                 return default;
             }
@@ -372,7 +406,7 @@ namespace Opc.Ua.Wot
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionSelectorInvalid,
-                    "uav:select shall be a non-empty array of filter objects.",
+                    "wot:select shall be a non-empty array of filter objects.",
                     new WotLocation(reference: sourceName)));
                 return default;
             }
@@ -385,7 +419,7 @@ namespace Opc.Ua.Wot
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
                         WotDiagnosticCode.ProjectionSelectorInvalid,
-                        "Every uav:select entry shall be an object.",
+                        "Every wot:select entry shall be an object.",
                         new WotLocation(reference: sourceName)));
                     continue;
                 }
@@ -404,7 +438,6 @@ namespace Opc.Ua.Wot
             List<WotDiagnostic> diagnostics)
         {
             WotAffordanceKind kind = WotAffordanceKind.Any;
-            string? semanticId = null;
             var typeTokens = new List<string>();
             bool valid = true;
             bool hasPredicate = false;
@@ -414,31 +447,15 @@ namespace Opc.Ua.Wot
                 hasPredicate = true;
                 switch (member.Name)
                 {
-                    case "uav:affordanceKind":
+                    case "wot:affordanceKind":
                         if (!TryReadAffordanceKind(member.Value, out kind))
                         {
                             valid = false;
                             diagnostics.Add(new WotDiagnostic(
                                 WotDiagnosticSeverity.Error,
                                 WotDiagnosticCode.ProjectionSelectorInvalid,
-                                "uav:affordanceKind shall be 'property', " +
+                                "wot:affordanceKind shall be 'property', " +
                                 "'action' or 'event'.",
-                                new WotLocation(reference: sourceName)));
-                        }
-                        break;
-                    case "uav:semanticId":
-                        if (member.Value.ValueKind == JsonValueKind.String &&
-                            IsAbsoluteIri(member.Value.GetString()!))
-                        {
-                            semanticId = member.Value.GetString();
-                        }
-                        else
-                        {
-                            valid = false;
-                            diagnostics.Add(new WotDiagnostic(
-                                WotDiagnosticSeverity.Error,
-                                WotDiagnosticCode.ProjectionSelectorInvalid,
-                                "uav:semanticId in a filter shall be an absolute IRI string.",
                                 new WotLocation(reference: sourceName)));
                         }
                         break;
@@ -456,15 +473,14 @@ namespace Opc.Ua.Wot
                         break;
                     default:
                         // The predicate set is closed: a filter admits no key
-                        // beyond the three above, so that it stays decidable by
+                        // beyond the two above, so that it stays decidable by
                         // inspection.
                         valid = false;
                         diagnostics.Add(new WotDiagnostic(
                             WotDiagnosticSeverity.Error,
                             WotDiagnosticCode.ProjectionSelectorInvalid,
-                            $"A uav:select filter shall not carry '{member.Name}'; " +
-                            "only uav:affordanceKind, uav:semanticId and @type " +
-                            "are admitted.",
+                            $"A wot:select filter shall not carry '{member.Name}'; " +
+                            "only wot:affordanceKind and @type are admitted.",
                             new WotLocation(reference: sourceName)));
                         break;
                 }
@@ -475,7 +491,7 @@ namespace Opc.Ua.Wot
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionSelectorInvalid,
-                    "A uav:select filter shall declare at least one predicate.",
+                    "A wot:select filter shall declare at least one predicate.",
                     new WotLocation(reference: sourceName)));
             }
 
@@ -483,7 +499,6 @@ namespace Opc.Ua.Wot
                 ? new WotProjectionFilter
                 {
                     AffordanceKind = kind,
-                    SemanticId = semanticId,
                     TypeTokens = new ArrayOf<string>([.. typeTokens]),
                     ContextOwner = filter
                 }
@@ -526,7 +541,7 @@ namespace Opc.Ua.Wot
                         new WotLocation(reference: affordance.Key)));
                     continue;
                 }
-                if (!affordance.Value.TryGetProperty("tm:ref", out JsonElement reference))
+                if (!affordance.Value.TryGetProperty("wot:ref", out JsonElement reference))
                 {
                     locals.Add(new WotProjectionLocalAffordance
                     {
@@ -537,48 +552,62 @@ namespace Opc.Ua.Wot
                     continue;
                 }
                 if (reference.ValueKind != JsonValueKind.String ||
-                    string.IsNullOrEmpty(reference.GetString()))
+                    !TryReadSelectorPointer(kind, reference.GetString()!, out string pointer))
                 {
                     diagnostics.Add(new WotDiagnostic(
                         WotDiagnosticSeverity.Error,
-                        WotDiagnosticCode.ProjectionManifestInvalid,
-                        $"The affordance '{affordance.Key}' has a tm:ref that is not a non-empty string.",
+                        WotDiagnosticCode.ProjectionSelectorInvalid,
+                        $"The wot:ref on '{affordance.Key}' must name a source document and a direct " +
+                        $"/{MapName(kind)}/<name> pointer.",
                         new WotLocation(reference: affordance.Key)));
-                    continue;
-                }
-                if (!IsProjectionSelectionReference(kind, reference.GetString()!))
-                {
-                    locals.Add(new WotProjectionLocalAffordance
-                    {
-                        AffordanceKind = kind,
-                        Name = affordance.Key,
-                        Definition = affordance.Value
-                    });
                     continue;
                 }
                 references.Add(new WotProjectionReference
                 {
                     AffordanceKind = kind,
                     Name = affordance.Key,
-                    Reference = reference.GetString() ?? string.Empty,
+                    Reference = reference.GetString()!,
+                    Pointer = pointer,
                     Annotations = affordance.Value
                 });
-                ValidateAnnotations(document, affordance.Key, affordance.Value, diagnostics);
+                ValidateAnnotations(document, kind, affordance.Key, affordance.Value, diagnostics);
             }
         }
 
-        private static bool IsProjectionSelectionReference(WotAffordanceKind kind, string reference)
+        private static bool TryReadSelectorPointer(WotAffordanceKind kind, string reference, out string pointer)
         {
+            pointer = string.Empty;
             int hash = reference.IndexOf('#', StringComparison.Ordinal);
-            if (hash < 0)
+            if (hash <= 0 || !Uri.IsWellFormedUriString(reference[..hash], UriKind.RelativeOrAbsolute))
             {
                 return false;
             }
-            string pointer = reference[(hash + 1)..];
+            ReadOnlySpan<char> fragment = reference.AsSpan(hash + 1);
+            foreach (char ch in fragment)
+            {
+                if (ch is '#' or '\\' or '"' or '<' or '>' or '{' or '}' or '|' or '^' or '`' or '[' or ']' ||
+                    char.IsWhiteSpace(ch) || char.IsControl(ch))
+                {
+                    return false;
+                }
+            }
+            // RFC 6901 section 6: decode the URI fragment before splitting and unescaping tokens.
             string prefix = "/" + MapName(kind) + "/";
-            return pointer.StartsWith(prefix, StringComparison.Ordinal) &&
-                pointer.Length > prefix.Length &&
-                pointer.IndexOf('/', prefix.Length, StringComparison.Ordinal) < 0;
+            if (!CoreUtils.TryUnescapeUri(fragment, out string? decoded) ||
+                !decoded.StartsWith(prefix, StringComparison.Ordinal) || decoded.Length == prefix.Length)
+            {
+                return false;
+            }
+            for (int i = prefix.Length; i < decoded.Length; i++)
+            {
+                if (decoded[i] == '/' ||
+                    (decoded[i] == '~' && (++i == decoded.Length || decoded[i] is not ('0' or '1'))))
+                {
+                    return false;
+                }
+            }
+            pointer = decoded;
+            return true;
         }
 
         private static string MapName(WotAffordanceKind kind)
@@ -595,23 +624,42 @@ namespace Opc.Ua.Wot
         /// Checks standard and context-bound vendor annotations on an enumerated selector.
         /// </summary>
         /// <remarks>
-        /// The standard set is closed for the same reason the <c>uav:select</c> filter
-        /// set is: a projection declares affordances and does not define them,
-        /// so anything it restates about the source's schema either repeats the
-        /// source - in which case it says nothing - or contradicts it, in which
-        /// case a consumer merging it would publish a view that disagrees with
-        /// the Node it projects. Presentation, semantics and, where the source
-        /// is routed through the projection, the transport binding may be annotated
-        /// alongside context-bound vendor keys.
+        /// The closed set applies to imports only. A local affordance owns its schema.
         /// </remarks>
         private static void ValidateAnnotations(
             WotDocument document,
+            WotAffordanceKind kind,
             string name,
             JsonElement affordance,
             List<WotDiagnostic> diagnostics)
         {
+            bool hasSelector = false;
             foreach (JsonProperty member in affordance.EnumerateObject())
             {
+                if (member.Name == "wot:ref")
+                {
+                    if (hasSelector)
+                    {
+                        diagnostics.Add(new WotDiagnostic(
+                            WotDiagnosticSeverity.Error, WotDiagnosticCode.ProjectionSelectorInvalid,
+                            $"The affordance '{name}' repeats its wot:ref selector.",
+                            new WotLocation(reference: name)));
+                    }
+                    hasSelector = true;
+                    continue;
+                }
+                if (member.Name == "uav:eventIdentityMode")
+                {
+                    if (kind != WotAffordanceKind.Event || member.Value.ValueKind != JsonValueKind.String ||
+                        member.Value.GetString() is not ("local-re-emission" or "transparent-forwarding"))
+                    {
+                        diagnostics.Add(new WotDiagnostic(
+                            WotDiagnosticSeverity.Error, WotDiagnosticCode.ProjectionAnnotationNotPermitted,
+                            "Only an event selector may specify local-re-emission or transparent-forwarding.",
+                            new WotLocation(reference: name)));
+                    }
+                    continue;
+                }
                 if (IsPermittedAnnotation(member.Name) ||
                     WotProjectionResolver.TryReadVendorAnnotation(document, affordance, member.Name, out _, out _))
                 {
@@ -622,27 +670,25 @@ namespace Opc.Ua.Wot
                     WotDiagnosticCode.ProjectionAnnotationNotPermitted,
                     $"The projected affordance '{name}' shall not annotate " +
                     $"'{member.Name}'; a projection may restate only title, " +
-                    "titles, description, descriptions, @type, uav:semanticId, " +
-                    "uav:metadata, eligible context-bound vendor keys and - under projection routing - forms and " +
-                    "security.",
+                    "titles, description, descriptions, @type, " +
+                    "eligible context-bound vendor keys and - under projection routing - forms, " +
+                    "security and event identity mode.",
                     new WotLocation(reference: name)));
             }
         }
 
         /// <summary>
-        /// Gets whether a member may appear beside <c>tm:ref</c> on a declared
+        /// Gets whether a member may appear beside <c>wot:ref</c> on a declared
         /// affordance.
         /// </summary>
         internal static bool IsPermittedAnnotation(string name)
         {
-            return name is "tm:ref"
+            return name is "uav:eventIdentityMode"
                 or "title"
                 or "titles"
                 or "description"
                 or "descriptions"
                 or "@type"
-                or "uav:semanticId"
-                or "uav:metadata"
                 or "forms"
                 or "security";
         }
@@ -783,7 +829,7 @@ namespace Opc.Ua.Wot
             }
             for (int ii = prefix.Length; ii < value.Length; ii++)
             {
-                if (!Uri.IsHexDigit(value[ii]))
+                if (value[ii] is not (>= '0' and <= '9' or >= 'a' and <= 'f'))
                 {
                     return false;
                 }

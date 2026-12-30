@@ -11,8 +11,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
-using Opc.Ua.Server.Tests.NodeManager;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.Tests.NodeManager;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -621,7 +621,7 @@ namespace Opc.Ua.Server.Tests
             {
                 var earlierManager = new Mock<IAsyncNodeManager>();
                 var manager = new Mock<IAsyncNodeManager>();
-                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
+                var generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
                     generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
                 NodeManagerGeneration earlier = generations.CreateReplacement(
@@ -690,7 +690,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<OperationContext>(), It.IsAny<NodeId>(), It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied)));
-                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
+                var generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGeneration predecessor =
                     generations.CreateAddition(Mock.Of<IAsyncNodeManager>());
                 NodeManagerGeneration earlier =
@@ -2237,7 +2237,7 @@ namespace Opc.Ua.Server.Tests
                 server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), new NodeId("NewerSource", 1)))
             {
                 var binding = (IMonitoredItemGenerationBinding)item;
-                var newerOwner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager newerOwner = Mock.Of<IAsyncNodeManager>();
                 var newerHandle = new NodeHandle();
                 var failure = new InvalidOperationException(
                     "The older handoff failed after another source was installed.");
@@ -2308,10 +2308,10 @@ namespace Opc.Ua.Server.Tests
                 server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), new NodeId("RemovedSource", 1)))
             {
                 var binding = (IMonitoredItemGenerationBinding)item;
-                var subscription = Mock.Of<ISubscription>();
+                ISubscription subscription = Mock.Of<ISubscription>();
                 item.SubscriptionCallback = subscription;
                 binding.BindSubscription(subscription);
-                var target = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager target = Mock.Of<IAsyncNodeManager>();
                 var handle = new NodeHandle();
                 var cleanupFailure = new InvalidOperationException("Native cleanup must remain retryable.");
                 var current = new TestNodeManagerLifecycle();
@@ -2520,7 +2520,7 @@ namespace Opc.Ua.Server.Tests
                 binding.ReleaseSource();
                 Assert.That(ServiceResult.IsGood(
                     await owner.Lifecycle.AdoptSourceAsync(item).ConfigureAwait(false)), Is.True);
-                var newerOwner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager newerOwner = Mock.Of<IAsyncNodeManager>();
                 var newerHandle = new NodeHandle();
                 long newerRevision = 0;
                 var failure = new InvalidOperationException("Old source deletion failed after replacement.");
@@ -2907,7 +2907,7 @@ namespace Opc.Ua.Server.Tests
             {
                 var binding = (IMonitoredItemGenerationBinding)item;
                 Assert.That(binding.TryClearSource(binding.SourceRevision), Is.True);
-                var newerOwner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager newerOwner = Mock.Of<IAsyncNodeManager>();
                 var newerHandle = new NodeHandle();
                 var failure = new InvalidOperationException("An older slot recovery failed after a newer binding.");
                 lifecycle.Setup(value => value.AdoptSourceAsync(
@@ -2962,7 +2962,7 @@ namespace Opc.Ua.Server.Tests
             using (queues)
             using (ManagerOwner replacement = CreateManager(server.Object, ManagerPath.AsyncMonitoredNode))
             {
-                var sourceOwner = new Mock<IAsyncNodeManager>().Object;
+                IAsyncNodeManager sourceOwner = new Mock<IAsyncNodeManager>().Object;
                 var items = new MonitoredItem[3];
                 var releaseFailure = new InvalidOperationException("Independent source release failed.");
                 bool rejectRelease = true;
@@ -3305,7 +3305,7 @@ namespace Opc.Ua.Server.Tests
             using (clockQueues)
             {
                 // The failing-clock item belongs to the same server registry, so all three share one generation.
-                NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server.Object);
+                var generations = NodeManagerGenerationRegistry.Of(server.Object);
                 NodeManagerGenerationRegistry.Bind(clockServer.Object, generations);
                 var current = new Mock<IAsyncNodeManager>();
                 Mock<INodeManagerMonitoredItemSource> source = current.As<INodeManagerMonitoredItemSource>();
@@ -3555,7 +3555,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var nodeManager = new Mock<IAsyncNodeManager>().Object;
+                IAsyncNodeManager nodeManager = new Mock<IAsyncNodeManager>().Object;
                 using var manager = new MonitoredNodeMonitoredItemManager(nodeManager, server.Object);
                 var node = new BaseDataVariableState(null)
                 {
@@ -3637,7 +3637,7 @@ namespace Opc.Ua.Server.Tests
                 await owner.AddNodeAsync(source).ConfigureAwait(false);
                 using EventMonitoredItem item = CreateEventMonitoredItem(
                     server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), source.NodeId);
-                var subscription = new Mock<ISubscription>().Object;
+                ISubscription subscription = new Mock<ISubscription>().Object;
                 item.SubscriptionCallback = subscription;
                 var generationBinding = (IMonitoredItemGenerationBinding)item;
                 generationBinding.BindSubscription(subscription);
@@ -3994,7 +3994,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var owner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager owner = Mock.Of<IAsyncNodeManager>();
                 using var sampling = new TrackingSamplingGroupManager(server.Object, owner);
                 using IMonitoredItemManager manager = useSamplingGroups
                     ? new SamplingGroupMonitoredItemManager(owner, server.Object, sampling)
@@ -4048,7 +4048,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var owner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager owner = Mock.Of<IAsyncNodeManager>();
                 using var sampling = new TrackingSamplingGroupManager(server.Object, owner);
                 using IMonitoredItemManager manager = useSamplingGroups
                     ? new SamplingGroupMonitoredItemManager(owner, server.Object, sampling)
@@ -4102,7 +4102,7 @@ namespace Opc.Ua.Server.Tests
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                var owner = Mock.Of<IAsyncNodeManager>();
+                IAsyncNodeManager owner = Mock.Of<IAsyncNodeManager>();
                 using var sampling = new TrackingSamplingGroupManager(server.Object, owner);
                 using IMonitoredItemManager manager = useSamplingGroups
                     ? new SamplingGroupMonitoredItemManager(owner, server.Object, sampling)

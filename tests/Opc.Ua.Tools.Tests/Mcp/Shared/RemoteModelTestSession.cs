@@ -113,6 +113,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         public Queue<BrowseResult> NextPages { get; } = new();
         public Dictionary<(NodeId Parent, QualifiedName Name), BrowsePathResult> Translations { get; } = [];
         public Dictionary<(NodeId Node, uint Attribute), DataValue> Values { get; } = [];
+
         public Dictionary<(NodeId Node, NodeId Reference, BrowseDirection Direction), BrowseResult> BrowseResults
         { get; } = [];
 

@@ -254,6 +254,9 @@ namespace Opc.Ua.Machinery.Server.Results
         /// <summary>
         /// Adds a result, dropping the oldest when the store is full.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void Add(MachineryResult result)
         {
             if (result == null)

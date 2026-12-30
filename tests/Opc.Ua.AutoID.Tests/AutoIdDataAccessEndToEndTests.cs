@@ -243,7 +243,7 @@ namespace Opc.Ua.AutoID.Tests
                 return;
             }
             bool rfid = kind == AutoIdReaderKind.Rfid;
-            BaseVariableState variable = (BaseVariableState)children.Single(child =>
+            var variable = (BaseVariableState)children.Single(child =>
                 child.BrowseName.Name == (rfid ? "TagTypes" : "TemplateName"));
             Variant selection = rfid ? Variant.From(new uint[] { 1 }.ToArrayOf()) : Variant.From("B");
             WriteResponse write = await m_session.WriteAsync(null,
@@ -295,7 +295,7 @@ namespace Opc.Ua.AutoID.Tests
                         Value = new DataValue(Variant.From(new LocalizedText[] { new("Changed") }.ToArrayOf()))
                     }], CancellationToken.None).ConfigureAwait(false);
                 Assert.That(denied.Results[0], Is.EqualTo(StatusCodes.BadNotWritable));
-                BaseVariableState antennas = (BaseVariableState)children.Single(child =>
+                var antennas = (BaseVariableState)children.Single(child =>
                     child.BrowseName.Name == "EnableAntennas");
                 DateTimeUtc timestamp = antennas.Timestamp;
                 int commits = provider.Writes;
@@ -505,7 +505,8 @@ namespace Opc.Ua.AutoID.Tests
             Assert.That(errors.ToArray(), Has.All.Matches<ServiceResult>(ServiceResult.IsGood));
             Assert.That(references.Count, Is.EqualTo(1));
             Assert.That(references[0].ToArray(), Has.Some.Matches<ReferenceDescription>(reference =>
-                reference != null && reference.BrowseName == child.BrowseName &&
+                reference != null &&
+                reference.BrowseName == child.BrowseName &&
                 ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris) == child.NodeId),
                 () => $"Expected {parent.BrowseName}/{child.BrowseName} ({child.NodeId}); found " +
                     string.Join(", ", references[0].ToArray()!.Select(reference =>
@@ -523,6 +524,5 @@ namespace Opc.Ua.AutoID.Tests
         private AutoIdClient m_client = null!;
         private int m_sequence;
         private static readonly string[] s_codeTypeNames = ["EPC"];
-
     }
 }

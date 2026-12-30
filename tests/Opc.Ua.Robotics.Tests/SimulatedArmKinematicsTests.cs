@@ -29,7 +29,6 @@ namespace Opc.Ua.Robotics.Tests
             }
         }
 
-
         [Test]
         public void ForwardMatchesHandComputedLinkLengthOracles()
         {
@@ -215,7 +214,6 @@ namespace Opc.Ua.Robotics.Tests
 
             Assert.That(PositionDistance(cartesianMidpoint, jointMidpoint), Is.GreaterThan(0.01));
         }
-
 
         private static void AssertPose(
             Pose3DDataType actual,

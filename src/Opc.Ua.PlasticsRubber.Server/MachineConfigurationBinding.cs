@@ -103,8 +103,10 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentOutOfRangeException(nameof(maximumPageBytes));
             }
-            if (node.UserMachineName == null || node.LocationName == null ||
-                node.TimeZoneOffset == null || node.SetMachineTime == null)
+            if (node.UserMachineName == null ||
+                node.LocationName == null ||
+                node.TimeZoneOffset == null ||
+                node.SetMachineTime == null)
             {
                 throw new ArgumentException("Mandatory machine configuration members are missing.", nameof(node));
             }

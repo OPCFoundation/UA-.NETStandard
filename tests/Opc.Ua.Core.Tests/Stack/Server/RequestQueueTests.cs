@@ -108,6 +108,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             public TaskCompletionSource<CancellationToken> Called { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> Release { get; } = new();
             public IServiceRequest Request => null!;
             public SecureChannelContext SecureChannelContext => null!;
@@ -950,8 +951,10 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             public TaskCompletionSource<bool> ProcessingStarted { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> ProcessingCompleted { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public StatusCode? CompletedStatusCode { get; private set; }
 
             public IServiceRequest Request { get; } = new ReadRequest { RequestHeader = new RequestHeader() };

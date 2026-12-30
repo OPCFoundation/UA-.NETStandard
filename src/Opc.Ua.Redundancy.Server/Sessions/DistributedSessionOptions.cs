@@ -51,6 +51,5 @@ namespace Opc.Ua.Redundancy.Server
         /// Defaults to five minutes; zero or a negative value disables the sweep.
         /// </summary>
         public TimeSpan SweepInterval { get; set; } = TimeSpan.FromMinutes(5);
-
     }
 }

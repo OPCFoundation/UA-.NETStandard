@@ -589,10 +589,13 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
     {
         public const string PrimaryNamespaceUri =
             "urn:opcfoundation.org:Tests:StartupRuntimeNodeSet:Primary";
+
         public const string PeerNamespaceUri =
             "urn:opcfoundation.org:Tests:StartupRuntimeNodeSet:Peer";
+
         public const string ProbeNamespaceUri =
             "urn:opcfoundation.org:Tests:StartupRuntimeNodeSet:Probe";
+
         public const string PrimaryRootBrowseName = "StartupPrimary";
         public const string PeerRootBrowseName = "StartupPeer";
         public const uint PrimaryRootNodeId = 1000;

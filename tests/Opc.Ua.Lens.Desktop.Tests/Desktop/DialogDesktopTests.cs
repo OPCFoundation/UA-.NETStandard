@@ -75,9 +75,9 @@ public sealed class DialogDesktopTests
                 new NodeId("desktop-write", 0), "Desktop write", NodeClass.Variable);
             var operation = new WriteValueOperation(node.NodeId, session.Object);
             var dialog = new WriteValueDialog(node, session.Object, operation, values.Object);
-            var write = dialog.FindControl<Button>("OkButton")!;
-            var acknowledge = dialog.FindControl<Button>("CancelButton")!;
-            var result = dialog.FindControl<TextBlock>("ResultLabel")!;
+            Button write = dialog.FindControl<Button>("OkButton")!;
+            Button acknowledge = dialog.FindControl<Button>("CancelButton")!;
+            TextBlock result = dialog.FindControl<TextBlock>("ResultLabel")!;
             Task modal = Task.CompletedTask;
             await DesktopWindowScope.ControlChangeAsync(write, () => write.IsEnabled,
                 () => modal = dialog.ShowDialog(scope.Window)).ConfigureAwait(true);
@@ -180,10 +180,10 @@ public sealed class DialogDesktopTests
             var dialog = new AddItemDialog(node, isEvent: false);
             Task<MonitoredItemConfig?> modal = dialog.ShowDialog<MonitoredItemConfig?>(scope.Window);
             await DesktopWindowScope.FrameAsync(dialog).ConfigureAwait(true);
-            var sampling = dialog.FindControl<TextBox>("SamplingMs")!;
-            var deadband = dialog.FindControl<TextBox>("DeadbandValueBox")!;
-            var error = dialog.FindControl<TextBlock>("ValidationError")!;
-            var accept = dialog.FindControl<Button>("OkButton")!;
+            TextBox sampling = dialog.FindControl<TextBox>("SamplingMs")!;
+            TextBox deadband = dialog.FindControl<TextBox>("DeadbandValueBox")!;
+            TextBlock error = dialog.FindControl<TextBlock>("ValidationError")!;
+            Button accept = dialog.FindControl<Button>("OkButton")!;
             sampling.Text = "-2";
             await DesktopWindowScope.FrameAsync(dialog).ConfigureAwait(true);
             DesktopWindowScope.Click(accept);
@@ -281,16 +281,16 @@ public sealed class DialogDesktopTests
             var store = new Mock<ICertificateStoreAccess>(MockBehavior.Strict);
             store.Setup(backend => backend.ListAsync(It.IsAny<CertStoreKind>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(emptyStore);
-            var dialog = designerConstructor
+            CertificateStoreDialog dialog = designerConstructor
                 ? new CertificateStoreDialog()
                 : new CertificateStoreDialog(new CertificateStoreOperations(store.Object));
             await dialog.InitialLoad.WaitAsync(DesktopApplication.Timeout).ConfigureAwait(true);
-            var returnTarget = scope.Window.FindControl<Button>("AddToolButton")!;
+            Button returnTarget = scope.Window.FindControl<Button>("AddToolButton")!;
             Assert.That(returnTarget.Focus(NavigationMethod.Tab), Is.True);
             Task modal = dialog.ShowAsync(scope.Window);
             await DesktopWindowScope.FrameAsync(dialog).ConfigureAwait(true);
             Assert.That(scope.Window.OwnedWindows.Single(), Is.SameAs(dialog));
-            var close = dialog.FindControl<Button>("CloseBtn")!;
+            Button close = dialog.FindControl<Button>("CloseBtn")!;
             Assert.That(close.Focus(NavigationMethod.Tab), Is.True);
             Assert.That(dialog.FocusManager.GetFocusedElement(), Is.SameAs(close));
             if (route == "Click")

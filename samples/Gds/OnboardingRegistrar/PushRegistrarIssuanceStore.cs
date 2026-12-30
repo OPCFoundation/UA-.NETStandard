@@ -195,7 +195,7 @@ namespace OnboardingRegistrar
         /// </summary>
         private static void WriteCertificate(BinaryWriter writer, ByteString bytes)
         {
-            using Certificate certificate = Certificate.FromRawData(bytes);
+            using var certificate = Certificate.FromRawData(bytes);
             if (!certificate.RawData.AsSpan().SequenceEqual(bytes.Span))
             {
                 throw new InvalidDataException("A receipt must contain only DER public certificates.");
@@ -210,13 +210,14 @@ namespace OnboardingRegistrar
         private static ByteString ReadCertificate(BinaryReader reader)
         {
             int length = reader.ReadInt32();
-            if (length <= 0 || length > PushRegistrarCheckpointFiles.MaximumBytes ||
+            if (length <= 0 ||
+                length > PushRegistrarCheckpointFiles.MaximumBytes ||
                 length > reader.BaseStream.Length - reader.BaseStream.Position)
             {
                 throw new InvalidDataException("The public receipt certificate length is invalid.");
             }
             ByteString bytes = reader.ReadBytes(length).ToByteString();
-            using Certificate certificate = Certificate.FromRawData(bytes);
+            using var certificate = Certificate.FromRawData(bytes);
             if (!certificate.RawData.AsSpan().SequenceEqual(bytes.Span))
             {
                 throw new InvalidDataException("A receipt must contain only DER public certificates.");

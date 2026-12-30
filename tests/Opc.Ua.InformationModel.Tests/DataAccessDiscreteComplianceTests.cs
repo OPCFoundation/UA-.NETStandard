@@ -124,7 +124,7 @@ namespace Opc.Ua.InformationModel.Tests
             try
             {
                 ArrayOf<EnumValueType> enumValues = ToEnumValues(originalEnumValues);
-                var changed = enumValues.ToArray()!
+                EnumValueType[] changed = enumValues.ToArray()!
                     .Select(e => new EnumValueType
                     {
                         Value = e.Value,

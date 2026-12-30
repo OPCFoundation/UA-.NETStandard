@@ -206,7 +206,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Projection preserves the original origin only when the received source satisfies its pin.
+        /// A current plan checks the frozen source's exact pin without accepting obsolete provenance.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
@@ -222,7 +222,23 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
             sources.Setup(r => r.ResolveThingAsync(
                 sourceHref, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>())).ReturnsAsync(source);
-            using var plan = WotDocument.Parse(Received(vector));
+            using var retired = WotDocument.Parse(Received(vector));
+            Assert.That(WotProjection.IsProjection(retired), Is.False);
+            string pointer = Text(Managed("mapping"), "occurrencePointer");
+            string currentPlan = $$$"""
+                {
+                  "@type":["Thing","wot:projection"],"wot:scenario":"urn:fixture:valve",
+                  "wot:projects":[{
+                    "wot:sourceName":"{{{Text(vector, "sourceName")}}}","href":"{{{sourceHref}}}",
+                    "type":"application/td+json","wot:sourceDigest":"sha-256:{{{Text(capture, "sha256")}}}"
+                  }],
+                  "properties":{
+                    "{{{Text(vector, "importedAffordance")}}}":{"wot:ref":"{{{sourceHref}}}#{{{pointer}}}"},
+                    "{{{Text(vector, "localAffordance")}}}":{"type":"string","const":"fixture"}
+                  }
+                }
+                """;
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(currentPlan));
             var resolver = new WotProjectionResolver(sources.Object);
             WotConversionResult<WotDocument> result = await resolver.ResolveAsync(plan).ConfigureAwait(false);
             using WotDocument? view = result.Value;
@@ -241,9 +257,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
                 JsonElement imported = view!.Properties[Text(vector, "importedAffordance")];
                 Assert.That(Text(imported, "type"), Is.EqualTo("integer"));
-                Assert.That(Text(imported, "uav:resolvedFrom"), Is.EqualTo(Text(vector, "resolvedFrom")));
+                Assert.That(Text(imported, "wot:resolvedFrom"), Is.EqualTo(sourceHref + "#" + pointer));
                 JsonElement local = view.Properties[Text(vector, "localAffordance")];
-                Assert.That(local.TryGetProperty("uav:resolvedFrom", out _), Is.False);
+                Assert.That(local.TryGetProperty("wot:resolvedFrom", out _), Is.False);
             }
             sources.Verify(r => r.ResolveThingAsync(
                 sourceHref, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);

@@ -143,7 +143,7 @@ namespace Opc.Ua.Core.Tests.Redundancy
             var time = new FakeTimeProvider();
             var authority = new InMemoryLeasePublicationAuthority(time);
             LeasePublicationToken first = await AcquireAsync(authority, "group", "owner-a").ConfigureAwait(false);
-            ByteString payload = ByteString.From([1, 2, 3]);
+            var payload = ByteString.From([1, 2, 3]);
 
             time.Advance(s_leaseDuration - TimeSpan.FromTicks(1));
             Assert.That(await authority.PublishSnapshotAsync(first, "absent", payload).ConfigureAwait(false),
@@ -188,8 +188,8 @@ namespace Opc.Ua.Core.Tests.Redundancy
                 .ConfigureAwait(false);
             LeasePublicationToken groupTwo = await AcquireAsync(authority, "group-two", "owner-b")
                 .ConfigureAwait(false);
-            ByteString firstPayload = ByteString.From([10]);
-            ByteString secondPayload = ByteString.From([20]);
+            var firstPayload = ByteString.From([10]);
+            var secondPayload = ByteString.From([20]);
 
             Assert.That(await authority.PublishSnapshotAsync(groupOne, "same-key", firstPayload).ConfigureAwait(false),
                 Is.EqualTo(LeasePublicationStatus.Published));
@@ -358,7 +358,7 @@ namespace Opc.Ua.Core.Tests.Redundancy
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             CancellationToken canceled = cancellation.Token;
-            ByteString payload = ByteString.From([1]);
+            var payload = ByteString.From([1]);
 
             Assert.That(async () => await authority.TryAcquireLeaseAsync(
                 "other", "owner", s_leaseDuration, canceled).ConfigureAwait(false),

@@ -392,8 +392,9 @@ namespace Opc.Ua.Recycling
 
         private static string RequiredText(string? value, string field)
         {
-            return value ?? throw new ServiceResultException(
-                StatusCodes.BadDecodingError, $"Missing required recycling field: {field}.");
+            return value ??
+                throw new ServiceResultException(
+                    StatusCodes.BadDecodingError, $"Missing required recycling field: {field}.");
         }
 
         private static ArrayOf<TResult> Map<T, TResult>(ArrayOf<T> values, Func<T, TResult> convert)

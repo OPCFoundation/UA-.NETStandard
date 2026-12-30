@@ -160,7 +160,8 @@ namespace Opc.Ua.Server
                 // draw from the parent every time. A subscription that fits in its guaranteed
                 // part keeps none: it may stay idle and would hold it from the others.
                 long reserved = Volatile.Read(ref m_reserved);
-                long spare = m_covered - Math.Max(reserved, m_guaranteed) -
+                long spare = m_covered -
+                    Math.Max(reserved, m_guaranteed) -
                     (reserved <= m_guaranteed ? 0 : kParentBlock);
                 if (spare <= 0)
                 {

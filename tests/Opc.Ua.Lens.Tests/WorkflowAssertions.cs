@@ -4,15 +4,16 @@
 using NUnit.Framework;
 using Opc.Ua;
 
-namespace UaLens.Tests;
-
-internal static class WorkflowAssertions
+namespace UaLens.Tests
 {
-    internal static T GetEncodeable<T>(ExtensionObject extension)
-        where T : class, IEncodeable
+    internal static class WorkflowAssertions
     {
-        Assert.That(extension.TryGetValue(out T? value), Is.True,
-            $"Expected an extension object containing {typeof(T).Name}.");
-        return value ?? throw new AssertionException($"The {typeof(T).Name} payload was null.");
+        internal static T GetEncodeable<T>(ExtensionObject extension)
+            where T : class, IEncodeable
+        {
+            Assert.That(extension.TryGetValue(out T? value), Is.True,
+                $"Expected an extension object containing {typeof(T).Name}.");
+            return value ?? throw new AssertionException($"The {typeof(T).Name} payload was null.");
+        }
     }
 }

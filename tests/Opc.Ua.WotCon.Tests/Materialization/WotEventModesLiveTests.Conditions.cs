@@ -56,7 +56,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     string pumpName = index < 2 ? "PumpA" : "PumpB";
                     bool retainedBranch = index % 2 != 0;
                     bool enabled = index is 0 or 3;
-                    ByteString originalId = ByteString.From(new byte[] { 0xD3, 0xC0, 0x01, (byte)index });
+                    var originalId = ByteString.From(new byte[] { 0xD3, 0xC0, 0x01, (byte)index });
                     DateTimeUtc boundary = DateTimeUtc.Now;
                     await ReportConditionAsync(
                         source, conditionName, pumpName, retainedBranch, enabled, originalId, ct)
@@ -73,9 +73,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(fields[10].TryGetValue(out string? actualName), Is.True);
                     Assert.That(fields[11].TryGetValue(out bool actualEnabled), Is.True);
                     Assert.That(fields[12].TryGetValue(out bool retain), Is.True);
-                    ExpandedNodeId portableCondition = NodeId.ToExpandedNodeId(
+                    var portableCondition = NodeId.ToExpandedNodeId(
                         conditionId, destination.Session.NamespaceUris);
-                    ExpandedNodeId portableBranch = NodeId.ToExpandedNodeId(
+                    var portableBranch = NodeId.ToExpandedNodeId(
                         branchId, destination.Session.NamespaceUris);
                     bool transparent = mode == "transparent-forwarding";
                     using (Assert.EnterMultipleScope())
@@ -164,10 +164,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
             bool transparent = mode == "transparent-forwarding";
             ExpandedNodeId type = new("ConditionEventType", transparent ? SourceNamespace : LocalNamespace);
-            using JsonDocument definition = JsonDocument.Parse(useDefaultMode
+            using var definition = JsonDocument.Parse(useDefaultMode
                 ? $$"""{"uav:conditionTypeId":"{{conditionType}}"}"""
                 : $$"""{"uav:eventIdentityMode":"{{mode}}","uav:conditionTypeId":"{{conditionType}}"}""");
-            WotProjectedAffordance declaration = WotProjectedAffordance.FromConverted(new WotConvertedAffordance(
+            var declaration = WotProjectedAffordance.FromConverted(new WotConvertedAffordance(
                 Wot.WotAffordanceKind.Event, "condition", "/events/condition", type,
                 new ExpandedNodeId("Owner", LocalNamespace), definition.RootElement));
             var form = new WotCompiledForm(
@@ -232,7 +232,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             CancellationToken ct,
             Action<ConditionState>? configure = null)
         {
-            var context = endpoint.Server.CurrentInstance.DefaultSystemContext;
+            Ua.Server.ServerSystemContext context = endpoint.Server.CurrentInstance.DefaultSystemContext;
             NodeId conditionId = ExpandedNodeId.Parse(
                 "nsu=" + SourceNamespace + ";s=" + conditionName, context.NamespaceUris);
             NodeId eventTypeId = ExpandedNodeId.Parse(

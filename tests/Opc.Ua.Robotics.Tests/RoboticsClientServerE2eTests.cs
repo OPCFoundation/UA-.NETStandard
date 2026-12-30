@@ -191,7 +191,7 @@ namespace Opc.Ua.Robotics.Client.Tests
             NodeId axisId = await AxisIdAsync("A1").ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var pump = new CancellationTokenSource();
-            Task writer = Task.Run(async () =>
+            var writer = Task.Run(async () =>
             {
                 double value = CurrentA1Position();
                 while (!pump.IsCancellationRequested)

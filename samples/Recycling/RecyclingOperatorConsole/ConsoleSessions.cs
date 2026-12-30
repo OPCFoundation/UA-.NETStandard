@@ -31,8 +31,9 @@ internal sealed class ConsoleSessions
     /// </summary>
     internal SessionDto? Bootstrap(HttpContext context, string token)
     {
-        if (token.Length != 64 || !CryptographicOperations.FixedTimeEquals(
-            SHA256.HashData(Encoding.UTF8.GetBytes(token)), m_keyHash))
+        if (token.Length != 64 ||
+            !CryptographicOperations.FixedTimeEquals(
+                SHA256.HashData(Encoding.UTF8.GetBytes(token)), m_keyHash))
         {
             return null;
         }
@@ -74,7 +75,8 @@ internal sealed class ConsoleSessions
         string? id = context.Request.Cookies["recycling-console"];
         lock (m_gate)
         {
-            return id != null && m_sessions.TryGetValue(id, out SessionDto? session) &&
+            return id != null &&
+                m_sessions.TryGetValue(id, out SessionDto? session) &&
                 session.ExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime ? session : null;
         }
     }
@@ -93,12 +95,16 @@ internal sealed class ConsoleSessions
 
     /// <summary>Serializes session issuance and lookup.</summary>
     private readonly System.Threading.Lock m_gate = new();
+
     /// <summary>At most sixteen unexpired browser sessions.</summary>
     private readonly Dictionary<string, SessionDto> m_sessions = new(StringComparer.Ordinal);
+
     /// <summary>One-way hash of the external launch credential.</summary>
     private readonly byte[] m_keyHash;
+
     /// <summary>Immutable local role ceiling.</summary>
     private readonly string m_role;
+
     /// <summary>Injectable session wall clock and expiry timer source.</summary>
     private readonly TimeProvider m_timeProvider;
 }

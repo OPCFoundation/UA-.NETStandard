@@ -20,6 +20,7 @@ REPORT = HERE / "readme.md"
 LEDGER = HERE / "evidence.json"
 STATES = ("implemented", "partial", "blocked", "missing", "unreviewed")
 LANES = ("windows-net11.0", "linux-net11.0", "windows-net48")
+GAP_TYPES = ("implementation", "automation", "external", "human", "specification", "specification-cost")
 BANNER = """<!--
 SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 SPDX-License-Identifier: MIT
@@ -27,12 +28,11 @@ SPDX-License-Identifier: MIT
 """
 
 
-def inventory():
-    manifest = load(HERE / "sources.json")
+def inventory(manifest):
     models = manifest["models"]
     blobs = subprocess.check_output(["git", "hash-object", "--", *models], cwd=ROOT, text=True).splitlines()
     for model, blob in zip(models, blobs, strict=True):
-        require(blob == models[model], f"{model}: model changed; review the aligned CTT edition")
+        require(blob == models[model], f"{model}: model changed; review the CTT edition")
     parts = manifest["sources"]
     require(set(file.stem for file in (HERE / "inventory").glob("*.json")) == parts.keys(),
             "Missing or unexpected inventory file")
@@ -46,13 +46,43 @@ def inventory():
             key = case["id"]
             require(key not in cases, f"Duplicate procedure: {key}")
             cases[key] = dict(case, part=part)
+    for key, case in cases.items():
+        for origin in case.get("splitFrom", []):
+            require(origin in cases and origin != key, f"{key}: unknown split origin {origin}")
     return parts, cases
+
+
+def pending_models(manifest):
+    """Distinguish a changed build file from an upstream model not yet included in the build."""
+    models = manifest["models"]
+    pending = [path for path, target in manifest.get("targetModels", {}).items() if models.get(path) != target]
+    for part, artifacts in manifest.get("requiredArtifacts", {}).items():
+        require(part in manifest["sources"] and artifacts, f"Invalid artifact owner: {part}")
+        for path, blob in artifacts.items():
+            require(re.fullmatch(r"[0-9a-f]{40}", blob), f"Invalid artifact pin: {path}")
+            if blob not in models.values():
+                pending.append(f"{part}: {path}")
+    return pending
 
 
 def observations(case):
     return {f"E{i + 1}" for i in range(case["results"])} | {
         f"S{line}" for line in case.get("supplementLines", [])
     }
+
+
+def check_gap(key, entry):
+    reason = entry.get("gapType")
+    issue = entry.get("issue")
+    require(entry["status"] != "blocked" or reason in GAP_TYPES, f"{key}: missing blocker classification")
+    if reason is not None:
+        require(entry["status"] != "implemented" and reason in GAP_TYPES, f"{key}: invalid gap type")
+    if reason in ("specification", "specification-cost"):
+        require(isinstance(issue, str) and re.fullmatch(
+            r"https://github\.com/OPCF-Members/(?:OPC12000-Metaverse|OPC30450-CloudIntegration|OPC10100-WoT)"
+            r"/issues/[1-9]\d*", issue), f"{key}: missing specification issue")
+    else:
+        require(issue is None, f"{key}: unexpected specification issue")
 
 
 @lru_cache(maxsize=None)
@@ -150,6 +180,7 @@ def validate(cases, entries):
         require(status in STATES, f"{key}: unknown status {status}")
         require(entry["source"] == case["sha256"], f"{key}: stale source evidence")
         require(bool(entry.get("gap", "").strip()) == (status != "implemented"), f"{key}: invalid gap disposition")
+        check_gap(key, entry)
         require(bool(entry.get("owner", "").strip()), f"{key}: missing owner")
         tests = entry.get("tests", [])
         require(bool(tests) == (status in ("implemented", "partial")), f"{key}: incompatible evidence/status")
@@ -193,23 +224,70 @@ def validate(cases, entries):
     return expected
 
 
-def compare(previous, current):
+def compare(previous, current, *, revised=(), introduced=()):
     """Guard each previous observation, including partial tests and individual parameter variants."""
-    def covered(entry):
+    def covered(entry, include_observations=True):
         return {(test["project"], test["method"], fixture, variant, point, lane, role, test["kind"])
                 for test in entry.get("tests", []) for variant in test.get("variants", [""])
                 for fixture in test.get("fixtures", [""])
-                for point in [None, *test["observations"]] for lane in test["lanes"] for role in test["roles"]}
+                for point in ([None, *test["observations"]] if include_observations else [None])
+                for lane in test["lanes"] for role in test["roles"]}
 
     for key, old in previous.items():
         require(key in current, f"{key}: disappeared from ledger")
         new = current[key]
-        require(old["source"] == new["source"], f"{key}: source drift requires catalog review")
-        require(old["status"] != "implemented" or new["status"] == "implemented", f"{key}: reopened")
+        if key not in revised:
+            require(old["source"] == new["source"], f"{key}: source drift requires catalog review")
+            require(old["status"] != "implemented" or new["status"] == "implemented", f"{key}: reopened")
         require(old["status"] == "unreviewed" or new["status"] != "unreviewed", f"{key}: lost review")
-        require(covered(old) <= covered(new), f"{key}: lost a mapped observation, variant, role or platform")
+        # E numbers belong to one edition. Keep executing the old tests even when their ordinals no longer apply.
+        require(covered(old, key not in revised) <= covered(new),
+                f"{key}: lost a mapped observation, variant, role or platform")
     for key in current.keys() - previous.keys():
-        require(current[key]["status"] == "implemented", f"{key}: new procedure is not automated")
+        require(current[key]["status"] == "implemented" or
+                (key in introduced and current[key]["status"] != "unreviewed"),
+                f"{key}: new procedure is not automated")
+
+
+def compare_editions(previous_data, old_pins, current_pins, entries, transition, base=None):
+    """Only apply the reviewed crosswalk to its exact pair of source manifests and original ledger."""
+    previous = json.loads(previous_data, object_pairs_hook=unique_keys)["cases"]
+    if old_pins == current_pins:
+        compare(previous, entries)
+        return
+    expected = transition.get("stackEvidence", {}).get(base, transition["fromEvidence"])
+    require(digest(old_pins) == transition["fromSources"] and digest(current_pins) == transition["toSources"]
+            and digest(previous_data) == expected,
+            "Changed source pins or evidence require a fresh baseline review")
+    revised = {key for key in entries.keys() & previous.keys()
+               if entries[key]["source"] != previous[key]["source"]}
+    require(revised == set(transition["revised"]), "Unreviewed procedure revision")
+    introduced = entries.keys() - previous.keys()
+    require(introduced == set(transition["introduced"]), "Unreviewed procedure addition")
+    for key, changes in transition.get("replacements", {}).items():
+        originals = {test["method"]: test for test in previous[key]["tests"]}
+        require(changes and len(set(changes.values())) == len(changes),
+                f"{key}: ambiguous test replacements")
+        for method, replacement in changes.items():
+            require(method in originals and replacement not in originals, f"{key}: invalid test replacement")
+            originals[method]["method"] = replacement
+    for key, changes in transition.get("variantReplacements", {}).items():
+        require(key in revised, f"{key}: unchanged procedure cannot retire variants")
+        originals = {test["method"]: test for test in previous[key]["tests"]}
+        for method, mapping in changes.items():
+            test = originals[method]
+            require(set(test.get("variants", [""])) == mapping.keys(), f"{key}: incomplete variant crosswalk")
+            require(all(value is None or isinstance(value, str) and value or
+                        isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)
+                        for value in mapping.values()), f"{key}: invalid replacement variant")
+            retained = [name for replacement in mapping.values() if replacement is not None
+                        for name in (replacement if isinstance(replacement, list) else [replacement])]
+            require(retained and len(retained) == len(set(retained)), f"{key}: ambiguous variant crosswalk")
+            if None in mapping.values():
+                require(transition["retirementReasons"].get(method, "").strip(),
+                        f"{key}: missing retirement reason")
+            test["variants"] = retained
+    compare(previous, entries, revised=revised, introduced=introduced)
 
 
 def check_base(base, entries):
@@ -220,10 +298,9 @@ def check_base(base, entries):
         if not subprocess.check_output(["git", "ls-tree", base, "--", relative], cwd=ROOT):
             continue
         data = subprocess.check_output(["git", "show", f"{base}:{relative}"], cwd=ROOT)
-        compare(json.loads(data, object_pairs_hook=unique_keys)["cases"], entries)
         pins = (directory / "sources.json").relative_to(ROOT).as_posix()
         old = subprocess.check_output(["git", "show", f"{base}:{pins}"], cwd=ROOT)
-        require(json.loads(old) == load(HERE / "sources.json"), "Changed source pins require a fresh baseline review")
+        compare_editions(data, old, (HERE / "sources.json").read_bytes(), entries, load(HERE / "transition.json"), base)
         return
 
 
@@ -260,7 +337,11 @@ def receipt(results, lane, revision, run, expected, shard=None):
     return {"revision": revision, "run": run, "lane": lane, "shard": shard, "tests": rows}
 
 
-def reconcile(receipts, expected, revision, run, shards=None):
+def reconcile(receipts, expected, revision, run, shards=None, *, only_lane=None):
+    if only_lane is not None:
+        require(expected.get(only_lane) and all(r["lane"] == only_lane for r in receipts),
+                "Lane reconciliation requires one nonempty test lane")
+        expected = {only_lane: expected[only_lane]}
     actual = defaultdict(list)
     seen = set()
     for report in receipts:
@@ -311,6 +392,9 @@ def execution_report(entries, receipts, revision, run):
         else:
             remaining[key] = {"status": entry["status"], "owner": entry["owner"],
                               "gap": entry["gap"], "supporting": rows}
+            for field in ("gapType", "issue"):
+                if field in entry:
+                    remaining[key][field] = entry[field]
     return {"revision": revision, "run": run, "implemented": implemented, "open": remaining}
 
 
@@ -332,12 +416,17 @@ def case_row(source, case, entry):
         origin = test.get("change", "existing")
         detail = f"{origin}; {test['kind']}; {points}{variants}"
         evidence.append(f"{link} ({detail}): {escape(test['proves'])}")
+    if case.get("splitFrom"):
+        evidence.append("Split from " + ", ".join(case["splitFrom"]))
     if entry.get("gap"):
-        evidence.append(escape(entry["gap"]))
+        label = entry.get("gapType")
+        if entry.get("issue"):
+            label = f"[{label}]({entry['issue']})"
+        evidence.append((f"{label}: " if label else "") + escape(entry["gap"]))
     return f"| [{case['id']}]({url}) | {entry['status']} | {escape(entry['owner'])} | {'<br>'.join(evidence)} |"
 
 
-def reports(parts, cases, entries):
+def reports(parts, cases, entries, pending_models=()):
     interop = sum(key.startswith("CIT-") for key in cases)
     index = [BANNER, "# Companion CTT coverage", "",
              "Generated from the [procedure inventory](inventory/) and [test ledger](evidence.json).",
@@ -347,8 +436,14 @@ def reports(parts, cases, entries):
              f"{interop} Vision interoperability cases.",
              "Test origins are relative to the initial coverage audit (`59a80cb1`). Enabled tests were",
              "previously outside the ordinary test suite. The CI execution artifact records outcomes by case.",
-             "", "| Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |",
-             "|---|---:|---:|---:|---:|---:|---:|"]
+             ""]
+    if pending_models:
+        index.extend(["**Model alignment pending.** These inputs differ from the target edition or are missing.",
+                      "Strict acceptance requires the reviewed target bytes.", ""])
+        index.extend(f"- `{path}`" for path in pending_models)
+        index.append("")
+    index.extend(["| Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |",
+                  "|---|---:|---:|---:|---:|---:|---:|"])
     for part, source in parts.items():
         rows = [row for row in cases.values() if row["part"] == part]
         counts = Counter(entries[row["id"]]["status"] for row in rows)
@@ -389,7 +484,8 @@ def reports(parts, cases, entries):
     yield REPORT, "\n".join(index) + "\n"
 
 
-def accept(entries, executed):
+def accept(entries, executed, pending_models=()):
+    require(not pending_models, f"Strict acceptance: unaligned model inputs: {list(pending_models)}")
     open_cases = [key for key, entry in entries.items() if entry["status"] != "implemented"]
     require(not open_cases,
             f"Strict acceptance: {len(open_cases)} open cases. See {REPORT.relative_to(ROOT).as_posix()}.")
@@ -411,12 +507,17 @@ def main():
     parser.add_argument("--revision", help="tested commit SHA")
     parser.add_argument("--run", help="test run identifier")
     args = parser.parse_args()
-    parts, cases = inventory()
+    manifest = load(HERE / "sources.json")
+    parts, cases = inventory(manifest)
+    pending = pending_models(manifest)
     entries = load(LEDGER)["cases"]
     expected = validate(cases, entries)
     if args.base:
         check_base(args.base, entries)
     require(not (args.trx and args.receipts), "Collect and reconcile in separate commands")
+    require(not args.lane or args.trx or args.receipts, "A lane requires TRX or receipt input")
+    require(not (args.strict and args.lane), "Strict acceptance requires all lanes")
+    require(not (args.execution_report and args.lane), "A complete execution report requires all lanes")
     require(not args.execution_report or args.receipts, "The execution report requires --receipts")
     require(args.shards is None or (args.receipts and isinstance(args.shards, list) and
             all(isinstance(name, str) for name in args.shards)), "Supply matrix IDs with --receipts")
@@ -430,7 +531,7 @@ def main():
         args.output.write_text(json.dumps(report) + "\n", encoding="utf-8")
         print(f"{args.lane}: collected {len(report['tests'])} mapped results")
     else:
-        for path, text in reports(parts, cases, entries):
+        for path, text in reports(parts, cases, entries, pending):
             if args.write:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(text, encoding="utf-8")
@@ -440,15 +541,17 @@ def main():
     if args.receipts:
         receipts = [load(path) for path in sorted(args.receipts.rglob("*.json"))]
         require(receipts, "Missing test receipts")
-        executed = reconcile(receipts, expected, args.revision, args.run, args.shards)
-        print(f"Verified {executed} passing test variants across the required lanes")
+        executed = reconcile(receipts, expected, args.revision, args.run, args.shards, only_lane=args.lane)
+        print(f"Verified {executed} passing test variants for {args.lane or 'all required lanes'}")
         if args.execution_report:
             report = execution_report(entries, receipts, args.revision, args.run)
             args.execution_report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     counts = Counter(entry["status"] for entry in entries.values())
     print(f"{len(entries)} procedures: " + ", ".join(f"{counts[state]} {state}" for state in STATES))
+    if pending:
+        print(f"{len(pending)} model inputs differ from the target edition; strict acceptance is blocked.")
     if args.strict:
-        accept(entries, executed)
+        accept(entries, executed, pending)
 
 
 if __name__ == "__main__":

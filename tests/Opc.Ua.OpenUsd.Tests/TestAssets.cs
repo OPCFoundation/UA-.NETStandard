@@ -3,8 +3,8 @@
 
 using System;
 using System.IO;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -22,11 +22,17 @@ namespace Opc.Ua.OpenUsd.Tests
         /// <summary>
         /// Resolves the full path to a named example layer.
         /// </summary>
-        public static string PathTo(string name) => Path.Combine(Directory, name);
+        public static string PathTo(string name)
+        {
+            return Path.Combine(Directory, name);
+        }
 
         /// <summary>
         /// Parses a named example layer into a composed stage (example overlays applied).
         /// </summary>
-        public static UsdStage Load(string name) => UsdaReader.ParseFile(PathTo(name));
+        public static UsdStage Load(string name)
+        {
+            return UsdaReader.ParseFile(PathTo(name));
+        }
     }
 }

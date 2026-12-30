@@ -352,7 +352,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotCompiledForm form = PrepareReceiverCallForm(
                 m_session.ConfiguredEndpoint.Description.EndpointUrl ??
-                    throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
+                throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
                 MethodsObjectNodeId,
                 explicitReceiver: null);
 
@@ -373,7 +373,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             WotCompiledForm form = PrepareReceiverCallForm(
                 m_session.ConfiguredEndpoint.Description.EndpointUrl ??
-                    throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
+                throw new InvalidOperationException("The connected fixture must identify its selected endpoint."),
                 ServerObjectNodeId,
                 explicitReceiver: MethodsObjectNodeId);
 
@@ -460,7 +460,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "call-receiver-live",
                 WoTDocumentKindEnum.ThingDescription,
                 System.Text.Encoding.UTF8.GetBytes(json));

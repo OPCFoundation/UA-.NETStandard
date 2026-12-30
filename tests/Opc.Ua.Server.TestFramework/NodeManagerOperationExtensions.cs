@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.TestFramework
                 .ConfigureAwait(false);
             ReadOperation[] operations = NodeManagerOperations.CreateRead(
                 nodesToRead, handles, out DataValue[] results, out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.ReadAsync(context, maxAge, operations, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < operations.Length; ii++)
             {
@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.TestFramework
                 .ConfigureAwait(false);
             WriteOperation[] operations = NodeManagerOperations.CreateWrite(
                 nodesToWrite, handles, out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.WriteAsync(context, operations, cancellationToken).ConfigureAwait(false);
             CopyErrors(initial, resultErrors, errors);
         }
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.TestFramework
             (CallOperation[] operations, CallMethodResult[] callResults, ServiceResult[] resultErrors) =
                 await NodeManagerOperations.CreateRoutedCallAsync(manager, context, methodsToCall, cancellationToken)
                     .ConfigureAwait(false);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.CallAsync(context, operations, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < resultErrors.Length; ii++)
             {
@@ -119,7 +119,7 @@ namespace Opc.Ua.Server.TestFramework
                 .ConfigureAwait(false);
             HistoryReadOperation[] operations = NodeManagerOperations.CreateHistoryRead(
                 nodesToRead, handles, out HistoryReadResult[] readResults, out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.HistoryReadAsync(
                 context,
                 details,
@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.TestFramework
                 .ConfigureAwait(false);
             HistoryUpdateOperation[] operations = NodeManagerOperations.CreateHistoryUpdate(
                 nodesToUpdate, handles, out HistoryUpdateResult[] updateResults, out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.HistoryUpdateAsync(context, detailsType, operations, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < operations.Length; ii++)
@@ -197,7 +197,7 @@ namespace Opc.Ua.Server.TestFramework
                 out IMonitoredItem?[] createdItems,
                 out MonitoringFilterResult?[] filterResults,
                 out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             try
             {
                 await manager.CreateMonitoredItemsAsync(
@@ -249,7 +249,7 @@ namespace Opc.Ua.Server.TestFramework
                 monitoredItems,
                 out MonitoringFilterResult?[] filterResults,
                 out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await manager.ModifyMonitoredItemsAsync(context, timestampsToReturn, operations, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < operations.Length; ii++)
@@ -341,7 +341,7 @@ namespace Opc.Ua.Server.TestFramework
 
             MonitoredItemOperation[] operations = NodeManagerOperations.CreateMonitoredItem(
                 items, out ServiceResult[] resultErrors);
-            ServiceResult[] initial = (ServiceResult[])resultErrors.Clone();
+            var initial = (ServiceResult[])resultErrors.Clone();
             await invoke(operations).ConfigureAwait(false);
             for (int ii = 0; ii < operations.Length; ii++)
             {

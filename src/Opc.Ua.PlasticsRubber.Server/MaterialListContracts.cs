@@ -41,10 +41,15 @@ namespace Opc.Ua.PlasticsRubber.Server
             int previous = 0;
             foreach (MaterialListEntry material in Materials)
             {
-                if (material == null || material.Number <= previous || material.Number > 999 ||
-                    string.IsNullOrWhiteSpace(material.Id) || material.Id.Length > 1024 ||
-                    material.Name.IsNull || material.Density <= 0 ||
-                    double.IsNaN(material.Density) || double.IsInfinity(material.Density) ||
+                if (material == null ||
+                    material.Number <= previous ||
+                    material.Number > 999 ||
+                    string.IsNullOrWhiteSpace(material.Id) ||
+                    material.Id.Length > 1024 ||
+                    material.Name.IsNull ||
+                    material.Density <= 0 ||
+                    double.IsNaN(material.Density) ||
+                    double.IsInfinity(material.Density) ||
                     !ids.Add(material.Id))
                 {
                     throw new ArgumentException(

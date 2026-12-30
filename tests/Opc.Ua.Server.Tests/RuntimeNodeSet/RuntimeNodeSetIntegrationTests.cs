@@ -110,7 +110,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             IServerInternal server = m_server.CurrentInstance;
             ushort ns = ServerNamespaceIndex(server);
 
-            NodeId objectId = new NodeId(RuntimeNodeSetTestServer.ComplexTypesTestDataObject, ns);
+            var objectId = new NodeId(RuntimeNodeSetTestServer.ComplexTypesTestDataObject, ns);
 
             NodeState node = (await server.NodeManager
                 .FindNodeInAddressSpaceAsync(objectId)
@@ -135,8 +135,8 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             IServerInternal server = m_server.CurrentInstance;
             ushort ns = ServerNamespaceIndex(server);
 
-            NodeId pointId = new NodeId(RuntimeNodeSetTestServer.PointValueVariable, ns);
-            NodeId colorId = new NodeId(RuntimeNodeSetTestServer.ColorValueVariable, ns);
+            var pointId = new NodeId(RuntimeNodeSetTestServer.PointValueVariable, ns);
+            var colorId = new NodeId(RuntimeNodeSetTestServer.ColorValueVariable, ns);
 
             NodeState pointNode = (await server.NodeManager
                 .FindNodeInAddressSpaceAsync(pointId)
@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             IServerInternal server = m_server.CurrentInstance;
             ushort ns = ServerNamespaceIndex(server);
 
-            NodeId colorId = new NodeId(RuntimeNodeSetTestServer.ColorValueVariable, ns);
+            var colorId = new NodeId(RuntimeNodeSetTestServer.ColorValueVariable, ns);
 
             NodeState colorNode = (await server.NodeManager
                 .FindNodeInAddressSpaceAsync(colorId)
@@ -205,13 +205,13 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             IServerInternal server = m_server.CurrentInstance;
             ushort ns = ServerNamespaceIndex(server);
 
-            ExpandedNodeId structureTypeId = NodeId.ToExpandedNodeId(
+            var structureTypeId = NodeId.ToExpandedNodeId(
                 new NodeId(RuntimeNodeSetTestServer.TestPointDataType, ns),
                 server.NamespaceUris);
-            ExpandedNodeId binaryEncodingId = NodeId.ToExpandedNodeId(
+            var binaryEncodingId = NodeId.ToExpandedNodeId(
                 new NodeId(RuntimeNodeSetTestServer.TestPointBinaryEncoding, ns),
                 server.NamespaceUris);
-            ExpandedNodeId enumTypeId = NodeId.ToExpandedNodeId(
+            var enumTypeId = NodeId.ToExpandedNodeId(
                 new NodeId(RuntimeNodeSetTestServer.TestColorDataType, ns),
                 server.NamespaceUris);
 

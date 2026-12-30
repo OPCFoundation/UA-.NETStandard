@@ -63,6 +63,9 @@ namespace Opc.Ua.Client.Programs
         /// <summary>
         /// Reuses a proxy's session and telemetry without inheriting its internal resolution fallback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="proxy"/> is <see langword="null"/>.
+        /// </exception>
         private static ProgramClient ForProxy(ProgramStateMachineTypeClient proxy)
         {
             if (proxy is null)

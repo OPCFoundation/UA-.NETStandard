@@ -764,74 +764,15 @@ stores distinct ordered graphs once; each Version observation keeps its own
 source/request/time/generation/digest and a `GraphIndex`. Invalid/conflicting or
 out-of-range indexes fail loading.
 
-Schema 8 keeps validation reason text and locale separately.
+Schema 8 stores `Validation` on each Version and keeps reason text and locale
+separately. The store rejects a non-null `Validation` on a Resource.
 As with OPC UA `LocalizedText`, empty text or locale is equivalent to an absent
 field; a locale without text is retained. [Prepared metadata commits](#prepared-registry-store)
 retain verified content evidence rather than rereading unchanged independent blobs;
 their immutable leases and commit outcomes are separate provider contracts.
 
-Group and Resource Xids use the declared collection names. Normal loading
-refuses older manifests and records without explicit collection-qualified Xids.
-
-<a id="offline-wot-registry-migration"></a>
-
-##### Migrate a schema 3–7 registry offline
-
-1. Stop every writer and take a consistent backup of the whole registry, including
-   `manifest.json`, `blobs/`, and any external document store. Keep the original
-   untouched for rollback. Make a separate, writable working copy. Resolve missing
-   primary manifests or interrupted commits with the old installation first.
-2. In a .NET 10 console project referencing this version of `Opc.Ua.WotCon.Server`,
-   use the following `Program.cs`. Run `dotnet run -- "<working-copy-folder>"`.
-   If documents live outside the registry folder, pass the same external
-   `IXRegistryResourceStore` to **both** constructors, pointed at the offline
-   document snapshot. The example uses the default `blobs/` layout.
-
-   ```csharp
-   using Opc.Ua.WotCon.Server.Registry;
-
-   string root = Path.GetFullPath(args.Single());
-   string primary = Path.Combine(root, "manifest.json");
-   string staged = Path.Combine(root, "manifest.json.migrated");
-   using (var source = new FileWotRegistryStore(root))
-   {
-       var bytes = await source.ExportMigratedManifestAsync();
-       await using var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write);
-       await file.WriteAsync(bytes.Memory);
-       file.Flush(flushToDisk: true);
-   }
-   File.Replace(staged, primary, null);
-   using var check = new FileWotRegistryStore(root);
-   var snapshot = await check.LoadAsync();
-   Console.WriteLine($"Generation {snapshot.Generation}, refresh {snapshot.RefreshGeneration}");
-   foreach (var resource in snapshot.AllResources())
-   {
-       Console.WriteLine($"{resource.Xid}: {resource.Versions.Length} versions, " +
-           $"default {resource.DefaultVersionId}, active {resource.ActiveVersionId}");
-   }
-   ```
-
-3. Compare generations, Version counts and selections with the old installation.
-   Rebind external selectors: for example, `/groups/g/resources/r` becomes
-   `/thingdescriptiongroups/g/thingdescriptions/r` for a TD or
-   `/thingmodelgroups/g/thingmodels/r` for a TM. Exact Version suffixes stay
-   `/versions/{versionId}`. Test recovery with the original logical server and
-   allocation namespaces before directing traffic to the new folder. If any check
-   fails, discard the working copy and restart the prior build on the original.
-
-Export verifies the referenced bytes, reconstructs earlier authority and Version
-metadata, moves inline dependency observations into the graph table and qualifies
-stored references, including retained inputs and canonical View links. It retains
-epochs, validation reasons, historical fingerprints and View versions. It neither
-publishes a new generation nor rewrites documents. The first service initialization
-can separately populate missing dependency indexes.
-
-Do not edit `SchemaVersion` or add Xid flags by hand. Export refuses contradictory
-records, graph identities it cannot map to a Resource, and document dependencies
-that still name `/groups/…`. For the latter, use the old installation to revise
-the affected documents to reference stable document URIs before retrying on a new
-copy. Check retained Versions as well as the current default. If the old references
-must remain immutable, keep that registry on the previous build.
+Group and Resource Xids use the declared collection names. The store rejects
+manifests other than schema 8 and records without explicit collection-qualified Xids.
 
 #### Deleting a document, and the documents that could not be read
 
@@ -856,7 +797,8 @@ The target's own blob is the one exception: it is being removed anyway, so its r
 
 1. Parses/validates each registry document with `Opc.Ua.Wot`.
 2. Builds the TD/TM dependency graph from `links` (`rel = tm:extends /
-   type / tm:submodel`), a top-level `tm:extends`, and `tm:ref` pointers,
+   type / tm:submodel`), a top-level `tm:extends`, `tm:ref` and `wot:ref`
+   pointers, and projection sources in `wot:projects`,
    resolving references against the registry by Thing id / xid / resource
    id. It never follows an arbitrary external URL; an unresolved absolute
    URL remains a missing dependency unless a configured xRegistry
@@ -1210,7 +1152,7 @@ reverse-authority construction algorithm for `GroupId` and `ResourceId` (§ 11.4
 OPC 10101-2 (WoT Projections) defines the projection-plan conformance unit used
 alongside the separate Connectivity projection-materialization unit; it adds no
 NodeSet model. The
-[Part 2 implementation and evidence map](WotBindings.md#opc-10101-2-wot-projections)
+[Part 2 implementation and evidence map](WotBindings.md#opc-10101-2-projection-mapping)
 records the resolver/View behavior and the mandatory result-validation blocker.
 It does not claim full `WoT-Projection` conformance.
 
@@ -1277,17 +1219,19 @@ projection document is that construct in WoT.
 
 A plan is stored as an ordinary Thing Description or Thing Model, with
 the corresponding TD/TM format and media type. Its `@type` contains
-`uav:projection` and exactly one ordinary root role: `Thing` or
-`tm:ThingModel`. It declares:
+`wot:projection` and exactly one ordinary root role: `Thing` or
+`tm:ThingModel`. Bind `wot` to `http://opcfoundation.org/UA/WoT#` using
+`https://opcfoundation.org/UA/WoT/1.1/opc-wot-common.context.jsonld` or an
+explicit prefix declaration. The plan declares:
 
 | Term | Meaning |
 |---|---|
-| `uav:scenario` | absolute IRI naming the purpose the view serves |
-| `uav:projects` | non-empty manifest of the documents it projects |
-| `uav:sourceName` | alias for a source, unique in the manifest |
-| `uav:routing` | `source` (default) or `projection` |
-| `uav:sourceDigest` | `sha-256:<hex>` pinning a source revision |
-| `uav:namePrefix` | prefix applied to bulk-selected names |
+| `wot:scenario` | absolute IRI naming the purpose the view serves |
+| `wot:projects` | non-empty manifest of the documents it projects |
+| `wot:sourceName` | alias for a source, unique in the manifest |
+| `wot:routing` | `source` (default) or `projection` |
+| `wot:sourceDigest` | `sha-256:` followed by 64 lowercase hexadecimal digits pinning a source revision |
+| `wot:namePrefix` | prefix applied to bulk-selected names |
 
 Direct upserts supply Format, ContentType, and result Kind.
 `DetectProjectionFormat` classifies role; the registry FileType adapter uses
@@ -1300,23 +1244,29 @@ Enumerated selections author their own forms. Provider output describes endpoint
 does not publish them, and changing it does not itself invalidate generations.
 Host security does not grant credentials on copied source endpoints.
 
-Selection has three source-selection forms. An enumerated `tm:ref` that names
-an affordance in a manifest source is the only form that can annotate it;
-`uav:selectAll` takes every affordance of a source; and `uav:select` filters on
-affordance kind, semantic identifier and type tokens. The predicate set is
-closed — a filter carrying any other key is rejected rather than ignored — so a
-filter stays decidable by inspection.
+A `wot:ref` directly on a plan affordance selects one member of a TD or TM
+listed in `wot:projects`. Its URI fragment is a JSON Pointer into the same
+affordance map, for example `./pump.td.json#/properties/speed`. The resolver
+rejects a missing pointer, a cross-kind or nested pointer, and an undeclared
+source. It never interprets a malformed selector as a local definition.
+`wot:selectAll` selects the source's affordances in bulk. `wot:select` takes a
+non-empty array of filters whose only allowed keys are `wot:affordanceKind`
+and `@type`. All constraints within a filter must match; any matching filter
+selects the affordance.
 
 For an ordinary manifest import, the resolver checks a declared
-`uav:sourceDigest` against the exact bytes supplied by `IWotThingResolver`.
-The view carries a `uav:resolvedSource` link with the absolute source URI and
+`wot:sourceDigest` against the exact bytes supplied by `IWotThingResolver`.
+The view carries a `wot:resolvedSource` link with the absolute source URI and
 verified digest for each distinct pinned manifest source that contributes.
 The byte-only resolver does not accept a parsed value in lieu of those bytes.
 
-A complete affordance definition without a source-selection `tm:ref` is local
-to the projection. A `tm:ref` that does not select an affordance in a manifest
-source retains its ordinary TD/TM reference meaning and remains part of that
-local definition. Local definitions take precedence over imported selections
+A complete affordance definition without a source-selection `wot:ref` is local
+to the projection. A `tm:ref` is never a selector, even when the same document
+appears in the manifest. For example, a local event's `tm:ref` can identify
+an EventType definition. The resolver consumes the plan selector, retains
+references in the selected source definition (`tm:ref` or `wot:ref`) relative
+to their original owner, and records `wot:resolvedFrom` on imports only.
+Local definitions take precedence over imported selections
 with the same affordance name. During server materialization, local definitions
 are converted through the ordinary TD/TM and Binding path into Nodes owned by
 the projection resource. The canonical View remains separately identified and
@@ -1333,12 +1283,12 @@ bindings still target their converter-resolved identities in their own
 namespaces. A document without portable root evidence retains the runtime
 NodeSet builder's normal namespace inference.
 
-An enumerated selection may annotate the affordance it names. OPC 10101-3 permits
-the following standard members beside `tm:ref`:
-`title`, `titles`, `description`, `descriptions`, additional `@type` values,
-`uav:semanticId` and `uav:metadata` — presentation and semantics — plus `forms`
-and `security` where `uav:routing` is `projection`. Eligible compact-IRI vendor
-keys must have a known binding outside reserved WoT and OPC UA namespaces. If
+An enumerated selection may annotate the affordance it names. The resolver
+accepts `title`, `titles`, `description`, `descriptions` and additional
+`@type` values beside `wot:ref`. Under `wot:routing: "projection"` it also
+accepts `forms`, `security` and, for events, `uav:eventIdentityMode`.
+Compact-IRI vendor keys must have a known binding outside reserved WoT and
+OPC UA namespaces. If
 the source and selector bindings would give the same prefix different meanings
 on the merged affordance, resolution reports `ProjectionContextConflict`.
 Different prefix meanings may coexist at the plan root and the affordance
@@ -1347,7 +1297,7 @@ when the scopes stay separate. Other members are rejected with
 `minimum`, `maximum` or `enum`. Merging one of those would silently
 override what the source says about the Node, which is exactly what a document
 that declares rather than defines must not be able to do. The rule mirrors the
-closed predicate set of `uav:select`: both are decidable by inspection.
+closed predicate set of `wot:select`: both are decidable by inspection.
 
 A member selected from a **`source`-routed** source carries the source's own
 form, so one that states `forms` or `security` of its own makes the document
@@ -1358,13 +1308,13 @@ did not use, which reads at run time as the source endpoint answering a request
 the document appeared to address elsewhere.
 
 Selections are applied in the total order defined by OPC 10101-3, and the **first**
-selection of a name wins: by the position of the source in `uav:projects`;
+selection of a name wins: by the position of the source in `wot:projects`;
 within one source, every enumerated selection before every bulk one; within each
 group, by affordance kind in the fixed order `properties`, `actions`, `events`;
 within one kind, by ascending Unicode code point of the name the selection takes
 **in the view**; and, where two selections still compare equal, by ascending
 Unicode code point of the affordance's name **in the source**. The last key
-makes the order total: `uav:namePrefix` appends the Unicode 15.0.0 full uppercase
+makes the order total: `wot:namePrefix` appends the Unicode 15.0.0 full uppercase
 mapping of the first source-name code point and the unchanged remainder. Thus
 `serialNumber` and `SerialNumber` in one source both become
 `deviceSerialNumber` in the view and nothing before it separates them. The order
@@ -1373,7 +1323,7 @@ is stated over names rather than over document order because `properties`,
 rule that ranked selections by member position would let two conforming
 consumers resolve identical bytes into different views.
 
-Registry activation orders projection plans by both `uav:projects` selections
+Registry activation orders projection plans by both `wot:projects` selections
 and `ua:Organizes` links to other plans. Two plans can resolve separately but
 form a cycle together. Refresh rejects that cycle at `DependencyResolution`
 without publishing a View or group occurrence. Ordinary grouping references
@@ -1438,7 +1388,7 @@ can tell a complete View from a partial one without diffing its membership.
 
 Two omission causes are distinguished, because they have different remedies.
 
-**A source that is itself a projection.** `uav:resolvedFrom` identifies an
+**A source that is itself a projection.** `wot:resolvedFrom` identifies an
 imported affordance's original document and JSON Pointer. Relative provenance
 is resolved against the containing source's acquired location before the
 affordance moves; local affordances get no synthetic provenance. The native
@@ -1546,7 +1496,7 @@ structural support, not members the projection selected.
 collection, which affordances were carried only as support. The state is
 not serialized, is set only by `WotProjectionResolver`, and is `false` for any
 document it did not produce. An affordance the projection selects explicitly is never
-support-only, including through an explicit `uav:selectAll` of an outer projection over an
+support-only, including through an explicit `wot:selectAll` of an outer projection over an
 inner one. A value-only selection from an inner projection keeps its carried unit
 support-only in the outer. The View builder organizes only affordances that are not
 support-only, so the View lists the selected measurements and not their units unless

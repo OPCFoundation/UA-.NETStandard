@@ -101,7 +101,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
             var registrar = new PullDcaRegistrar(
                 session.ConfiguredEndpoint.EndpointUrl ??
-                    throw new AssertionException("The connected registrar must have an endpoint URI."),
+                throw new AssertionException("The connected registrar must have an endpoint URI."),
                 ExpandedNodeId.ToNodeId(OnboardingObjectIds.DeviceRegistrar, session.NamespaceUris),
                 ExpandedNodeId.ToNodeId(ObjectIds.Directory, session.NamespaceUris));
             var profile = new PullDcaCertificateProfile(
@@ -256,7 +256,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static byte[] GetRsaModulus(ByteString rawCertificate)
         {
-            using Certificate certificate = Certificate.FromRawData(rawCertificate);
+            using var certificate = Certificate.FromRawData(rawCertificate);
             using RSA key = certificate.GetRSAPublicKey() ??
                 throw new AssertionException("The application certificate must use RSA.");
             return key.ExportParameters(false).Modulus ??
@@ -312,8 +312,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ApplicationRecordDataType application = await m_directory.GetApplicationAsync(
                     applicationId, cancellationToken).ConfigureAwait(false);
                 string? applicationUri = application.ApplicationUri;
-                if (application.ApplicationId != applicationId || applicationUri == null ||
-                    !m_providers.TryGetValue(applicationUri, out var provider))
+                if (application.ApplicationId != applicationId ||
+                    applicationUri == null ||
+                    !m_providers.TryGetValue(applicationUri, out IPullDcaCredentialProvider? provider))
                 {
                     throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
                 }

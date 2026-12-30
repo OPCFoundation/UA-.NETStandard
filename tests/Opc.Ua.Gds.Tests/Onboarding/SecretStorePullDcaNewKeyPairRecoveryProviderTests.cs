@@ -19,9 +19,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var store = new TestStore();
             PullDcaNewKeyPairRecoveryBinding dispatch = CreateBinding();
-            var started = dispatch with { RequestId = new NodeId(20u, 1) };
-            ByteString certificate = ByteString.From([1, 2, 3]);
-            ByteString pfx = ByteString.From([4, 5, 6]);
+            PullDcaNewKeyPairRecoveryBinding started = dispatch with { RequestId = new NodeId(20u, 1) };
+            var certificate = ByteString.From([1, 2, 3]);
+            var pfx = ByteString.From([4, 5, 6]);
             using (SecretStorePullDcaNewKeyPairRecoveryProvider before = store.Open())
             {
                 await before.RecordDispatchAsync(dispatch).ConfigureAwait(false);
@@ -53,7 +53,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var store = new TestStore();
             PullDcaNewKeyPairRecoveryBinding dispatch = CreateBinding();
-            var other = dispatch with { AttemptId = Guid.NewGuid() };
+            PullDcaNewKeyPairRecoveryBinding other = dispatch with { AttemptId = Guid.NewGuid() };
             using (SecretStorePullDcaNewKeyPairRecoveryProvider before = store.Open())
             {
                 await before.RecordDispatchAsync(dispatch).ConfigureAwait(false);

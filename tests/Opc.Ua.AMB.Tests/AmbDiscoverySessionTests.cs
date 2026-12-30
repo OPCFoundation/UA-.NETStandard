@@ -62,8 +62,8 @@ namespace Opc.Ua.AMB.Tests
                 new Uri(server.EndpointUrl),
                 SecurityPolicies.None).ConfigureAwait(false);
 
-            NodeId byAssetId = ExpandedNodeId.ToNodeId(ObjectIds.AssetsByAssetId, session.NamespaceUris);
-            NodeId findAlias = ExpandedNodeId.ToNodeId(MethodIds.AssetsByAssetId_FindAlias, session.NamespaceUris);
+            var byAssetId = ExpandedNodeId.ToNodeId(ObjectIds.AssetsByAssetId, session.NamespaceUris);
+            var findAlias = ExpandedNodeId.ToNodeId(MethodIds.AssetsByAssetId_FindAlias, session.NamespaceUris);
             NodeId nodeVersion = server.Manager.FindPredefinedNode<AliasNameCategoryState>(byAssetId)!
                 .GetNodeVersionProperty()!.NodeId;
 

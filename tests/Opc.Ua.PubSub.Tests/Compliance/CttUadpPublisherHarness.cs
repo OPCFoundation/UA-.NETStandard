@@ -317,7 +317,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 WriterGroups = new ArrayOf<WriterGroupDataType>(new[] { writerGroup })
             };
 
-            var publishedDataSets = dataSets
+            PublishedDataSetDataType[] publishedDataSets = dataSets
                 .Select(ds => new PublishedDataSetDataType
                 {
                     Name = "CTT_PubDS_" + ds.Name,
@@ -337,7 +337,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             byte[] keyNonce = [0xA1, 0xB2, 0xC3, 0xD4];
 
             var factory = new RecordingTransportFactory(options.TopicTransport);
-            var builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
+            PubSubApplicationBuilder builder = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
                 .WithApplicationId("ctt-uadp-publisher")
                 // A fake clock keeps the scheduler quiet; the harness drives
                 // every publish cycle itself.
@@ -610,10 +610,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
 
         public static List<CttTestDataSet> CreateAll()
         {
-            static (string, BuiltInType)[] Pair(string name, BuiltInType type)
-            {
-                return [(name, type), (name + "_1", type)];
-            }
+            static (string, BuiltInType)[] Pair(string name, BuiltInType type) => [(name, type), (name + "_1", type)];
             return
             [
                 new CttTestDataSet("Floats", Pair("Float", BuiltInType.Float)),

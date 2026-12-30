@@ -14,6 +14,11 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// <summary>
         /// Adds HasIntentController and IntentControllerOf between a MotionDeviceSystem and an intent controller.
         /// </summary>
+        /// <exception cref="System.ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="intentController"/> compares equal to <see langword="null"/>;
+        /// <paramref name="motionDeviceSystem"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IMotionDeviceSystemBuilder HasIntentController(
             this IMotionDeviceSystemBuilder motionDeviceSystem,
             IIntentControllerBuilder intentController)

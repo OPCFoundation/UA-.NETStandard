@@ -1127,8 +1127,8 @@ namespace Opc.Ua.LADS.Tests.Server
                 {
                     cleanupFailures.Add(
                         new TimeoutException(
-                            "Queued maintenance command observers did not drain before the deadline; "
-                            + "later observer failures may not be collected."));
+                            "Queued maintenance command observers did not drain before the deadline; " +
+                            "later observer failures may not be collected."));
                 }
 
                 foreach (Task<Exception?> observer in observers)

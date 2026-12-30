@@ -87,7 +87,8 @@ namespace Opc.Ua.PlasticsRubber.Server
                                 ValidateJobs(jobs, maximumJobs);
                                 foreach (CyclicJobListElementType job in jobs)
                                 {
-                                    if (job.ExpectedCycleTime < 0 || double.IsNaN(job.ExpectedCycleTime) ||
+                                    if (job.ExpectedCycleTime < 0 ||
+                                        double.IsNaN(job.ExpectedCycleTime) ||
                                         double.IsInfinity(job.ExpectedCycleTime))
                                     {
                                         throw ServiceResultException.Create(

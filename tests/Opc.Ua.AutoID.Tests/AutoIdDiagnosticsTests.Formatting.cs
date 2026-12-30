@@ -181,7 +181,8 @@ namespace Opc.Ua.AutoID.Tests
                 byte[] output = [3, 4];
                 var formatted = new ScanData
                 {
-                    SwitchField = ScanDataFields.ByteString, ByteString = ByteString.From(output)
+                    SwitchField = ScanDataFields.ByteString,
+                    ByteString = ByteString.From(output)
                 };
                 provider.Setup(value => value.FormatRWDataAsync(
                     It.IsAny<ScanData>(), It.IsAny<string>(), It.IsAny<ArrayOf<string>>(),
@@ -338,7 +339,9 @@ namespace Opc.Ua.AutoID.Tests
             provider.Setup(value => value.ReadParametersAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<AutoIdScanParameters>(new AutoIdScanParameters
                 {
-                    CodeType = "RAW:BYTES", CodeTypes = [0], CodeTypesRWData = [0]
+                    CodeType = "RAW:BYTES",
+                    CodeTypes = [0],
+                    CodeTypesRWData = [0]
                 }));
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await m_fixture.Runtime.Reader(
@@ -547,7 +550,9 @@ namespace Opc.Ua.AutoID.Tests
             provider.Setup(value => value.ReadParametersAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<AutoIdScanParameters>(new AutoIdScanParameters
                 {
-                    CodeType = "RAW:BYTES", CodeTypes = [0], CodeTypesRWData = [0]
+                    CodeType = "RAW:BYTES",
+                    CodeTypes = [0],
+                    CodeTypesRWData = [0]
                 }));
             provider.Setup(value => value.FormatRWDataAsync(
                 It.IsAny<ScanData>(), It.IsAny<string>(), It.IsAny<ArrayOf<string>>(),
@@ -614,7 +619,8 @@ namespace Opc.Ua.AutoID.Tests
             report.CodeTypeRWData = "RAW:BYTES";
             report.RWData = new ScanData
             {
-                SwitchField = ScanDataFields.ByteString, ByteString = ByteString.From(1, 2)
+                SwitchField = ScanDataFields.ByteString,
+                ByteString = ByteString.From(1, 2)
             };
             return report;
         }

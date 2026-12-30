@@ -113,13 +113,14 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 method = default;
                 foreach (BrowsePathTarget candidate in result.Targets)
                 {
-                    if (candidate is null || candidate.RemainingPathIndex != uint.MaxValue ||
+                    if (candidate is null ||
+                        candidate.RemainingPathIndex != uint.MaxValue ||
                         candidate.TargetId.ServerIndex != 0)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadNodeIdInvalid, "A browse-path target must be complete and local.");
                     }
-                    NodeId target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
                     if (target.IsNull || (!method.IsNull && method != target))
                     {
                         throw new ServiceResultException(
@@ -132,8 +133,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     throw new ServiceResultException(StatusCodes.BadNoMatch, "The browse path did not resolve.");
                 }
                 if ((!string.IsNullOrEmpty(form.Addressing.Target) &&
-                        (!TryResolveNodeId(form.Addressing.Target, namespaceUris, out NodeId declared) ||
-                            declared != method)) ||
+                    (!TryResolveNodeId(form.Addressing.Target, namespaceUris, out NodeId declared) ||
+                        declared != method)) ||
                     (form.Addressing.Metadata.TryGetValue("pathHrefNodeId", out string? hrefId) &&
                         (!TryResolveNodeId(hrefId, namespaceUris, out NodeId hrefTarget) ||
                             hrefTarget != method)))
@@ -347,7 +348,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             }
 
             if ((method == global::Opc.Ua.MethodIds.ConditionType_ConditionRefresh ||
-                    method == global::Opc.Ua.MethodIds.ConditionType_ConditionRefresh2) &&
+                method == global::Opc.Ua.MethodIds.ConditionType_ConditionRefresh2) &&
                 receiver != global::Opc.Ua.ObjectTypeIds.ConditionType)
             {
                 throw new ServiceResultException(
@@ -419,8 +420,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     ct: cancellationToken).ConfigureAwait(false))
                 {
                     CheckReference(reference);
-                    NodeId candidate = ExpandedNodeId.ToNodeId(reference.NodeId, namespaceUris);
-                    if (reference.NodeId.ServerIndex != 0 || candidate.IsNull ||
+                    var candidate = ExpandedNodeId.ToNodeId(reference.NodeId, namespaceUris);
+                    if (reference.NodeId.ServerIndex != 0 ||
+                        candidate.IsNull ||
                         (!result.IsNull && result != candidate))
                     {
                         throw new ServiceResultException(
@@ -455,9 +457,10 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             {
                 return false;
             }
-            ExpandedNodeId expanded = ExpandedNodeId.Parse(text);
+            var expanded = ExpandedNodeId.Parse(text);
             nodeId = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
-            return expanded.ServerIndex == 0 && !nodeId.IsNull &&
+            return expanded.ServerIndex == 0 &&
+                !nodeId.IsNull &&
                 namespaceUris.GetString(nodeId.NamespaceIndex) is not null;
         }
 
@@ -480,7 +483,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             }
             try
             {
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 return document.RootElement.ValueKind == JsonValueKind.Array &&
                     document.RootElement.EnumerateArray().Any(value =>
                         value.ValueKind == JsonValueKind.String &&

@@ -786,7 +786,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public void AssertPermissionValidationCount(int count)
             {
-                Mock<IAsyncNodeManager> validator = Mock.Get(m_monitored.NodeManager);
+                var validator = Mock.Get(m_monitored.NodeManager);
                 foreach (uint id in new uint[] { 1, 2 })
                 {
                     validator.Verify(value => value.ValidateEventRolePermissionsAsync(
@@ -798,7 +798,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Returns the currently indexed instance, independently of the event's fixed SourceNode.
             /// </summary>
-            public NodeState? FindSource() => m_nodes.Find(Source.NodeId);
+            public NodeState? FindSource()
+            {
+                return m_nodes.Find(Source.NodeId);
+            }
         }
 
         /// <summary>

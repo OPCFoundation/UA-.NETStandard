@@ -48,7 +48,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString originalId = ByteString.From(new byte[] { 0xD3, 0x50, 0x60, 0x70 });
+                var originalId = ByteString.From(new byte[] { 0xD3, 0x50, 0x60, 0x70 });
                 await source.ReportAsync(originalId, ct).ConfigureAwait(false);
                 ArrayOf<Variant> fields = await events.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(fields[0].TryGetValue(out ByteString observedId), Is.True);

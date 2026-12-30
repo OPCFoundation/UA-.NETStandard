@@ -501,8 +501,8 @@ namespace Opc.Ua.Lds.Server
             // Only transport-observed loopback addresses provide conservative locality evidence.
             if (!string.IsNullOrEmpty(server.SemaphoreFilePath) &&
                 (!RegisteredServerStore.LocalSemaphorePath.IsValid(server.SemaphoreFilePath) ||
-                secureChannelContext?.PeerAddress is not IPAddress peerAddress ||
-                !IPAddress.IsLoopback(peerAddress.IsIPv4MappedToIPv6 ? peerAddress.MapToIPv4() : peerAddress)))
+                    secureChannelContext?.PeerAddress is not IPAddress peerAddress ||
+                    !IPAddress.IsLoopback(peerAddress.IsIPv4MappedToIPv6 ? peerAddress.MapToIPv4() : peerAddress)))
             {
                 return new ServiceResult(
                     StatusCodes.BadInvalidArgument,
@@ -586,7 +586,7 @@ namespace Opc.Ua.Lds.Server
             Uri? url = Utils.ParseUri(endpoint.EndpointUrl);
             return url != null &&
                 (string.Equals(url.Scheme, Utils.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(url.Scheme, Utils.UriSchemeOpcHttps, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(url.Scheme, Utils.UriSchemeOpcHttps, StringComparison.OrdinalIgnoreCase));
         }
 
         private ArrayOf<EndpointDescription> BuildEndpointDescriptions(

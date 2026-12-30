@@ -464,9 +464,12 @@ namespace Opc.Ua.SourceGeneration.Dependency
         private const byte kNodeIsAbstract = 0x01;
         private const byte kNodeIsEnumeration = 0x02;
         private const byte kNodeRequiresSecurityTrailer = 0x04;
-        // The declaration trailer carries the DataType restriction of each
-        // VariableType and the BrowseName namespace and ReferenceType of each
-        // child, with a flag byte per node and per child.
+
+        /// <summary>
+        /// The declaration trailer carries the DataType restriction of each
+        /// VariableType and the BrowseName namespace and ReferenceType of each
+        /// child, with a flag byte per node and per child.
+        /// </summary>
         private const byte kDeclarationTrailer = 0x04;
         private const byte kDeclarationTrailerVersion = 1;
         private const byte kDeclarationDataType = 0x01;
@@ -489,8 +492,11 @@ namespace Opc.Ua.SourceGeneration.Dependency
         private const byte kRawUserAccessLevel = 0x04;
         private const byte kMinimumSamplingIntervalSpecified = 0x08;
         private const byte kHistorizingSpecified = 0x10;
-        // A reader that predates this flag ignores it and keeps implying the
-        // DataType default, which is what it did before.
+
+        /// <summary>
+        /// A reader that predates this flag ignores it and keeps implying the
+        /// DataType default, which is what it did before.
+        /// </summary>
         private const byte kNodeSetValueIsNull = 0x20;
 
         /// <summary>

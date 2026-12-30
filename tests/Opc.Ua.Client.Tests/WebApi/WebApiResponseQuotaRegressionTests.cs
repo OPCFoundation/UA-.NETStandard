@@ -104,7 +104,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 MessageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create()),
                 RequestTimeout = clientTimeoutIsShorter ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(1)
             };
-            using var client = sharedClient
+            using WebApiClient client = sharedClient
                 ? new WebApiClient(http, new Uri("https://localhost/ua/"), options)
                 : new WebApiClient(http, options);
             using var cancellation = new CancellationTokenSource();

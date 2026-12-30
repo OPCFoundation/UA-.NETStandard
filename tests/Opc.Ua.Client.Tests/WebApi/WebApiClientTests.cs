@@ -81,9 +81,9 @@ namespace Opc.Ua.Client.Tests.WebApi
         [Test]
         public void CreateNormalizesOpcUaSchemes()
         {
-            using WebApiClient webApiClient = WebApiClient.Create(
+            using var webApiClient = WebApiClient.Create(
                 new Uri("opc.https+webapi://localhost:4843/ua"));
-            using WebApiClient httpsClient = WebApiClient.Create(
+            using var httpsClient = WebApiClient.Create(
                 new Uri("opc.https://localhost:4843/ua"));
 
             Assert.That(webApiClient.BaseAddress.Scheme, Is.EqualTo(Uri.UriSchemeHttps));

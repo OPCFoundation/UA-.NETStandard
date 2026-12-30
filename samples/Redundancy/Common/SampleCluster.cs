@@ -93,7 +93,8 @@ namespace RedundancySample
                         }
                         using X509Certificate2 peer = candidate.AsX509Certificate2();
                         if (pin.Equals(peer.GetCertHashString(HashAlgorithmName.SHA256),
-                            StringComparison.OrdinalIgnoreCase) && IsCurrent(peer))
+                            StringComparison.OrdinalIgnoreCase) &&
+                            IsCurrent(peer))
                         {
                             cluster.m_peers.Add(pin, new X509Certificate2(peer));
                             found = true;
@@ -143,7 +144,9 @@ namespace RedundancySample
                 string[] fields = entry.Split('|', StringSplitOptions.TrimEntries);
                 if (fields.Length != 3 ||
                     !ulong.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out ulong peerId) ||
-                    peerId == 0 || !memberIds.Add(peerId) || !IsSha256Pin(fields[2]))
+                    peerId == 0 ||
+                    !memberIds.Add(peerId) ||
+                    !IsSha256Pin(fields[2]))
                 {
                     throw new FormatException($"{peersKey} must contain unique ID|IP:port|SHA256 entries.");
                 }
@@ -155,7 +158,8 @@ namespace RedundancySample
                 peers.Add((peerId, endpoint, fields[2]));
             }
             string membersKey = $"{prefix}_RAFT_MEMBERS";
-            if (memberIds.Count < 3 || memberIds.Count % 2 == 0 ||
+            if (memberIds.Count < 3 ||
+                memberIds.Count % 2 == 0 ||
                 (read(membersKey) is string count &&
                     (!int.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out int configured) ||
                         configured != memberIds.Count)))
@@ -279,9 +283,11 @@ namespace RedundancySample
         /// </summary>
         public static IPEndPoint ParseEndpoint(string value, bool allowWildcard = false)
         {
-            if (!IPEndPoint.TryParse(value, out IPEndPoint? endpoint) || endpoint.Port == 0 ||
-                (!allowWildcard && (endpoint.Address.Equals(IPAddress.Any) ||
-                    endpoint.Address.Equals(IPAddress.IPv6Any))))
+            if (!IPEndPoint.TryParse(value, out IPEndPoint? endpoint) ||
+                endpoint.Port == 0 ||
+                (!allowWildcard &&
+                    (endpoint.Address.Equals(IPAddress.Any) ||
+                        endpoint.Address.Equals(IPAddress.IPv6Any))))
             {
                 throw new FormatException("Cluster endpoints must be numeric IP:port addresses with nonzero ports.");
             }
@@ -299,8 +305,9 @@ namespace RedundancySample
             m_local.Dispose();
         }
 
-        private static bool IsSha256Pin(string pin) => pin.Length == 64 && pin.AsSpan().IndexOfAnyExcept(
-            "0123456789abcdefABCDEF".AsSpan()) < 0;
+        private static bool IsSha256Pin(string pin) => pin.Length == 64 &&
+            pin.AsSpan().IndexOfAnyExcept(
+                "0123456789abcdefABCDEF".AsSpan()) < 0;
 
         private static bool IsCurrent(X509Certificate2 cert)
         {

@@ -152,6 +152,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(session.PreferredLocales, Is.Not.Null.And.Empty);
         }
+
         [Test]
         public async Task ReactivateWithEmptyLocaleIdsKeepsSessionLocalesAsync()
         {

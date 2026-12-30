@@ -5,28 +5,30 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace UaLens.Workspace;
-
-/// <summary>
-/// Document lifecycle independent of its desktop presentation. Connection work must
-/// finish, including cleanup after cancellation, before the returned task completes.
-/// </summary>
-internal interface IWorkspaceDocument : IAsyncDisposable
+namespace UaLens.Workspace
 {
-    string Title { get; set; }
+    /// <summary>
+    /// Document lifecycle independent of its desktop presentation. Connection work must
+    /// finish, including cleanup after cancellation, before the returned task completes.
+    /// </summary>
+    internal interface IWorkspaceDocument : IAsyncDisposable
+    {
+        string Title { get; set; }
 
-    void OnActivated();
+        void OnActivated();
 
-    void OnDeactivated();
+        void OnDeactivated();
 
-    Task OnConnectionStateChangedAsync(CancellationToken cancellationToken);
+        Task OnConnectionStateChangedAsync(CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// A prepared, non-secret document configuration. Configuration must not start a
+    /// benchmark or other write workload. The workspace owns the factory result immediately.
+    /// </summary>
+    /// <typeparam name="TDocument">The type of document to restore.</typeparam>
+    internal sealed record DocumentRestore<TDocument>(
+        Func<TDocument> Create,
+        Func<TDocument, CancellationToken, Task>? ConfigureAsync = null)
+        where TDocument : class, IWorkspaceDocument;
 }
-
-/// <summary>
-/// A prepared, non-secret document configuration. Configuration must not start a
-/// benchmark or other write workload. The workspace owns the factory result immediately.
-/// </summary>
-internal sealed record DocumentRestore<TDocument>(
-    Func<TDocument> Create,
-    Func<TDocument, CancellationToken, Task>? ConfigureAsync = null)
-    where TDocument : class, IWorkspaceDocument;

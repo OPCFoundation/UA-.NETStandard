@@ -446,7 +446,7 @@ namespace Opc.Ua.Tools.Tests
         /// </summary>
         internal static JsonElement Json(string value)
         {
-            using JsonDocument document = JsonDocument.Parse(value);
+            using var document = JsonDocument.Parse(value);
             return document.RootElement.Clone();
         }
 

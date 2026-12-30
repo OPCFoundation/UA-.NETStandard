@@ -61,7 +61,7 @@ namespace Opc.Ua.Gds.Tests
                 jsonReference.Save();
                 Assert.That(database.SaveCount, Is.EqualTo(4));
 
-                JsonApplicationsDatabase reloaded = JsonApplicationsDatabase.Load(fileName);
+                var reloaded = JsonApplicationsDatabase.Load(fileName);
                 ApplicationRecordDataType[] records = reloaded.FindApplications("urn:test:save-override");
                 Assert.That(records, Has.Length.EqualTo(1));
                 Assert.That(records[0].ApplicationId, Is.EqualTo(applicationId));
@@ -85,7 +85,7 @@ namespace Opc.Ua.Gds.Tests
             {
                 var database = JsonApplicationsDatabase.Load(fileName);
                 var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Task registrations = Task.Run(async () =>
+                var registrations = Task.Run(async () =>
                 {
                     await start.Task.ConfigureAwait(false);
                     for (int i = 0; i < 20; i++)
@@ -95,7 +95,7 @@ namespace Opc.Ua.Gds.Tests
                             CreateServerApplication("urn:test:concurrent:" + suffix, "Server" + suffix));
                     }
                 });
-                Task saves = Task.Run(async () =>
+                var saves = Task.Run(async () =>
                 {
                     await start.Task.ConfigureAwait(false);
                     for (int i = 0; i < 20; i++)
@@ -107,7 +107,7 @@ namespace Opc.Ua.Gds.Tests
                 await Task.WhenAll(registrations, saves).ConfigureAwait(false);
                 database.Save();
 
-                JsonApplicationsDatabase reloaded = JsonApplicationsDatabase.Load(fileName);
+                var reloaded = JsonApplicationsDatabase.Load(fileName);
                 ServerOnNetwork[] records = reloaded.QueryServers(0, 0, null!, null!, null!, [], out _);
                 Assert.That(records, Has.Length.EqualTo(20));
                 Assert.That(records.Select(record => record.RecordId), Is.Unique.And.Ordered);
@@ -265,7 +265,7 @@ namespace Opc.Ua.Gds.Tests
                     Is.EqualTo("opc.tcp://localhost:4840/ServerThree"));
 
                 // A database saved before endpoints had an identifier.
-                var json = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
+                JsonObject json = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
                 json.Remove("LastServerEndpointId");
                 foreach (JsonNode? endpoint in json["ServerEndpoints"]!.AsArray())
                 {
@@ -275,7 +275,7 @@ namespace Opc.Ua.Gds.Tests
 
                 // Loading migrates and persists the identifiers, without a query or a write.
                 database = JsonApplicationsDatabase.Load(fileName);
-                var migrated = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
+                JsonObject migrated = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
                 Assert.That((uint)migrated["LastServerEndpointId"]!, Is.EqualTo(4u));
                 Assert.That(
                     migrated["ServerEndpoints"]!.AsArray().Select(endpoint => (uint)endpoint!["ID"]!),
@@ -558,7 +558,7 @@ namespace Opc.Ua.Gds.Tests
         {
             var database = new LinqApplicationsDatabase();
             NodeId application = database.RegisterApplication(CreateServerApplication("urn:test:a", "ServerA"));
-            ByteString csr = ByteString.From([1, 2, 3]);
+            var csr = ByteString.From([1, 2, 3]);
             NodeId request = database.StartSigningRequest(
                 application, "DefaultApplicationGroup", "RsaSha256ApplicationCertificateType", csr, "admin");
 
@@ -825,7 +825,7 @@ namespace Opc.Ua.Gds.Tests
                 database.ApproveRequest(request, false);
 
                 // Rewrite the file the way earlier versions stored the request.
-                var json = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
+                JsonObject json = JsonNode.Parse(File.ReadAllText(fileName))!.AsObject();
                 JsonObject stored = json["CertificateRequests"]!.AsArray()[0]!.AsObject();
                 stored.Remove("HasPrivateKeyPassword");
                 var legacyPassword = new JsonArray();

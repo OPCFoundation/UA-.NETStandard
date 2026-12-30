@@ -126,7 +126,7 @@ namespace Opc.Ua.History.Tests.Compliance
             HistoryReadResponse raw = await ReadRawAsync(Sample(55), Sample(65), timestamps: TimestampsToReturn.Source, nodes: node).ConfigureAwait(false);
             List<DataValue> rawValues = Values(raw.Results[0]);
             DataValue current = rawValues.Single(v => (DateTime)v.SourceTimestamp == Sample(60));
-            DateTime at = (DateTime)current.SourceTimestamp;
+            var at = (DateTime)current.SourceTimestamp;
             if (current.StatusCode.AggregateBits.HasFlag(AggregateBits.ExtraData))
             {
                 Assert.That(rawValues.Where(v => v.StatusCode.AggregateBits.HasFlag(AggregateBits.ExtraData)).Select(v => (DateTime)v.SourceTimestamp),
@@ -587,8 +587,8 @@ namespace Opc.Ua.History.Tests.Compliance
                         // a node may run out of time or of continuation points, but not fail.
                         Assert.That(
                             StatusCode.IsNotBad(result.StatusCode) ||
-                                result.StatusCode.CodeBits == StatusCodes.BadTimeout.CodeBits ||
-                                result.StatusCode.CodeBits == StatusCodes.BadNoContinuationPoints.CodeBits,
+                            result.StatusCode.CodeBits == StatusCodes.BadTimeout.CodeBits ||
+                            result.StatusCode.CodeBits == StatusCodes.BadNoContinuationPoints.CodeBits,
                             Is.True,
                             $"{details.GetType().Name}: {result.StatusCode}");
                     }

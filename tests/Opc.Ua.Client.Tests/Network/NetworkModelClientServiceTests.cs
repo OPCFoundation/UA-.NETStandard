@@ -29,7 +29,7 @@ namespace Opc.Ua.Client.Tests.Network
         public void SetUp()
         {
             m_telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.NamespaceUris.GetIndexOrAppend("urn:unrelated");
             context.NamespaceUris.GetIndexOrAppend("urn:network:vendor");
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);
@@ -548,7 +548,7 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseContinuationIsReleasedWhenNextPageFails()
         {
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -586,7 +586,7 @@ namespace Opc.Ua.Client.Tests.Network
         {
             using var logs = new RecordingLoggerProvider();
             m_telemetry.LoggerFactory.AddProvider(logs);
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -628,7 +628,7 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseContinuationIsReleasedWhenInitialDiagnosticsAreMalformed()
         {
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -661,8 +661,8 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseContinuationIsReleasedWhenNextPageDiagnosticsAreMalformed()
         {
-            ByteString firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
-            ByteString nextPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
+            var firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var nextPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -703,9 +703,9 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseReleasesContinuationsFromMalformedNextPageExtraResults()
         {
-            ByteString firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
-            ByteString nextPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
-            ByteString extraPoint = ByteString.From(new byte[] { 7, 8, 9 }.AsSpan());
+            var firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var nextPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
+            var extraPoint = ByteString.From(new byte[] { 7, 8, 9 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -750,7 +750,7 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseContinuationIsReleasedWhenNextPageServiceFailsWithoutResults()
         {
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -790,8 +790,8 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseReleasesContinuationsFromMalformedExtraResults()
         {
-            ByteString firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
-            ByteString extraPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
+            var firstPoint = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var extraPoint = ByteString.From(new byte[] { 4, 5, 6 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -904,7 +904,7 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task RepeatedEmptyBrowsePagesAreBoundedAndTheContinuationIsReleased()
         {
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -989,7 +989,7 @@ namespace Opc.Ua.Client.Tests.Network
         [Test]
         public async Task BrowseContinuationCombinesPagesWithoutReleasingConsumedPointAsync()
         {
-            ByteString point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
+            var point = ByteString.From(new byte[] { 1, 2, 3 }.AsSpan());
             m_session.Setup(session => session.BrowseAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                     It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))

@@ -45,7 +45,8 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 Configuration,
                 Telemetry,
                 bindings.Object,
-                reconnectPolicy ?? new ExponentialBackoffChannelReconnectPolicy
+                reconnectPolicy ??
+                new ExponentialBackoffChannelReconnectPolicy
                 {
                     MinDelay = TimeSpan.Zero,
                     MaxDelay = TimeSpan.Zero,

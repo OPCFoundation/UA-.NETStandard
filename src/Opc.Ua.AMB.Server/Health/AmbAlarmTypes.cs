@@ -92,8 +92,8 @@ namespace Opc.Ua.AMB.Server.Health
             List<BaseObjectTypeState> types)
         {
             ushort amb = (ushort)namespaceUris.GetIndex(Namespaces.AMB);
-            NodeId rootCauseInterface = ExpandedNodeId.ToNodeId(ObjectTypeIds.IRootCauseIndicationType, namespaceUris);
-            NodeId rootCauseDataType = ExpandedNodeId.ToNodeId(DataTypeIds.RootCauseDataType, namespaceUris);
+            var rootCauseInterface = ExpandedNodeId.ToNodeId(ObjectTypeIds.IRootCauseIndicationType, namespaceUris);
+            var rootCauseDataType = ExpandedNodeId.ToNodeId(DataTypeIds.RootCauseDataType, namespaceUris);
 
             var healthAlarmTypes = new Dictionary<AssetHealthAlarmKind, NodeId>();
             foreach (AssetHealthAlarmKind kind in s_kinds)
@@ -105,7 +105,7 @@ namespace Opc.Ua.AMB.Server.Health
                     DiTypeOf(kind, namespaceUris),
                     rootCauseInterface,
                     "An asset health alarm (OPC 10000-110 §9.3) that names its potential root causes (§9.4).");
-                PropertyState<ArrayOf<RootCauseDataType>> declaration =
+                var declaration =
                     PropertyState<ArrayOf<RootCauseDataType>>.With<StructureBuilder<RootCauseDataType>>(type);
                 Declare(
                     declaration,
@@ -180,7 +180,7 @@ namespace Opc.Ua.AMB.Server.Health
             stateMachine.AddChild(currentState);
             type.AddChild(stateMachine);
 
-            NodeId nameNodeId = ExpandedNodeId.ToNodeId(DataTypeIds.NameNodeIdDataType, namespaceUris);
+            var nameNodeId = ExpandedNodeId.ToNodeId(DataTypeIds.NameNodeIdDataType, namespaceUris);
             (string Name, NodeId DataType, int ValueRank)[] optional =
             [
                 (BrowseNames.PlannedDate, Ua.DataTypeIds.UtcTime, ValueRanks.Scalar),

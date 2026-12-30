@@ -254,11 +254,12 @@ public sealed class HistoryDialogWorkflowTests
     [
         "Insert",
         "Replace",
-        "Update",
+        "Update"
     ];
+
     private static readonly string[] s_restrictedActionListAndMissingSelectionUseDeclaredDefaultExpected =
     [
         "Update",
-        "Insert",
+        "Insert"
     ];
 }

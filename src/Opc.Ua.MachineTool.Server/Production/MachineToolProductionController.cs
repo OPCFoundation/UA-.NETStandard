@@ -279,6 +279,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Checks all scalar observations before staging any node changes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void ValidateObservation(MachineToolSnapshot snapshot)
         {
             if (snapshot == null)
@@ -308,15 +311,18 @@ namespace Opc.Ua.MachineTool.Server
             }
             if (m_options.MaximumJobs is < 1 or > 65536 ||
                 m_options.MaximumProgramsPerJob is < 1 or > 65536 ||
-                m_options.MaximumPartSetsPerJob < 1 || m_options.MaximumPartsPerSet < 1 ||
-                m_options.MaximumInterruptionsPerJob < 1 || m_options.MaximumElements < 1 ||
+                m_options.MaximumPartSetsPerJob < 1 ||
+                m_options.MaximumPartsPerSet < 1 ||
+                m_options.MaximumInterruptionsPerJob < 1 ||
+                m_options.MaximumElements < 1 ||
                 m_options.MaximumTextLength < 1)
             {
                 throw new ArgumentOutOfRangeException(
                     nameof(m_options), "Production limits must be positive and ordered.");
             }
             MachineToolFeatures dependent = MachineToolFeatures.DynamicProductionPlan |
-                MachineToolFeatures.ProductionParts | MachineToolFeatures.ProductionInterruptions;
+                MachineToolFeatures.ProductionParts |
+                MachineToolFeatures.ProductionInterruptions;
             if ((m_options.Features & dependent) != 0 && !Has(MachineToolFeatures.Production))
             {
                 throw Invalid("Dynamic plans, parts and interruptions require the Production feature.");
@@ -339,8 +345,10 @@ namespace Opc.Ua.MachineTool.Server
                 state.LastTransition!.AddNumber(m_context.Context);
                 state.LastTransition.AddTransitionTime(m_context.Context);
             }
-            if (state.CurrentState?.Id == null || state.CurrentState.Number == null ||
-                state.LastTransition?.Id == null || state.LastTransition.Number == null ||
+            if (state.CurrentState?.Id == null ||
+                state.CurrentState.Number == null ||
+                state.LastTransition?.Id == null ||
+                state.LastTransition.Number == null ||
                 state.LastTransition.TransitionTime == null)
             {
                 throw Invalid("The production state machine does not provide its required state variables.");
@@ -488,7 +496,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private void ValidateText(string? text, bool required)
         {
-            if (text == null || text.Length > m_options.MaximumTextLength ||
+            if (text == null ||
+                text.Length > m_options.MaximumTextLength ||
                 (required && string.IsNullOrWhiteSpace(text)))
             {
                 throw Invalid("Production text is missing or exceeds its configured bound.");
@@ -498,7 +507,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Tests one explicit feature.
         /// </summary>
-        private bool Has(MachineToolFeatures feature) => (m_options.Features & feature) != 0;
+        private bool Has(MachineToolFeatures feature)
+        {
+            return (m_options.Features & feature) != 0;
+        }
 
         /// <summary>
         /// Adds a scalar write to the transaction without changing the live node.
@@ -612,8 +624,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a consistent validation error.
         /// </summary>
-        private static ServiceResultException Invalid(string message) =>
-            new(StatusCodes.BadInvalidState, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidState, message);
+        }
 
         /// <summary>
         /// A single admitted update used by the containing runtime to commit monitoring and production together.

@@ -165,7 +165,7 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         private static IEnumerable<NodeState> Walk(AINodeManager nm)
         {
-            var root = nm.FindPredefinedNode<NodeState>(nm.RootId);
+            NodeState root = nm.FindPredefinedNode<NodeState>(nm.RootId);
             var pending = new Stack<NodeState>();
             pending.Push(root);
 

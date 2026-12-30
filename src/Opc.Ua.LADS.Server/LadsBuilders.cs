@@ -402,6 +402,11 @@ namespace Opc.Ua.LADS.Server
         /// <param name="buildContext">The build context.</param>
         /// <param name="configure">The configuration.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="buildContext"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask ConfigureAsync(
             IMachineryBuildContext buildContext,
             Func<ILadsSetupContext, CancellationToken, ValueTask> configure,
@@ -426,6 +431,9 @@ namespace Opc.Ua.LADS.Server
         /// <param name="buildContext">The build context.</param>
         /// <param name="configure">The configuration.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ValueTask ConfigureAsync(
             IMachineryBuildContext buildContext,
             Action<ILadsSetupContext> configure,

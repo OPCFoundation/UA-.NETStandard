@@ -220,7 +220,7 @@ namespace Opc.Ua.Tools.Tests
             ScriptResult result = await RunGitHubFunctionAsync(discovery, invocation).ConfigureAwait(false);
 
             Assert.That(result.ExitCode, Is.Zero, result.Output);
-            using JsonDocument document = JsonDocument.Parse(result.Output);
+            using var document = JsonDocument.Parse(result.Output);
             Assert.That(document.RootElement.GetProperty("fileName").GetString(),
                 Is.EqualTo(wrapped ? "fixture-xvfb-run" : "dotnet"));
             Assert.That(document.RootElement.GetProperty("useShell").GetBoolean(), Is.False);
@@ -271,7 +271,7 @@ namespace Opc.Ua.Tools.Tests
             ScriptResult result = await RunGitHubFunctionAsync(discovery, invocation).ConfigureAwait(false);
 
             Assert.That(result.ExitCode, Is.Zero, result.Output);
-            using JsonDocument document = JsonDocument.Parse(result.Output);
+            using var document = JsonDocument.Parse(result.Output);
             Assert.That(document.RootElement.GetProperty("fileName").GetString(), Is.EqualTo("fixture-0-xvfb-run"));
             string[] expectedArguments = ["-a", "dotnet", "test", LensProjectFile];
             Assert.That(document.RootElement.GetProperty("arguments").EnumerateArray()
@@ -308,7 +308,7 @@ namespace Opc.Ua.Tools.Tests
             ScriptResult result = await RunGitHubFunctionAsync(setup, invocation).ConfigureAwait(false);
 
             Assert.That(result.ExitCode, Is.Zero, result.Output);
-            using JsonDocument document = JsonDocument.Parse(result.Output);
+            using var document = JsonDocument.Parse(result.Output);
             string? expected = inherited;
             if (linux && verb == "test")
             {

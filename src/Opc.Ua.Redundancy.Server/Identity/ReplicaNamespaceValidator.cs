@@ -324,48 +324,63 @@ namespace Opc.Ua.Redundancy.Server
         public void WriteEncodingMask(uint encodingMask)
         {
         }
+
         public void WriteBoolean(string? fieldName, bool value)
         {
         }
+
         public void WriteSByte(string? fieldName, sbyte value)
         {
         }
+
         public void WriteByte(string? fieldName, byte value)
         {
         }
+
         public void WriteInt16(string? fieldName, short value)
         {
         }
+
         public void WriteUInt16(string? fieldName, ushort value)
         {
         }
+
         public void WriteInt32(string? fieldName, int value)
         {
         }
+
         public void WriteUInt32(string? fieldName, uint value)
         {
         }
+
         public void WriteInt64(string? fieldName, long value)
         {
         }
+
         public void WriteUInt64(string? fieldName, ulong value)
         {
         }
+
         public void WriteFloat(string? fieldName, float value)
         {
         }
+
         public void WriteDouble(string? fieldName, double value)
         {
         }
+
         public void WriteString(string? fieldName, string? value)
         {
         }
+
         public void WriteDateTime(string? fieldName, DateTimeUtc value)
         {
         }
+
         public void WriteGuid(string? fieldName, Uuid value)
         {
         }
+
         public void WriteByteString(string? fieldName, ByteString value)
         {
         }
@@ -472,7 +487,7 @@ namespace Opc.Ua.Redundancy.Server
 
         private void VisitEncodeable<T>(T value) where T : IEncodeable
         {
-            if (EqualityComparer<T>.Default.Equals(value, default(T)))
+            if (EqualityComparer<T>.Default.Equals(value, default))
             {
                 return;
             }

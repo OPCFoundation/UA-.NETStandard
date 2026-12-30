@@ -76,7 +76,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     Is.True,
                     "the completion callback never finished the operation it was raised for");
 
-                Task gate = Task.Run(() =>
+                var gate = Task.Run(() =>
                 {
                     using (channel.Gate.Enter())
                     {

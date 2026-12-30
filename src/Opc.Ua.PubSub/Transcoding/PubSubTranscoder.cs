@@ -236,5 +236,4 @@ namespace Opc.Ua.PubSub.Transcoding
             Message = "No encoder registered for {Encoding}; transcode dropped.")]
         public static partial void NoEncoderRegisteredForTranscode(this ILogger logger, TranscodeEncoding encoding);
     }
-
 }

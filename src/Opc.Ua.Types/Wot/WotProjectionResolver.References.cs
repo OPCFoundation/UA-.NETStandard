@@ -14,7 +14,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -118,8 +118,10 @@ namespace Opc.Ua.Wot
                         {
                             if (clauses[index] is JsonObject clause)
                             {
-                                string suffix = "/" + WotEventSelectClauses.Term +
-                                    "/" + index.ToString(CultureInfo.InvariantCulture);
+                                string suffix = "/" +
+                                    WotEventSelectClauses.Term +
+                                    "/" +
+                                    index.ToString(CultureInfo.InvariantCulture);
                                 m_pending.Enqueue(new ReferenceCarriage(
                                     clause, owner, member.Pointer + suffix, destination + suffix)
                                 {
@@ -279,7 +281,9 @@ namespace Opc.Ua.Wot
                 string? mapped = MappedPointer(owner, pointer, replacedScope?.Length ?? 0);
                 if (mapped is not null)
                 {
-                    if (!reusable && !replacedVariable && localRoot is null &&
+                    if (!reusable &&
+                        !replacedVariable &&
+                        localRoot is null &&
                         mapped.StartsWith(prefix, StringComparison.Ordinal))
                     {
                         Fail("A local schema reference cannot enter a literal or non-schema member.",
@@ -359,8 +363,9 @@ namespace Opc.Ua.Wot
                 }
                 else if (tokens.Length >= 3 &&
                     ((tokens[0] == "actions" && tokens[2] is "input" or "output") ||
-                        (tokens[0] == "events" && tokens[2] is "data" or "subscription" or
-                            "cancellation" or "dataResponse")))
+                        (tokens[0] == "events" &&
+                            tokens[2] is "data" or "subscription" or
+                                "cancellation" or "dataResponse")))
                 {
                     rootLength = 3;
                 }
@@ -389,7 +394,8 @@ namespace Opc.Ua.Wot
                     }
                     if (Array.IndexOf(s_schemaMaps, member) >= 0)
                     {
-                        if (child.ValueKind != JsonValueKind.Object || index == tokens.Length ||
+                        if (child.ValueKind != JsonValueKind.Object ||
+                            index == tokens.Length ||
                             !child.TryGetProperty(UnescapeAffordanceName(tokens[index++]), out child))
                         {
                             return null;
@@ -589,7 +595,7 @@ namespace Opc.Ua.Wot
             private readonly Queue<ReferenceCarriage> m_pending = new();
             private readonly Dictionary<(bool Host, string Href, string Pointer), string> m_locations = [];
             private JsonObject? m_definitions;
-            private static readonly string[] s_locationReferences = ["$ref", "tm:ref", "uav:externalSchema"];
+            private static readonly string[] s_locationReferences = ["$ref", "tm:ref", "wot:ref", "uav:externalSchema"];
             private static readonly string[] s_schemaMaps = ["properties", "uriVariables", "$defs", "definitions"];
 
             private static readonly string[] s_schemaChildren =

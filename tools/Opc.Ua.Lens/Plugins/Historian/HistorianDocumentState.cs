@@ -172,7 +172,9 @@ internal static class HistorianStateCodec
     }
 
     private static DateTime ToUtc(DateTime value)
-        => value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime();
+    {
+        return value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime();
+    }
 
     private static List<DateTime> ToUtcList(ArrayOf<DateTime> values)
     {

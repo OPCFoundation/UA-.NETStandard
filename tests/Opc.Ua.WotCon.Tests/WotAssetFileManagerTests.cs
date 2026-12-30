@@ -440,17 +440,17 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Verifies that close and update rejects projection plans at the td only gate.
         /// </summary>
-        [TestCase("\"uav:projection\"")]
-        [TestCase("[\"Thing\",\"uav:projection\"]")]
-        [TestCase("[\"tm:ThingModel\",\"uav:projection\"]")]
+        [TestCase("\"wot:projection\"")]
+        [TestCase("[\"Thing\",\"wot:projection\"]")]
+        [TestCase("[\"tm:ThingModel\",\"wot:projection\"]")]
         public async Task CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(string types)
         {
             using var harness = new Harness();
             string payload = "{\"name\":\"projection\",\"title\":\"Projection plan\",\"@type\":" +
                 types +
-                ",\"uav:scenario\":\"urn:scenario:projection\"," +
-                "\"uav:projects\":[{\"uav:sourceName\":\"source\",\"href\":\"urn:source\"," +
-                "\"type\":\"application/td+json\",\"uav:selectAll\":true}]}";
+                ",\"wot:scenario\":\"urn:scenario:projection\"," +
+                "\"wot:projects\":[{\"wot:sourceName\":\"source\",\"href\":\"urn:source\"," +
+                "\"type\":\"application/td+json\",\"wot:selectAll\":true}]}";
             uint handle = 0;
             Assert.That(ServiceResult.IsGood(harness.Open(ModeWriteErase, ref handle)), Is.True);
             Assert.That(ServiceResult.IsGood(harness.Write(handle, ByteString.From(Encoding.UTF8.GetBytes(payload)))),
@@ -560,14 +560,14 @@ namespace Opc.Ua.WotCon.Tests
                 {
                   "name": "projection",
                   "title": "Projection plan",
-                  "@type": ["uav:projection"],
+                  "@type": ["wot:projection"],
                   "uav:projectionKind": "ThingDescription",
-                  "uav:scenario": "urn:scenario:projection",
-                  "uav:projects": [{
-                    "uav:sourceName": "source",
+                  "wot:scenario": "urn:scenario:projection",
+                  "wot:projects": [{
+                    "wot:sourceName": "source",
                     "href": "urn:source",
                     "type": "application/td+json",
-                    "uav:selectAll": true
+                    "wot:selectAll": true
                   }]
                 }
                 """);
@@ -642,7 +642,8 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.Close!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.Close, _objectId, fileHandle))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             public ServiceResult Read(uint fileHandle, int length, ref ByteString data)
@@ -657,7 +658,8 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.Write!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.Write, _objectId, fileHandle, data))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             public ServiceResult GetPosition(uint fileHandle, ref ulong position)
@@ -672,13 +674,15 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.SetPosition!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.SetPosition, _objectId, fileHandle, position))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             /// <summary>
             /// Returns the result of a file method handler that completes synchronously,
             /// as the Thing Description file handlers do.
             /// </summary>
+            /// <typeparam name="T">The file handler's result type.</typeparam>
             private static T Completed<T>(ValueTask<T> pending)
             {
                 Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");

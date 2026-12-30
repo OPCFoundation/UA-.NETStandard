@@ -106,8 +106,8 @@ namespace Opc.Ua.WotCon.Tests.Hosting
         /// Verifies that a current projection plan reaches registry and view
         /// materialization through both builder paths.
         /// </summary>
-        /// <param name="forceLeasedContent">The force-leased-content flag for this test case.</param>
         /// <param name="configuration">The configuration flag for this test case.</param>
+        /// <param name="forceLeasedContent">The force-leased-content flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
@@ -177,12 +177,13 @@ namespace Opc.Ua.WotCon.Tests.Hosting
                 Content = ByteString.From(Encoding.UTF8.GetBytes(/*lang=json,strict*/ """
                     {
                       "@context":"https://www.w3.org/2022/wot/td/v1.1",
-                      "@type":["Thing","uav:projection"],
+                      "@type":["Thing","wot:projection"],
                       "id":"urn:projection","title":"Projection",
-                      "uav:scenario":"urn:scenario",
+                      "wot:scenario":"urn:scenario",
                       "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                      "uav:projects":[
-                        {"uav:sourceName":"source","href":"urn:source","type":"application/td+json","uav:selectAll":true}
+                      "wot:projects":[
+                        {"wot:sourceName":"source","href":"urn:source","type":"application/td+json",
+                          "wot:selectAll":true}
                       ]
                     }
                     """))

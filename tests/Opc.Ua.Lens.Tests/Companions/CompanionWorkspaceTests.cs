@@ -215,7 +215,7 @@ public sealed class CompanionWorkspaceTests
                 await release.Task.WaitAsync(token).ConfigureAwait(false);
                 return ArrayOf<CompanionTarget>.Empty;
             });
-        var oldSession = CreateSession();
+        Mock<ISession> oldSession = CreateSession();
         var workspace = new CompanionWorkspace([provider.Object], DefaultTelemetry.Create(static _ => { }));
         await using (workspace.ConfigureAwait(false))
         {

@@ -41,7 +41,8 @@ namespace Opc.Ua.Client.Redundancy
         /// an exact endpoint URL match.
         /// </summary>
         public Func<EndpointDescription, EndpointDescription, CancellationToken, ValueTask<bool>>?
-            ValidateMirroredEndpointAsync { get; init; }
+            ValidateMirroredEndpointAsync
+        { get; init; }
 
         /// <summary>
         /// Creates a connected managed session for this replica. The coordinator

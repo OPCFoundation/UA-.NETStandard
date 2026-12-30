@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using Opc.Ua.Vision.Perception;
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Vision.Perception;
 #if NET8_0_OR_GREATER
 using System.Text.Json.Serialization;
 #endif

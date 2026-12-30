@@ -239,7 +239,6 @@ namespace Opc.Ua.Di.Server.Builders
                 s_states,
                 s_transitions);
         }
-
     }
 
     internal static partial class SoftwareUpdateStateMachineDispatcherLog

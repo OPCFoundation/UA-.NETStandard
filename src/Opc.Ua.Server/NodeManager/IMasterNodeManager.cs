@@ -18,7 +18,6 @@ namespace Opc.Ua.Server
         /// </summary>
         IReadOnlyList<IAsyncNodeManager> AsyncNodeManagers { get; }
 
-
         /// <summary>
         /// Returns the server node manager, the single owner of namespace 0.
         /// </summary>

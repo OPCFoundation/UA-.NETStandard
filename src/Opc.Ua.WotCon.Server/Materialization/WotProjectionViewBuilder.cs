@@ -132,7 +132,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ValidationError,
                     "The document is not a projection document; it carries no " +
-                    "uav:projection marker and materializes no View."));
+                    "wot:projection marker and materializes no View."));
                 return new WotViewProjectionResult(null, diagnostics);
             }
 
@@ -217,7 +217,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
 
             var groups = new List<WotOrganizationalGroup>();
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             if (projection is not null && !projection.OrganizingLinks.IsNull)
             {
                 for (int i = 0; i < projection.OrganizingLinks.Count; i++)

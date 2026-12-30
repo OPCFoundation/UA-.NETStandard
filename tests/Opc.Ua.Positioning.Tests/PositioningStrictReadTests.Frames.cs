@@ -97,7 +97,7 @@ namespace Opc.Ua.Positioning.Tests
                 session,
                 node =>
                 {
-                    if ((node == s_base) == baseValue)
+                    if (node == s_base == baseValue)
                     {
                         return new DataValue(Variant.From("not a frame or NodeId"));
                     }

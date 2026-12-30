@@ -168,7 +168,7 @@ namespace Opc.Ua.AI.Server
                 return false;
             }
 
-            PropertyState<FallbackPolicyEnum>? policy =
+            var policy =
                 deployment.FindChild(
                     SystemContext,
                     new QualifiedName(BrowseNames.FallbackPolicy, NamespaceIndex)) as

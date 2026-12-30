@@ -196,6 +196,9 @@ namespace Opc.Ua
         /// Selects the target for a typed operation before any method with side effects runs.
         /// </summary>
         /// <exception cref="ServiceResultException">The session requires explicit resolution.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="session"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ISessionClient RequireTypedOutputs(ISessionClient session)
         {
             if (session == null)
@@ -440,8 +443,10 @@ namespace Opc.Ua
                 ClientBase.ValidateResponse(response.Results, requests);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
             }
-            catch (ServiceResultException ex) when (requests.Count == 1 && response.Results.Count > 0 &&
-                response.Results[0] is { } first && StatusCode.IsNotBad(first.StatusCode))
+            catch (ServiceResultException ex) when (requests.Count == 1 &&
+                response.Results.Count > 0 &&
+                response.Results[0] is { } first &&
+                StatusCode.IsNotBad(first.StatusCode))
             {
                 throw new MethodOutputException(response, ex);
             }
@@ -520,9 +525,9 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="session">The session selected for this method invocation.</param>
         /// <param name="methodId">The NodeId of the method to invoke.</param>
-        /// <param name="ct">Cancellation token for the request.</param>
         /// <param name="args">The boxed input arguments.</param>
         /// <param name="handleOwner">Defer successful response validation to the captured handle owner.</param>
+        /// <param name="ct">Cancellation token for the request.</param>
         private async ValueTask<CallResponse> CallOnceAsync(
             ISessionClient session,
             NodeId methodId,
@@ -539,7 +544,8 @@ namespace Opc.Ua
 
             ArrayOf<CallMethodRequest> requests = [request];
 
-            if (!handleOwner && !ReferenceEquals(session, Session) &&
+            if (!handleOwner &&
+                !ReferenceEquals(session, Session) &&
                 !ReferenceEquals(session, EnsureTypedOutputsSupported()))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The selected session has changed.");

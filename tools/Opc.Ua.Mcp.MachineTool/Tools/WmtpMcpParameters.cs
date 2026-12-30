@@ -111,13 +111,15 @@ namespace Opc.Ua.Mcp.Tools
             if (type is "Int64" or "UInt64" && number.ValueKind == JsonValueKind.String)
             {
                 string digits = Text(number, 20);
-                if (type == "Int64" && long.TryParse(digits, NumberStyles.None,
-                    CultureInfo.InvariantCulture, out long signed))
+                if (type == "Int64" &&
+                    long.TryParse(digits, NumberStyles.None,
+                        CultureInfo.InvariantCulture, out long signed))
                 {
                     return (0, Variant.From(signed));
                 }
-                if (type == "UInt64" && ulong.TryParse(digits, NumberStyles.None,
-                    CultureInfo.InvariantCulture, out ulong unsigned))
+                if (type == "UInt64" &&
+                    ulong.TryParse(digits, NumberStyles.None,
+                        CultureInfo.InvariantCulture, out ulong unsigned))
                 {
                     return (0, Variant.From(unsigned));
                 }
@@ -165,7 +167,8 @@ namespace Opc.Ua.Mcp.Tools
             JsonElement zone = value.GetProperty("timeZone");
             Shape(zone, ["offset", "daylightSavingInOffset"]);
             JsonElement offset = zone.GetProperty("offset");
-            if (offset.ValueKind != JsonValueKind.Number || !offset.TryGetInt16(out short minutes) ||
+            if (offset.ValueKind != JsonValueKind.Number ||
+                !offset.TryGetInt16(out short minutes) ||
                 minutes is < -840 or > 840)
             {
                 throw new ArgumentOutOfRangeException(nameof(value), "The time-zone offset must be -840..840 minutes.");
@@ -294,9 +297,11 @@ namespace Opc.Ua.Mcp.Tools
         /// </summary>
         private static double NonnegativeNumber(JsonElement value)
         {
-            return value.ValueKind == JsonValueKind.Number && value.GetRawText().Length <= 4096 &&
+            return value.ValueKind == JsonValueKind.Number &&
+                value.GetRawText().Length <= 4096 &&
                 value.TryGetDouble(out double number) &&
-                double.IsFinite(number) && number >= 0 ? number :
+                double.IsFinite(number) &&
+                number >= 0 ? number :
                 throw new ArgumentOutOfRangeException(nameof(value), "A finite nonnegative JSON number is required.");
         }
     }

@@ -349,5 +349,4 @@ namespace Opc.Ua.PubSub.Udp.Dtls
             Exception exception,
             [ApplicationIdentity] CertificateIdentifier identifier);
     }
-
 }

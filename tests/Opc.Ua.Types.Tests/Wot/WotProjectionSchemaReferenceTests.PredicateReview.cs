@@ -31,16 +31,16 @@ namespace Opc.Ua.Types.Tests.Wot
             if (mode != "select-all")
             {
                 string name = mode == "different-name" ? "renamed" : "Value";
-                plan["properties"]![name] = new JsonObject { ["tm:ref"] = SourceHref + "#/properties/Value" };
+                plan["properties"]![name] = new JsonObject { ["wot:ref"] = SourceHref + "#/properties/Value" };
             }
             if (mode != "enumerated-only")
             {
-                plan["uav:projects"]![0]!["uav:select"] = new JsonArray(
+                plan["wot:projects"]![0]!["wot:select"] = new JsonArray(
                     new JsonObject { ["@type"] = "https://predicate.test/Sensor" });
             }
             if (mode == "select-all")
             {
-                plan["uav:projects"]![0]!["uav:selectAll"] = true;
+                plan["wot:projects"]![0]!["wot:selectAll"] = true;
             }
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, UnknownBulkTypeSource())
@@ -56,7 +56,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 return;
             }
             Assert.That(view.Required().Properties, Has.Count.EqualTo(1));
-            Assert.That(view.Properties["Value"].GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(view.Properties["Value"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/properties/Value"));
             WotConversionResult<UANodeSet> native = WotNodeSetConverter.ToNodeSetResult(view);
             Assert.That(native.Success, Is.True, string.Join("; ", native.Diagnostics));
@@ -77,8 +77,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject plan = Plan();
             plan["properties"] = new JsonObject();
-            plan["uav:projects"]![0]!["uav:namePrefix"] = "device";
-            plan["uav:projects"]![0]!["uav:select"] = new JsonArray(
+            plan["wot:projects"]![0]!["wot:namePrefix"] = "device";
+            plan["wot:projects"]![0]!["wot:select"] = new JsonArray(
                 new JsonObject { ["@type"] = "https://predicate.test/Sensor" });
             JsonObject source = UnknownBulkTypeSource();
             JsonNode earlier = source["properties"]!["Value"]!.DeepClone();
@@ -112,7 +112,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             Assert.That(view.Required().Properties, Has.Count.EqualTo(1));
             JsonElement selected = view.Properties["deviceAlpha"];
-            Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(selected.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/properties/Alpha"));
             Assert.That(selected.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=urn:source;i=2"));
         }

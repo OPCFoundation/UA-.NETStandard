@@ -402,7 +402,7 @@ namespace Opc.Ua.Machinery.Server.Jobs
                 BuiltInType.Null,
                 IsArray: false,
                 MachineryJobParameterScope.JobResponse,
-                "ProcessIrregularity"),
+                "ProcessIrregularity")
         ];
 
         private static readonly Dictionary<string, MachineryJobParameter> s_byName =

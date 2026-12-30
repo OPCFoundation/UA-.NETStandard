@@ -119,7 +119,8 @@ internal sealed record ConnectionTransportReadiness(
                     : "Not discovered in this setup. Discovery and certificate validation are explicit operations."));
         }
 
-        bool matchingListener = reverse is not null && listener.Profile == reverse &&
+        bool matchingListener = reverse is not null &&
+            listener.Profile == reverse &&
             listener.Phase == ReverseConnectionPhase.Listening;
         if (reverse is not null)
         {

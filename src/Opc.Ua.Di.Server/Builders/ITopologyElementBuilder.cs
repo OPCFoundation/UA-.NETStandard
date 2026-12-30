@@ -32,6 +32,5 @@ namespace Opc.Ua.Di.Server.Builders
         /// A typed fluent-node view of the topology element.
         /// </summary>
         INodeBuilder<TElement> Node { get; }
-
     }
 }

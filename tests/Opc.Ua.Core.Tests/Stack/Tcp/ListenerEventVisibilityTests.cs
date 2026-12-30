@@ -19,7 +19,7 @@ namespace Opc.Ua.Core.Tests.Stack.Tcp
                 BindingFlags.Public | BindingFlags.Instance);
 
             Assert.That(evt, Is.Not.Null);
-            var attr = evt!.GetCustomAttribute<EditorBrowsableAttribute>();
+            EditorBrowsableAttribute? attr = evt!.GetCustomAttribute<EditorBrowsableAttribute>();
             Assert.That(attr, Is.Not.Null);
             Assert.That(attr!.State, Is.EqualTo(EditorBrowsableState.Never));
         }

@@ -38,9 +38,9 @@ public sealed class ContinuityRunTests
     [Test]
     public async Task StopCancelsAndJoinsAnInFlightStartBeforeReleasingResources()
     {
-        var entered = NewSignal();
-        var canceled = NewSignal();
-        var release = NewSignal();
+        TaskCompletionSource entered = NewSignal();
+        TaskCompletionSource canceled = NewSignal();
+        TaskCompletionSource release = NewSignal();
         var backend = new ContinuityTestBackend
         {
             Start = async ct =>
@@ -82,7 +82,7 @@ public sealed class ContinuityRunTests
     [Test]
     public async Task StopCancelsAScenarioStepAndDoesNotRepeatIt()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var backend = new ContinuityTestBackend
         {
             Step = async ct =>
@@ -143,7 +143,7 @@ public sealed class ContinuityRunTests
     [Test]
     public async Task DesktopStopIsAvailableWhileStartIsStillPending()
     {
-        var entered = NewSignal();
+        TaskCompletionSource entered = NewSignal();
         var backend = new ContinuityTestBackend
         {
             Start = async ct =>
@@ -175,5 +175,8 @@ public sealed class ContinuityRunTests
         });
     }
 
-    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static TaskCompletionSource NewSignal()
+    {
+        return new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 }

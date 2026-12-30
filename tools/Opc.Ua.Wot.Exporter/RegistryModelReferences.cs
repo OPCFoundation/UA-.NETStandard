@@ -204,7 +204,8 @@ namespace Opc.Ua.Wot.Exporter
                             else
                             {
                                 Diagnostics.Add("Incomplete WoT inheritance: no parent Thing Model for " +
-                                    link.GetRawText() + ".");
+                                    link.GetRawText() +
+                                    ".");
                             }
                         }
                         else
@@ -214,7 +215,7 @@ namespace Opc.Ua.Wot.Exporter
                     }
                     writer.WriteEndArray();
                 }
-                else if (property.Name is "tm:ref" or "$ref" or "uav:resolvedFrom" &&
+                else if (property.Name is "tm:ref" or "wot:ref" or "$ref" or "wot:resolvedFrom" &&
                     property.Value.ValueKind == JsonValueKind.String)
                 {
                     string reference = property.Value.GetString()!;
@@ -313,7 +314,8 @@ namespace Opc.Ua.Wot.Exporter
         private string RewriteLocalReference(string reference)
         {
             int fragment = reference.IndexOf('#', StringComparison.Ordinal);
-            if (mapping is null || fragment <= 0 ||
+            if (mapping is null ||
+                fragment <= 0 ||
                 !m_localIdentities.TryGetValue(reference[..fragment], out ExpandedNodeId identity))
             {
                 return reference;
@@ -469,7 +471,7 @@ namespace Opc.Ua.Wot.Exporter
         /// </summary>
         public void Add(string id, string? version, ExpandedNodeId identity)
         {
-            var key = (id, version);
+            (string id, string? version) key = (id, version);
             if (m_claims.TryGetValue(key, out ExpandedNodeId existing) && existing != identity)
             {
                 m_ambiguous.Add(key);

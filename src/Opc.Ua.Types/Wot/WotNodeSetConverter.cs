@@ -113,12 +113,10 @@ namespace Opc.Ua.Wot
 #if NET6_0_OR_GREATER
             return SHA256.HashData(data);
 #else
-            using SHA256 sha256 = SHA256.Create();
+            using var sha256 = SHA256.Create();
             return sha256.ComputeHash(data);
 #endif
         }
-
-
 
         private static bool TryParseDigest(string text, out byte[] digest)
         {
@@ -151,8 +149,6 @@ namespace Opc.Ua.Wot
             digest = [];
             return false;
         }
-
-
 
         private static bool FixedEquals(byte[] left, byte[] right)
         {

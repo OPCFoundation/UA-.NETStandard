@@ -169,7 +169,7 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
         var visited = new HashSet<NodeId>();
         var scheduled = new HashSet<NodeId> { inspection.DataType };
         pending.Enqueue((inspection.DataType, inspection.DataTypeName, inspection.Definition));
-        while (pending.TryDequeue(out var item))
+        while (pending.TryDequeue(out (NodeId Id, QualifiedName Name, DataTypeDefinition Definition) item))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!visited.Add(item.Id))
@@ -218,8 +218,9 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
             }
         }
         EnsureCurrent(inspection);
-        ISchemaProvider provider = m_schemas ?? new DefaultSchemaProvider(
-            resolver, [new JsonSchemaGenerator(), new BsdSchemaGenerator(), new XsdSchemaGenerator()]);
+        ISchemaProvider provider = m_schemas ??
+            new DefaultSchemaProvider(
+                resolver, [new JsonSchemaGenerator(), new BsdSchemaGenerator(), new XsdSchemaGenerator()]);
         IUaSchema schema = provider.CreateSchema(
             Describe(inspection.DataType, inspection.DataTypeName, inspection.Definition, session.NamespaceUris),
             format);
@@ -256,7 +257,8 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
         if (!current[0].WrappedValue.TryGetValue(out NodeId dataType) ||
             !current[1].WrappedValue.TryGetValue(out int rank) ||
             !current[2].WrappedValue.TryGetValue(out byte access) ||
-            dataType != inspection.DataType || rank != inspection.ValueRank)
+            dataType != inspection.DataType ||
+            rank != inspection.ValueRank)
         {
             throw new ServiceResultException(StatusCodes.BadTypeMismatch, "Variable metadata changed; read it again.");
         }
@@ -279,7 +281,7 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
                     .Validate(rank, dimensions, session.MessageContext);
             }
         }
-        TypeInfo actual = TypeInfo.IsInstanceOfDataType(
+        var actual = TypeInfo.IsInstanceOfDataType(
             value, dataType, rank, session.NamespaceUris, session.TypeTree);
         if (actual.IsUnknown)
         {
@@ -310,7 +312,8 @@ internal sealed class SessionModelInspectorBackend : IModelInspectorBackend
     {
         ArgumentNullException.ThrowIfNull(inspection);
         ISession session = RequireSession();
-        if (inspection.Generation != m_generation || inspection.SessionId != session.SessionId ||
+        if (inspection.Generation != m_generation ||
+            inspection.SessionId != session.SessionId ||
             !inspection.NamespaceUris.Span.SequenceEqual(session.NamespaceUris.ToArray()))
         {
             throw new ServiceResultException(

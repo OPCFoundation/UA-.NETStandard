@@ -68,7 +68,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                     WotBindingChannelSlot slot = GetOrCreateSlot(form);
-                    if (condition is not null && local.ConditionAction is not null &&
+                    if (condition is not null &&
+                        local.ConditionAction is not null &&
                         m_eventPublisher is IWotNativeProjectionEventPublisher)
                     {
                         IWotBindingChannel channel = await slot.GetAsync(cancellationToken).ConfigureAwait(false);

@@ -133,5 +133,4 @@ namespace Opc.Ua.Redundancy.Server
             Message = "Peer discovery refresh failed; retrying after the interval.")]
         public static partial void PeerDiscoveryRefreshFailed(this ILogger logger, Exception exception);
     }
-
 }

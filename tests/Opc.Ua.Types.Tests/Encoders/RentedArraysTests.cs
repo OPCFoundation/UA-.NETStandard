@@ -66,7 +66,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [TestCase(3000)]
         public void RentedArrayOfStructuresDecodesLikeAnAllocatedOne(int length)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 NUnitTelemetryContext.Create());
             ArrayOf<EventFieldList> values = CreateValues(length);
             byte[] encoded;
@@ -93,7 +93,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void DecodingIntoAnExistingInstanceReusesIt()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 NUnitTelemetryContext.Create());
             byte[] encoded = EncodeOne(context, 7);
             var existing = new EventNotificationList { Events = [new EventFieldList()] };
@@ -108,7 +108,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void DecodingWithoutAnExistingInstanceAllocatesOne()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 NUnitTelemetryContext.Create());
             byte[] encoded = EncodeOne(context, 7);
 

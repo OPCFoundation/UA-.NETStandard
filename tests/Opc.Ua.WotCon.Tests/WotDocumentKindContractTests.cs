@@ -238,10 +238,10 @@ namespace Opc.Ua.WotCon.Tests
         {
             const string text = """
                 {
-                  "@type":["Thing","uav:projection"],
+                  "@type":["Thing","wot:projection"],
                   "id":"urn:test:plan",
                   "version":{"model":"2.0.0"},
-                  "uav:projects":[]
+                  "wot:projects":[]
                 }
                 """;
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(text));

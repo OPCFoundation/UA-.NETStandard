@@ -14,7 +14,6 @@ using UaLens.Plugins.Companions;
 
 namespace UaLens.Tests.Companions
 {
-
     internal sealed class CompanionTypedTaskTestContext : IAsyncDisposable
     {
         public CompanionTypedTaskTestContext(

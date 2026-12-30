@@ -112,6 +112,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Uses the fluent attachment's indexed manager unless an explicit cross-manager resolver was supplied.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IaStatistics Build(
             INodeAttachContext context,
             BaseObjectState owner,

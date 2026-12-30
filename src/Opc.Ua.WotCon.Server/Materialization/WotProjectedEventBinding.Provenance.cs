@@ -33,7 +33,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             ushort namespaceIndex = m_context.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
             var folderName = new QualifiedName("EventBindings", namespaceIndex);
-            FolderState? folder = Notifier.FindChild(m_context, folderName) as FolderState;
+            var folder = Notifier.FindChild(m_context, folderName) as FolderState;
             if (folder is null)
             {
                 folder = new FolderState(Notifier);
@@ -84,7 +84,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             if (!retained.IsEmpty)
             {
                 var retainedName = new QualifiedName("Retained", namespaceIndex);
-                FolderState? retainedFolder = folder.FindChild(m_context, retainedName) as FolderState;
+                var retainedFolder = folder.FindChild(m_context, retainedName) as FolderState;
                 if (retainedFolder is null)
                 {
                     retainedFolder = new FolderState(folder);
@@ -155,7 +155,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WoTEventBindingState alias;
             lock (m_gate)
             {
-                if (m_disposed || m_descriptor is not { } source ||
+                if (m_disposed ||
+                    m_descriptor is not { } source ||
                     manager.FindPredefinedNode<NodeState>(source.NodeId) is not null)
                 {
                     return;

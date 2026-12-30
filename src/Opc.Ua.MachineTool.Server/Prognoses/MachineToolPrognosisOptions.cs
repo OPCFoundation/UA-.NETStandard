@@ -42,7 +42,8 @@ namespace Opc.Ua.MachineTool.Server
         /// The actual type must derive from the selected standard kind or the explicitly supplied CompanionTypeId.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, MachineToolPrognosis, CancellationToken,
-            ValueTask<MachineToolEquipmentNode<PrognosisState>>>? CreatePrognosisAsync { get; init; }
+            ValueTask<MachineToolEquipmentNode<PrognosisState>>>? CreatePrognosisAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the actual server-publication barrier before dynamic removal.

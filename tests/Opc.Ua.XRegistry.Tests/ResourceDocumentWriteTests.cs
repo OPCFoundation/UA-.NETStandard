@@ -25,7 +25,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task ExactChunksAreFollowedByOneCloseWithTheCallerToken(int length, int writes)
         {
             var fixture = new WriteFixture();
-            ByteString document = ByteString.From(Enumerable.Range(0, length).Select(value => (byte)value).ToArray());
+            var document = ByteString.From(Enumerable.Range(0, length).Select(value => (byte)value).ToArray());
             using var cancellation = new CancellationTokenSource();
 
             await fixture.Resource.WriteDocumentAsync(73, document, 4, cancellation.Token).ConfigureAwait(false);
@@ -225,7 +225,7 @@ namespace Opc.Ua.XRegistry.Tests
             public WriteFixture()
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-                ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+                var context = ServiceMessageContext.Create(telemetry);
                 context.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
                 Session.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
                 Session.SetupGet(value => value.MessageContext).Returns(context);

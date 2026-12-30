@@ -515,7 +515,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             {
                 RecyclingCheckpoint? image = await journal.OpenAsync(before.ConfigurationId, "test-line")
                     .ConfigureAwait(false);
-                ArrayOf<RecyclingCommandReceipt> receipts = image!.Receipts.Span.ToArray()
+                var receipts = image!.Receipts.Span.ToArray()
                     .Where(static receipt => receipt.Command.Kind != RecyclingCommandKind.Heartbeat)
                     .Concat(legacyHeartbeats).OrderBy(static receipt => receipt.Outcome.Revision).ToArrayOf();
                 Assert.That(receipts.Count, Is.EqualTo(configuration.MaxCommands));
@@ -554,7 +554,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             await coordinator.ExecuteAsync(s_administrator, Command(coordinator, RecyclingCommandKind.Pause))
                 .ConfigureAwait(false);
             CommittedSnapshot paused = coordinator.Current;
-            var release = Command(coordinator, RecyclingCommandKind.DisposeHold) with
+            RecyclingCommand release = Command(coordinator, RecyclingCommandKind.DisposeHold) with
             {
                 HoldId = paused.Holds[0].Id,
                 Disposition = HoldDisposition.Released
@@ -577,7 +577,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
         [Test]
         public async Task RestartAndLostResponseRetryPreservePausedMaterialCountersAndHolds()
         {
-            RecyclingConfiguration configuration = RecyclingConfiguration.ForScenario("sorter-drift");
+            var configuration = RecyclingConfiguration.ForScenario("sorter-drift");
             RecyclingCommand pause;
             CommittedSnapshot before;
             RecyclingCommandOutcome committed;
@@ -931,8 +931,10 @@ namespace Opc.Ua.Recycling.Samples.Tests
         private static readonly RecyclingPrincipal s_administrator =
             new("administrator", RecyclingAccess.SimulatorAdministrator,
                 RecyclingProcess.Collection, "administrator-session");
+
         private static readonly RecyclingPrincipal s_operator =
             new("operator", RecyclingAccess.Operator, RecyclingProcess.Collection, "operator-session");
+
         private string m_root = string.Empty;
         private PhysicalFileSystemProvider m_files = null!;
         private TestClock m_clock = null!;

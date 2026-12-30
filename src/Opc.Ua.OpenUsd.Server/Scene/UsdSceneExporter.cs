@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Server.Scene
 {
@@ -22,6 +22,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="context">The server system context.</param>
         /// <param name="result">The materialization result to export.</param>
         /// <returns>The reconstructed composed scene.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> is <see langword="null"/>.
+        /// </exception>
         public static UsdStage ExportUsdStage(
             this ISystemContext context, UsdMaterializationResult result)
         {
@@ -252,7 +255,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 var resolved = new List<string>();
                 foreach (IReference reference in references)
                 {
-                    NodeId targetId =
+                    var targetId =
                         ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                     if (!targetId.IsNull &&
                         attributePaths.TryGetValue(targetId, out string? path))

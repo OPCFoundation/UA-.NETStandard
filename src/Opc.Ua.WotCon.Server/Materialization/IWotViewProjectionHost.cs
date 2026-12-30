@@ -271,6 +271,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         private readonly Lock m_lock = new();
+
         private readonly Dictionary<string, AppliedView> m_applied =
             new(StringComparer.Ordinal);
     }

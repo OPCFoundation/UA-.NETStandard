@@ -98,7 +98,9 @@ namespace Opc.Ua.Server
         /// <param name="nodeManager">The manager present in the current view.</param>
         /// <returns>The exact generation identity.</returns>
         internal NodeManagerGeneration GetGeneration(IAsyncNodeManager nodeManager)
-            => ReadSnapshot.GetGeneration(nodeManager);
+        {
+            return ReadSnapshot.GetGeneration(nodeManager);
+        }
 
         /// <summary>
         /// Resolves an unregistered source against publication before creating its legacy generation.
@@ -676,6 +678,9 @@ namespace Opc.Ua.Server
         /// NodeManager itself registered.
         /// </summary>
         /// <param name="nodeManager">The NodeManager to unroute.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeManager"/> is <see langword="null"/>.
+        /// </exception>
         public void RemoveNamespaceManager(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)
@@ -1568,7 +1573,7 @@ namespace Opc.Ua.Server
                     {
                         RoutingOwner entry = entries[ii];
                         if ((registered.TryGetValue(entry.Generation, out RoutingOwner? owner) ||
-                                (entry.IsRouteOnly && registeredKeys.TryGetValue(entry.LookupKey, out owner))) &&
+                            (entry.IsRouteOnly && registeredKeys.TryGetValue(entry.LookupKey, out owner))) &&
                             !ReferenceEquals(owner, entry))
                         {
                             normalized ??= (RoutingOwner[])entries.Clone();
@@ -1840,7 +1845,7 @@ namespace Opc.Ua.Server
                     }
                 }
                 IEqualityComparer<IAsyncNodeManager> ownerComparer = RefEqualityComparer.Default;
-                Dictionary<IAsyncNodeManager, INodeManagerReadImage> images =
+                var images =
                     current.ReadImages.ToDictionary(
                         entry => entry.Key, entry => entry.Value, ownerComparer);
                 var imageOwners = new HashSet<IAsyncNodeManager>(RefEqualityComparer.Default);

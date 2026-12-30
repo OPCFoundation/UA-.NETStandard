@@ -232,10 +232,12 @@ namespace Opc.Ua.Server
         private readonly Bucket m_bootstrap = new(1, 1);
         private readonly Bucket m_reconnect = new(1, 1);
         private readonly Dictionary<string, Bucket> m_trusted = new(StringComparer.Ordinal);
+
         [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
             Justification = "The isolation provider is borrowed and outlives this rate limiter. " +
                 "TODO: remove when the analyzer recognizes borrowed provider ownership.")]
         private readonly DefaultServerResourceIsolationProvider m_provider;
+
         private readonly TimeProvider m_timeProvider;
         private readonly long m_started;
         private long m_lastPeriod;

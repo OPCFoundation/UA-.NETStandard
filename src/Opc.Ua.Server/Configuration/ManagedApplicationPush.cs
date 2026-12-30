@@ -182,8 +182,10 @@ namespace Opc.Ua.Server
                 {
                     groupNode = groups.DefaultApplicationGroup;
                 }
-                if (groupNode?.TrustList == null || groupNode.NodeId.IsNull ||
-                    groupNode.NodeId.NamespaceIndex == 0 || !groupIds.Add(groupNode.NodeId) ||
+                if (groupNode?.TrustList == null ||
+                    groupNode.NodeId.IsNull ||
+                    groupNode.NodeId.NamespaceIndex == 0 ||
+                    !groupIds.Add(groupNode.NodeId) ||
                     groupNode.TrustList.NodeId.NamespaceIndex == 0)
                 {
                     throw new ArgumentException("Application certificate groups require distinct own-namespace ids.",
@@ -201,28 +203,28 @@ namespace Opc.Ua.Server
             ApplicationConfigurationFileState node,
             ApplicationConfigurationPushBinding binding)
         {
-            var open = node.Open!.OnCall!;
+            OpenMethodStateMethodCallHandler open = node.Open!.OnCall!;
             node.Open.OnCall = (c, m, o, mode) =>
                 RunAsync(c.SystemContext, () => open(c, m, o, mode), c.CancellationToken);
-            var read = node.Read!.OnCall!;
+            ReadMethodStateMethodCallHandler read = node.Read!.OnCall!;
             node.Read.OnCall = (c, m, o, handle, length) =>
                 RunAsync(c.SystemContext, () => read(c, m, o, handle, length), c.CancellationToken);
-            var write = node.Write!.OnCall!;
+            WriteMethodStateMethodCallHandler write = node.Write!.OnCall!;
             node.Write.OnCall = (c, m, o, handle, data) =>
                 RunAsync(c.SystemContext, () => write(c, m, o, handle, data), c.CancellationToken);
-            var close = node.Close!.OnCall!;
+            CloseMethodStateMethodCallHandler close = node.Close!.OnCall!;
             node.Close.OnCall = (c, m, o, handle) =>
                 RunAsync(c.SystemContext, () => close(c, m, o, handle), c.CancellationToken);
-            var getPosition = node.GetPosition!.OnCall!;
+            GetPositionMethodStateMethodCallHandler getPosition = node.GetPosition!.OnCall!;
             node.GetPosition.OnCall = (c, m, o, handle) =>
                 RunAsync(c.SystemContext, () => getPosition(c, m, o, handle), c.CancellationToken);
-            var setPosition = node.SetPosition!.OnCall!;
+            SetPositionMethodStateMethodCallHandler setPosition = node.SetPosition!.OnCall!;
             node.SetPosition.OnCall = (c, m, o, handle, position) =>
                 RunAsync(c.SystemContext, () => setPosition(c, m, o, handle, position), c.CancellationToken);
-            var update = node.CloseAndUpdate!.OnCall!;
+            ConfigurationFileCloseAndUpdateMethodStateMethodCallHandler update = node.CloseAndUpdate!.OnCall!;
             node.CloseAndUpdate.OnCall = (c, m, o, handle, version, targets, revert, restart) =>
                 RunAsync(c.SystemContext, () => update(c, m, o, handle, version, targets, revert, restart), c.CancellationToken);
-            var confirm = node.ConfirmUpdate!.OnCall!;
+            ConfigurationFileConfirmUpdateMethodStateMethodCallHandler confirm = node.ConfirmUpdate!.OnCall!;
             node.ConfirmUpdate.OnCall = (c, m, o, id) =>
                 RunAsync(c.SystemContext, () => confirm(c, m, o, id), c.CancellationToken);
 
@@ -243,24 +245,24 @@ namespace Opc.Ua.Server
             ApplicationConfigurationState node,
             ApplicationConfigurationPushBinding binding)
         {
-            var update = node.UpdateCertificate!.OnCall!;
+            UpdateCertificateMethodStateMethodCallHandler update = node.UpdateCertificate!.OnCall!;
             node.UpdateCertificate.OnCall = (c, m, o, g, t, cert, issuers, format, key) =>
                 binding.RunAsync(() => update(c, m, o, g, t, cert, issuers, format, key), c.CancellationToken);
-            var request = node.CreateSigningRequest!.OnCall!;
+            CreateSigningRequestMethodStateMethodCallHandler request = node.CreateSigningRequest!.OnCall!;
             node.CreateSigningRequest.OnCall = (c, m, o, g, t, subject, regenerate, nonce) =>
                 binding.RunAsync(() => request(c, m, o, g, t, subject, regenerate, nonce), c.CancellationToken);
-            var create = node.CreateSelfSignedCertificate!.OnCall!;
+            CreateSelfSignedCertificateMethodStateMethodCallHandler create = node.CreateSelfSignedCertificate!.OnCall!;
             node.CreateSelfSignedCertificate.OnCall =
                 (c, m, o, g, t, subject, dns, ips, lifetime, keySize) =>
                     binding.RunAsync(() =>
                         create(c, m, o, g, t, subject, dns, ips, lifetime, keySize), c.CancellationToken);
-            var delete = node.DeleteCertificate!.OnCall!;
+            DeleteCertificateMethodStateMethodCallHandler delete = node.DeleteCertificate!.OnCall!;
             node.DeleteCertificate.OnCall = (c, m, o, g, t) =>
                 binding.RunAsync(() => delete(c, m, o, g, t), c.CancellationToken);
-            var apply = node.ApplyChanges!.OnCall!;
+            MethodCallHandler apply = node.ApplyChanges!.OnCall!;
             node.ApplyChanges.OnCall = (c, call) =>
                 binding.RunAsync(() => apply(c, call), c.CancellationToken);
-            var cancel = node.CancelChanges!.OnCall!;
+            MethodCallHandler cancel = node.CancelChanges!.OnCall!;
             node.CancelChanges.OnCall = (c, call) =>
                 binding.RunAsync(() => cancel(c, call), c.CancellationToken);
             node.GetCertificates!.OnCall = (c, m, o, g) =>
@@ -274,28 +276,28 @@ namespace Opc.Ua.Server
         /// </summary>
         private static void WrapTrustListCalls(TrustListState node, ApplicationConfigurationPushBinding binding)
         {
-            var open = node.Open!.OnCall!;
+            OpenMethodStateMethodCallHandler open = node.Open!.OnCall!;
             node.Open.OnCall = (c, m, o, mode) =>
                 binding.RunAsync(() => open(c, m, o, mode), c.CancellationToken);
-            var masks = node.OpenWithMasks!.OnCall!;
+            OpenWithMasksMethodStateMethodCallHandler masks = node.OpenWithMasks!.OnCall!;
             node.OpenWithMasks.OnCall = (c, m, o, mask) =>
                 binding.RunAsync(() => masks(c, m, o, mask), c.CancellationToken);
-            var read = node.Read!.OnCall!;
+            ReadMethodStateMethodCallHandler read = node.Read!.OnCall!;
             node.Read.OnCall = (c, m, o, handle, length) =>
                 binding.RunAsync(() => read(c, m, o, handle, length), c.CancellationToken);
-            var write = node.Write!.OnCall!;
+            WriteMethodStateMethodCallHandler write = node.Write!.OnCall!;
             node.Write.OnCall = (c, m, o, handle, data) =>
                 binding.RunAsync(() => write(c, m, o, handle, data), c.CancellationToken);
-            var close = node.Close!.OnCall!;
+            CloseMethodStateMethodCallHandler close = node.Close!.OnCall!;
             node.Close.OnCall = (c, m, o, handle) =>
                 binding.RunAsync(() => close(c, m, o, handle), c.CancellationToken);
-            var update = node.CloseAndUpdate!.OnCall!;
+            CloseAndUpdateMethodStateMethodCallHandler update = node.CloseAndUpdate!.OnCall!;
             node.CloseAndUpdate.OnCall = (c, m, o, handle) =>
                 binding.RunAsync(() => update(c, m, o, handle), c.CancellationToken);
-            var add = node.AddCertificate!.OnCall!;
+            AddCertificateMethodStateMethodCallHandler add = node.AddCertificate!.OnCall!;
             node.AddCertificate.OnCall = (c, m, o, certificate, trusted) =>
                 binding.RunAsync(() => add(c, m, o, certificate, trusted), c.CancellationToken);
-            var remove = node.RemoveCertificate!.OnCall!;
+            RemoveCertificateMethodStateMethodCallHandler remove = node.RemoveCertificate!.OnCall!;
             node.RemoveCertificate.OnCall = (c, m, o, thumbprint, trusted) =>
                 binding.RunAsync(() => remove(c, m, o, thumbprint, trusted), c.CancellationToken);
         }
@@ -443,7 +445,8 @@ namespace Opc.Ua.Server
         internal bool IsServing => binding.IsServing;
 
         internal bool HasOutstandingWork =>
-            engine.Coordinator.IsTransactionActive || engine.Coordinator.HasOpenTrustListWriter ||
+            engine.Coordinator.IsTransactionActive ||
+            engine.Coordinator.HasOpenTrustListWriter ||
             File?.HasOutstandingAttachmentWork == true ||
             groups.Any(pair => pair.Node.TrustList?.Handle is TrustList { HasOpenHandles: true });
 

@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # WoT aggregation sample
 
 The WoT aggregation sample loads the DI, Machinery, and Pumps companion models
@@ -19,8 +24,9 @@ The checked-in native fragment and its `uav:nodes` payload remain unchanged.
 This publication identity policy belongs to the sample; the generic server does
 not infer authority from resource names.
 The client uses the returned server-assigned identifiers for bulk upload, not
-the manifest names. Manifest-relative document links and `tm:ref` selections are
-translated to the declared source identities, preserving fragments. Source labels,
+the manifest names. It rewrites document links, `wot:projects` source locations,
+`wot:ref` selectors and ordinary `tm:ref` references to the declared source
+identities, preserving fragments. Source labels,
 protocol forms, native payloads, defaults and vendor metadata are not rewritten.
 The complete linked set is refreshed with `PerRegistry` atomicity. The server
 uses file-backed registry storage so preparation and publication share a durable

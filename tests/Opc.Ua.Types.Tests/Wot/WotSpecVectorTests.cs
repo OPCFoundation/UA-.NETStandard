@@ -83,7 +83,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void TheVectorFileDescribesTheImplementedRevision()
         {
-            using JsonDocument document = JsonDocument.Parse(ReadVectors());
+            using var document = JsonDocument.Parse(ReadVectors());
             JsonElement root = document.RootElement;
 
             Assert.Multiple(() =>
@@ -170,7 +170,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     string received = test.GetProperty("received").GetString()!;
                     string compact = test.GetProperty("compact").GetString()!;
 
-                    using JsonDocument parsed = JsonDocument.Parse(received);
+                    using var parsed = JsonDocument.Parse(received);
                     Assert.That(
                         WotDocument.MeasureCompactUtf8(parsed.RootElement),
                         Is.EqualTo(Encoding.UTF8.GetByteCount(compact)),
@@ -442,21 +442,22 @@ namespace Opc.Ua.Types.Tests.Wot
                             ["type"] = "number",
                             ["forms"] = new JsonArray(new JsonObject
                             {
-                                ["href"] = "https://example.test/value", ["op"] = "readproperty"
+                                ["href"] = "https://example.test/value",
+                                ["op"] = "readproperty"
                             })
                         }
                     }
                 };
                 var plan = new JsonObject
                 {
-                    ["@type"] = new JsonArray("Thing", "uav:projection"),
-                    ["uav:scenario"] = "urn:vectors:security",
-                    ["uav:projects"] = new JsonArray(new JsonObject
+                    ["@type"] = new JsonArray("Thing", "wot:projection"),
+                    ["wot:scenario"] = "urn:vectors:security",
+                    ["wot:projects"] = new JsonArray(new JsonObject
                     {
-                        ["uav:sourceName"] = sourceName ?? "source",
+                        ["wot:sourceName"] = sourceName ?? "source",
                         ["href"] = "urn:vectors:source",
                         ["type"] = "application/td+json",
-                        ["uav:selectAll"] = true
+                        ["wot:selectAll"] = true
                     })
                 };
                 if (sourceName is null)
@@ -471,7 +472,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 resolver.Setup(value => value.ResolveThingAsync(
                         "urn:vectors:source", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(source.ToJsonString())));
-                using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(plan.ToJsonString()));
+                using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(plan.ToJsonString()));
                 WotConversionResult<WotDocument> result = await new WotProjectionResolver(resolver.Object)
                     .ResolveAsync(document).ConfigureAwait(false);
                 using WotDocument? resolved = result.Value;
@@ -540,7 +541,7 @@ namespace Opc.Ua.Types.Tests.Wot
                         }
                     }
                 };
-                using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
+                using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
                 WotConversionResult<Opc.Ua.Export.UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
                 Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             }
@@ -560,9 +561,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 foreach (JsonElement test in Cases("opaquePointers"))
                 {
                     string id = test.GetProperty("id").GetString()!;
-                    using JsonDocument parsed = JsonDocument.Parse(
+                    using var parsed = JsonDocument.Parse(
                         test.GetProperty("document").GetString()!);
-                    List<WotOpaqueMember> found =
+                    var found =
                         WotBindingConformance.FindOpaqueMembers(parsed.RootElement).ToList();
                     List<JsonElement> expected =
                         [.. test.GetProperty("expected").EnumerateArray()];
@@ -677,7 +678,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static List<string> GroupNames()
         {
-            using JsonDocument document = JsonDocument.Parse(ReadVectors());
+            using var document = JsonDocument.Parse(ReadVectors());
             var names = new List<string>();
             foreach (JsonProperty group in
                 document.RootElement.GetProperty("groups").EnumerateObject())
@@ -693,7 +694,7 @@ namespace Opc.Ua.Types.Tests.Wot
         /// </summary>
         private static List<JsonElement> Cases(string group)
         {
-            using JsonDocument document = JsonDocument.Parse(ReadVectors());
+            using var document = JsonDocument.Parse(ReadVectors());
             Assert.That(
                 document.RootElement.GetProperty("groups")
                     .TryGetProperty(group, out JsonElement element),

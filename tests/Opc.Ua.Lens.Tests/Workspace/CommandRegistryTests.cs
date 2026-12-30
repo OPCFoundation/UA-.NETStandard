@@ -82,7 +82,7 @@ public sealed class CommandRegistryTests
     [Test]
     public void FocusInAnEditorPreservesDocumentAndTextEditingKeys()
     {
-        var rename = Descriptor("document.rename", "F2");
+        CommandDescriptor rename = Descriptor("document.rename", "F2");
         var save = new CommandDescriptor(
             "workspace.save", CommandScope.Application, "Save workspace", "Ctrl+S",
             new RelayCommand(() => { }), allowInTextInput: true);
@@ -209,5 +209,7 @@ public sealed class CommandRegistryTests
     }
 
     private static CommandDescriptor Descriptor(string id, string shortcut)
-        => new(id, CommandScope.Document, id, shortcut, new RelayCommand(() => { }));
+    {
+        return new(id, CommandScope.Document, id, shortcut, new RelayCommand(() => { }));
+    }
 }

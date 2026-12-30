@@ -21,7 +21,6 @@ namespace Opc.Ua.InformationModel.Tests
     [Category("DataAccessAnalogCompliance")]
     public class DataAccessAnalogComplianceTests : DataAccessComplianceTestBase
     {
-
         [Test]
         [Property("Compliance", "Data Access BaseAnalogType | 000")]
         public async Task BaseAnalogTypeDefinitionAsync()

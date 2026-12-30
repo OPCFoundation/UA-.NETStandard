@@ -788,7 +788,9 @@ namespace Opc.Ua.Client.Subscriptions
         {
             uint curSeqNum = incoming.Message.SequenceNumber;
             uint retired = m_retiredSequence;
-            if (RetirementBlocksDelivery && m_retryTransfer == null && Volatile.Read(ref m_transfer) == null &&
+            if (RetirementBlocksDelivery &&
+                m_retryTransfer == null &&
+                Volatile.Read(ref m_transfer) == null &&
                 m_delivery?.NotificationRecoveryInProgress != true &&
                 incoming.AvailableSequenceNumbers.Contains(retired))
             {
@@ -1188,8 +1190,9 @@ namespace Opc.Ua.Client.Subscriptions
             RemoveStalePendingMessages();
             while (LastDataSequenceNumberProcessed != 0 &&
                 !RecoveryPending &&
-                (m_gapTail == null || (m_unavailableGap != 0 &&
-                    IsNewerSequenceNumber(m_unavailableGap, LastDataSequenceNumberProcessed))) &&
+                (m_gapTail == null ||
+                    (m_unavailableGap != 0 &&
+                        IsNewerSequenceNumber(m_unavailableGap, LastDataSequenceNumberProcessed))) &&
                 TryTakePending(
                     GetNextSequenceNumber(LastDataSequenceNumberProcessed),
                     out IncomingMessage pending))
@@ -1451,7 +1454,6 @@ namespace Opc.Ua.Client.Subscriptions
             return oldest;
         }
 
-
         private bool IsReorderGraceExpired()
         {
             return IsReorderGraceRunning &&
@@ -1488,9 +1490,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
             if (m_keepAliveGapEnd != 0 &&
                 (LastDataSequenceNumberProcessed == 0 ||
-                !IsNewerSequenceNumber(
-                    m_keepAliveGapEnd,
-                    GetNextSequenceNumber(LastDataSequenceNumberProcessed))))
+                    !IsNewerSequenceNumber(
+                        m_keepAliveGapEnd,
+                        GetNextSequenceNumber(LastDataSequenceNumberProcessed))))
             {
                 m_keepAliveGapEnd = 0;
             }
@@ -1676,7 +1678,7 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 if (m_skippedSequenceNumbers[i] == sequenceNumber)
                 {
-                    return (m_terminalSkips?[i] == true) == terminal;
+                    return m_terminalSkips?[i] == true == terminal;
                 }
             }
             return false;
@@ -1812,7 +1814,7 @@ namespace Opc.Ua.Client.Subscriptions
             // this gap, so track it until the gap timeout skips the hole.
             if (IsNewerSequenceNumber(ordered[ordered.Length - 1], LastDataSequenceNumberProcessed) &&
                 (m_keepAliveGapEnd == 0 ||
-                IsNewerSequenceNumber(keepAliveSeqNum, m_keepAliveGapEnd)))
+                    IsNewerSequenceNumber(keepAliveSeqNum, m_keepAliveGapEnd)))
             {
                 m_keepAliveGapEnd = keepAliveSeqNum;
             }
@@ -2313,12 +2315,14 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
-                if (error != null && (error is NotificationConversionError { GenerationRetired: true } ||
-                    error.StatusCode == StatusCodes.BadInvalidState ||
-                    error.StatusCode == StatusCodes.BadSessionIdInvalid))
+                if (error != null &&
+                    (error is NotificationConversionError { GenerationRetired: true } ||
+                        error.StatusCode == StatusCodes.BadInvalidState ||
+                        error.StatusCode == StatusCodes.BadSessionIdInvalid))
                 {
                     TransferRecovery? pending = Volatile.Read(ref m_transfer);
-                    bool advertised = pending != null && pending.Generation == MessageGeneration &&
+                    bool advertised = pending != null &&
+                        pending.Generation == MessageGeneration &&
                         pending.Available?.Contains(sequenceNumber) == true;
                     // Only the active recovery walk may republish inline. A pending marker
                     // must run first, before the gap buffer advances beyond this sequence.
@@ -2354,9 +2358,12 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     // Discovery can be cancelled by retirement before transfer posts its marker.
                     // Leave the sequence eligible for retransmission instead of acknowledging it.
-                    waitForTransfer = advertised || republish ||
-                        (retired && (recovery == OriginalRecovery.None || pending != null ||
-                            m_delivery.NotificationRecoveryInProgress));
+                    waitForTransfer = advertised ||
+                        republish ||
+                        (retired &&
+                            (recovery == OriginalRecovery.None ||
+                            pending != null ||
+                                m_delivery.NotificationRecoveryInProgress));
                     if (waitForTransfer)
                     {
                         // Ordered delivery stops here, so at most one retired sequence can be outstanding.
@@ -2640,7 +2647,8 @@ namespace Opc.Ua.Client.Subscriptions
                     m_gapTail = null;
                     uint firstMissing = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
                     if (LastDataSequenceNumberProcessed != 0 &&
-                        ordinaryGapEnd != 0 && IsNewerSequenceNumber(ordinaryGapEnd, firstMissing))
+                        ordinaryGapEnd != 0 &&
+                        IsNewerSequenceNumber(ordinaryGapEnd, firstMissing))
                     {
                         // The proven interval includes later holes even when its first slot is advertised.
                         transfer = transfer with { GapSequence = firstMissing };
@@ -2703,7 +2711,9 @@ namespace Opc.Ua.Client.Subscriptions
                 // Merge local originals through the last advertised or interrupted sequence
                 // before advancing the gate, even when the server no longer holds a copy.
                 RemoveStalePendingMessages();
-                if (isRetry && transfer.GapSequence != 0 && m_keepAliveGapEnd != 0 &&
+                if (isRetry &&
+                    transfer.GapSequence != 0 &&
+                    m_keepAliveGapEnd != 0 &&
                     IsNewerSequenceNumber(transfer.GapSequence, LastDataSequenceNumberProcessed))
                 {
                     // Include consecutive keep-alive candidates in this walk. Each one gets the
@@ -2842,7 +2852,8 @@ namespace Opc.Ua.Client.Subscriptions
                     else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct, reconcile)
                         .ConfigureAwait(false))
                     {
-                        bool terminal = m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
+                        bool terminal = m_delivery != null &&
+                            m_lastRepublishFailure != RepublishFailure.None &&
                             (m_lastRepublishFailure != RepublishFailure.Transient ||
                                 RetryFailures(sequenceNumber) >= kMaxConsecutiveRepublishFailures);
                         if (terminal)
@@ -2882,8 +2893,9 @@ namespace Opc.Ua.Client.Subscriptions
                             HoldGapTail(advertisedIndex + 1);
                             break;
                         }
-                        else if (m_delivery != null && (m_lastRepublishFailure == RepublishFailure.Unavailable ||
-                            RetryFailures(sequenceNumber) >= kMaxConsecutiveRepublishFailures))
+                        else if (m_delivery != null &&
+                            (m_lastRepublishFailure == RepublishFailure.Unavailable ||
+                                RetryFailures(sequenceNumber) >= kMaxConsecutiveRepublishFailures))
                         {
                             // The last attempt may have been interrupted by a retired predecessor.
                             // Its limit still closes this slot, even when the predecessor owned the marker.
@@ -2940,22 +2952,27 @@ namespace Opc.Ua.Client.Subscriptions
 
                 bool IsOrdinaryGap(uint number)
                 {
-                    if (previousDataSequenceNumber == 0 && LastDataSequenceNumberProcessed != 0 &&
-                        ordinaryGapEnd != 0 && IsNewerSequenceNumber(ordinaryGapEnd, number))
+                    if (previousDataSequenceNumber == 0 &&
+                        LastDataSequenceNumberProcessed != 0 &&
+                        ordinaryGapEnd != 0 &&
+                        IsNewerSequenceNumber(ordinaryGapEnd, number))
                     {
                         // The walk itself can establish the first cursor from an admitted original.
                         return true;
                     }
-                    return transfer.GapSequence == number || (transfer.GapSequence != 0 && ordinaryGapEnd != 0 &&
-                        IsNewerSequenceNumber(number, transfer.GapSequence) &&
-                        IsNewerSequenceNumber(ordinaryGapEnd, number));
+                    return transfer.GapSequence == number ||
+                        (transfer.GapSequence != 0 &&
+                        ordinaryGapEnd != 0 &&
+                            IsNewerSequenceNumber(number, transfer.GapSequence) &&
+                            IsNewerSequenceNumber(ordinaryGapEnd, number));
                 }
 
                 bool HasMissingPredecessor(uint successor)
                 {
                     uint previous = LastDataSequenceNumberProcessed;
                     uint expected = GetNextSequenceNumber(previous);
-                    return previous != 0 && IsNewerSequenceNumber(successor, expected) &&
+                    return previous != 0 &&
+                        IsNewerSequenceNumber(successor, expected) &&
                         (m_unavailableGap == expected || IsOrdinaryGap(expected));
                 }
 
@@ -2983,7 +3000,8 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     // Keep reservations until dispatch. The outer finally returns undispatched entries.
                     originals ??= [];
-                    m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
+                    m_messages.RemoveWhere(item => !item.IsTransfer &&
+                        item.Generation == generation &&
                         item.Message.NotificationData.Count != 0 &&
                         IsNewerSequenceNumber(item.Message.SequenceNumber, previous) &&
                         !IsNewerSequenceNumber(item.Message.SequenceNumber, through) &&
@@ -2991,11 +3009,9 @@ namespace Opc.Ua.Client.Subscriptions
                         originals.TryAdd(item.Message.SequenceNumber, item));
                 }
 
-                ValueTask DispatchPredecessorsAsync(uint successor)
-                {
+                ValueTask DispatchPredecessorsAsync(uint successor) =>
                     // The worker already has the successor. Do not extract a duplicate of that copy.
-                    return CollectThroughAsync(successor, includeSuccessor: false);
-                }
+                    CollectThroughAsync(successor, includeSuccessor: false);
 
                 async ValueTask CollectThroughAsync(uint successor, bool includeSuccessor = true)
                 {
@@ -3010,7 +3026,8 @@ namespace Opc.Ua.Client.Subscriptions
                         // earliest predecessor, then merge ingress again before moving the gate.
                         CollectOriginals(through);
                         uint previous = LastDataSequenceNumberProcessed;
-                        if (originals == null || originals.Count == 0 ||
+                        if (originals == null ||
+                            originals.Count == 0 ||
                             (previous != 0 && GetNextSequenceNumber(previous) == successor))
                         {
                             return;
@@ -3023,7 +3040,8 @@ namespace Opc.Ua.Client.Subscriptions
                                 next = number;
                             }
                         }
-                        if (next == successor || HasMissingPredecessor(next) ||
+                        if (next == successor ||
+                            HasMissingPredecessor(next) ||
                             !originals.Remove(next, out IncomingMessage queued))
                         {
                             return;
@@ -3078,9 +3096,12 @@ namespace Opc.Ua.Client.Subscriptions
                     // A reactivation does not supply a new list. Include a retired original that
                     // arrived after the server advertised the tail, without duplicating its first slot.
                     ReadOnlySpan<uint> tail = advertised.AsSpan(advertisedIndex);
-                    bool omitted = transfer.IsTransferSnapshot && retiredAtStart != 0 &&
-                        m_retiredSequence == retiredAtStart && !advertised.Contains(retiredAtStart);
-                    bool prepend = !omitted && m_retiredSequence != 0 &&
+                    bool omitted = transfer.IsTransferSnapshot &&
+                        retiredAtStart != 0 &&
+                        m_retiredSequence == retiredAtStart &&
+                        !advertised.Contains(retiredAtStart);
+                    bool prepend = !omitted &&
+                        m_retiredSequence != 0 &&
                         (tail.IsEmpty || HasRetiredPredecessor(tail[0]));
                     if (omitted || prepend || !tail.IsEmpty)
                     {

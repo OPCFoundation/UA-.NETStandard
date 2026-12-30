@@ -23,6 +23,7 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Compares two immutable arrays element by element.
         /// </summary>
+        /// <typeparam name="T">The immutable array's element type.</typeparam>
         public static IEqualityComparer<ImmutableArray<T>> ForArray<T>()
         {
             return ImmutableArrayComparer<T>.Instance;
@@ -31,6 +32,7 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Compares two immutable sets by content.
         /// </summary>
+        /// <typeparam name="T">The immutable set's element type.</typeparam>
         public static IEqualityComparer<ImmutableHashSet<T>> ForSet<T>()
         {
             return ImmutableHashSetComparer<T>.Instance;

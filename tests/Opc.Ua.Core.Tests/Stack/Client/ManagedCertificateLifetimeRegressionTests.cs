@@ -406,7 +406,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 {
                     SupportsReconnect = true
                 };
-                Mock<IReconnectParticipant> participant = Mock.Get(Participant("rotating-participant"));
+                var participant = Mock.Get(Participant("rotating-participant"));
                 int reactivations = 0;
                 participant.Setup(value => value.OnReconnectAsync(
                         It.IsAny<IManagedTransportChannel>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))

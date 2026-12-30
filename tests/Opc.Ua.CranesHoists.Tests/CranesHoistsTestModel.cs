@@ -51,7 +51,7 @@ namespace Opc.Ua.CranesHoists.Tests
         internal static SystemContext CreateContext(bool reverseNamespaces = false)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+            var message = ServiceMessageContext.Create(telemetry);
             var context = new SystemContext(telemetry)
             {
                 NamespaceUris = message.NamespaceUris,

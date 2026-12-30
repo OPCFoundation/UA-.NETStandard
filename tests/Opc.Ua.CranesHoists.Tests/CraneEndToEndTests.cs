@@ -108,7 +108,7 @@ namespace Opc.Ua.CranesHoists.Tests
             ArrayOf<CraneEntry> discovered = await m_client.DiscoverAsync().ConfigureAwait(false);
             Assert.That(discovered, Has.Count.EqualTo(1));
             Assert.That(discovered[0].NodeId, Is.EqualTo(m_crane.NodeId));
-            NodeId machines = NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
+            var machines = NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
                 m_first.Session.NamespaceUris);
             ArrayOf<CraneEntry> organized = await m_client.DiscoverAsync(machines).ConfigureAwait(false);
             Assert.That(organized[0].NodeId, Is.EqualTo(m_crane.NodeId));
@@ -491,7 +491,7 @@ namespace Opc.Ua.CranesHoists.Tests
                 Assert.That(readCenter.Orientation.A, Is.EqualTo(10));
                 Assert.That(centerValue.SourceTimestamp, Is.EqualTo(CraneRuntimeTestData.SourceTime));
                 Assert.That(inertiaValue.StatusCode, Is.EqualTo(StatusCodes.Good));
-                var load = ((CraneAxisState)system.GetElement("Lift")).ActualLoad!;
+                Robotics.LoadState load = ((CraneAxisState)system.GetElement("Lift")).ActualLoad!;
                 ReadResponse coordinates = await m_first.Session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 [
                     new ReadValueId { NodeId = load.Inertia!.X!.NodeId, AttributeId = Attributes.Value },
@@ -631,7 +631,7 @@ namespace Opc.Ua.CranesHoists.Tests
             BaseEventState notification = m_server.Manager.SystemContext.CreateInstanceOfBaseEventType();
             notification.TypeDefinitionId = type.NodeId;
             notification.EventType!.Value = type.NodeId;
-            ByteString eventId = ByteString.From(new byte[] { 7, 8, 9 });
+            var eventId = ByteString.From(new byte[] { 7, 8, 9 });
             notification.EventId!.Value = eventId;
             notification.SourceNode!.Value = m_crane.NodeId;
             notification.SourceName!.Value = "InteropCrane";

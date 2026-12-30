@@ -15,6 +15,7 @@ End-to-end developer guide for the `Opc.Ua.ISA95*` library trio: the OPC-10030 I
 - [Quick start — client](#quick-start--client)
 - [Server hosting model](#server-hosting-model)
 - [Common-model builder reference](#common-model-builder-reference)
+- [WoT mapping (OPC 10101-6)](#wot-mapping-opc-10101-6)
 - [Job Control (V1 and V2)](#job-control-v1-and-v2)
   - [Server-independent Job Control](#server-independent-job-control)
 - [GeoSpatialLocationType provider seam](#geospatiallocationtype-provider-seam)
@@ -137,6 +138,65 @@ ulong status = await jobControl.StoreAndStartAsync(
 `AddClassPropertyAsync` and the owner-specific `AddPropertyAsync` overloads always instantiate the concrete OPC-10030 property type for the supplied owner; the abstract `ISA95ClassPropertyType` and `ISA95PropertyType` are never instantiated. Material sublots use the standard `MaterialLotPropertyType`, as defined by the published model.
 
 `model.Root` is the ISA-95 root `FolderState` created by the node manager (organized under the standard `ObjectsFolder`); every `Create*Async` call defaults to parenting under a supplied parent node, typically `model.Root` or a previously created instance.
+
+## WoT mapping (OPC 10101-6)
+
+`Isa95WotMappingProvider` converts a selected set of WoT documents to a detached OPC 10030
+subtree. `Inspect` distinguishes annotations, unknown scope, known but unsupported requests,
+templates and instances. Pass `authoring: true` to validate a revision 1.1 declaration, including
+its location. A profile, subject annotation or referenced TM cannot activate the mapping for a TD.
+Only the root processing declaration with the string `"1.1"` does that.
+
+Use the existing system context and a registered instance namespace URI. Include referenced TMs
+with their retrieval locations; relative `type` links resolve against the TD location, never
+against an equipment identifier. Supply an `IWotNodeResolver` for additional loaded plant types.
+No network access is required.
+
+```csharp
+using Opc.Ua;
+using Opc.Ua.ISA95.Server.Wot;
+using Opc.Ua.ISA95.Wot;
+using Opc.Ua.Wot;
+
+using WotDocument line = WotDocument.Parse(lineUtf8);
+using WotDocument position = WotDocument.Parse(positionUtf8);
+var provider = new Isa95WotMappingProvider();
+Isa95WotMapping result = await provider.MapAsync(
+    context, instanceNamespaceUri,
+    [new Isa95WotSource(position, positionLocation), new Isa95WotSource(line)], cancellationToken);
+if (result.TryGetObject("urn:plant:p07", out BaseObjectState? node))
+{
+    Console.WriteLine(node.NodeId);
+}
+```
+
+For a server, register `services.AddIsa95WotMapping()` to resolve `IIsa95WotMappingProvider`
+directly, or use `.AddIsa95Server(...).WithWotMapping(instanceNamespaceUri, sources)` for one
+initial document set. The latter captures the sources and adds the `ISA95WoT` browse folder
+in one registration after all requests succeed. A `FormatException` reports a mapping conflict;
+a `NotSupportedException` identifies an unsupported request. Nothing is registered if conversion fails.
+
+The converter resolves identities before links. `References` contains forward model facts, not
+default folder links. `Associations` records verified device/role pairs. `ReplaceAsync` recomputes
+a proposal for one source location while retaining other contributions; it does not edit a running
+server. `Reemit()` replays the original documents, including their contexts, forms and extension
+members. Dispose each returned document. `HasSameModel` compares reconstructed mapped facts, not
+the serialized bytes. Replay is not export of arbitrary server edits or NodeSet2 residue.
+For actual model facts, `ExportModelAsync("plant")` exports the generated subtree through the
+verified Part 2 document-set converter. Check `Success` and `Diagnostics`, then dispose the
+returned `WotDocumentSet`. This route keeps role and device nodes separate.
+
+The shipped Common NodeSet constrains which requests can succeed:
+
+- `EquipmentLevel` (`i=5039` and `i=5047`) is a `PropertyType`, not the DataVariable required
+  by `HasISA95Attribute` through `HasComponent`. Omit level assertions and level selectors for
+  placement with this model. The converter never substitutes zero or drops an asserted level.
+- `PhysicalAssetPropertyType` (`i=5065`) derives from `ISA95ClassPropertyType`, not the
+  `ISA95PropertyType` required by `HasISA95Property`. Both live asset properties and membership
+  requiring such an occurrence fail. An asset assignment alone does not create assignment history.
+- Scalar class constants use the WoT payload binding and generated class and equipment property
+  factories. A marked live equipment property requires a readable source outside this document-only
+  converter. A read form or a coincidentally equal value does not establish a source.
 
 ## Job Control (V1 and V2)
 

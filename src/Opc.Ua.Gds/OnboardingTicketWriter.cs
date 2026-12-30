@@ -35,6 +35,12 @@ namespace Opc.Ua.Onboarding
         /// A composite builder supplies its CompositeInstanceUri in the protected opc-uri header.
         /// The certificate provider retains ownership of its cache; the writer releases its own handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="compositeInstanceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="signingCertificate"/> compares equal to <see langword="null"/>;
+        /// <paramref name="ticket"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask<string> WriteAsync(
             BaseTicketType ticket,
             CertificateIdentifier signingCertificate,
@@ -72,7 +78,7 @@ namespace Opc.Ua.Onboarding
             using (var encoder = new JsonEncoder(m_messageContext, JsonEncoderOptions.Compact))
             {
                 encoder.WriteEncodeable("ticket", ticket, ticket.TypeId);
-                using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+                using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
                 string ticketJson = document.RootElement.GetProperty("ticket").GetRawText();
                 payload = EncodeBase64Url(Encoding.UTF8.GetBytes(ticketJson));
             }
@@ -86,6 +92,13 @@ namespace Opc.Ua.Onboarding
         /// a registrar can use its existing ticket validator with the appropriate ticket source.
         /// Existing signatures and vendor metadata are retained. The composite URI identifies this new signer only.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="compositeInstanceUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="encodedTicket"/> compares equal to <see langword="null"/>;
+        /// <paramref name="signingCertificate"/> compares equal to <see langword="null"/>;
+        /// <paramref name="validateTicket"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<string> AppendSignatureAsync(
             string encodedTicket,
             CertificateIdentifier signingCertificate,
@@ -129,7 +142,7 @@ namespace Opc.Ua.Onboarding
                 CompositeIdentityTicketType => "opc-ticket+json;type=CompositeIdentityTicketType",
                 _ => throw new ServiceResultException(StatusCodes.BadTicketInvalid)
             };
-            using JsonDocument envelope = JsonDocument.Parse(encodedTicket);
+            using var envelope = JsonDocument.Parse(encodedTicket);
             JsonElement root = envelope.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
                 !root.TryGetProperty("payload", out JsonElement payload) ||

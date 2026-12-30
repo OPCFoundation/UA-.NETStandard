@@ -1332,8 +1332,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             ValueTask<WotResourceCommitResult>> m_onCommit;
 
         private readonly bool m_validateVersionIncarnation;
+
         private readonly Func<WotResourceVersion, CancellationToken, ValueTask<IWotRegistryVersionLease>>?
             m_acquireVersionLease;
+
         private readonly Lock m_handlesLock = new();
         private readonly Dictionary<uint, Handle> m_handles = [];
         private uint m_nextHandle;

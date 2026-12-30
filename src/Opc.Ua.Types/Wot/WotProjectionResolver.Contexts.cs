@@ -12,7 +12,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -86,7 +86,7 @@ namespace Opc.Ua.Wot
                             return Invalid("A semantic context contains a duplicate member.", location);
                         }
                         if ((member.Name == "@context" ||
-                                member.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) &&
+                            member.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array) &&
                             !ValidateContext(member.Value, location))
                         {
                             return false;
@@ -137,6 +137,7 @@ namespace Opc.Ua.Wot
                 {
                     ["ua"] = WotVocabulary.OpcUaNamespace,
                     ["uav"] = WotVocabulary.VocabularyNamespace,
+                    ["wot"] = WotVocabulary.CommonNamespace,
                     ["@base"] = string.IsNullOrEmpty(origin) ? null : JsonValue.Create(origin)
                 }
             };
@@ -382,9 +383,9 @@ namespace Opc.Ua.Wot
         /// </summary>
         /// <param name="document">The WoT document.</param>
         /// <param name="owner">The JSON element.</param>
-        /// <param name="vocabulary">The vocabulary flag supplied by the caller.</param>
         /// <param name="value">The authored semantic identifier text to expand.</param>
         /// <param name="origin">The description of where the value was authored, for diagnostics.</param>
+        /// <param name="vocabulary">The vocabulary flag supplied by the caller.</param>
         /// <param name="identity">Receives the expanded semantic identity.</param>
         internal static bool TryExpandSemanticIdentity(
             string value, WotDocument document, JsonElement owner, string origin,
@@ -526,6 +527,7 @@ namespace Opc.Ua.Wot
             }
             return expanded[..(delimiter + 1)] is not (
                 "https://www.w3.org/2019/wot/td#" or "https://www.w3.org/2019/wot/tm#" or
+                "https://www.w3.org/2022/wot/tm#" or WotVocabulary.CommonNamespace or
                 "https://www.w3.org/2019/wot/json-schema#" or "https://www.w3.org/2019/wot/security#" or
                 "https://www.w3.org/2019/wot/hypermedia#" or
                 WotVocabulary.OpcUaNamespace or WotVocabulary.VocabularyNamespace);

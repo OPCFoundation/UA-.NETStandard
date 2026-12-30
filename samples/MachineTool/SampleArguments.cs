@@ -36,7 +36,8 @@ namespace MachineToolSample
         {
             string value = ReadValue(arguments, ref index);
             if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) ||
-                number < minimum || number > maximum)
+                number < minimum ||
+                number > maximum)
             {
                 throw new ArgumentException(
                     $"Expected an integer in [{minimum}, {maximum}], not '{value}'.", nameof(arguments));

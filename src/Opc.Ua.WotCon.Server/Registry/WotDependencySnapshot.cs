@@ -25,9 +25,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             _ = originUri ?? throw new ArgumentNullException(nameof(originUri));
             _ = serverUri ?? throw new ArgumentNullException(nameof(serverUri));
             bool uriForm = WotRegistryIdentity.IsAbsoluteUri(originUri) &&
-                serverUri.Length == 0 && registryNodeId.IsNull;
-            bool nodeForm = originUri.Length == 0 && WotRegistryIdentity.IsAbsoluteUri(serverUri) &&
-                !registryNodeId.IsNull && !string.IsNullOrEmpty(registryNodeId.NamespaceUri);
+                serverUri.Length == 0 &&
+                registryNodeId.IsNull;
+            bool nodeForm = originUri.Length == 0 &&
+                WotRegistryIdentity.IsAbsoluteUri(serverUri) &&
+                !registryNodeId.IsNull &&
+                !string.IsNullOrEmpty(registryNodeId.NamespaceUri);
             if (!uriForm && !nodeForm)
             {
                 throw new ArgumentException("A registry origin must have exactly one complete authoritative form.");
@@ -319,7 +322,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                 var indices = new HashSet<uint>();
                 foreach (WotDependencyTargetPin target in Targets)
                 {
-                    if (target.EdgeIndex >= Edges.Count || !Edges[(int)target.EdgeIndex].Resolved ||
+                    if (target.EdgeIndex >= Edges.Count ||
+                        !Edges[(int)target.EdgeIndex].Resolved ||
                         !indices.Add(target.EdgeIndex))
                     {
                         throw new ArgumentException("A target must identify exactly one resolved dependency edge.");

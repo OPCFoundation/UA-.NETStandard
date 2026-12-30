@@ -398,7 +398,7 @@ public sealed class MainViewModelLifecycleTests
             await using var scenario = new ConnectionScenario();
             var resource = new ControlledResource();
             var failure = new IOException("metrics startup failed");
-            var model = scenario.CreateModel(startResource: resource.StartAsync);
+            MainViewModel model = scenario.CreateModel(startResource: resource.StartAsync);
             Task startup = model.StartResourceMonitoringAsync();
             if (failStart)
             {
@@ -438,7 +438,7 @@ public sealed class MainViewModelLifecycleTests
         {
             await using var scenario = new ConnectionScenario();
             var resource = new ControlledResource();
-            var model = scenario.CreateModel(startResource: resource.StartAsync);
+            MainViewModel model = scenario.CreateModel(startResource: resource.StartAsync);
             var failure = new IOException("document cleanup failed");
             var first = new LifecycleDocument("Failing") { DisposeFailure = failure };
             var second = new LifecycleDocument("Later");
@@ -554,22 +554,31 @@ public sealed class MainViewModelLifecycleTests
                 NullLogger.Instance, dispatcher, operations.SynchronizeConnectionAsync);
             return new MainViewModel(
                 Context.Telemetry, Context.Connection, workspace, new CommandRegistry(), operations, dispatcher,
-                startResource ?? (_ =>
-                {
-                    ResourceRequests++;
-                    return Task.FromException<ResourceMonitorHost>(
-                        new InvalidOperationException("Unexpected monitor."));
-                }), new Mock<ICapabilityService>().Object);
+                startResource ??
+                (_ =>
+                    {
+                        ResourceRequests++;
+                        return Task.FromException<ResourceMonitorHost>(
+                            new InvalidOperationException("Unexpected monitor."));
+                    }), new Mock<ICapabilityService>().Object);
         }
 
-        public Task ConnectAsync() => Context.Connection.ConnectAsync(Profile);
-        public ValueTask DisposeAsync() => Context.DisposeAsync();
+        public Task ConnectAsync()
+        {
+            return Context.Connection.ConnectAsync(Profile);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return Context.DisposeAsync();
+        }
     }
 
     private sealed class LifecycleSession : IConnectionSession
     {
         private readonly int m_number;
         private readonly List<string> m_order;
+
         public LifecycleSession(int number, List<string> order)
         {
             m_number = number;
@@ -586,11 +595,13 @@ public sealed class MainViewModelLifecycleTests
         public ConnectionSessionState State { get; private set; } = new(ConnectionPhase.Connected);
         public int DisposeCount { get; private set; }
         public event Action<IConnectionSession, ConnectionSessionState>? StateChanged;
+
         public void Transition(ConnectionPhase phase)
         {
             State = new ConnectionSessionState(phase);
             StateChanged?.Invoke(this, State);
         }
+
         public ValueTask DisposeAsync()
         {
             DisposeCount++;
@@ -620,15 +631,27 @@ public sealed class MainViewModelLifecycleTests
         public Func<CancellationToken, Task> Changed { get; set; } = _ => Task.CompletedTask;
         public void OnActivated() { }
         public void OnDeactivated() { }
-        public IReadOnlyList<MenuItem> ContributeMenuItems() => [];
-        public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken) => Changed(cancellationToken);
+        public IReadOnlyList<MenuItem> ContributeMenuItems()
+        {
+            return [];
+        }
+
+        public Task OnConnectionStateChangedAsync(CancellationToken cancellationToken)
+        {
+            return Changed(cancellationToken);
+        }
+
         public JsonElement CaptureState()
         {
             Captures++;
             return State;
         }
+
         public Task RestoreStateAsync(JsonElement state, CancellationToken cancellationToken = default)
-            => throw new InvalidOperationException("Existing lifecycle documents are not factory-created.");
+        {
+            throw new InvalidOperationException("Existing lifecycle documents are not factory-created.");
+        }
+
         public ValueTask DisposeAsync()
         {
             DisposeCount++;
@@ -680,23 +703,26 @@ public sealed class MainViewModelLifecycleTests
 
     private static readonly string[] s_disconnectDeliversEveryDocumentBeforeSessionDestructionAndRepExpected =
     [
-        "first release started",
+        "first release started"
     ];
+
     private static readonly string[] s_disconnectDeliversEveryDocumentBeforeSessionDestructionAndRepExpected2 =
     [
         "first release started",
         "first release finished",
         "second released",
-        "session 1 disposed",
+        "session 1 disposed"
     ];
+
     private static readonly string[] s_sessionSnapshotCapturesExistingDocumentOrderAndSelectionWithoExpected =
     [
         "Boiler history",
-        "Pressure history",
+        "Pressure history"
     ];
+
     private static readonly int[] s_sessionSnapshotCapturesExistingDocumentOrderAndSelectionWithoExpected2 =
     [
         17,
-        29,
+        29
     ];
 }

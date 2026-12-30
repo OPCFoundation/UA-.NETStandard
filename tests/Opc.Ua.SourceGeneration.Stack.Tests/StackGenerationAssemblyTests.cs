@@ -86,7 +86,7 @@ namespace Opc.Ua.SourceGeneration.Tests
         [Test]
         public void ClientModeEmitsOnlyTheSessionImplementations()
         {
-            var compilation = CSharpCompilation.Create("Client").AddSyntaxTrees(
+            CSharpCompilation compilation = CSharpCompilation.Create("Client").AddSyntaxTrees(
                 CSharpSyntaxTree.ParseText(string.Empty, new CSharpParseOptions(LanguageVersion.Latest)));
             var generator = new StackSourceGenerator();
             GeneratorDriverRunResult core = CreateDriver(generator, "Stack")

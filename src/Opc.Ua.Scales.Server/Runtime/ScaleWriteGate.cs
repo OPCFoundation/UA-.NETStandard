@@ -104,6 +104,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// Publishes a correlated update while rejecting writes nested in its notification flow.
         /// </summary>
         /// <param name="operation">The publication already running under asynchronous admission.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask ExecuteCorrelatedPublicationAsync(Func<ValueTask> operation)
         {
             if (operation == null)
@@ -129,6 +132,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="operation">The complete service write.</param>
         /// <param name="cancellationToken">Cancels before admission.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal ValueTask<ServiceResult> ExecuteAsynchronouslyAsync(
             Func<CancellationToken, ValueTask<ServiceResult>> operation,
             CancellationToken cancellationToken)
@@ -150,6 +156,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="operation">The complete synchronous operation.</param>
         /// <param name="result">The operation result, or the default value when rejected.</param>
         /// <returns>Whether the operation ran.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryExecuteSynchronously<T>(Func<T> operation, out T result)
         {
             if (operation == null)
@@ -178,6 +187,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="operation">The complete synchronous operation.</param>
         /// <returns>Whether the operation ran.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryExecuteSynchronously(Action operation)
         {
             if (operation == null)
@@ -201,6 +213,11 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="notifications">The inline notification delivery.</param>
         /// <param name="result">The mutation result, or the default value when rejected.</param>
         /// <returns>Whether the mutation and notification delivery ran.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="notifications"/> compares equal to <see langword="null"/>;
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryExecuteWithNotifications<T>(Func<T> operation, Action notifications, out T result)
         {
             if (operation == null)
@@ -285,6 +302,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="operation">The complete asynchronous operation.</param>
         /// <param name="cancellationToken">Cancels while waiting to enter.</param>
         /// <returns>The operation result.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<T> ExecuteAsynchronouslyAsync<T>(
             Func<CancellationToken, ValueTask<T>> operation,
             CancellationToken cancellationToken)
@@ -315,6 +335,11 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="operation">The cache mutation, without report callbacks.</param>
         /// <param name="notifications">The notifications collected by the mutation.</param>
         /// <param name="cancellationToken">Cancels before mutation admission.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="notifications"/> compares equal to <see langword="null"/>;
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<ServiceResult> ExecuteWithNotificationsAsync(
             Func<CancellationToken, ValueTask<ServiceResult>> operation,
             Func<ValueTask> notifications,
@@ -378,6 +403,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <summary>
         /// Runs asynchronous state-change notifications while rejecting synchronous writes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Nested asynchronous writes from the notification flow may reenter this gate. Other asynchronous writes
         /// wait until the notification callback completes.
@@ -422,6 +450,11 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="operation">The complete synchronous operation.</param>
         /// <param name="result">The operation result, or the default value when rejected.</param>
         /// <returns>Whether the operation ran.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="gates"/> compares equal to <see langword="null"/>;
+        /// <paramref name="operation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static bool TryExecuteSynchronously<T>(
             IEnumerable<ScaleWriteGate> gates,
             Func<T> operation,

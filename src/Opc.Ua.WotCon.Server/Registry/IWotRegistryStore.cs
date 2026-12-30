@@ -84,8 +84,9 @@ namespace Opc.Ua.WotCon.Server.Registry
             Exception persistenceFailure)
             : base(
                 $"WoT registry generation " +
-                $"{(committedSnapshot ?? throw new ArgumentNullException(
-                    nameof(committedSnapshot))).Generation} was committed, " +
+                $"{(committedSnapshot ??
+                    throw new ArgumentNullException(
+                        nameof(committedSnapshot))).Generation} was committed, " +
                 "but its final durability is uncertain.",
                 persistenceFailure ?? throw new ArgumentNullException(nameof(persistenceFailure)))
         {
@@ -175,8 +176,9 @@ namespace Opc.Ua.WotCon.Server.Registry
             string? recoveryArtifactPath = null)
             : base(
                 $"WoT registry generation " +
-                $"{(intendedSnapshot ?? throw new ArgumentNullException(
-                    nameof(intendedSnapshot))).Generation} was not committed; " +
+                $"{(intendedSnapshot ??
+                    throw new ArgumentNullException(
+                        nameof(intendedSnapshot))).Generation} was not committed; " +
                 "the previous generation remains active.",
                 persistenceFailure ?? throw new ArgumentNullException(nameof(persistenceFailure)))
         {
@@ -235,14 +237,15 @@ namespace Opc.Ua.WotCon.Server.Registry
             Exception validationFailure)
             : base(
                 $"The WoT registry commit outcome for generation " +
-                $"{(intendedSnapshot ?? throw new ArgumentNullException(
-                    nameof(intendedSnapshot))).Generation} is indeterminate; reload or " +
+                $"{(intendedSnapshot ??
+                    throw new ArgumentNullException(
+                        nameof(intendedSnapshot))).Generation} is indeterminate; reload or " +
                 "operator recovery is required.",
                 new AggregateException(
                     persistenceFailure ??
-                        throw new ArgumentNullException(nameof(persistenceFailure)),
+                    throw new ArgumentNullException(nameof(persistenceFailure)),
                     validationFailure ??
-                        throw new ArgumentNullException(nameof(validationFailure))))
+                    throw new ArgumentNullException(nameof(validationFailure))))
         {
             IntendedSnapshot = intendedSnapshot;
             PersistenceFailure = persistenceFailure;

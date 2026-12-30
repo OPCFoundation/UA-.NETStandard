@@ -16,8 +16,10 @@ internal static class NodeActionRules
     /// Nodes we can browse into recursively or scale-test with the bench.
     /// </summary>
     public static bool IsContainer(NodeClass nodeClass)
-        => nodeClass is NodeClass.Object or NodeClass.ObjectType or NodeClass.View
-            or NodeClass.Variable or NodeClass.VariableType;
+    {
+        return nodeClass is NodeClass.Object or NodeClass.ObjectType or NodeClass.View
+                or NodeClass.Variable or NodeClass.VariableType;
+    }
 
     /// <summary>
     /// Evaluates address-space context-menu availability from live selection flags.

@@ -45,8 +45,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
                 new ApplicationConfiguration(fixture.Telemetry), session).ConfigureAwait(false);
             client.AdminCredentials = new UserIdentity();
-            ByteString nonce = ByteString.From(new byte[] { 4, 5, 6 });
-            ByteString certificate = ByteString.From(new byte[] { 7, 8, 9 });
+            var nonce = ByteString.From(new byte[] { 4, 5, 6 });
+            var certificate = ByteString.From(new byte[] { 7, 8, 9 });
             NodeId group = Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup;
             NodeId type = Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType;
 
@@ -91,7 +91,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 encoder.WriteEncodeable(null, new TrustListDataType { SpecifiedLists = (uint)TrustListMasks.All });
             }
-            ByteString payload = ByteString.From(stream.ToArray().AsSpan());
+            var payload = ByteString.From(stream.ToArray().AsSpan());
             var closeError = new ServiceResultException(StatusCodes.BadTimeout);
             int reads = 0;
             fixture.Handler = (request, _) =>
@@ -200,7 +200,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             };
             await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
                 new ApplicationConfiguration(fixture.Telemetry), fixture.ManagedSession).ConfigureAwait(false);
-            ByteString trusted = ByteString.From(new byte[] { 8, 9 });
+            var trusted = ByteString.From(new byte[] { 8, 9 });
             var trust = new TrustListDataType
             {
                 SpecifiedLists = (uint)TrustListMasks.All,

@@ -252,7 +252,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                 });
             store.Setup(x => x.ReleaseAsync(It.IsAny<PubSubLease>(), CancellationToken.None))
                 .Returns(default(ValueTask));
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
 
             DateTimeOffset start = clock.GetUtcNow();
@@ -300,7 +300,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                 });
             store.Setup(x => x.ReleaseAsync(It.IsAny<PubSubLease>(), CancellationToken.None))
                 .Returns(default(ValueTask));
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
 
             try
@@ -354,7 +354,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                     _ = requested.TrySetResult(true);
                     return new ValueTask<PubSubLease?>(reply.Task);
                 });
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
 
             try
@@ -384,7 +384,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                 .Setup(x => x.TryAcquireAsync(WriterComponentId, "publisher-a", s_leaseDuration,
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<PubSubLease?>(lease));
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
 
             await StartWriterLeaseAsync(coordinator).ConfigureAwait(false);
@@ -410,7 +410,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<PubSubLease?>(lease));
             bool notifiedBeforeRelease = false;
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
             store
                 .Setup(x => x.ReleaseAsync(lease, CancellationToken.None))
@@ -454,7 +454,7 @@ namespace Opc.Ua.PubSub.Tests.Redundancy
                     renewalStarted.SetResult(cancellationToken);
                     return new ValueTask<PubSubLease?>(pendingRenewal.Task);
                 });
-            await using var coordinator = CreateLeaseCoordinator(store.Object, clock);
+            await using LeaseActivationCoordinator coordinator = CreateLeaseCoordinator(store.Object, clock);
             ChannelReader<PubSubComponentRole> roles = ObserveRoles(coordinator);
 
             try

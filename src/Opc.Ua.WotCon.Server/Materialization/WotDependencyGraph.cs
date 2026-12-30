@@ -596,11 +596,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// Thing Model lands in a single closure), then each component is
         /// topologically ordered.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="snapshot">The WoT registry snapshot.</param>
         /// <param name="selected">The resources to build closures for.</param>
         /// <param name="maxJsonDepth">The max JSON depth.</param>
         /// <param name="readContent">The read content.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static ValueTask<ImmutableArray<WotDependencyClosure>> BuildClosuresAsync(
             WotRegistrySnapshot snapshot,
             IReadOnlyCollection<WotResource> selected,
@@ -747,7 +747,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (WotResourceReference reference in metadata.References)
                 {
                     WotResource? target = ResolveReference(snapshot, resource, reference);
-                    if (target is null && reference.Lookup != WotResourceReferenceLookup.Document &&
+                    if (target is null &&
+                        reference.Lookup != WotResourceReferenceLookup.Document &&
                         !snapshot.AllResources().Any(candidate => DefinesReferencedNode(candidate, reference)))
                     {
                         continue;
@@ -885,7 +886,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = maxJsonDepth });
                 JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("uav:projects", out _))
+                if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("wot:projects", out _))
                 {
                     return;
                 }
@@ -894,7 +895,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (root.TryGetProperty("uav:nodes", out JsonElement native) &&
                     native.ValueKind == JsonValueKind.Object &&
                     native.TryGetProperty("profileVersion", out JsonElement profile) &&
-                    profile.ValueKind == JsonValueKind.String && profile.GetString() == "1.0" &&
+                    profile.ValueKind == JsonValueKind.String &&
+                    profile.GetString() == "1.0" &&
                     native.TryGetProperty("models", out JsonElement models) &&
                     models.ValueKind == JsonValueKind.Array)
                 {
@@ -924,7 +926,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                 }
-                if (owned.Count == 0 && root.TryGetProperty("uav:id", out JsonElement identity) &&
+                if (owned.Count == 0 &&
+                    root.TryGetProperty("uav:id", out JsonElement identity) &&
                     identity.ValueKind == JsonValueKind.String &&
                     identity.GetString() is string identifier &&
                     ExpandedNodeId.TryParse(identifier, out ExpandedNodeId nodeId) &&
@@ -971,7 +974,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 adjacency[member.Xid] = [];
                 if (edges.TryGetValue(member.Xid, out List<WotDependency>? outgoing) &&
-                    outgoing.Exists(edge => edge.RefType == "uav:projects"))
+                    outgoing.Exists(edge => edge.RefType == "wot:projects"))
                 {
                     projections.Add(member.Xid);
                 }
@@ -1087,7 +1090,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     StringComparer.Ordinal);
             WotDependencyClosure ordered = BuildClosure(
                 members, edges, members.ToDictionary(member => member.Xid, StringComparer.Ordinal));
-            ArrayOf<WotResource> active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
+            var active = closures.SelectMany(closure => closure.ActivationMembers.ToList())
                 .GroupBy(member => member.Xid, StringComparer.Ordinal).Select(group => group.First())
                 .OrderBy(member => member.Xid, StringComparer.Ordinal).ToArrayOf();
             return new WotDependencyClosure(
@@ -1252,7 +1255,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             int fragment = href.IndexOf('#', StringComparison.Ordinal);
             return fragment >= 0 && fragment + 1 < href.Length &&
-                relation is "tm:ref" or EventTypeRefType or EventSelectClauseRefType &&
+                relation is "tm:ref" or "wot:ref" or EventTypeRefType or EventSelectClauseRefType &&
                 (fragment == 0 || target?.Xid == source.Xid);
         }
 
@@ -1402,10 +1405,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static void CollectProjects(
             JsonElement root, List<(string, string)> references)
         {
-            // A projection document depends on every document its uav:projects
+            // A projection document depends on every document its wot:projects
             // manifest names, so the closure includes the sources and a cyclic
             // projection graph is rejected during dependency resolution.
-            if (!root.TryGetProperty("uav:projects", out JsonElement projects) ||
+            if (!root.TryGetProperty("wot:projects", out JsonElement projects) ||
                 projects.ValueKind != JsonValueKind.Array)
             {
                 return;
@@ -1416,7 +1419,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     entry.TryGetProperty("href", out JsonElement href) &&
                     href.ValueKind == JsonValueKind.String)
                 {
-                    references.Add((href.GetString() ?? string.Empty, "uav:projects"));
+                    references.Add((href.GetString() ?? string.Empty, "wot:projects"));
                 }
             }
         }

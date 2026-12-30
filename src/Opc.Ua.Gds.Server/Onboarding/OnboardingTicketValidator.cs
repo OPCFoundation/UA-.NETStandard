@@ -76,7 +76,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             OnboardingTicketSource source,
             CancellationToken ct)
         {
-            using JsonDocument document = JsonDocument.Parse(encodedTicket);
+            using var document = JsonDocument.Parse(encodedTicket);
             JsonElement root = document.RootElement;
             if (!HasUniqueProperties(root, recursive: false) ||
                 !TryGetString(root, "payload", out string payload) ||
@@ -121,7 +121,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             try
             {
-                using JsonDocument protectedDocument = JsonDocument.Parse(DecodeBase64Url(protectedText));
+                using var protectedDocument = JsonDocument.Parse(DecodeBase64Url(protectedText));
                 JsonElement header = protectedDocument.RootElement;
                 if (!HasUniqueProperties(header) ||
                     !TryGetString(header, "alg", out string algorithm) ||
@@ -167,7 +167,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         return null;
                     }
                     byte[] encodedCertificate = Convert.FromBase64String(item.GetString()!);
-                    using Certificate certificate = Certificate.FromRawData(encodedCertificate);
+                    using var certificate = Certificate.FromRawData(encodedCertificate);
                     if (!certificate.RawData.AsSpan().SequenceEqual(encodedCertificate))
                     {
                         return null;
@@ -180,7 +180,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     return null;
                 }
-                using JsonDocument payloadDocument = JsonDocument.Parse(payloadBytes);
+                using var payloadDocument = JsonDocument.Parse(payloadBytes);
                 if (!HasUniqueProperties(payloadDocument.RootElement))
                 {
                     throw InvalidTicket("Ticket payload contains duplicate or invalid JSON members.");
@@ -212,7 +212,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     {
                         throw InvalidTicket("Ticket authority must contain a DER certificate.");
                     }
-                    using Certificate authorityCertificate = Certificate.FromRawData(
+                    using var authorityCertificate = Certificate.FromRawData(
                         authority.AuthorityCertificate.ToArray());
                     if (!authorityCertificate.RawData.AsSpan().SequenceEqual(authority.AuthorityCertificate.Span))
                     {
@@ -220,7 +220,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     }
                     for (int j = 0; j < authority.IssuerCertificates.Count; j++)
                     {
-                        using Certificate issuer = Certificate.FromRawData(authority.IssuerCertificates[j].ToArray());
+                        using var issuer = Certificate.FromRawData(authority.IssuerCertificates[j].ToArray());
                         if (!issuer.RawData.AsSpan().SequenceEqual(authority.IssuerCertificates[j].Span))
                         {
                             throw InvalidTicket("Ticket issuer must contain a DER certificate.");
@@ -329,7 +329,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
 #endif
             }
             using RSA? rsa = certificate.GetRSAPublicKey();
-            return rsa != null && rsa.KeySize >= 2048 &&
+            return rsa != null &&
+                rsa.KeySize >= 2048 &&
                 rsa.VerifyData(input, signature, hash, algorithm.StartsWith("PS", StringComparison.Ordinal)
                     ? RSASignaturePadding.Pss
                     : RSASignaturePadding.Pkcs1);

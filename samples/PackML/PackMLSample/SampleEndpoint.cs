@@ -16,7 +16,8 @@ namespace PackMLSample
         /// </summary>
         internal static string Normalize(string endpoint)
         {
-            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? address) || address.Scheme != "opc.tcp" ||
+            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri? address) ||
+                address.Scheme != "opc.tcp" ||
                 !address.IsLoopback)
             {
                 throw new ArgumentException("The simulated sample requires an absolute loopback opc.tcp endpoint.");

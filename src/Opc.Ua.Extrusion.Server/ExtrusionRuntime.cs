@@ -24,7 +24,7 @@ namespace Opc.Ua.Extrusion.Server
         private ExtrusionRuntime(DiNodeManager manager)
         {
             Manager = manager;
-            NodeId type = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
+            var type = ExpandedNodeId.ToNodeId(Extrusion.ObjectTypeIds.ExtrusionDeviceType,
                 manager.SystemContext.NamespaceUris);
             if (manager.FindPredefinedNode(type) == null)
             {
@@ -68,6 +68,9 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Gets or creates the runtime directly, without requiring dependency injection.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ExtrusionRuntime Create(DiNodeManager manager)
         {
             if (manager == null)
@@ -160,6 +163,9 @@ namespace Opc.Ua.Extrusion.Server
         /// Creates a concrete state graph transactionally; validation failures cannot reserve an identity.
         /// </summary>
         /// <typeparam name="TState">The generated concrete device type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private async ValueTask<ExtrusionDevice<TState>> CreateAsync<TState>(
             ExtrusionDeviceOptions options,
             string prefix,
@@ -326,15 +332,17 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(value, StatusCodes.Good, now));
                 }
-                if (variable.BrowseName.Name == "Id" && variable.DataType == Opc.Ua.DataTypeIds.String &&
+                if (variable.BrowseName.Name == "Id" &&
+                    variable.DataType == Opc.Ua.DataTypeIds.String &&
                     (!variable.WrappedValue.TryGetValue(out string? id) || string.IsNullOrEmpty(id)))
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(
                         Variant.From(variable.Parent?.BrowseName.Name ?? string.Empty), StatusCodes.Good, now));
                 }
-                if (variable.BrowseName.Name == "Name" && variable.DataType == Opc.Ua.DataTypeIds.LocalizedText &&
-                    (!variable.WrappedValue.TryGetValue(out LocalizedText display)
-                        || string.IsNullOrEmpty(display.Text)))
+                if (variable.BrowseName.Name == "Name" &&
+                    variable.DataType == Opc.Ua.DataTypeIds.LocalizedText &&
+                    (!variable.WrappedValue.TryGetValue(out LocalizedText display) ||
+                        string.IsNullOrEmpty(display.Text)))
                 {
                     ExtrusionNodeAccess.Set(variable, new DataValue(
                         Variant.From(new LocalizedText(variable.Parent?.BrowseName.Name)), StatusCodes.Good, now));

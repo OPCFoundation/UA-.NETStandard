@@ -27,7 +27,7 @@ namespace Opc.Ua.Bindings
 
                 var newScope = new ClockScope(clock);
                 newScope.Channels.Add(channel);
-                TimeSpan period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
+                var period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
                 newScope.Timer = clock.CreateTimer(
                     state => CheckDeadlines((ClockScope)state!),
                     newScope,

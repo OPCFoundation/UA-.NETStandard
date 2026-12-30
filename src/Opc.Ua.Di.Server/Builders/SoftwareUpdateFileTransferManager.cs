@@ -242,7 +242,6 @@ namespace Opc.Ua.Di.Server.Builders
 
         private OpenMethodStateResult Open(ISystemContext context, MethodState method, byte mode)
         {
-
             if (IsRemoteSessionless(context))
             {
                 return StatusCodes.BadSessionIdInvalid;

@@ -716,7 +716,8 @@ namespace Opc.Ua.Scales.Server.Runtime
             weighed.WrappedValue = Variant.From(
                 counter != Statistic.TotalPackages && accumulator.Weighed == accumulator.Count);
             weighed.StatusCode = counter != Statistic.TotalPackages &&
-                accumulator.Weighed > 0 && accumulator.Weighed < accumulator.Count
+                accumulator.Weighed > 0 &&
+                accumulator.Weighed < accumulator.Count
                 ? StatusCodes.UncertainSubNormal : StatusCodes.Good;
             weighed.Timestamp = DateTimeUtc.Now;
             return weighed;

@@ -293,9 +293,11 @@ namespace Opc.Ua.OpenUsd.Client
             _ = RunRecomposeAsync();
         }
 
-        // Serializes model-change reconciliation and coalesces overlapping requests into a
-        // single trailing run, so two events can never run RecomposeAsync concurrently and
-        // no event is lost.
+        /// <summary>
+        /// Serializes model-change reconciliation and coalesces overlapping requests into a
+        /// single trailing run, so two events can never run RecomposeAsync concurrently and
+        /// no event is lost.
+        /// </summary>
         private async Task RunRecomposeAsync()
         {
             Interlocked.Exchange(ref m_recomposePending, 1);
@@ -371,7 +373,7 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return NodeId.Null;
             }
-            NodeId parent = ExpandedNodeId.ToNodeId(results[0][0].NodeId, m_session.NamespaceUris);
+            var parent = ExpandedNodeId.ToNodeId(results[0][0].NodeId, m_session.NamespaceUris);
             return parent;
         }
 
@@ -388,12 +390,12 @@ namespace Opc.Ua.OpenUsd.Client
             ArrayOf<ReferenceDescription> refs = results[0];
             for (int i = 0; i < refs.Count; i++)
             {
-                NodeId id = ExpandedNodeId.ToNodeId(refs[i].NodeId, m_session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(refs[i].NodeId, m_session.NamespaceUris);
                 if (id.IsNull)
                 {
                     continue;
                 }
-                NodeId typeDef = ExpandedNodeId.ToNodeId(refs[i].TypeDefinition, m_session.NamespaceUris);
+                var typeDef = ExpandedNodeId.ToNodeId(refs[i].TypeDefinition, m_session.NamespaceUris);
                 list.Add((refs[i].BrowseName.Name ?? string.Empty, id, typeDef));
             }
             return list;

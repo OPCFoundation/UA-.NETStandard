@@ -12,10 +12,10 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
-using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
-using EventNotification = Opc.Ua.Client.Subscriptions.EventNotification;
 using Opc.Ua.Server;
 using Opc.Ua.Tests;
+using DataValueChange = Opc.Ua.Client.Subscriptions.DataValueChange;
+using EventNotification = Opc.Ua.Client.Subscriptions.EventNotification;
 using ISession = Opc.Ua.Client.ISession;
 using MonitoredItem = Opc.Ua.Client.MonitoredItem;
 using Subscription = Opc.Ua.Client.Subscription;
@@ -1370,7 +1370,10 @@ namespace Opc.Ua.Sessions.Tests
             }
 
             private const int kBucketsPerOctave = 8;
-            // 2^36 us is about 19 hours
+
+            /// <summary>
+            /// 2^36 us is about 19 hours
+            /// </summary>
             private readonly long[] m_buckets = new long[36 * kBucketsPerOctave];
         }
 

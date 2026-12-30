@@ -201,8 +201,8 @@ namespace Opc.Ua.Server
         /// monitored item was deleted from the server.
         /// </summary>
         /// <param name="generation">The retired generation to unbind.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
         /// <param name="unsubscribeAllEvents">Whether to remove all-events subscriptions.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>A task that completes when the bindings have been removed.</returns>
         /// <exception cref="ServiceResultException">A manager rejected an all-events release.</exception>
         internal async ValueTask UnbindRetiredAsync(

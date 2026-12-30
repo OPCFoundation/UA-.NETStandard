@@ -521,7 +521,7 @@ namespace Opc.Ua.Schema.Model.Tests
                 DefaultAccessRestrictionsSpecified = defaults
             };
 
-            DependencySecurity? security = DependencySecurity.FromNode(declaration, CreateValidator());
+            var security = DependencySecurity.FromNode(declaration, CreateValidator());
 
             if (!local && !defaults)
             {

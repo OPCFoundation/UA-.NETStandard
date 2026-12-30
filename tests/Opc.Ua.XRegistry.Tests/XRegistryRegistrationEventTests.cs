@@ -318,7 +318,7 @@ namespace Opc.Ua.XRegistry.Tests
         }
 
         [Test]
-        public async Task ByteIdenticalCloseLeavesVersionFieldsAndEventsUnchangedAsync()
+        public async Task ByteIdenticalCloseAdvancesVersionAndReportsBothUpdatesAsync()
         {
             (
                 XRegistryRegistrationNodeManager nodeManager,
@@ -362,6 +362,9 @@ namespace Opc.Ua.XRegistry.Tests
                 created.FileHandle).ConfigureAwait(false);
             uint epoch = resource.Epoch!.Value;
             DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
+            ResourceState logical = LogicalResourceOf(resource);
+            uint metaEpoch = logical.MetaEpoch!.Value;
+            DateTimeUtc metaModified = logical.MetaModifiedAt!.Value;
             events.Clear();
 
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
@@ -369,24 +372,42 @@ namespace Opc.Ua.XRegistry.Tests
                 resource.Open,
                 resource.NodeId,
                 6).ConfigureAwait(false);
-            await resource.Write!.OnCall!(
+            WriteMethodStateResult written = await resource.Write!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 opened.FileHandle,
                 ByteString.From(document)).ConfigureAwait(false);
+            Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
+            Assert.That(resource.ModifiedAt.Value, Is.EqualTo(modifiedAt));
+            Assert.That(events, Is.Empty);
+            DateTimeUtc start = DateTimeUtc.Now;
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext),
                 resource.Close,
                 resource.NodeId,
                 opened.FileHandle).ConfigureAwait(false);
 
+            DateTimeUtc end = DateTimeUtc.Now;
+            Assert.That(events.Select(evt => evt.GetType()),
+                Is.EquivalentTo(new[] { typeof(VersionUpdatedEventState), typeof(ResourceUpdatedEventState) }));
+            VersionUpdatedEventState exactEvent = events.OfType<VersionUpdatedEventState>().Single();
+            ResourceUpdatedEventState logicalEvent = events.OfType<ResourceUpdatedEventState>().Single();
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
-                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
-                Assert.That(resource.ModifiedAt.Value, Is.EqualTo(modifiedAt));
-                Assert.That(events, Is.Empty);
+                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch + 1));
+                Assert.That(resource.ModifiedAt.Value, Is.InRange(start, end));
+                Assert.That(logical.Epoch!.Value, Is.EqualTo(epoch + 1));
+                Assert.That(logical.ModifiedAt!.Value, Is.EqualTo(resource.ModifiedAt.Value));
+                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch));
+                Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(metaModified));
+                Assert.That(exactEvent.SourceNode!.Value, Is.EqualTo(resource.NodeId));
+                Assert.That(logicalEvent.SourceNode!.Value, Is.EqualTo(logical.NodeId));
+                Assert.That(exactEvent.Epoch!.Value, Is.EqualTo(epoch + 1));
+                Assert.That(logicalEvent.Epoch!.Value, Is.EqualTo(epoch + 1));
+                Assert.That(logicalEvent.Time!.Value, Is.EqualTo(exactEvent.Time!.Value));
             });
         }
 

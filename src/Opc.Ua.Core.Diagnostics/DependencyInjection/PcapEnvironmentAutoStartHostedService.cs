@@ -212,7 +212,6 @@ namespace Opc.Ua.Pcap.DependencyInjection
             }
             return directory;
         }
-
     }
 
     /// <summary>
@@ -265,5 +264,4 @@ namespace Opc.Ua.Pcap.DependencyInjection
             string keyLogEnvVar,
             [FilePath] string keyLogFilePath);
     }
-
 }

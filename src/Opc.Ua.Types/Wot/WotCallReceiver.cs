@@ -47,10 +47,10 @@ namespace Opc.Ua.Wot
             }
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
-                root.TryGetProperty("uav:scenario", out _) ||
+                root.TryGetProperty("wot:scenario", out _) ||
                 WotProjection.IsProjection(document) ||
                 affordance.ValueKind != JsonValueKind.Object ||
-                affordance.TryGetProperty("uav:resolvedFrom", out _) ||
+                affordance.TryGetProperty("wot:resolvedFrom", out _) ||
                 document.Kind == WotDocumentKind.ThingModel)
             {
                 return false;
@@ -135,6 +135,9 @@ namespace Opc.Ua.Wot
         /// <param name="affordance">The action declaration.</param>
         /// <param name="json">The captured array JSON, when present.</param>
         /// <returns><see langword="true"/> when source action ownership was captured.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="document"/> is <see langword="null"/>.
+        /// </exception>
         public static bool TryCaptureActionComponentOf(
             WotDocument document, JsonElement affordance, out string json)
         {
@@ -149,7 +152,7 @@ namespace Opc.Ua.Wot
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 document.Kind == WotDocumentKind.ThingModel ||
                 affordance.ValueKind != JsonValueKind.Object ||
-                affordance.TryGetProperty("uav:resolvedFrom", out _) ||
+                affordance.TryGetProperty("wot:resolvedFrom", out _) ||
                 !affordance.TryGetProperty("uav:componentOf", out JsonElement componentOf))
             {
                 json = string.Empty;

@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests
             using var stop = new CancellationTokenSource();
             int failedRemovals = 0;
             int seenByScanner = 0;
-            Task scanner = Task.Run(() =>
+            var scanner = Task.Run(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {
@@ -259,7 +259,7 @@ namespace Opc.Ua.Server.Tests
 
             using var stop = new CancellationTokenSource();
             int otherCancelled = 0;
-            Task churn = Task.Run(() =>
+            var churn = Task.Run(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {

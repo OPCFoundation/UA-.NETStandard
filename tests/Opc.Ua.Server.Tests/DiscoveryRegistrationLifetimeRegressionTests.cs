@@ -483,10 +483,16 @@ namespace Opc.Ua.Server.Tests
         private sealed class ManualClock : TimeProvider
         {
             /// <inheritdoc/>
-            public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return DateTimeOffset.UtcNow;
+            }
 
             /// <inheritdoc/>
-            public override long GetTimestamp() => Stopwatch.GetTimestamp();
+            public override long GetTimestamp()
+            {
+                return Stopwatch.GetTimestamp();
+            }
 
             /// <summary>
             /// Creates a manually fired timer carrying the requested callback and initial due time.
@@ -524,7 +530,10 @@ namespace Opc.Ua.Server.Tests
             /// <summary>
             /// Delivers the captured callback even after disposal to simulate an already queued invocation.
             /// </summary>
-            public void Fire() => callback(state);
+            public void Fire()
+            {
+                callback(state);
+            }
 
             /// <summary>
             /// Marks the timer as disposed without discarding the captured callback.

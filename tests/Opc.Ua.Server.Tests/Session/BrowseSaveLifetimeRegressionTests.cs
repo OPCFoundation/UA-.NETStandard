@@ -64,7 +64,7 @@ namespace Opc.Ua.Server.Tests
             var holder = new SessionContinuationPoints(() => s_sessionId, 2, 2, store.Object);
             var payload = new Mock<IDisposable>();
             using var point = new ContinuationPoint { Id = Guid.NewGuid(), Data = payload.Object };
-            Task saving = Task.Run(() => holder.SaveBrowse(point));
+            var saving = Task.Run(() => holder.SaveBrowse(point));
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);

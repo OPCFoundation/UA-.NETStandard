@@ -288,7 +288,7 @@ namespace TestData
                         return Generator.GetRandomStatusCode();
                     case Variables.ScalarValueObjectType_VariantValue:
                     case Variables.UserScalarValueObjectType_VariantValue:
-                        return Generator.GetRandomVariant();
+                        return GetRandomVariant();
                     case Variables.ScalarValueObjectType_StructureValue:
                         return GetRandomStructure();
                     case Variables.ScalarValueObjectType_EnumerationValue:
@@ -502,7 +502,7 @@ namespace TestData
                         return Generator.GetRandomStatusCodeArray(false, 100, false).ToArrayOf();
                     case Variables.ArrayValueObjectType_VariantValue:
                     case Variables.UserArrayValueObjectType_VariantValue:
-                        return Generator.GetRandomVariantArray(false, 100, false).ToArrayOf();
+                        return GetRandomVariantArray(100).ToArrayOf();
                     case Variables.ArrayValueObjectType_StructureValue:
                     {
                         ExtensionObject[] values = Generator.GetRandomExtensionObjectArray(
@@ -594,7 +594,7 @@ namespace TestData
                         return Generator.GetRandomStatusCode();
                     case Variables.Data_Static_Structure_ScalarStructure_VariantValue:
                     case Variables.Data_Dynamic_Structure_ScalarStructure_VariantValue:
-                        return Generator.GetRandomVariant();
+                        return GetRandomVariant();
                     case Variables.Data_Static_Structure_ScalarStructure_EnumerationValue:
                     case Variables.Data_Dynamic_Structure_ScalarStructure_EnumerationValue:
                         return Generator.GetRandomByte();
@@ -697,6 +697,45 @@ namespace TestData
         }
 
         /// <summary>
+        /// Returns a random Variant. A structure in it has a type of the TestData model.
+        /// </summary>
+        private Variant GetRandomVariant()
+        {
+            return ReplaceUnknownStructure(Generator.GetRandomVariant());
+        }
+
+        /// <summary>
+        /// Returns random Variants. Structures in them have a type of the TestData model.
+        /// </summary>
+        private Variant[] GetRandomVariantArray(int maxLength)
+        {
+            Variant[] values = Generator.GetRandomVariantArray(false, maxLength, false);
+            for (int ii = 0; ii < values.Length; ii++)
+            {
+                values[ii] = ReplaceUnknownStructure(values[ii]);
+            }
+            return values;
+        }
+
+        /// <summary>
+        /// The generator makes structures with a random type id and body. No client can
+        /// decode them, and complex type resolution then rejects the whole outer value.
+        /// </summary>
+        private Variant ReplaceUnknownStructure(Variant value)
+        {
+            if (value.TryGetValue(out ExtensionObject _))
+            {
+                return Variant.FromStructure(GetRandomVector());
+            }
+            if (value.TryGetValue(out DataValue dataValue))
+            {
+                return Variant.From(dataValue.WithWrappedValue(
+                    ReplaceUnknownStructure(dataValue.WrappedValue)));
+            }
+            return value;
+        }
+
+        /// <summary>
         /// Returns a random structure.
         /// </summary>
         private ExtensionObject GetRandomStructure()
@@ -738,7 +777,7 @@ namespace TestData
                 QualifiedNameValue = Generator.GetRandomQualifiedName(),
                 LocalizedTextValue = Generator.GetRandomLocalizedText(),
                 StatusCodeValue = Generator.GetRandomStatusCode(),
-                VariantValue = Generator.GetRandomVariant(),
+                VariantValue = GetRandomVariant(),
                 IntegerValue = Generator.GetRandomInteger(),
                 UIntegerValue = Generator.GetRandomUInteger(),
                 NumberValue = Generator.GetRandomNumber()
@@ -770,7 +809,7 @@ namespace TestData
                 QualifiedNameValue = Generator.GetRandomQualifiedNameArray(false, 10, false),
                 LocalizedTextValue = Generator.GetRandomLocalizedTextArray(false, 10, false),
                 StatusCodeValue = Generator.GetRandomStatusCodeArray(false, 10, false),
-                VariantValue = Generator.GetRandomVariantArray(false, 10, false)
+                VariantValue = GetRandomVariantArray(10)
             };
         }
 

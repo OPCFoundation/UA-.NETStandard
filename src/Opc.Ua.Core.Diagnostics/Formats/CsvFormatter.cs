@@ -102,7 +102,6 @@ namespace Opc.Ua.Pcap.Formats
                 {
                     builder.Append(ch);
                 }
-
             }
             builder.Append('"');
         }
@@ -157,5 +156,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as CSV.")]
         public static partial void FormattingCaptureAsCsv(this ILogger logger);
     }
-
 }

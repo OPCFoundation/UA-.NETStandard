@@ -1487,7 +1487,7 @@ namespace Robotics.IntentEnabledRobot.Simulation
             double currentPosition = profile.PositionAt(elapsed);
             double velocity = profile.VelocityAt(elapsed);
             double remaining = Math.Max(0.0, totalDistance - currentPosition);
-            double stopDistance = Math.Min(remaining, (velocity * velocity) / (2.0 * effectiveAcceleration));
+            double stopDistance = Math.Min(remaining, velocity * velocity / (2.0 * effectiveAcceleration));
             double duration = velocity / effectiveAcceleration;
             double stopElapsed = 0.0;
             while (stopElapsed < duration && stopDistance > 0.0)

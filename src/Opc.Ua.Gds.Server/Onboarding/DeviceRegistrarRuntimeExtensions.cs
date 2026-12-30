@@ -17,6 +17,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Wires the registrar runtime methods, including identity selection and candidate registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="registrar"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void BindToRuntime(this DeviceRegistrarState registrar, IDeviceRegistrarRuntime runtime)
         {
             if (registrar == null)

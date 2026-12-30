@@ -39,7 +39,7 @@ public sealed class ContinuityDiagnosticsTests
 
         ByteString exported = DiagnosticEvidenceExport.Create(null, publish, configuration, timeline.Snapshot());
         string json = Encoding.UTF8.GetString(exported.Memory.Span);
-        using JsonDocument document = JsonDocument.Parse(exported.Memory);
+        using var document = JsonDocument.Parse(exported.Memory);
         JsonElement root = document.RootElement;
 
         Assert.That(exported.Memory.Length, Is.LessThan(DiagnosticEvidenceExport.MaxBytes));
@@ -62,7 +62,7 @@ public sealed class ContinuityDiagnosticsTests
         var timeline = new ContinuityTimeline();
         timeline.Record(ContinuityEvidenceKind.KeepAlive, "Unknown partition");
         ByteString exported = DiagnosticEvidenceExport.Create(session.Object, null, timeline: timeline.Snapshot());
-        using JsonDocument document = JsonDocument.Parse(exported.Memory);
+        using var document = JsonDocument.Parse(exported.Memory);
         JsonElement root = document.RootElement;
 
         Assert.That(root.GetProperty("clientSessionCorrelation").GetGuid(), Is.Not.EqualTo(Guid.Empty));
@@ -81,7 +81,7 @@ public sealed class ContinuityDiagnosticsTests
         timeline.ObserveState(Guid.Empty, 1, SubscriptionState.Created, PublishState.None, 0, 0);
         timeline.ObserveState(Guid.Empty, 1, SubscriptionState.Opened, PublishState.Stopped, 0, 0);
         ByteString exported = DiagnosticEvidenceExport.Create(null, null, timeline: timeline.Snapshot());
-        using JsonDocument document = JsonDocument.Parse(exported.Memory);
+        using var document = JsonDocument.Parse(exported.Memory);
         JsonElement entries = document.RootElement.GetProperty("timeline");
 
         Assert.That(entries[0].GetProperty("lifecycleState").GetString(), Is.EqualTo("Created"));
@@ -121,7 +121,7 @@ public sealed class ContinuityDiagnosticsTests
         manager.SetupGet(value => value.MissingMessageCount).Returns(4);
         manager.SetupGet(value => value.RepublishMessageCount).Returns(6);
 
-        List<DiagnosticMetric> rows = CorrelatedDiagnostics.Capture(session.Object).ToList();
+        var rows = CorrelatedDiagnostics.Capture(session.Object).ToList();
 
         Assert.That(rows.Single(row => row.Name == "Effective MaxNodesPerRead").Value, Is.EqualTo("5"));
         Assert.That(rows.Single(row => row.Name == "Effective MaxNodesPerWrite").Value, Does.Contain("Unspecified"));

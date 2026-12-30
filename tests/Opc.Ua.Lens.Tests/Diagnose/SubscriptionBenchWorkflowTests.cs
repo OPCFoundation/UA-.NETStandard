@@ -255,7 +255,7 @@ public sealed partial class SubscriptionBenchWorkflowTests
         await using IBenchSubscription subscription = factory.CreateSubscription();
         ISubscriptionNotificationHandler handler = protocol.Handlers.Single();
         ISubscription live = protocol.Subscriptions.Single().Object;
-        var item = new Mock<IMonitoredItem>().Object;
+        IMonitoredItem item = new Mock<IMonitoredItem>().Object;
         DateTime time = new(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
         DataValueChange[] changes =
         [
@@ -336,12 +336,13 @@ public sealed partial class SubscriptionBenchWorkflowTests
     private static readonly string[] s_variablePoolSeedDeduplicatesAndNeverAutoStartsExpected =
     [
         "ns=2;s=Temperature",
-        "ns=2;s=Pressure",
+        "ns=2;s=Pressure"
     ];
+
     private static readonly int[] s_v2ResourcesShareOptionsAndHandlerButReleaseTheirDistinctOwnerExpected =
     [
         0,
-        1,
+        1
     ];
 
     private sealed class BenchProtocol

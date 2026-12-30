@@ -72,8 +72,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 types = [.. exception.Types.Where(type => type is not null)!];
             }
             const BindingFlags kFlags =
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public |
-                BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.DeclaredOnly;
             foreach (Type type in types)
             {
                 if (IsCompilerGenerated(type))

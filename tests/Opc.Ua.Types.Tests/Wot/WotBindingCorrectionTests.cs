@@ -61,7 +61,13 @@ namespace Opc.Ua.Types.Tests.Wot
             "uav:argumentLayout",
             "uav:declaration",
             "uav:defaultEncodings",
-            "uav:eventIdentityMode"
+            "uav:eventIdentityMode",
+            "wot:ref",
+            "wot:sourceProperty",
+            "wot:repeatByDeclaration",
+            "wot:compatibilityLine",
+            "wot:minVersion",
+            "wot:resolvedSource"
         ];
 
         [Test]
@@ -490,14 +496,15 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(
                     WotBindingConformance.VocabularyTerms.Count,
                     Is.EqualTo(113 + s_additionalTerms.Length),
-                    "The implementation retains the 113 revision 1.1 IRIs and recognizes the published " +
-                    "Call, projection, declaration, encoding, and event-identity terms.");
+                    "The vocabulary includes the common projection terms and the binding-specific terms.");
                 foreach (string term in s_additionalTerms)
                 {
                     Assert.That(WotBindingConformance.IsKnownTerm(term), Is.True, term);
                     Assert.That(WotBindingConformance.VocabularyTerms.ToArray(), Does.Contain(term));
                 }
                 Assert.That(WotBindingConformance.IsKnownTerm("uav:projectionKind"), Is.False);
+                Assert.That(WotBindingConformance.IsKnownTerm("uav:projects"), Is.False);
+                Assert.That(WotBindingConformance.IsKnownTerm("wot:projects"), Is.True);
                 Assert.That(
                     WotBindingConformance.ScopedTerms.Count,
                     Is.EqualTo(13),

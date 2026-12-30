@@ -31,7 +31,7 @@ namespace Opc.Ua.PADIM.Server
             State = state as PADIMState ??
                 throw new ArgumentException("The state must be a generated PADIMType or subtype.", nameof(state));
             TimeProvider = timeProvider ?? global::System.TimeProvider.System;
-            NodeId padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, Context.NamespaceUris);
+            var padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, Context.NamespaceUris);
             if (!Context.TypeTable.IsTypeOf(state.TypeDefinitionId, padimType))
             {
                 throw new ArgumentException("The device must implement PADIMType.", nameof(state));
@@ -168,9 +168,10 @@ namespace Opc.Ua.PADIM.Server
                 signal.GetChildren(Context, children);
                 foreach (BaseInstanceState child in children)
                 {
-                    if (child is BaseVariableState value && child.BrowseName.Name is
-                        "AnalogSignal" or "ControlSignal" or "DiscreteSignal" or
-                        "TwoStateDiscreteSignal" or "MultiStateDiscreteSignal")
+                    if (child is BaseVariableState value &&
+                        child.BrowseName.Name is
+                            "AnalogSignal" or "ControlSignal" or "DiscreteSignal" or
+                            "TwoStateDiscreteSignal" or "MultiStateDiscreteSignal")
                     {
                         PrimeAcquisition(value);
                     }
@@ -266,6 +267,12 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Binds supported locale configuration and the provider's authoritative last-change timestamp.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="acquisition"/> compares equal to <see langword="null"/>;
+        /// <paramref name="authorizer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="writer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimDevice WithAdministration(
             IPadimValueProvider acquisition,
             IPadimWriteProvider writer,
@@ -297,6 +304,11 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Materializes and binds device-parameter reset when the provider supports it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="authorizer"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimDevice WithFactoryReset(IPadimOperationProvider provider, IPadimAuthorizer authorizer)
         {
             if (provider == null)
@@ -511,6 +523,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Ensures a binding cannot alter another device's variables or methods.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private void EnsureOwned(BaseInstanceState node)
         {
             if (node == null)

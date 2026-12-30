@@ -89,7 +89,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             JsonElement speed = Property(result.Value!, "pumpSpeed");
             Assert.That(
-                speed.GetProperty("uav:resolvedFrom").GetString(),
+                speed.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo("./01-opcua-td-pump.jsonld#/properties/pumpSpeed"));
         }
 
@@ -116,7 +116,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 Assert.That(overridden.GetProperty("type").GetString(), Is.EqualTo("integer"));
                 Assert.That(overridden.GetProperty("title").GetString(), Is.EqualTo("Local definition"));
-                Assert.That(overridden.TryGetProperty("uav:resolvedFrom", out _), Is.False);
+                Assert.That(overridden.TryGetProperty("wot:resolvedFrom", out _), Is.False);
                 Assert.That(
                     overridden.GetProperty("forms")[0].GetProperty("href").GetString(),
                     Is.EqualTo("https://projection.example/views/local"));
@@ -124,7 +124,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     ordinaryReference.GetProperty("tm:ref").GetString(),
                     Is.EqualTo("urn:local-source#/schemaDefinitions/Shared"));
                 Assert.That(
-                    ordinaryReference.TryGetProperty("uav:resolvedFrom", out _),
+                    ordinaryReference.TryGetProperty("wot:resolvedFrom", out _),
                     Is.False);
             });
         }
@@ -197,7 +197,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True);
             JsonElement speed = Property(result.Value!, "pumpSpeed");
             Assert.That(
-                speed.GetProperty("uav:resolvedFrom").GetString(),
+                speed.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo("urn:pump#/properties/pumpSpeed"));
             Assert.That(
                 result.Diagnostics.Any(d =>
@@ -207,10 +207,10 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that annotation overrides source members and discards tm ref.
+        /// Verifies that annotations override source presentation and the resolver consumes the selector.
         /// </summary>
         [Test]
-        public async Task AnnotationOverridesSourceMembersAndDiscardsTmRef()
+        public async Task AnnotationOverridesSourceMembersAndConsumesSelector()
         {
             WotConversionResult<WotDocument> result = await ResolvePredictiveAsync().ConfigureAwait(false);
 
@@ -221,7 +221,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(
                 speed.GetProperty("uav:browseName").GetString(),
                 Is.EqualTo("pump:PumpSpeed"));
-            Assert.That(speed.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(speed.TryGetProperty("wot:ref", out _), Is.False);
         }
 
         /// <summary>
@@ -365,19 +365,19 @@ namespace Opc.Ua.Types.Tests.Wot
               "tm": "https://www.w3.org/2019/wot/tm#"
             }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:diamond",
           "title": "Diamond",
-          "uav:scenario": "http://example.com/scenario/Diamond",
+          "wot:scenario": "http://example.com/scenario/Diamond",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "urn:pump",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -445,6 +445,9 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("separate")]
         [TestCase("unbound")]
         [TestCase("reserved")]
+        [TestCase("common")]
+        [TestCase("tm2019")]
+        [TestCase("tm2022")]
         public async Task ResolvesFrozenProjectionAnnotationMerge(string scenario)
         {
             const string location = "https://source.example/sensor.td.jsonld";
@@ -473,6 +476,9 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 "additive" => sourceNamespace,
                 "reserved" => "https://www.w3.org/2019/wot/json-schema#",
+                "common" => "http://opcfoundation.org/UA/WoT#",
+                "tm2019" => "https://www.w3.org/2019/wot/tm#",
+                "tm2022" => "https://www.w3.org/2022/wot/tm#",
                 "unbound" => null,
                 _ => otherNamespace
             };
@@ -485,18 +491,18 @@ namespace Opc.Ua.Types.Tests.Wot
                     "https://www.w3.org/2022/wot/td/v1.1",
                     { "uav": "http://opcfoundation.org/UA/WoT-Binding/"{{binding}} }
                   ],
-                  "@type": ["Thing", "uav:projection"],
+                  "@type": ["Thing", "wot:projection"],
                   "title": "View",
                   {{(separate ? reviewTag + "," : string.Empty)}}
-                  "uav:scenario": "urn:merge:scenario",
-                  "uav:projects": [{
-                    "uav:sourceName": "sensor", "href": "{{location}}",
-                    "type": "application/td+json", "uav:sourceDigest": "{{digest}}"
+                  "wot:scenario": "urn:merge:scenario",
+                  "wot:projects": [{
+                    "wot:sourceName": "sensor", "href": "{{location}}",
+                    "type": "application/td+json", "wot:sourceDigest": "{{digest}}"
                   }],
                   "properties": {
                     "reading": {
                       {{(separate ? string.Empty : reviewTag + ",")}}
-                      "tm:ref": "{{pointer}}", "@type": "urn:merge:AddedClass"
+                      "wot:ref": "{{pointer}}", "@type": "urn:merge:AddedClass"
                     }
                   }
                 }
@@ -506,7 +512,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 .ResolveAsync(plan).ConfigureAwait(false);
             using WotDocument? resolved = result.Value;
 
-            if (scenario is "conflict" or "unbound" or "reserved")
+            if (scenario is "conflict" or "unbound" or "reserved" or "common" or "tm2019" or "tm2022")
             {
                 Assert.That(result.Success, Is.False);
                 Assert.That(resolved, Is.Null);
@@ -525,8 +531,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             WotDocument view = resolved.Required();
             JsonElement property = view.Properties["reading"];
-            Assert.That(property.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(pointer));
-            Assert.That(property.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(property.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo(pointer));
+            Assert.That(property.TryGetProperty("wot:ref", out _), Is.False);
             Assert.That(property.GetProperty("@type").EnumerateArray()
                 .Select(token => ExpandMergeTerm(view, property, token.GetString()!)),
                 Is.EquivalentTo(s_mergeTypes));
@@ -579,12 +585,12 @@ namespace Opc.Ua.Types.Tests.Wot
             string pin = "sha-256:" + Sha256Hex(originalText);
 
             var projection = (JsonObject)JsonNode.Parse(DigestProjection(pin))!;
-            var entry = (JsonObject)projection["uav:projects"]![0]!;
+            var entry = (JsonObject)projection["wot:projects"]![0]!;
             entry["href"] = location;
-            entry.Remove("uav:selectAll");
+            entry.Remove("wot:selectAll");
             projection["properties"] = new JsonObject
             {
-                ["speed"] = new JsonObject { ["tm:ref"] = pointer }
+                ["speed"] = new JsonObject { ["wot:ref"] = pointer }
             };
             projection["links"] = new JsonArray(new JsonObject { ["rel"] = "describedby", ["href"] = documentation });
             using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
@@ -615,22 +621,22 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(view.Properties.Keys.Single(), Is.EqualTo("speed"));
             JsonElement selected = view.Properties["speed"];
             Assert.That(selected.GetProperty("type").GetString(), Is.EqualTo("number"));
-            Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(pointer));
-            Assert.That(selected.TryGetProperty("tm:ref", out _), Is.False);
-            Assert.That(view.RootElement.TryGetProperty("uav:projects", out _), Is.False);
-            Assert.That(view.TypeTokens, Does.Not.Contain("uav:projection"));
+            Assert.That(selected.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo(pointer));
+            Assert.That(selected.TryGetProperty("wot:ref", out _), Is.False);
+            Assert.That(view.RootElement.TryGetProperty("wot:projects", out _), Is.False);
+            Assert.That(view.TypeTokens, Does.Not.Contain("wot:projection"));
             JsonElement retained = view.Links.Single(link =>
-                link.GetProperty("rel").GetString() == "uav:resolvedSource");
+                link.GetProperty("rel").GetString() == "wot:resolvedSource");
             Assert.That(retained.GetProperty("href").GetString(), Is.EqualTo(location));
-            Assert.That(retained.GetProperty("uav:sourceDigest").GetString(), Is.EqualTo(pin));
+            Assert.That(retained.GetProperty("wot:sourceDigest").GetString(), Is.EqualTo(pin));
             JsonElement manual = view.Links.Single(link => link.GetProperty("rel").GetString() == "describedby");
             Assert.That(manual.GetProperty("href").GetString(), Is.EqualTo(documentation));
 
             ((JsonArray)projection["links"]!).Add(new JsonObject
             {
-                ["rel"] = "uav:resolvedSource",
+                ["rel"] = "wot:resolvedSource",
                 ["href"] = location,
-                ["uav:sourceDigest"] = pin
+                ["wot:sourceDigest"] = pin
             });
             using var planWithAuthoredLink = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
             WotConversionResult<WotDocument> authored = await resolver.ResolveAsync(planWithAuthoredLink)
@@ -668,20 +674,20 @@ namespace Opc.Ua.Types.Tests.Wot
             foreach ((string name, string uri, bool pinned) in entries)
             {
                 string text = MinimalPumpJson.Replace("urn:pump", uri, StringComparison.Ordinal) + "\t";
-                var entry = new JsonObject { ["uav:sourceName"] = name, ["href"] = uri, ["type"] = mediaType };
+                var entry = new JsonObject { ["wot:sourceName"] = name, ["href"] = uri, ["type"] = mediaType };
                 if (pinned)
                 {
                     string digest = "sha-256:" + Sha256Hex(text);
-                    entry["uav:sourceDigest"] = digest;
-                    expectedPins.Add(("uav:resolvedSource", uri, digest));
+                    entry["wot:sourceDigest"] = digest;
+                    expectedPins.Add(("wot:resolvedSource", uri, digest));
                 }
                 manifest.Add(entry);
-                properties.Add(name, new JsonObject { ["tm:ref"] = uri + pointer });
+                properties.Add(name, new JsonObject { ["wot:ref"] = uri + pointer });
                 source.Setup(resolver => resolver.ResolveThingAsync(
                         uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(text), mediaType));
             }
-            projection["uav:projects"] = manifest;
+            projection["wot:projects"] = manifest;
             projection["properties"] = properties;
             using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
 
@@ -695,14 +701,14 @@ namespace Opc.Ua.Types.Tests.Wot
             foreach ((string name, string uri, bool _) in entries)
             {
                 JsonElement selected = view.Properties[name];
-                Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(uri + pointer));
-                Assert.That(selected.TryGetProperty("uav:sourceDigest", out _), Is.False);
+                Assert.That(selected.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo(uri + pointer));
+                Assert.That(selected.TryGetProperty("wot:sourceDigest", out _), Is.False);
                 source.Verify(provider => provider.ResolveThingAsync(
                     uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
             }
             Assert.That(view.Links.Select(link =>
                 (link.GetProperty("rel").GetString(), link.GetProperty("href").GetString(),
-                    link.GetProperty("uav:sourceDigest").GetString())), Is.EquivalentTo(expectedPins));
+                    link.GetProperty("wot:sourceDigest").GetString())), Is.EquivalentTo(expectedPins));
             source.VerifyNoOtherCalls();
         }
 
@@ -840,7 +846,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     view, action, out string receiver, out string endpoint, out string error), Is.True, error);
                 Assert.That(receiver, Is.EqualTo("nsu=urn:source;s=Owner"));
                 Assert.That(endpoint, Is.EqualTo("opc.tcp://source.example:4840"));
-                Assert.That(action.GetProperty("uav:resolvedFrom").GetString(),
+                Assert.That(action.GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo("urn:receiver-source#/actions/run"));
             });
         }
@@ -935,7 +941,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             JsonElement setpoint = Property(result.Value!, "speedSetpoint");
             Assert.That(
-                setpoint.GetProperty("uav:resolvedFrom").GetString(),
+                setpoint.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(
                     "./01-opcua-td-pump.jsonld#/properties/speedSetpoint"));
         }
@@ -1109,19 +1115,19 @@ namespace Opc.Ua.Types.Tests.Wot
               "tm": "https://www.w3.org/2019/wot/tm#"
             }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:anchor-view",
           "title": "Anchor view",
-          "uav:scenario": "http://example.com/scenario/Anchors",
+          "wot:scenario": "http://example.com/scenario/Anchors",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "source",
+              "wot:sourceName": "source",
               "href": "urn:anchor-source",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -1157,9 +1163,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
             using WotDocument view = result.Value!;
             Assert.That(WotProjection.IsProjection(view!), Is.False);
-            Assert.That(view!.RootElement.TryGetProperty("uav:projects", out _),
+            Assert.That(view!.RootElement.TryGetProperty("wot:projects", out _),
                 Is.False);
-            Assert.That(view.TypeTokens, Does.Not.Contain("uav:projection"));
+            Assert.That(view.TypeTokens, Does.Not.Contain("wot:projection"));
         }
 
         /// <summary>
@@ -1231,7 +1237,10 @@ namespace Opc.Ua.Types.Tests.Wot
             return await resolver.ResolveAsync(doc).ConfigureAwait(false);
         }
 
-        private static string PreparePredictiveProjection(bool declareAnnotationContext = true)
+        /// <summary>
+        /// Creates the current plan for the retained predictive-maintenance source documents.
+        /// </summary>
+        internal static string PreparePredictiveProjection(bool declareAnnotationContext = true)
         {
             var projection = (JsonObject)JsonNode.Parse(PredictiveProjectionJson)!;
             if (declareAnnotationContext)
@@ -1316,19 +1325,19 @@ namespace Opc.Ua.Types.Tests.Wot
                 "https://www.w3.org/2022/wot/td/v1.1",
                 { "uav": "http://opcfoundation.org/UA/WoT-Binding/" }
               ],
-              "@type": ["Thing", "uav:projection"],
+              "@type": ["Thing", "wot:projection"],
               "id": "urn:view:digest",
               "title": "Digest view",
-              "uav:scenario": "http://example.com/scenario/Digest",
+              "wot:scenario": "http://example.com/scenario/Digest",
               "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
               "security": "nosec_sc",
-              "uav:projects": [
+              "wot:projects": [
                 {
-                  "uav:sourceName": "pump",
+                  "wot:sourceName": "pump",
                   "href": "urn:pump",
                   "type": "application/td+json",
-                  "uav:sourceDigest": "$DIGEST$",
-                  "uav:selectAll": true
+                  "wot:sourceDigest": "$DIGEST$",
+                  "wot:selectAll": true
                 }
               ]
             }
@@ -1373,7 +1382,7 @@ namespace Opc.Ua.Types.Tests.Wot
             foreach (KeyValuePair<string, JsonNode?> entry in wanted["properties"]!.AsObject())
             {
                 JsonNode property = entry.Value!;
-                string provenance = property["uav:resolvedFrom"]!.GetValue<string>();
+                string provenance = property["wot:resolvedFrom"]!.GetValue<string>();
                 (string _, string href, string json) = sources.Single(source =>
                     provenance.StartsWith(source.Href + "#", StringComparison.Ordinal));
                 var original = (JsonObject)JsonNode.Parse(json)!;
@@ -1439,6 +1448,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     {
                         ["ua"] = "http://opcfoundation.org/UA/",
                         ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/",
+                        ["wot"] = "http://opcfoundation.org/UA/WoT#",
                         ["@base"] = origin
                     }
                 };
@@ -1595,42 +1605,43 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             {
               "uav": "http://opcfoundation.org/UA/WoT-Binding/",
+              "wot": "http://opcfoundation.org/UA/WoT#",
               "tm": "https://www.w3.org/2019/wot/tm#"
             },
             "../opc-ua-wot-binding.context.jsonld"
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:dev:opcua:view:pump-predictive-maintenance",
           "title": "Pump condition view",
           "description": "A predictive-maintenance projection view.",
-          "uav:scenario": "http://example.com/scenario/PredictiveMaintenance",
+          "wot:scenario": "http://example.com/scenario/PredictiveMaintenance",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "./01-opcua-td-pump.jsonld",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:select": [
-                { "uav:affordanceKind": "property" }
+              "wot:routing": "source",
+              "wot:select": [
+                { "wot:affordanceKind": "property" }
               ]
             },
             {
-              "uav:sourceName": "identity",
+              "wot:sourceName": "identity",
               "href": "./06-anchored-paths-and-device-identity.jsonld",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true,
-              "uav:namePrefix": "device"
+              "wot:routing": "source",
+              "wot:selectAll": true,
+              "wot:namePrefix": "device"
             }
           ],
           "properties": {
             "pumpSpeed": {
-              "tm:ref": "./01-opcua-td-pump.jsonld#/properties/pumpSpeed",
+              "wot:ref": "./01-opcua-td-pump.jsonld#/properties/pumpSpeed",
               "title": "Pump speed (condition signal)",
               "description": "The speed reading as a condition signal.",
-              "uav:semanticId": "http://example.com/ontology/maintenance/ConditionSignal"
+              "@type": "http://example.com/ontology/maintenance/ConditionSignal"
             }
           }
         }
@@ -1650,7 +1661,7 @@ namespace Opc.Ua.Types.Tests.Wot
           "id": "urn:dev:opcua:view:pump-predictive-maintenance",
           "title": "Pump condition view",
           "description": "A predictive-maintenance projection view.",
-          "uav:scenario": "http://example.com/scenario/PredictiveMaintenance",
+          "wot:scenario": "http://example.com/scenario/PredictiveMaintenance",
           "securityDefinitions": {
             "q:p:nosec_sc": { "scheme": "nosec" },
             "q:s:pump:opcua_sc": {
@@ -1675,10 +1686,9 @@ namespace Opc.Ua.Types.Tests.Wot
           "security": "q:p:nosec_sc",
           "properties": {
             "pumpSpeed": {
-              "@type": "uav:variable",
+              "@type": ["uav:variable", "http://example.com/ontology/maintenance/ConditionSignal"],
               "title": "Pump speed (condition signal)",
               "description": "The speed reading as a condition signal.",
-              "uav:semanticId": "http://example.com/ontology/maintenance/ConditionSignal",
               "uav:browseName": "pump:PumpSpeed",
               "uav:browsePath": "/Objects/pump:Pump/pump:PumpSpeed",
               "type": "number",
@@ -1693,7 +1703,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:pump:opcua_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/pumpSpeed"
+              "wot:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/pumpSpeed"
             },
             "speedSetpoint": {
               "@type": "uav:variable",
@@ -1712,7 +1722,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:pump:opcua_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/speedSetpoint"
+              "wot:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/speedSetpoint"
             },
             "dischargePressure": {
               "@type": "uav:variable",
@@ -1731,7 +1741,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:pump:opcua_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/dischargePressure"
+              "wot:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/dischargePressure"
             },
             "motorTemperature": {
               "@type": "uav:variable",
@@ -1750,7 +1760,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:pump:opcua_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/motorTemperature"
+              "wot:resolvedFrom": "./01-opcua-td-pump.jsonld#/properties/motorTemperature"
             },
             "deviceSerialNumber": {
               "@type": "uav:variable",
@@ -1768,7 +1778,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/serialNumber"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/serialNumber"
             },
             "deviceManufacturer": {
               "@type": "uav:variable",
@@ -1786,7 +1796,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manufacturer"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manufacturer"
             },
             "deviceManual": {
               "@type": "uav:variable",
@@ -1804,7 +1814,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manual"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manual"
             }
           }
         }
@@ -2033,20 +2043,20 @@ namespace Opc.Ua.Types.Tests.Wot
             },
             "../opc-ua-wot-binding.context.jsonld"
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:dev:opcua:asset:pump-01",
           "title": "Pump 01 asset",
           "description": "An asset instance projection.",
-          "uav:scenario": "http://example.com/scenario/AssetManagement",
+          "wot:scenario": "http://example.com/scenario/AssetManagement",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "identity",
+              "wot:sourceName": "identity",
               "href": "./06-anchored-paths-and-device-identity.jsonld",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -2081,7 +2091,7 @@ namespace Opc.Ua.Types.Tests.Wot
           "id": "urn:dev:opcua:asset:pump-01",
           "title": "Pump 01 asset",
           "description": "An asset instance projection.",
-          "uav:scenario": "http://example.com/scenario/AssetManagement",
+          "wot:scenario": "http://example.com/scenario/AssetManagement",
           "security": "q:p:nosec_sc",
           "links": [
             {
@@ -2122,7 +2132,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/serialNumber"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/serialNumber"
             },
             "manufacturer": {
               "@type": "uav:variable",
@@ -2140,7 +2150,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manufacturer"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manufacturer"
             },
             "manual": {
               "@type": "uav:variable",
@@ -2158,7 +2168,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": ["q:s:identity:opcua_channel_sc"]
                 }
               ],
-              "uav:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manual"
+              "wot:resolvedFrom": "./06-anchored-paths-and-device-identity.jsonld#/properties/manual"
             }
           }
         }
@@ -2208,24 +2218,24 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:firstwins",
           "title": "First wins",
-          "uav:scenario": "http://example.com/scenario/FirstWins",
+          "wot:scenario": "http://example.com/scenario/FirstWins",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "urn:pump",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "properties": {
             "pumpSpeed": {
-              "tm:ref": "urn:pump#/properties/pumpSpeed",
+              "wot:ref": "urn:pump#/properties/pumpSpeed",
               "title": "Enumerated wins"
             }
           }
@@ -2238,19 +2248,19 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:local-affordances",
           "base": "https://projection.example/views/current.jsonld",
           "title": "Local affordances",
-          "uav:scenario": "http://example.com/scenario/LocalAffordances",
+          "wot:scenario": "http://example.com/scenario/LocalAffordances",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "source",
+              "wot:sourceName": "source",
               "href": "urn:local-source",
               "type": "application/td+json",
-              "uav:selectAll": true
+              "wot:selectAll": true
             }
           ],
           "properties": {
@@ -2334,19 +2344,19 @@ namespace Opc.Ua.Types.Tests.Wot
               "tm": "https://www.w3.org/2019/wot/tm#"
             }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:typed",
           "title": "Typed",
-          "uav:scenario": "http://example.com/scenario/Typed",
+          "wot:scenario": "http://example.com/scenario/Typed",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "sensors",
+              "wot:sourceName": "sensors",
               "href": "urn:sensors",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:select": [
+              "wot:routing": "source",
+              "wot:select": [
                 { "@type": ["uav:variable", "ex:Sensor"] }
               ]
             }
@@ -2360,23 +2370,23 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:projrouted",
           "title": "Projection routed",
-          "uav:scenario": "http://example.com/scenario/ProjectionRouted",
+          "wot:scenario": "http://example.com/scenario/ProjectionRouted",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "urn:pump",
               "type": "application/td+json",
-              "uav:routing": "projection"
+              "wot:routing": "projection"
             }
           ],
           "properties": {
             "speed": {
-              "tm:ref": "urn:pump#/properties/pumpSpeed",
+              "wot:ref": "urn:pump#/properties/pumpSpeed",
               "title": "Gateway speed",
               "forms": [
                 { "href": "https://gateway.example/pump/speed", "op": ["readproperty"] }
@@ -2416,16 +2426,16 @@ namespace Opc.Ua.Types.Tests.Wot
               "tm": "https://www.w3.org/2019/wot/tm#"
             }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "uav:id": "nsu=urn:projection;s=View",
           "title": "Source Call receiver projection",
-          "uav:scenario": "urn:scenario:CallReceiver",
-          "uav:projects": [{
-            "uav:sourceName": "source",
+          "wot:scenario": "urn:scenario:CallReceiver",
+          "wot:projects": [{
+            "wot:sourceName": "source",
             "href": "urn:receiver-source",
             "type": "application/td+json",
-            "uav:routing": "source",
-            "uav:select": [{ "uav:affordanceKind": "action" }]
+            "wot:routing": "source",
+            "wot:select": [{ "wot:affordanceKind": "action" }]
           }]
         }
         """;
@@ -2459,19 +2469,19 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:nosec",
           "title": "No security",
-          "uav:scenario": "http://example.com/scenario/NoSecurity",
+          "wot:scenario": "http://example.com/scenario/NoSecurity",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "urn:pump",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -2507,19 +2517,19 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:nobase",
           "title": "No base",
-          "uav:scenario": "http://example.com/scenario/NoBase",
+          "wot:scenario": "http://example.com/scenario/NoBase",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "pump",
+              "wot:sourceName": "pump",
               "href": "https://things.example/pump.td.jsonld",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -2531,26 +2541,26 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:twosource",
           "title": "Two source",
-          "uav:scenario": "http://example.com/scenario/TwoSource",
+          "wot:scenario": "http://example.com/scenario/TwoSource",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:a",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             },
             {
-              "uav:sourceName": "b",
+              "wot:sourceName": "b",
               "href": "urn:b",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -2562,19 +2572,19 @@ namespace Opc.Ua.Types.Tests.Wot
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:self",
           "title": "Self",
-          "uav:scenario": "http://example.com/scenario/Loop",
+          "wot:scenario": "http://example.com/scenario/Loop",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "self",
+              "wot:sourceName": "self",
               "href": "urn:self",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -2584,7 +2594,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task RejectsMissingRootRoleBeforeResolvingSourcesAsync()
         {
             JsonObject root = (JsonObject)JsonNode.Parse(SelfProjectionJson)!;
-            root["@type"] = new JsonArray("uav:projection");
+            root["@type"] = new JsonArray("wot:projection");
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var source = new Moq.Mock<IWotThingResolver>(Moq.MockBehavior.Strict);
             var resolver = new WotProjectionResolver(source.Object);

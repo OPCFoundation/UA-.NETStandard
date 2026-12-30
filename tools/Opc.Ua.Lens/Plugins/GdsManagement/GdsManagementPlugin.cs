@@ -216,9 +216,15 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
         UpdateStatus();
     }
 
-    private bool OuterIsSuitable() => GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    private bool OuterIsSuitable()
+    {
+        return GdsSessionHelper.IsOuterSuitable(m_host.Connection.CurrentSession);
+    }
 
-    private bool OuterIsInsecure() => GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    private bool OuterIsInsecure()
+    {
+        return GdsSessionHelper.IsOuterInsecure(m_host.Connection.CurrentSession);
+    }
 
     private void SetSecondaryConnected(bool value)
     {
@@ -367,8 +373,8 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
         }
 
         // Reuse path: same endpoint as the existing session → swap identity.
-        if (m_client?.Session is { Connected: true } existing
-            && UaLens.Connection.EndpointCredentialsPicker.EndpointsMatch(m_boundEndpoint, pick.Endpoint))
+        if (m_client?.Session is { Connected: true } existing &&
+            UaLens.Connection.EndpointCredentialsPicker.EndpointsMatch(m_boundEndpoint, pick.Endpoint))
         {
             ConnectionStatus = "● Updating credentials…";
             try
@@ -431,9 +437,9 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
         {
             return good;
         }
-        if (OuterIsSuitable()
-            && await TryAutoPiggybackAsync(ct).ConfigureAwait(true)
-            && m_client is { Session: { Connected: true } } piggy)
+        if (OuterIsSuitable() &&
+            await TryAutoPiggybackAsync(ct).ConfigureAwait(true) &&
+            m_client is { Session: { Connected: true } } piggy)
         {
             return piggy;
         }
@@ -453,8 +459,8 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
     /// </summary>
     private async Task<bool> TryAutoPiggybackAsync(CancellationToken ct)
     {
-        if (m_host.Connection.CurrentSession is not { Connected: true } outer
-            || outer.ConfiguredEndpoint?.Description is not { } desc)
+        if (m_host.Connection.CurrentSession is not { Connected: true } outer ||
+            outer.ConfiguredEndpoint?.Description is not { } desc)
         {
             return false;
         }
@@ -727,9 +733,9 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
             bool confirmed = await ConfirmDangerousAsync(owner,
                 "Unregister application",
                 string.Format(CultureInfo.InvariantCulture,
-                    "Unregister application '{0}' from this Global Discovery Server?\n\n"
-                    + "The GDS removes the application record and its issued-certificate history. "
-                    + "This cannot be undone from here.", sel.ApplicationName),
+                    "Unregister application '{0}' from this Global Discovery Server?\n\n" +
+                    "The GDS removes the application record and its issued-certificate history. " +
+                    "This cannot be undone from here.", sel.ApplicationName),
                 "Unregister").ConfigureAwait(true);
             if (!confirmed)
             {
@@ -827,7 +833,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
             string endpoint = m_operationsClient?.EndpointUrl
                 ?? m_boundEndpoint?.EndpointUrl
                 ?? EndpointUrl;
-            GdsIssuanceTarget target = GdsIssuanceTarget.Create(
+            var target = GdsIssuanceTarget.Create(
                 sel, m_host.Workspace.CurrentRegisteredApp, endpoint, certificateTypeId, https);
             IGdsManagementClient? client = await GetOperationsClientAsync(CancellationToken.None).ConfigureAwait(true);
             if (client is null)
@@ -1045,7 +1051,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
     /// </summary>
     private async Task ResolveAllRecordsAsync(IGdsManagementClient client, CancellationToken cancellationToken)
     {
-        var snapshot = AllApps.ToArray();
+        RegisteredApp[] snapshot = AllApps.ToArray();
         for (int i = 0; i < snapshot.Length; i++)
         {
             RegisteredApp app = snapshot[i];
@@ -1064,7 +1070,7 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
                 }
 
                 ApplicationRecordDataType rec = hits[0];
-                RegisteredApp resolved = RegisteredApp.FromRecord(rec, client.EndpointUrl);
+                var resolved = RegisteredApp.FromRecord(rec, client.EndpointUrl);
                 int idx = AllApps.IndexOf(app);
                 if (idx >= 0)
                 {
@@ -1099,10 +1105,10 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
     private static bool MatchesFilter(RegisteredApp app, string needle)
     {
         return Contains(app.ApplicationName, needle) ||
-               Contains(app.ApplicationUri, needle) ||
-               Contains(app.ProductUri, needle) ||
-               Contains(app.ApplicationType, needle) ||
-               Contains(app.ServerCapabilities, needle);
+            Contains(app.ApplicationUri, needle) ||
+            Contains(app.ProductUri, needle) ||
+            Contains(app.ApplicationType, needle) ||
+            Contains(app.ServerCapabilities, needle);
 
         static bool Contains(string hay, string n) =>
             !string.IsNullOrEmpty(hay) &&
@@ -1630,11 +1636,11 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
                 {
                     await pushClient.ApplyChangesAsync(ct).ConfigureAwait(true);
                 }
-                catch (ServiceResultException sre) when (sre.StatusCode == StatusCodes.BadSecureChannelClosed
-                    || sre.StatusCode == StatusCodes.BadConnectionClosed
-                    || sre.StatusCode == StatusCodes.BadSessionClosed
-                    || sre.StatusCode == StatusCodes.BadSessionIdInvalid
-                    || sre.StatusCode == StatusCodes.BadNotConnected)
+                catch (ServiceResultException sre) when (sre.StatusCode == StatusCodes.BadSecureChannelClosed ||
+                    sre.StatusCode == StatusCodes.BadConnectionClosed ||
+                    sre.StatusCode == StatusCodes.BadSessionClosed ||
+                    sre.StatusCode == StatusCodes.BadSessionIdInvalid ||
+                    sre.StatusCode == StatusCodes.BadNotConnected)
                 {
                     // ApplyChanges typically tears down the channel as
                     // the server restarts itself with the new trust list;
@@ -1714,11 +1720,11 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
                 {
                     await pushClient.ApplyChangesAsync(ct).ConfigureAwait(true);
                 }
-                catch (ServiceResultException sre) when (sre.StatusCode == StatusCodes.BadSecureChannelClosed
-                    || sre.StatusCode == StatusCodes.BadConnectionClosed
-                    || sre.StatusCode == StatusCodes.BadSessionClosed
-                    || sre.StatusCode == StatusCodes.BadSessionIdInvalid
-                    || sre.StatusCode == StatusCodes.BadNotConnected)
+                catch (ServiceResultException sre) when (sre.StatusCode == StatusCodes.BadSecureChannelClosed ||
+                    sre.StatusCode == StatusCodes.BadConnectionClosed ||
+                    sre.StatusCode == StatusCodes.BadSessionClosed ||
+                    sre.StatusCode == StatusCodes.BadSessionIdInvalid ||
+                    sre.StatusCode == StatusCodes.BadNotConnected)
                 {
                     // ApplyChanges typically tears down the channel as
                     // the server restarts itself with the new cert; treat
@@ -1885,9 +1891,9 @@ internal sealed partial class GdsManagementPlugin : ObservableObject, IPlugin, I
             return;
         }
         Status = $"● Connected · {AllApps.Count} apps · {CertGroups.Count} group(s)" +
-                 (string.IsNullOrEmpty(LastOperationResult)
-                     ? string.Empty
-                     : $" · {LastOperationResult}");
+            (string.IsNullOrEmpty(LastOperationResult)
+                ? string.Empty
+                : $" · {LastOperationResult}");
     }
 
     partial void OnFilterTextChanged(string value) => Dispatcher.UIThread.Post(ApplyFilter);

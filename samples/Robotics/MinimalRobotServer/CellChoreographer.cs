@@ -165,6 +165,9 @@ namespace Robotics
         /// </summary>
         /// <param name="robot">The robot.</param>
         /// <returns>The tool centre point pose in cell coordinates.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="robot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static RigidTransform ToolCentrePointOf(RobotAgent robot)
         {
             if (robot == null)
@@ -182,7 +185,8 @@ namespace Robotics
         /// <param name="x">The X position, in metres.</param>
         /// <param name="y">The Y position, in metres.</param>
         /// <returns>The zone.</returns>
-        public static CellZone ZoneAt(double x, double y)        {
+        public static CellZone ZoneAt(double x, double y)
+        {
             // A dock is its own zone. A robot with no work parks there and releases the end
             // zone, so the station stays free for the other robot to deliver into - without
             // that, an idle robot standing next to its table deadlocks the whole cell.
@@ -222,6 +226,11 @@ namespace Robotics
         /// <param name="a">The first robot.</param>
         /// <param name="b">The second robot.</param>
         /// <returns><c>true</c> when the footprints overlap.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="a"/> compares equal to <see langword="null"/>;
+        /// <paramref name="b"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool FootprintsOverlap(RobotAgent a, RobotAgent b)
         {
             if (a == null)
@@ -410,7 +419,7 @@ namespace Robotics
             robot.BlockedBy = null;
 
             double limit = SpeedLimitFor(robot);
-            double braking = (robot.Speed * robot.Speed) / (2.0 * Acceleration);
+            double braking = robot.Speed * robot.Speed / (2.0 * Acceleration);
             robot.Speed = distance <= braking
                 ? Math.Max(0.05, robot.Speed - (Acceleration * dt))
                 : Math.Min(limit, robot.Speed + (Acceleration * dt));
@@ -730,8 +739,12 @@ namespace Robotics
             var taken = new bool[count];
             foreach (CellPart part in m_parts)
             {
-                if (part.IsResting && !part.OnFloor && part.Station == station &&
-                    part.Slot >= 0 && part.Slot < count)
+
+                if (part.IsResting &&
+                    !part.OnFloor &&
+                    part.Station == station &&
+                    part.Slot >= 0 &&
+                    part.Slot < count)
                 {
                     taken[part.Slot] = true;
                 }

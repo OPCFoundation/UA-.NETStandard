@@ -36,7 +36,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             string error = string.Empty;
             try
             {
-                using WotDocument document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
+                using var document = WotDocument.Parse(content.Memory, new WotNodeSetConverterOptions
                 {
                     MaxJsonDepth = maxJsonDepth,
                     MaxJsonDocumentSize = Math.Max(content.Length, 1)
@@ -113,7 +113,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         }
                     }
                 }
-                if (!explicitIdentity && declaredName is not null &&
+                if (!explicitIdentity &&
+                    declaredName is not null &&
                     WotNodeSetConverter.TryDeriveDataTypeNodeId(
                         document, declaredName, out ExpandedNodeId derived, element))
                 {
@@ -133,7 +134,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     (document.TryGetContextTerm(property.Name, out JsonElement definition, element) &&
                         definition.ValueKind == JsonValueKind.Object &&
                         definition.TryGetProperty("@type", out JsonElement type) &&
-                        type.ValueKind == JsonValueKind.String && type.GetString() == "@json"))
+                        type.ValueKind == JsonValueKind.String &&
+                        type.GetString() == "@json"))
                 {
                     continue;
                 }
@@ -150,6 +152,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         break;
                     case "tm:extends":
                     case "uav:componentOf":
+                    case "wot:ref":
                         AddSemanticTargets(document, element, property.Value, term, references);
                         break;
                     case "tm:ref":
@@ -193,7 +196,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     case "uav:dataTypeSubtypeOf":
                         AddDataTypeBaseReference(document, element, property.Value, references);
                         break;
-                    case "uav:projects":
+                    case "wot:projects":
                         if (property.Value.ValueKind == JsonValueKind.Array)
                         {
                             foreach (JsonElement entry in property.Value.EnumerateArray())
@@ -316,7 +319,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 string term = SemanticTerm(document, relation.GetString()!, link);
                 if (term is "type" or "collection" or "item" or "tm:extends" or "tm:submodel" ||
-                    term.StartsWith("ua:", StringComparison.Ordinal) || IsContainmentRelation(term) ||
+                    term.StartsWith("ua:", StringComparison.Ordinal) ||
+                    IsContainmentRelation(term) ||
                     Uri.TryCreate(term, UriKind.Absolute, out _) ||
                     link.EnumerateObject().Any(member => SemanticTerm(document, member.Name, link) == "uav:refId"))
                 {
@@ -362,7 +366,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static bool IsOrderingReference(string relation)
         {
             return relation is "tm:extends" or "tm:submodel" or "type" or
-                "ua:HasSubtype" or "ua:HasTypeDefinition" or "uav:projects" or
+                "ua:HasSubtype" or "ua:HasTypeDefinition" or "wot:projects" or
                 "uav:dataTypeSubtypeOf" or EventTypeRefType or EventSelectClauseRefType;
         }
 
@@ -380,6 +384,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             if (expanded.StartsWith(BindingNamespace, StringComparison.Ordinal))
             {
                 return "uav:" + expanded[BindingNamespace.Length..];
+            }
+            if (expanded.StartsWith(CommonNamespace, StringComparison.Ordinal))
+            {
+                return "wot:" + expanded[CommonNamespace.Length..];
             }
             if (expanded.StartsWith(Ua.Namespaces.OpcUa, StringComparison.Ordinal))
             {
@@ -400,7 +408,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         : definition.ValueKind == JsonValueKind.Object &&
                             definition.TryGetProperty("@id", out JsonElement id) &&
                             id.ValueKind == JsonValueKind.String ? id.GetString() : null;
-                    if (identity is null && definition.ValueKind == JsonValueKind.Object &&
+                    if (identity is null &&
+                        definition.ValueKind == JsonValueKind.Object &&
                         !definition.TryGetProperty("@id", out _))
                     {
                         return value;
@@ -445,7 +454,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static string ExpandReference(WotDocument document, string value, JsonElement carryingNode)
         {
             string expanded = ExpandTerm(document, value, carryingNode);
-            if (expanded.Length == 0 || expanded[0] is '#' or '/' ||
+            if (expanded.Length == 0 ||
+                expanded[0] is '#' or '/' ||
                 ExpandedNodeId.TryParse(expanded, out _) ||
                 Uri.TryCreate(expanded, UriKind.Absolute, out _))
             {
@@ -493,5 +503,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private const string TmNamespace = "https://www.w3.org/2019/wot/tm#";
         private const string TdNamespace = "https://www.w3.org/2019/wot/td#";
         private const string BindingNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+        private const string CommonNamespace = "http://opcfoundation.org/UA/WoT#";
     }
 }

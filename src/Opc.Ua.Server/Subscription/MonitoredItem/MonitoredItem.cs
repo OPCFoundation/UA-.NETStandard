@@ -99,6 +99,9 @@ namespace Opc.Ua.Server
         /// <param name="storedMonitoredItem">The persisted item state.</param>
         /// <param name="timeProvider">The optional time provider.</param>
         /// <returns>The restored monitored item.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storedMonitoredItem"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static MonitoredItem Restore(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
@@ -121,6 +124,9 @@ namespace Opc.Ua.Server
         /// Restores an unresolved item of the kind the stored state records, without
         /// creating a synthetic manager binding.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storedMonitoredItem"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static MonitoredItem RestoreUnresolved(
             IServerInternal server,
             IStoredMonitoredItem storedMonitoredItem,
@@ -141,6 +147,9 @@ namespace Opc.Ua.Server
         /// Restores an item of the kind the stored state records with a source generation
         /// resolved before native registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storedMonitoredItem"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static MonitoredItem Restore(
             IServerInternal server,
             IAsyncNodeManager nodeManager,
@@ -237,6 +246,9 @@ namespace Opc.Ua.Server
         /// Restores the state shared by both kinds of a persisted item with an optional real
         /// source binding.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storedMonitoredItem"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private protected MonitoredItem(
             IServerInternal server,
             IStoredMonitoredItem storedMonitoredItem,
@@ -1208,7 +1220,7 @@ namespace Opc.Ua.Server
                     return (StatusCodes.BadInvalidState, null);
                 }
                 MonitoringParameters parameters = request.RequestedParameters;
-                NodeState? metadata = SourceMetadata?.ToNodeState();
+                var metadata = SourceMetadata?.ToNodeState();
                 if (metadata is null && !parameters.Filter.IsNull)
                 {
                     return (StatusCodes.BadMonitoredItemFilterUnsupported, null);

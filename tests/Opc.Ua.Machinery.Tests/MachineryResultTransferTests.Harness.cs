@@ -63,14 +63,15 @@ namespace Opc.Ua.Machinery.Tests
                         Assert.That(reads, Has.Count.EqualTo(1));
                         Assert.That(reads[0].NodeId, Is.EqualTo(StateId), "Never read a declared File Size or URI.");
                         AttributeReads++;
-                        return ReadState?.Invoke(ct) ?? new ValueTask<ReadResponse>(new ReadResponse
-                        {
-                            ResponseHeader = new ResponseHeader(),
-                            Results =
-                            [
-                                new DataValue(Variant.From(Opc.Ua.ObjectIds.FileTransferStateMachineType_ReadTransfer))
-                            ]
-                        });
+                        return ReadState?.Invoke(ct) ??
+                            new ValueTask<ReadResponse>(new ReadResponse
+                            {
+                                ResponseHeader = new ResponseHeader(),
+                                Results =
+                                    [
+                                        new DataValue(Variant.From(Opc.Ua.ObjectIds.FileTransferStateMachineType_ReadTransfer))
+                                    ]
+                            });
                     });
                 Client = new MachineryClient(Session.Object, Context.Telemetry);
             }
@@ -167,12 +168,14 @@ namespace Opc.Ua.Machinery.Tests
                     Assert.That(options, Is.Not.Null);
                     SelectedResultId = options!.ResultId;
                     GenerateCount++;
-                    CallResponse response = GenerateResponse ?? Response(
-                        [Variant.From(FileId), Variant.From(Handle), Variant.From(NodeId.Null)]);
+                    CallResponse response = GenerateResponse ??
+                        Response(
+                            [Variant.From(FileId), Variant.From(Handle), Variant.From(NodeId.Null)]);
                     if (response.Results.Count > 0 &&
                         response.Results[0] is { } generated &&
                         generated.OutputArguments.Count >= 2 &&
-                        generated.OutputArguments[0].TryGetValue(out NodeId node) && node == FileId &&
+                        generated.OutputArguments[0].TryGetValue(out NodeId node) &&
+                        node == FileId &&
                         generated.OutputArguments[1].TryGetValue(out uint returnedHandle))
                     {
                         Handle = returnedHandle;

@@ -72,8 +72,11 @@ namespace Opc.Ua.IA.Server
         /// </summary>
         public IaStacklightBuilder WithModes(float minimum = 0, float maximum = 100)
         {
-            if (float.IsNaN(minimum) || float.IsNaN(maximum) || float.IsInfinity(minimum) ||
-                float.IsInfinity(maximum) || minimum >= maximum)
+            if (float.IsNaN(minimum) ||
+                float.IsNaN(maximum) ||
+                float.IsInfinity(minimum) ||
+                float.IsInfinity(maximum) ||
+                minimum >= maximum)
             {
                 throw new ArgumentOutOfRangeException(nameof(maximum));
             }

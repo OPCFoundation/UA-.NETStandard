@@ -12,8 +12,8 @@ using ModelContextProtocol.Protocol;
 using NUnit.Framework;
 using Opc.Ua.Mcp.Tools;
 using Opc.Ua.Tests;
-using V2 = Opc.Ua.ISA95.JobControl.V2;
 using static Opc.Ua.Tools.Tests.MachineToolServiceMcpHarness;
+using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.Tools.Tests
 {
@@ -312,8 +312,8 @@ namespace Opc.Ua.Tools.Tests
                 "{\"JobOrderID\":\"job\",\"Extra\":[" + string.Join(",", Enumerable.Repeat("0", 1025)) + "]}",
                 "{\"JobOrderID\":\"job\",\"Extra\":" + new string('[', 33) + "0" + new string(']', 33) + "}",
                 "{\"JobOrderID\":\"job\",\"Extra\":[" +
-                    string.Join(",", Enumerable.Repeat("[" + string.Join(",", Enumerable.Repeat("0", 900)) + "]", 5)) +
-                    "]}",
+                string.Join(",", Enumerable.Repeat("[" + string.Join(",", Enumerable.Repeat("0", 900)) + "]", 5)) +
+                "]}",
                 "{\"JobOrderID\":\"job\",\"Extra\":1e999}"
             ];
             foreach (string order in oversized)
@@ -339,7 +339,8 @@ namespace Opc.Ua.Tools.Tests
             var original = new V2.ISA95JobOrderDataType
             {
                 EncodingMask = (uint)(V2.ISA95JobOrderDataTypeFields.Priority |
-                    V2.ISA95JobOrderDataTypeFields.WorkMasterID | V2.ISA95JobOrderDataTypeFields.JobOrderParameters),
+                    V2.ISA95JobOrderDataTypeFields.WorkMasterID |
+                    V2.ISA95JobOrderDataTypeFields.JobOrderParameters),
                 JobOrderID = "job",
                 Priority = 0,
                 WorkMasterID = [new V2.ISA95WorkMasterDataType { ID = "work" }],

@@ -167,7 +167,7 @@ namespace Opc.Ua.Sessions.Tests
         [CancelAfter(120_000)]
         public async Task EachRecoveryAttemptAwaitsTheSourceOnceFollowingThePolicyAsync(CancellationToken ct)
         {
-            TimeSpan delay = TimeSpan.FromMilliseconds(500);
+            var delay = TimeSpan.FromMilliseconds(500);
             var source = new RecordingSource(
                 ClientFixture.ReverseConnectManager,
                 call => call is 2 or 3 ? SourceBehavior.Fail : SourceBehavior.Deliver);
@@ -186,7 +186,7 @@ namespace Opc.Ua.Sessions.Tests
                 Assert.That(states.FailedAttempts, Is.EqualTo(2));
                 Assert.That(session.SessionId, Is.EqualTo(sessionId));
                 DateTime[] calls = [.. source.Requests.Select(r => r.At)];
-                TimeSpan tolerance = TimeSpan.FromMilliseconds(100);
+                var tolerance = TimeSpan.FromMilliseconds(100);
                 Assert.That(calls[2] - calls[1], Is.GreaterThanOrEqualTo(delay - tolerance));
                 Assert.That(calls[3] - calls[2], Is.GreaterThanOrEqualTo(delay - tolerance));
             }
@@ -200,7 +200,7 @@ namespace Opc.Ua.Sessions.Tests
         [CancelAfter(120_000)]
         public async Task ASourceThatNeverYieldsEndsRecoveryWhenTheBudgetIsExhaustedAsync(CancellationToken ct)
         {
-            TimeSpan budget = TimeSpan.FromSeconds(3);
+            var budget = TimeSpan.FromSeconds(3);
             var source = new RecordingSource(
                 ClientFixture.ReverseConnectManager,
                 call => call == 1 ? SourceBehavior.Deliver : SourceBehavior.Block);
@@ -232,7 +232,7 @@ namespace Opc.Ua.Sessions.Tests
         [CancelAfter(120_000)]
         public async Task RetriesAfterAFailedInitialConnectWaitWithinTheBudgetAsync(CancellationToken ct)
         {
-            TimeSpan budget = TimeSpan.FromSeconds(3);
+            var budget = TimeSpan.FromSeconds(3);
             var source = new RecordingSource(
                 ClientFixture.ReverseConnectManager,
                 call => call == 1 ? SourceBehavior.Fail : SourceBehavior.Block);

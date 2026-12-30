@@ -90,7 +90,7 @@ namespace UaLens.Tests.PubSub
         {
             var test = new MappingContext(BuiltInConfiguration(BuiltInType.ExpandedNodeId, ValueRanks.Scalar));
             using PubSubSchemaMapping mapping = test.Create();
-            Variant value = Variant.From(new ExpandedNodeId(new NodeId(99u, 1), null, 1));
+            var value = Variant.From(new ExpandedNodeId(new NodeId(99u, 1), null, 1));
             Assert.That(() => mapping.ToRemote(value),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property("StatusCode").EqualTo(StatusCodes.BadNotSupported));

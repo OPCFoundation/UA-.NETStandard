@@ -675,7 +675,8 @@ namespace Opc.Ua.Scales.Server.Builders
             }
 
             m_preset?.Finish();
-            if (Kind == ScaleKind.Checkweigher && Scale.ProductionOutput != null &&
+            if (Kind == ScaleKind.Checkweigher &&
+                Scale.ProductionOutput != null &&
                 Scale.ProductionPreset?.Products is { } checkweigherProducts)
             {
                 var products = new List<BaseInstanceState>();

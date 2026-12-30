@@ -22,6 +22,9 @@ namespace Opc.Ua.Types.Tests.Wot
             return value ?? throw new AssertionException("The required test value was null.");
         }
 
+        /// <summary>
+        /// Gets the source node's event type and verifies its browse name.
+        /// </summary>
         /// <param name="nodeSet">The node set.</param>
         /// <param name="sourceNodeId">The source node ID.</param>
         /// <param name="browseName">The browse name.</param>

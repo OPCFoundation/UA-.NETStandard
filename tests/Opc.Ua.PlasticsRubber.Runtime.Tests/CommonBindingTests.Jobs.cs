@@ -246,7 +246,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             MethodState method = cyclic ? node.SendCyclicJobList! : node.SendJobList!;
             var provider = new Mock<IJobListProvider>(MockBehavior.Strict);
             var policy = new Mock<IPlasticsRubberAccessPolicy>(MockBehavior.Strict);
-            ServiceResultException denied = ServiceResultException.Create(
+            var denied = ServiceResultException.Create(
                 StatusCodes.BadUserAccessDenied, "The job channel is locked.");
             bool foreign = guard == "foreign";
             if (!foreign)
@@ -299,7 +299,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var caller = new CancellationTokenSource();
             CancellationToken providerToken = default;
-            ServiceResultException serviceFailure = ServiceResultException.Create(
+            var serviceFailure = ServiceResultException.Create(
                 StatusCodes.BadResourceUnavailable, "MES storage rejected the batch.");
             var ordinaryFailure = new InvalidOperationException("The provider failed.");
             async ValueTask CommitAsync(PlasticsRubberRequestContext request, CancellationToken token)
@@ -419,7 +419,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             // Detached contexts have no loaded type hierarchy. Real method argument validation
             // needs the same declared Structure -> JobList -> CyclicJobList ancestry as the model.
             var types = (TypeTable)m_context.TypeTable;
-            NodeId jobType = ExpandedNodeId.ToNodeId(DataTypeIds.JobListElementType, m_context.NamespaceUris);
+            var jobType = ExpandedNodeId.ToNodeId(DataTypeIds.JobListElementType, m_context.NamespaceUris);
             if (!types.IsKnown(jobType))
             {
                 types.AddSubtype(Opc.Ua.DataTypeIds.BaseDataType, NodeId.Null);

@@ -225,7 +225,7 @@ namespace Opc.Ua.Server.Tests.Programs
         [Test]
         public async Task VendorCreateSignaturesUseTheSameLifetimeRegistryAsync()
         {
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 Model.ObjectTypeIds.NamedProgramType, m_session.MessageContext.NamespaceUris);
             var proxy = new NamedProgramTypeClient(m_session, typeId, m_telemetry);
             (NodeId invocation, string label) = await proxy.CreateAsync("Named").ConfigureAwait(false);
@@ -242,7 +242,7 @@ namespace Opc.Ua.Server.Tests.Programs
         public async Task InvalidVendorCreateOutputsRollBackTheInvocation()
         {
             m_creationAdapter.InvalidOutput = true;
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 Model.ObjectTypeIds.NamedProgramType, m_session.MessageContext.NamespaceUris);
             var proxy = new NamedProgramTypeClient(m_session, typeId, m_telemetry);
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
@@ -261,7 +261,7 @@ namespace Opc.Ua.Server.Tests.Programs
                 .ConfigureAwait(false);
             var programs = new ProgramClient(owner, m_telemetry);
             ProgramNodeManager manager = m_factory.Manager!;
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 Model.ObjectTypeIds.DomainDownloadType, owner.MessageContext.NamespaceUris);
             NodeId id = await programs.CreateAsync(typeId, manager.RootId,
                 new QualifiedName("PrivateDiagnostic", manager.NamespaceIndex), deadline.Token).ConfigureAwait(false);
@@ -290,7 +290,7 @@ namespace Opc.Ua.Server.Tests.Programs
             string name, CancellationToken cancellationToken)
         {
             ProgramNodeManager manager = m_factory.Manager!;
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 Model.ObjectTypeIds.DomainDownloadType, m_session.MessageContext.NamespaceUris);
             NodeId id = await m_programs.CreateAsync(typeId, manager.RootId,
                 new QualifiedName(name, manager.NamespaceIndex), cancellationToken).ConfigureAwait(false);

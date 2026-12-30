@@ -25,7 +25,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject plan = HostPlan(bulk: false);
             if (selectAll)
             {
-                plan["uav:projects"]![0]!["uav:selectAll"] = true;
+                plan["wot:projects"]![0]!["wot:selectAll"] = true;
             }
             JsonObject source = Source();
             string originalPlan = plan.ToJsonString();

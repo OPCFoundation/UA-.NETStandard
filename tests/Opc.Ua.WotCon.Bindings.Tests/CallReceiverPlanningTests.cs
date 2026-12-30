@@ -72,7 +72,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string source = SourceThing(
                 actionFormMembers: "\"uav:callObjectId\":\"" + ExplicitObjectId + "\",")
                 .Replace("\"run\": {",
-                    "\"run\": {\"uav:resolvedFrom\":\"urn:original-source#/actions/run\",",
+                    "\"run\": {\"wot:resolvedFrom\":\"urn:original-source#/actions/run\",",
                     System.StringComparison.Ordinal);
 
             WotBindingPlan plan = Prepare(source);
@@ -507,7 +507,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ? ["urn:B", "urn:A"]
                 : ["urn:A", "urn:B"];
             ushort receiverNamespaceIndex = checked((ushort)(Array.IndexOf(
-                sessionNamespaces, "urn:B") + 1));
+                sessionNamespaces, "urn:B") +
+                1));
             Mock<ISession> session = CreatePublishedReceiverSession(
                 [ownerA, ownerB],
                 namespaceUris: sessionNamespaces,
@@ -1035,7 +1036,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "published-component-of",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -1114,7 +1115,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Argument[]? inputArguments = null,
             Argument[]? outputArguments = null)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             context.Factory.Builder.AddOpcUa().Commit();
             var namespaces = new NamespaceTable();
@@ -1207,7 +1208,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                             references = metadataReferences.ToArrayOf();
                         }
                         bool isObjectOwner = browse.NodeId == new NodeId("NestedObject", methodNamespaceIndex) ||
-                            multipleObjectOwners && browse.NodeId == new NodeId(3000, methodNamespaceIndex);
+                            (multipleObjectOwners && browse.NodeId == new NodeId(3000, methodNamespaceIndex));
                         bool isTypeOwner = browse.NodeId == new NodeId("OwnerType", methodNamespaceIndex);
                         string ownerId = isObjectOwner || isTypeOwner
                             ? "nsu=" + namespaces.GetString(methodNamespaceIndex) + ";s=NestedObject"
@@ -1257,16 +1258,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     "https://www.w3.org/2022/wot/td/v1.1",
                     { "uav": "http://opcfoundation.org/UA/WoT-Binding/" }
                   ],
-                  "@type": ["Thing", "uav:projection"],
+                  "@type": ["Thing", "wot:projection"],
                   "uav:id": "nsu=urn:projection;s=View",
                   "title": "Receiver projection",
-                  "uav:scenario": "urn:scenario:Receiver",
-                  "uav:projects": [{
-                    "uav:sourceName": "source",
+                  "wot:scenario": "urn:scenario:Receiver",
+                  "wot:projects": [{
+                    "wot:sourceName": "source",
                     "href": "urn:receiver-source",
                     "type": "application/td+json",
-                    "uav:routing": "source",
-                    "uav:select": [{ "uav:affordanceKind": "action" }]
+                    "wot:routing": "source",
+                    "wot:select": [{ "wot:affordanceKind": "action" }]
                   }]
                 }
                 """));
@@ -1278,7 +1279,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         private static WotBindingPlan Prepare(string document)
         {
             var registry = new WotProtocolBinderRegistry([new OpcUaBindingPlanner()]);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "call-receiver-tests",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document));

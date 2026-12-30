@@ -17,12 +17,12 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Configuration;
-using Opc.Ua.RobotIntent;
 using Opc.Ua.Robotics;
 using Opc.Ua.Robotics.Client.Intent;
 using Opc.Ua.Robotics.Intent;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
+using Opc.Ua.RobotIntent;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.UserDatabase;
 using RiRobotIntent = Opc.Ua.RobotIntent;
@@ -631,6 +631,129 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 Assert.That(retry.Operation, Is.Not.EqualTo(retriable.Operation));
                 Assert.That(retryResult.State, Is.EqualTo(ExecutionStateEnum.Retriable));
             });
+        }
+
+        [Test]
+        public async Task ReconnectedSessionFindsAndDeletesOnlyEligibleInvocations()
+        {
+            var clock = new AdjustableClock();
+            await using var fixture = new TestServerFixture(manualSafetySource: new CountingSafetySource())
+            {
+                Clock = clock
+            };
+            await fixture.StartAsync().ConfigureAwait(false);
+            const string id = "recover-by-session";
+            NodeId submitter;
+            NodeId operation;
+            long submittedAt;
+            double milliseconds;
+            IntentResultDataType baseline;
+            await using (ClientContext first = await fixture.ConnectAsync("submit", authenticate: true)
+                .ConfigureAwait(false))
+            {
+                RobotIntentControllerClient controller = await first.GetControllerAsync(MainControllerName)
+                    .ConfigureAwait(false);
+                await using CommandAuthorityLease authority = await WaitForAuthorityAsync(controller)
+                    .ConfigureAwait(false);
+                NodeId duration = await BrowseChildByNameAsync(
+                    first.Session, controller.ControllerId, "MinimumResultRetentionDuration").ConfigureAwait(false);
+                DataValue window = await first.Session.ReadValueAsync(duration).ConfigureAwait(false);
+                Assert.That(window.WrappedValue.TryGetValue(out milliseconds), Is.True);
+                Assert.That(milliseconds, Is.EqualTo(15000));
+                Assert.That(StatusCode.IsBad(await WriteValueAsync(first.Session, duration, new Variant(1.0))
+                    .ConfigureAwait(false)), Is.True);
+                submitter = first.Session.SessionId;
+                submittedAt = clock.GetTimestamp();
+                IntentSubmissionResult admitted = await controller.TrySubmitIntentAsync(WaitIntent(id, 10))
+                    .ConfigureAwait(false);
+                Assert.That(admitted.Accepted, Is.True);
+                operation = admitted.Operation;
+                baseline = await WaitForTerminalAsync(controller, id, operation).ConfigureAwait(false);
+                Assert.That(baseline.State, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                Assert.That(await ReadProgramCurrentStateIdAsync(first.Session, operation).ConfigureAwait(false),
+                    Is.EqualTo(StandardNode(global::Opc.Ua.Objects.ProgramStateMachineType_Halted)));
+            }
+
+            // Recovery uses no output from the submission and does not reclaim command authority.
+            await using ClientContext second = await fixture.ConnectAsync("recover", authenticate: true)
+                .ConfigureAwait(false);
+            RobotIntentControllerClient recovered = await second.GetControllerAsync(MainControllerName)
+                .ConfigureAwait(false);
+            Assert.That(second.Session.SessionId, Is.Not.EqualTo(submitter));
+            ArrayOf<IntentOperationSnapshot> held = await recovered.ListOperationsAsync().ConfigureAwait(false);
+            IntentOperationSnapshot match = held.ToArray()!.Single(candidate => candidate.IntentId == id);
+            Assert.That(match.Operation, Is.EqualTo(operation));
+            NodeId submittedBy = await BrowseChildByNameAsync(second.Session, match.Operation, "SubmittingSessionId")
+                .ConfigureAwait(false);
+            DataValue identity = await second.Session.ReadValueAsync(submittedBy).ConfigureAwait(false);
+            Assert.That(identity.WrappedValue.TryGetValue(out NodeId recorded), Is.True);
+            Assert.That(recorded, Is.EqualTo(submitter));
+            Assert.That(match.Result.IsEqual(baseline), Is.True);
+            Assert.That(clock.GetElapsedTime(submittedAt).TotalMilliseconds, Is.LessThan(milliseconds));
+            Assert.That(await ReadBooleanPathAsync(second.Session, match.Operation, "AutoDelete")
+                .ConfigureAwait(false), Is.False);
+            Assert.That(await ReadBooleanPathAsync(second.Session, match.Operation, "Deletable")
+                .ConfigureAwait(false), Is.True);
+            Assert.That(await DeleteAsync(match.Operation).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadInvalidState));
+            IntentOperationSnapshot early = await recovered.Transport.ReadOperationSnapshotAsync(match.Operation)
+                .ConfigureAwait(false);
+            Assert.That(early.IntentId, Is.EqualTo(id));
+            Assert.That(early.Result.IsEqual(baseline), Is.True);
+            NodeId result = await BrowseChildByNameAsync(second.Session, match.Operation, "Result")
+                .ConfigureAwait(false);
+            NodeId folder = await BrowseChildByNameAsync(second.Session, recovered.ControllerId, "Intents")
+                .ConfigureAwait(false);
+            BrowseResponse organized = await second.Session.BrowseAsync(
+                null,
+                null,
+                0,
+                [new BrowseDescription
+                {
+                    NodeId = folder,
+                    BrowseDirection = BrowseDirection.Forward,
+                    ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.Organizes,
+                    IncludeSubtypes = false,
+                    ResultMask = (uint)BrowseResultMask.All
+                }],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(organized.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(organized.Results[0].References.Count, Is.EqualTo(1));
+            Assert.That(ExpandedNodeId.ToNodeId(
+                organized.Results[0].References[0].NodeId, second.Session.NamespaceUris), Is.EqualTo(operation));
+            Assert.That(await DeleteAsync(result).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(await DeleteAsync(folder).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            clock.AdvanceWindow();
+            IntentOperationSnapshot expired = await recovered.Transport.ReadOperationSnapshotAsync(match.Operation)
+                .ConfigureAwait(false);
+            Assert.That(expired.IntentId, Is.EqualTo(id));
+            Assert.That(expired.Result.IsEqual(baseline), Is.True);
+            fixture.SetInvocationPermissions(match.Operation, PermissionType.Read | PermissionType.Browse);
+            Assert.That(await DeleteAsync(match.Operation).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            IntentResultDataType retained = await ReadFinalResultAsync(
+                second.Session, recovered.Transport, match.Operation).ConfigureAwait(false);
+            Assert.That(retained.IsEqual(baseline), Is.True);
+            fixture.SetInvocationPermissions(
+                match.Operation, PermissionType.Read | PermissionType.Browse | PermissionType.DeleteNode);
+            Assert.That(await DeleteAsync(match.Operation).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            ReadResponse after = await second.Session.ReadAsync(
+                null, 0, TimestampsToReturn.Neither,
+                new[]
+                {
+                    new ReadValueId { NodeId = match.Operation, AttributeId = Attributes.NodeId },
+                    new ReadValueId { NodeId = result, AttributeId = Attributes.Value }
+                }.ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
+            Assert.That(after.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(after.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+
+            async ValueTask<StatusCode> DeleteAsync(NodeId target)
+            {
+                DeleteNodesResponse response = await second.Session.DeleteNodesAsync(
+                    null, new[] { new DeleteNodesItem { NodeId = target, DeleteTargetReferences = true } }.ToArrayOf(),
+                    CancellationToken.None).ConfigureAwait(false);
+                return response.Results[0];
+            }
         }
 
         [Test]
@@ -1603,7 +1726,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
             {
                 return NodeId.Null;
             }
-            ReferenceTypeNode referenceTypeNode = (ReferenceTypeNode)await session
+            var referenceTypeNode = (ReferenceTypeNode)await session
                 .ReadNodeAsync(referenceType, NodeClass.ReferenceType)
                 .ConfigureAwait(false);
             if (inverse)
@@ -1847,6 +1970,21 @@ namespace Opc.Ua.Robotics.Intent.Tests
 
         private TestServerFixture m_fixture = null!;
 
+        private sealed class AdjustableClock : TimeProvider
+        {
+            public override long GetTimestamp()
+            {
+                return base.GetTimestamp() + Interlocked.Read(ref m_offset);
+            }
+
+            public void AdvanceWindow()
+            {
+                Interlocked.Add(ref m_offset, 15 * TimestampFrequency);
+            }
+
+            private long m_offset;
+        }
+
         private sealed class TestServerFixture : IAsyncDisposable
         {
             public TestServerFixture(
@@ -1858,6 +1996,8 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 m_includePeerController = includePeerController;
                 m_manualSafetySource = manualSafetySource;
             }
+
+            public TimeProvider? Clock { get; init; }
 
             public string ServerUrl { get; private set; } = string.Empty;
 
@@ -1874,6 +2014,10 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 builder.Logging.AddConsole();
                 builder.Logging.SetMinimumLevel(LogLevel.Warning);
                 builder.Services.AddSingleton<IIntentExecutor>(m_executor);
+                if (Clock != null)
+                {
+                    builder.Services.AddSingleton(Clock);
+                }
                 if (m_manualSafetySource != null)
                 {
                     var users = new LinqUserDatabase();
@@ -1981,6 +2125,19 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 ApplySafety(RiServer.SafetyStatus.Nominal);
             }
 
+            public void SetInvocationPermissions(NodeId operation, PermissionType permissions)
+            {
+                NodeState node = m_manager.Find(operation)!;
+                node.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = global::Opc.Ua.ObjectIds.WellKnownRole_Operator,
+                        Permissions = (uint)permissions
+                    }
+                ];
+            }
+
             public void ApplySafety(RiServer.SafetyStatus status)
             {
                 foreach ((RiServer.IntentControllerHost host, ISystemContext context) in m_hosts)
@@ -2008,6 +2165,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                 IRobotIntentBuildContext context,
                 CancellationToken cancellationToken)
             {
+                m_manager = context.Manager;
                 try
                 {
                     await AddControllerAsync(
@@ -2054,6 +2212,10 @@ namespace Opc.Ua.Robotics.Intent.Tests
                     controller =>
                     {
                         ConfigureController(controller, mode, pauseSupported);
+                        if (Clock != null)
+                        {
+                            controller.WithResultRetention(15000);
+                        }
                         if (browseName == ManualControllerName && m_manualSafetySource != null)
                         {
                             controller.WithSafetyState(m_manualSafetySource);
@@ -2250,6 +2412,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly bool m_includeRoboticsInterop;
             private readonly bool m_includePeerController;
             private readonly IRobotIntentSafetySource? m_manualSafetySource;
+            private global::Opc.Ua.Server.AsyncCustomNodeManager m_manager = null!;
             private byte[]? m_password;
             private readonly List<(RiServer.IntentControllerHost Host, ISystemContext Context)> m_hosts = [];
             private readonly DeterministicExecutor m_executor = new();
@@ -2556,8 +2719,12 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly List<string> m_completedIntentIds = [];
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_completionGates = [];
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_cancellationGates = [];
+
+
             private TaskCompletionSource<bool> m_completionChanged = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
+
             private int m_completionVersion;
             private int m_executionCount;
         }

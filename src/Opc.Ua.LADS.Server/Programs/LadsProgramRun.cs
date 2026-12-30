@@ -122,9 +122,10 @@ namespace Opc.Ua.LADS.Server
             {
                 lock (m_lock)
                 {
-                    return m_pauseTime + (m_pauseStarted.HasValue
-                        ? TimeProvider.GetElapsedTime(m_pauseStarted.Value)
-                        : TimeSpan.Zero);
+                    return m_pauseTime +
+                        (m_pauseStarted.HasValue
+                            ? TimeProvider.GetElapsedTime(m_pauseStarted.Value)
+                            : TimeSpan.Zero);
                 }
             }
         }
@@ -424,6 +425,9 @@ namespace Opc.Ua.LADS.Server
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadNotFound"/> when no function has the name, or
         /// <see cref="StatusCodes.BadTypeMismatch"/> when the value does not match the function.
+        /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="setpoint"/> compares equal to <see langword="null"/>.
         /// </exception>
         public async ValueTask ApplySetpointAsync(LadsSetpoint setpoint, CancellationToken cancellationToken = default)
         {

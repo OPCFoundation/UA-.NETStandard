@@ -4,24 +4,25 @@
 using System;
 using UaLens.ViewModels;
 
-namespace UaLens.Plugins.Alarms;
-
-/// <summary>
-/// Typed composition hook. A singleton factory creates a fresh document and
-/// backend for each host; it never shares an observation or resolves services.
-/// </summary>
-internal sealed class AlarmsPluginFactory
+namespace UaLens.Plugins.Alarms
 {
-    public AlarmsPluginFactory(Func<PluginHost, IAlarmBackend>? backendFactory = null)
+    /// <summary>
+    /// Typed composition hook. A singleton factory creates a fresh document and
+    /// backend for each host; it never shares an observation or resolves services.
+    /// </summary>
+    internal sealed class AlarmsPluginFactory
     {
-        m_backendFactory = backendFactory ?? (static host => new StackAlarmBackend(host));
-    }
+        public AlarmsPluginFactory(Func<PluginHost, IAlarmBackend>? backendFactory = null)
+        {
+            m_backendFactory = backendFactory ?? (static host => new StackAlarmBackend(host));
+        }
 
-    public AlarmsPlugin Create(PluginHost host)
-    {
-        ArgumentNullException.ThrowIfNull(host);
-        return new AlarmsPlugin(host, m_backendFactory(host));
-    }
+        public AlarmsPlugin Create(PluginHost host)
+        {
+            ArgumentNullException.ThrowIfNull(host);
+            return new AlarmsPlugin(host, m_backendFactory(host));
+        }
 
-    private readonly Func<PluginHost, IAlarmBackend> m_backendFactory;
+        private readonly Func<PluginHost, IAlarmBackend> m_backendFactory;
+    }
 }

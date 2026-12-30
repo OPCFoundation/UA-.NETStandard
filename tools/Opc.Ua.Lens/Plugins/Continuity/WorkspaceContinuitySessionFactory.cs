@@ -163,8 +163,10 @@ internal sealed class WorkspaceContinuitySessionFactory : IContinuitySessionFact
     }
 
     private readonly Func<ConnectionProfile?> m_profile;
+
     private readonly Func<ConnectionProfile, CancellationToken, ValueTask<IClientIdentityProvider>>
         m_resolveCredentials;
+
     private readonly ITelemetryContext m_telemetry;
     private readonly IConnectionBackend? m_backend;
     private readonly bool m_gracefulDurableSampleConfigured;

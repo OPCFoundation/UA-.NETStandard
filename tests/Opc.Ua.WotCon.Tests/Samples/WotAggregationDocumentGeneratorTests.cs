@@ -32,6 +32,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
         /// </summary>
         /// <param name="referenceTerm">The dependency reference term selected by the test case.</param>
         [TestCase("tm:ref")]
+        [TestCase("wot:ref")]
         [TestCase("uav:componentOf")]
         [TestCase("href")]
         public void ManifestRejectsMissingLogicalDependencies(string referenceTerm)
@@ -117,7 +118,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             SampleDocument[] input =
             [
                 CreateDocument("c-independent"),
-                CreateDocument("a-view", new JsonObject { ["tm:ref"] = "z-model#/properties/Reading" }),
+                CreateDocument("a-view", new JsonObject { ["wot:ref"] = "z-model#/properties/Reading" }),
                 CreateDocument("b-independent"),
                 CreateDocument("z-model", kind: WoTDocumentKindEnum.ThingModel)
             ];

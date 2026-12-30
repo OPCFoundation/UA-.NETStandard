@@ -42,7 +42,8 @@ namespace Opc.Ua.WotCon.Client
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "Validate returned no outcome.");
             }
             if (WotRegistryClient.TryDecodeStructure(result.OutputArguments[0], target.MessageContext,
-                out WoTValidationOutcomeDataType? outcome) && outcome != null)
+                out WoTValidationOutcomeDataType? outcome) &&
+                outcome != null)
             {
                 return (result.StatusCode, outcome);
             }

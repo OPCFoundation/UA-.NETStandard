@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -200,7 +201,9 @@ namespace OnboardingDevice
                 for (int j = 0; j < candidate.DiscoveryUrls.Count; j++)
                 {
                     if (!Uri.TryCreate(candidate.DiscoveryUrls[j], UriKind.Absolute, out Uri? endpoint) ||
-                        endpoint.UserInfo.Length != 0 || endpoint.Fragment.Length != 0 || endpoint.Query.Length != 0)
+                        endpoint.UserInfo.Length != 0 ||
+                        endpoint.Fragment.Length != 0 ||
+                        endpoint.Query.Length != 0)
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadConfigurationError, "A configured pull registrar endpoint is invalid.");
@@ -250,7 +253,9 @@ namespace OnboardingDevice
                     "The registrar connection timed out before its failure could be classified.", error);
             }
             catch (ServiceResultException error) when (
-                connecting && !ct.IsCancellationRequested && !connectionTimeout.IsCancellationRequested &&
+                connecting &&
+                !ct.IsCancellationRequested &&
+                !connectionTimeout.IsCancellationRequested &&
                 IsConnectionFailure(error.StatusCode))
             {
                 return new CandidateOutcome(null, error);
@@ -337,7 +342,7 @@ namespace OnboardingDevice
                 return new CandidateOutcome(null, admission);
             }
             ArrayOf<ApplicationDescription> candidates = await m_registrars.ReadAsync(ct).ConfigureAwait(false);
-            var registrar = PullDcaRegistrarSelection.SelectConfigured(
+            PullDcaRegistrar registrar = PullDcaRegistrarSelection.SelectConfigured(
                 candidates, applicationUri, endpoint,
                 ExpandedNodeId.ToNodeId(Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar, session.NamespaceUris),
                 ExpandedNodeId.ToNodeId(Opc.Ua.Gds.ObjectIds.Directory, session.NamespaceUris));
@@ -370,7 +375,8 @@ namespace OnboardingDevice
                 return new CandidateOutcome(result, null);
             }
             catch (ServiceResultException error) when (
-                progress.Stage == PullDcaStage.ProvidingIdentities && !ct.IsCancellationRequested &&
+                progress.Stage == PullDcaStage.ProvidingIdentities &&
+                !ct.IsCancellationRequested &&
                 IsAdmissionFailure(error.StatusCode))
             {
                 return new CandidateOutcome(null, error);
@@ -380,6 +386,7 @@ namespace OnboardingDevice
         /// <summary>
         /// Preserves an operation failure when disposing its attempt also fails.
         /// </summary>
+        /// <typeparam name="T">The result of the attempt's operation.</typeparam>
         private static async ValueTask<T> UseAttemptAsync<T>(
             DevicePullSession.Attempt attempt,
             Func<ValueTask<T>> action,
@@ -388,7 +395,7 @@ namespace OnboardingDevice
             Exception? operationFailure = null;
             try
             {
-                await using var attemptLifetime = attempt.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable attemptLifetime = attempt.ConfigureAwait(false);
                 try
                 {
                     T result = await action().ConfigureAwait(false);
@@ -455,7 +462,8 @@ namespace OnboardingDevice
             DevicePullSession.Attempt attempt = await m_sessions.BeginAsync(async token =>
             {
                 DevicePullJournalCheckpoint? current = await journal.ReadAsync(token).ConfigureAwait(false);
-                if (current?.Stage != DevicePullJournalStage.Installed || current.Credentials == null ||
+                if (current?.Stage != DevicePullJournalStage.Installed ||
+                    current.Credentials == null ||
                     !SameRetainedChannel(retained, current.Binding) ||
                     !installed.Certificate.Span.SequenceEqual(current.Credentials.Certificate.Span) ||
                     await m_security.GetStageAsync(token).ConfigureAwait(false) !=
@@ -509,7 +517,8 @@ namespace OnboardingDevice
             DevicePullSession.Attempt attempt = await m_sessions.BeginAsync(async token =>
             {
                 DevicePullJournalCheckpoint? current = await journal.ReadAsync(token).ConfigureAwait(false);
-                if (current == null || !SameRetainedChannel(retained, current.Binding) ||
+                if (current == null ||
+                    !SameRetainedChannel(retained, current.Binding) ||
                     current.Stage is DevicePullJournalStage.DispatchUnknown or DevicePullJournalStage.Installed)
                 {
                     throw new ServiceResultException(
@@ -526,7 +535,8 @@ namespace OnboardingDevice
                 PullDcaRegistrarSelection.RequireConfiguredEndpoint(
                     currentCandidates, expectedApplicationUri, endpoint);
                 current = await journal.ReadAsync(token).ConfigureAwait(false);
-                if (current == null || !SameRetainedChannel(retained, current.Binding) ||
+                if (current == null ||
+                    !SameRetainedChannel(retained, current.Binding) ||
                     current.Stage is DevicePullJournalStage.DispatchUnknown or DevicePullJournalStage.Installed)
                 {
                     throw new ServiceResultException(
@@ -582,8 +592,10 @@ namespace OnboardingDevice
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
             DevicePullJournalCheckpoint current = await journal.ReadForSessionAsync(
                 session.NamespaceUris.ToArrayOf(), ct).ConfigureAwait(false);
-            if (installedCertificate.IsEmpty || current.Stage != DevicePullJournalStage.Installed ||
-                current.Credentials == null || !SameRetainedChannel(retained, current.Binding) ||
+            if (installedCertificate.IsEmpty ||
+                current.Stage != DevicePullJournalStage.Installed ||
+                current.Credentials == null ||
+                !SameRetainedChannel(retained, current.Binding) ||
                 !installedCertificate.Span.SequenceEqual(current.Credentials.Certificate.Span) ||
                 await m_security.GetStageAsync(ct).ConfigureAwait(false) !=
                     ProvisionableDeviceSecurityStage.Installed)
@@ -656,7 +668,7 @@ namespace OnboardingDevice
             Exception? operationFailure = null;
             try
             {
-                await using var lifetime = context.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
                 try
                 {
                     ITransportChannel channel = context.Session.TransportChannel;
@@ -729,7 +741,8 @@ namespace OnboardingDevice
                 retained.RegistrarChannelCertificate.Memory);
             using CertificateCollection actualClient = DefaultCertificateFactory.Instance.ParseChainBlob(
                 channel.ClientChannelCertificate.AsMemory());
-            return originalRegistrar.Count > 0 && actualClient.Count > 0 &&
+            return originalRegistrar.Count > 0 &&
+                actualClient.Count > 0 &&
                 originalRegistrar[0].RawData.AsSpan().SequenceEqual(registrar.RawData) &&
                 installedIdentity.Span.SequenceEqual(actualClient[0].RawData);
         }
@@ -777,7 +790,8 @@ namespace OnboardingDevice
         /// </summary>
         private static bool IsAdmissionFailure(StatusCode status)
         {
-            return IsConnectionFailure(status) || IsChannelAdmissionFailure(status) ||
+            return IsConnectionFailure(status) ||
+                IsChannelAdmissionFailure(status) ||
                 status == StatusCodes.BadUserAccessDenied ||
                 status == StatusCodes.BadIdentityTokenInvalid ||
                 status == StatusCodes.BadIdentityTokenRejected ||

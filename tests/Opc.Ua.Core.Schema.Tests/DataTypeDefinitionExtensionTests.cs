@@ -41,7 +41,7 @@ namespace Opc.Ua.Schema.Tests
                 ]
             };
 
-            StructureDefinition definition = structuredType.ToStructureDefinition(
+            var definition = structuredType.ToStructureDefinition(
                 new ExpandedNodeId(new NodeId(8002, SchemaTestData.TestNamespaceIndex)),
                 typeDictionary,
                 namespaceTable,
@@ -77,7 +77,7 @@ namespace Opc.Ua.Schema.Tests
                 ]
             };
 
-            StructureDefinition definition = structuredType.ToStructureDefinition(
+            var definition = structuredType.ToStructureDefinition(
                 ExpandedNodeId.Null,
                 [],
                 new NamespaceTable(),
@@ -147,7 +147,7 @@ namespace Opc.Ua.Schema.Tests
                 Field = null
             };
 
-            StructureDefinition definition = empty.ToStructureDefinition(
+            var definition = empty.ToStructureDefinition(
                 ExpandedNodeId.Null,
                 [],
                 new NamespaceTable(),
@@ -212,8 +212,8 @@ namespace Opc.Ua.Schema.Tests
                 ]
             };
 
-            EnumDefinition? definition = enumeratedType.ToEnumDefinition("State");
-            EnumDefinition? missingName = new Schema.Binary.EnumeratedType
+            var definition = enumeratedType.ToEnumDefinition("State");
+            var missingName = new Schema.Binary.EnumeratedType
             {
                 EnumeratedValue = [new Schema.Binary.EnumeratedValue { Value = 1 }]
             }.ToEnumDefinition(string.Empty);
@@ -237,12 +237,12 @@ namespace Opc.Ua.Schema.Tests
                 new ExtensionObject(new EnumValueType { Value = 11 })
             };
 
-            EnumDefinition? definition = values.ToEnumDefinition("DoorState");
+            var definition = values.ToEnumDefinition("DoorState");
             ArrayOf<ExtensionObject> missingNameValues = new[]
             {
                 new ExtensionObject(new EnumValueType { Value = 1 })
             };
-            EnumDefinition? missingName = missingNameValues.ToEnumDefinition(string.Empty);
+            var missingName = missingNameValues.ToEnumDefinition(string.Empty);
 
             Assert.Multiple(() =>
             {
@@ -264,8 +264,8 @@ namespace Opc.Ua.Schema.Tests
             };
 
             ArrayOf<LocalizedText> missingNameValues = new[] { LocalizedText.Null };
-            EnumDefinition? definition = values.ToEnumDefinition("MachineState");
-            EnumDefinition? missingName = missingNameValues.ToEnumDefinition(string.Empty);
+            var definition = values.ToEnumDefinition("MachineState");
+            var missingName = missingNameValues.ToEnumDefinition(string.Empty);
 
             Assert.Multiple(() =>
             {

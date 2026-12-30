@@ -123,7 +123,7 @@ namespace Opc.Ua.Machinery.Server.Results
             {
                 tasks[ii] = CleanupSlotAsync(slots[ii], retryFailure: true).AsTask();
             }
-            Task completion = Task.WhenAll(tasks);
+            var completion = Task.WhenAll(tasks);
             try
             {
                 await completion.ConfigureAwait(false);

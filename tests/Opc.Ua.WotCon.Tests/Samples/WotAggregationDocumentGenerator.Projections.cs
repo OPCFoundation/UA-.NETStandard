@@ -89,7 +89,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             {
                 string reference = AffordanceReference(documents, mapName, nodeId);
                 references.Add(reference[..reference.IndexOf('#', StringComparison.Ordinal)]);
-                return new JsonObject { ["tm:ref"] = reference };
+                return new JsonObject { ["wot:ref"] = reference };
             }
         }
 
@@ -100,7 +100,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             switch (group)
             {
                 case "Asset":
-                    root["@type"] = new JsonArray("Thing", "uav:projection", "Asset");
+                    root["@type"] = new JsonArray("Thing", "wot:projection", "Asset");
                     root["properties"] = SelectMembers(
                         members, "properties", PropertyBindings.ToList().Where(binding => binding.IsIdentity)
                             .Select(binding => binding.Name));
@@ -119,20 +119,20 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     break;
                 case "ProcessData":
                 case "ConditionData":
-                    root["@type"] = new JsonArray("Thing", "uav:projection", "dataset");
+                    root["@type"] = new JsonArray("Thing", "wot:projection", "dataset");
                     root["properties"] = SelectMembers(
                         members, "properties", group == "ProcessData" ? s_processMembers : s_conditionMembers,
                         semanticType: "dataPoint");
                     break;
                 case "Supervision":
-                    root["@type"] = new JsonArray("Thing", "uav:projection", "eventGroup");
+                    root["@type"] = new JsonArray("Thing", "wot:projection", "eventGroup");
                     root["properties"] = SelectMembers(
                         members, "properties", s_alarmSources.Select(alarm => alarm.Alarm));
                     root["events"] = SelectMembers(
                         members, "events", s_alarmSources.Select(alarm => alarm.Alarm + "Alarm"));
                     break;
                 case "Management":
-                    root["@type"] = new JsonArray("Thing", "uav:projection", "managementGroup");
+                    root["@type"] = new JsonArray("Thing", "wot:projection", "managementGroup");
                     root["properties"] = SelectMembers(
                         members, "properties", s_sourceNames.Select(source => source + "Running"));
                     root["actions"] = SelectMembers(
@@ -160,7 +160,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var map = new JsonObject();
             foreach (string name in names)
             {
-                var selection = new JsonObject { ["tm:ref"] = $"{resourceId}#/{mapName}/{name}" };
+                var selection = new JsonObject { ["wot:ref"] = $"{resourceId}#/{mapName}/{name}" };
                 if (semanticType is not null)
                 {
                     selection["@type"] = semanticType;
@@ -180,10 +180,10 @@ namespace Opc.Ua.WotCon.Tests.Samples
             {
                 sources.Add(new JsonObject
                 {
-                    ["uav:sourceName"] = source,
+                    ["wot:sourceName"] = source,
                     ["href"] = source,
                     ["type"] = "application/td+json",
-                    ["uav:routing"] = "source"
+                    ["wot:routing"] = "source"
                 });
             }
             return new JsonObject
@@ -194,22 +194,23 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     new JsonObject
                     {
                         ["tm"] = "https://www.w3.org/2019/wot/tm#",
+                        ["wot"] = "http://opcfoundation.org/UA/WoT#",
                         ["ua"] = "http://opcfoundation.org/UA/",
                         ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/"
                     }
                 },
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["base"] = ProjectionDocumentBase,
                 ["id"] = $"urn:opcfoundation.org:UA:WotAggregation:Asset:{pumpName}" +
                     (group == "Asset" ? string.Empty : ":" + group),
                 ["title"] = group is "Members" or "Asset" ? $"{pumpName} {group}" : group,
-                ["uav:scenario"] = "urn:opcfoundation.org:UA:WotAggregation:AssetManagement",
+                ["wot:scenario"] = "urn:opcfoundation.org:UA:WotAggregation:AssetManagement",
                 ["securityDefinitions"] = new JsonObject
                 {
                     ["nosec_sc"] = new JsonObject { ["scheme"] = "nosec" }
                 },
                 ["security"] = "nosec_sc",
-                ["uav:projects"] = sources
+                ["wot:projects"] = sources
             };
         }
 

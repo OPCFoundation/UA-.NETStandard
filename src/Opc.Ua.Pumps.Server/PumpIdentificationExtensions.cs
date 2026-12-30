@@ -21,6 +21,12 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Restores AssetId, ComponentName and Location before enabling client writes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="pump"/> is <see langword="null"/>;
+        /// <paramref name="runtime"/> is <see langword="null"/>;
+        /// <paramref name="store"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// ProductInstanceUri must be configured and unique in this owner. Persisted values override the
         /// configured nameplate defaults. Manufacturer-owned fields and ProductInstanceUri remain read-only.

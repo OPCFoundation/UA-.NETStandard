@@ -4,12 +4,13 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.Companions;
-
-internal sealed partial class CompanionView : UserControl
+namespace UaLens.Plugins.Companions
 {
-    public CompanionView()
+    internal sealed partial class CompanionView : UserControl
     {
-        AvaloniaXamlLoader.Load(this);
+        public CompanionView()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

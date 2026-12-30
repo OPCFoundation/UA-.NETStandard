@@ -184,8 +184,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that fragment logical identifiers reach the provider and verify its definitions.
         /// </summary>
-        /// <param name="answerKind">The answer kind used by this test case.</param>
         /// <param name="expanded">The expanded flag for this test case.</param>
+        /// <param name="answerKind">The answer kind used by this test case.</param>
         [TestCase(false, "matching")]
         [TestCase(true, "matching")]
         [TestCase(false, "substituted")]

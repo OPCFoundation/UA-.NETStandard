@@ -17,7 +17,8 @@ namespace Opc.Ua.Redundancy.Server
             ISystemContext context, AcknowledgeableConditionState target, ByteString payload)
         {
             if (NodeStateSerializer.Deserialize(context, payload) is not BaseObjectState source ||
-                target.TypeDefinitionId.IsNull || source.TypeDefinitionId != target.TypeDefinitionId)
+                target.TypeDefinitionId.IsNull ||
+                source.TypeDefinitionId != target.TypeDefinitionId)
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch,
                     "The native condition type does not match the bound condition.");
@@ -41,8 +42,10 @@ namespace Opc.Ua.Redundancy.Server
             foreach (BaseInstanceState field in children)
             {
                 if (field.NodeClass is not (NodeClass.Variable or NodeClass.Object) ||
-                    (root && (field.BrowseName == BrowseNames.EventId ||
-                        field.BrowseName == BrowseNames.BranchId || field.BrowseName == BrowseNames.EventType)))
+                    (root &&
+                        (field.BrowseName == BrowseNames.EventId ||
+                            field.BrowseName == BrowseNames.BranchId ||
+                        field.BrowseName == BrowseNames.EventType)))
                 {
                     continue;
                 }
@@ -56,10 +59,12 @@ namespace Opc.Ua.Redundancy.Server
                 if (live is BaseVariableState variable && field is BaseVariableState saved)
                 {
                     Variant value = saved.WrappedValue;
-                    if (variable.DataType != saved.DataType || variable.ValueRank != saved.ValueRank ||
-                        (!value.IsNull && TypeInfo.IsInstanceOfDataType(
-                            value, variable.DataType, variable.ValueRank, context.NamespaceUris, context.TypeTable)
-                            .IsUnknown))
+                    if (variable.DataType != saved.DataType ||
+                        variable.ValueRank != saved.ValueRank ||
+                        (!value.IsNull &&
+                            TypeInfo.IsInstanceOfDataType(
+                                value, variable.DataType, variable.ValueRank, context.NamespaceUris, context.TypeTable)
+                                .IsUnknown))
                     {
                         throw ServiceResultException.Create(
                             StatusCodes.BadTypeMismatch,

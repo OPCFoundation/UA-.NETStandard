@@ -1746,6 +1746,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed class HistoryHarness : IDisposable
         {
+            /// <summary>
+            /// Creates a session that dispatches history reads using the supplied stores.
+            /// </summary>
             /// <param name="maxHistory">The session's history continuation point limit.</param>
             /// <param name="store">The persistence store, or null.</param>
             /// <param name="wrapped">Whether the session exposes the built-in store through a wrapper.</param>

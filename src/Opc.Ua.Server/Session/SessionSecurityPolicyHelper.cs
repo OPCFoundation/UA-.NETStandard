@@ -263,5 +263,4 @@ namespace Opc.Ua.Server
             this ILogger logger,
             string securityPolicyUri);
     }
-
 }

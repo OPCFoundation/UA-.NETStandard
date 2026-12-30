@@ -253,7 +253,8 @@ namespace Opc.Ua.AutoID.Server
             try
             {
                 identifier = hasIdentifier ? SnapshotDiagnosticData(result.Identifier) : Variant.Null;
-                data = Kind == AutoIdReaderKind.Rfid && rfidSnapshot != null &&
+                data = Kind == AutoIdReaderKind.Rfid &&
+                    rfidSnapshot != null &&
                     (rfidSnapshot.EncodingMask & (uint)RfidAccessResultFields.RWData) != 0
                     ? await FormatDiagnosticDataAsync(rfidSnapshot, cancellationToken).ConfigureAwait(false)
                     : Variant.Null;

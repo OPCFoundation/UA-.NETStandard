@@ -391,6 +391,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     registration.Slot), CancellationToken.None).ConfigureAwait(false);
             }
         }
+
         [Test]
         public async Task PreparedRuntimeNodeSetRemainsHiddenUntilCommitAsync()
         {
@@ -1282,7 +1283,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 Assert.That(
                     ((RuntimeNodeSetNodeManager)registration.NodeManager).GetSemanticProperties(),
                     Has.Count.EqualTo(1));
-                var originalProperties =
+                IReadOnlyDictionary<NodeId, IReadOnlyDictionary<QualifiedName, Variant>> originalProperties =
                     ((RuntimeNodeSetNodeManager)registration.NodeManager).GetSemanticProperties();
                 NodeId semanticOwner = new(
                     kRootNodeId,
@@ -1299,7 +1300,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                     registration.Slot, new RuntimeNodeSetNodeManagerFactory(
                     CreateOptions(generation: 2, semanticValue: 2))), CancellationToken.None).ConfigureAwait(false);
                 registration = Registration(publicationResult17.Registrations[0]);
-                var replacementProperties =
+                IReadOnlyDictionary<NodeId, IReadOnlyDictionary<QualifiedName, Variant>> replacementProperties =
                     ((RuntimeNodeSetNodeManager)registration.NodeManager).GetSemanticProperties();
                 Assert.That(
                     replacementProperties[semanticOwner][semanticPropertyName].GetInt32(),

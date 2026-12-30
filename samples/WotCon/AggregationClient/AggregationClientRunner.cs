@@ -68,8 +68,8 @@ namespace AggregationClient
         /// <summary>
         /// Loads the linked documents, refreshes the registry and exercises the selected pump workflow.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="options">The aggregation client options.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public static async Task<AggregationClientResult> RunAsync(
             AggregationClientOptions options,
             CancellationToken cancellationToken = default)
@@ -147,7 +147,7 @@ namespace AggregationClient
             {
                 return Encoding.UTF8.GetBytes(content);
             }
-            using JsonDocument document = JsonDocument.Parse(content);
+            using var document = JsonDocument.Parse(content);
             using var output = new MemoryStream();
             bool substituted = false;
             using (var writer = new Utf8JsonWriter(output))
@@ -166,7 +166,7 @@ namespace AggregationClient
         {
             try
             {
-                using JsonDocument document = JsonDocument.Parse(content);
+                using var document = JsonDocument.Parse(content);
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
                 {
                     throw new ServiceResultException(
@@ -205,7 +205,7 @@ namespace AggregationClient
         internal static byte[] RewriteDocumentReferences(
             byte[] content, IReadOnlyDictionary<string, string> identities)
         {
-            using JsonDocument document = JsonDocument.Parse(content);
+            using var document = JsonDocument.Parse(content);
             using var output = new MemoryStream();
             using (var writer = new Utf8JsonWriter(output))
             {
@@ -228,7 +228,7 @@ namespace AggregationClient
                         foreach (JsonProperty property in value.EnumerateObject())
                         {
                             writer.WritePropertyName(property.Name);
-                            if ((property.Name == "tm:ref" || link && property.Name == "href") &&
+                            if ((property.Name is "tm:ref" or "wot:ref" || link && property.Name == "href") &&
                                 property.Value.ValueKind == JsonValueKind.String)
                             {
                                 string reference = property.Value.GetString()!;
@@ -238,7 +238,7 @@ namespace AggregationClient
                                     ? identity + (fragment < 0 ? string.Empty : reference[fragment..])
                                     : reference);
                             }
-                            else if (property.Name is "links" or "uav:projects")
+                            else if (property.Name is "links" or "wot:projects")
                             {
                                 WriteValue(property.Value, link: true);
                             }
@@ -285,7 +285,7 @@ namespace AggregationClient
             for (int i = 0; i < documents.Count; i++)
             {
                 WotRegistryDocument document = documents[i];
-                using JsonDocument content = JsonDocument.Parse(document.Content.Memory);
+                using var content = JsonDocument.Parse(document.Content.Memory);
                 string sourceId = content.RootElement.GetProperty("id").GetString() ??
                     throw new InvalidDataException($"Document '{document.ResourceId}' has a null identity.");
                 string groupAlias = document.Kind == WoTDocumentKindEnum.ThingModel
@@ -363,7 +363,7 @@ namespace AggregationClient
             var identities = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (WotRegistryDocument document in documents)
             {
-                using JsonDocument content = JsonDocument.Parse(document.Content.Memory);
+                using var content = JsonDocument.Parse(document.Content.Memory);
                 identities.Add(document.ResourceId, content.RootElement.GetProperty("id").GetString()!);
             }
             for (int i = 0; i < documents.Length; i++)
@@ -394,7 +394,8 @@ namespace AggregationClient
                     {
                         WriteForms(writer, member.Value, options, ref substituted);
                     }
-                    else if (documentRoot && member.Name is "properties" or "actions" or "events" &&
+                    else if (documentRoot &&
+                        member.Name is "properties" or "actions" or "events" &&
                         member.Value.ValueKind == JsonValueKind.Object)
                     {
                         writer.WriteStartObject();
@@ -570,7 +571,7 @@ namespace AggregationClient
                 Opc.Ua.ObjectIds.ObjectsFolder, cancellationToken).ConfigureAwait(false);
             foreach (ReferenceDescription child in children)
             {
-                NodeId nodeId = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var nodeId = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                 if (nodeId == expected)
                 {
                     return nodeId;

@@ -147,7 +147,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 values[CoreIndex("SourceNode")] = new Variant(NodeId.Null);
             }
-            WotCapturedEvent captured = WotCapturedEvent.Capture(
+            var captured = WotCapturedEvent.Capture(
                 source, WotCapturedEvent.RequiredSelectClauses, values);
             using (Assert.EnterMultipleScope())
             {
@@ -207,7 +207,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var source = new WotEventSource(binding);
             Variant[] values = CoreValues();
             values[CoreIndex(field == "ConditionId" ? string.Empty : field)] = Variant.Null;
-            WotCapturedEvent captured = WotCapturedEvent.Capture(
+            var captured = WotCapturedEvent.Capture(
                 source, WotCapturedEvent.RequiredSelectClauses, values);
             bool present = field switch
             {
@@ -303,7 +303,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Variant[] values = CoreValues();
             string path = field is "ConditionId" or "NullConditionId" ? string.Empty : field;
             values[CoreIndex(path)] = field == "NullConditionId" ? new Variant(NodeId.Null) : Variant.Null;
-            WotCapturedEvent captured = WotCapturedEvent.Capture(
+            var captured = WotCapturedEvent.Capture(
                 source, WotCapturedEvent.RequiredSelectClauses, values);
             var context = new SystemContext(NUnitTelemetryContext.Create())
             {
@@ -346,7 +346,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private static Mock<ISessionBinding> SourceBinding()
         {
             var provider = new Mock<ISessionBinding>();
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, SourceNamespace]);
             provider.SetupGet(value => value.Endpoint).Returns(new EndpointDescription
             {

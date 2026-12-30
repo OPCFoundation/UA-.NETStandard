@@ -1056,6 +1056,7 @@ static void ConfigureArmController(IIntentControllerBuilder controller)
         .WithOperationalMode(OperationalModeEnum.AutomaticExternal)
         .WithReady(true)
         .WithMaxQueueDepth(8)
+        .WithResultRetention(minimumDurationMilliseconds: 60000, maxOperations: 128, maxMissions: 32)
         .Accepts<JointMoveIntentDataType>()
         .Accepts<LinearMoveIntentDataType>()
         .Accepts<CircularMoveIntentDataType>()
@@ -1347,8 +1348,13 @@ A mission builder emits the same `IntentDataType` structures used for single sub
 steps form the base; unreleased steps form the horizon. A horizon update replaces the unreleased
 suffix while preserving the released prefix.
 
+Leave `MissionId` empty to let the controller choose an unused identifier. Use the returned
+`MissionId` on that controller for updates and cancellation. A supplied ID that the controller
+still holds returns `ParameterInvalid`, even after the mission finishes. Reuse it only after
+the old mission has been removed. Another controller can hold the same ID independently.
+
 ```csharp
-MissionDataType mission = RobotIntentBuilder.Mission("tray-42")
+MissionDataType mission = RobotIntentBuilder.Mission()
     .WithMissionUpdateId(1)
     .ReleasedStep("approach", RobotIntentBuilder
         .LinearMove(RobotIntentBuilder.Pose(0.40, -0.20, 0.90, 0, 0, 0, 1, "world"), 0.2)
@@ -1382,7 +1388,7 @@ ArrayOf<MissionStepDataType> revisedHorizon = new[]
 }.ToArrayOf();
 
 MissionUpdateOutcome update =
-    await controller.UpdateMissionAsync("tray-42", 2, revisedHorizon, ct);
+    await controller.UpdateMissionAsync(submitted.MissionId, 2, revisedHorizon, ct);
 switch (update.Result)
 {
     case MissionUpdateResultEnum.Accepted:
@@ -1394,7 +1400,7 @@ switch (update.Result)
         Console.WriteLine("The update changed a released step; rebuild from the current base.");
         break;
     case MissionUpdateResultEnum.UnknownMission:
-        Console.WriteLine("The mission has already ended or was never admitted.");
+        Console.WriteLine("This controller does not hold that mission.");
         break;
     case MissionUpdateResultEnum.Rejected:
         Console.WriteLine(update.Message.Text);
@@ -1454,6 +1460,36 @@ if (handle.Current.ExecutionState == ExecutionStateEnum.Retriable)
 
 `Pause` stops queue dispatch only. An intent that is already executing keeps reporting `Executing`;
 `Resume` lets queued work start again.
+
+### Result retention and client deletion
+
+Read the controller's `MinimumResultRetentionDuration` before relying on a reconnect window.
+The example above shows the defaults. The duration must be finite and positive. It stays fixed
+until restart. Each intent, retry and mission starts its own interval when it reaches `Halted`,
+including a mission cancelled before its first step. An authorized session can read the complete
+`Result` and `FinalResultData/Result` even after the submitting session closes.
+
+For recovery after a lost response, record the controller, a fresh nonempty `IntentId` and the
+submitting session's `SessionId` before calling `SubmitIntent`. Browse `Intents` via `Organizes`
+and match both `IntentId` and `SubmittingSessionId`. A missing match does not prove the request
+was refused or never executed. Do not resubmit on that assumption. Results need not survive a
+server restart.
+
+`AutoDelete` is false and `Deletable` is true. Expiry alone neither removes an invocation nor
+releases its identifier. An authorized client uses `DeleteNodes` on the invocation itself after
+the interval, not on a folder or a result variable. Deleting a mission does not delete its steps
+or make them eligible for client `Retry`. A mission reserves its identifier on that controller.
+An intent reserves its identifier across the server, as does any held retry naming it in
+`PreviousIntentId`. After reuse, matching identifiers alone do not establish historical identity.
+
+The two positive storage limits count held invocations, not queue entries. The host reserves
+space for mission steps and their possible automatic retries before committing a mission or
+horizon update. It releases unused reservations when the mission ends. Arrange for an authorized
+client to retire old results; the host never evicts them under pressure. If it cannot allocate
+the necessary slots, this implementation reports a `Bad_ResourceUnavailable` operation error
+before creating an invocation. This is a local resource limit, **not** a draft-defined Robot
+Intent refusal or a use of `QueueFull`. The draft does not specify an interoperable admission
+outcome for exhausted result storage.
 
 ### Pose maths
 

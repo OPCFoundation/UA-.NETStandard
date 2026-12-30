@@ -114,7 +114,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (SoftwareUpdateAdminRoleId.IsNull || SoftwareUpdateAdminRoleId.ServerIndex != 0 ||
+            if (SoftwareUpdateAdminRoleId.IsNull ||
+                SoftwareUpdateAdminRoleId.ServerIndex != 0 ||
                 string.IsNullOrEmpty(SoftwareUpdateAdminRoleId.NamespaceUri))
             {
                 throw new ServiceResultException(

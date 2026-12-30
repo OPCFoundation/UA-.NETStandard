@@ -197,18 +197,21 @@ internal sealed class AlarmCommandAdapter
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(command.Condition);
-        if (command.Condition.Key.ConditionId.IsNull || command.Condition.EventId.IsNull ||
+        if (command.Condition.Key.ConditionId.IsNull ||
+            command.Condition.EventId.IsNull ||
             command.Condition.EventId.Length is 0 or > AlarmLimits.EventIdLength)
         {
             throw new ArgumentException("A real ConditionId and its latest EventId are required.", nameof(command));
         }
-        if (command.Comment is null || command.Comment.Length > AlarmLimits.TextLength ||
+        if (command.Comment is null ||
+            command.Comment.Length > AlarmLimits.TextLength ||
             (command.Operation == AlarmOperationKind.AddComment && string.IsNullOrWhiteSpace(command.Comment)))
         {
             throw new ArgumentException("Enter a comment of at most 2048 characters.", nameof(command));
         }
         if (command.Operation == AlarmOperationKind.TimedShelve &&
-            (!double.IsFinite(command.ShelvingMilliseconds) || command.ShelvingMilliseconds is <= 0 or > 86400000 ||
+            (!double.IsFinite(command.ShelvingMilliseconds) ||
+                command.ShelvingMilliseconds is <= 0 or > 86400000 ||
                 (command.Condition.MaxTimeShelved is > 0 &&
                     command.ShelvingMilliseconds > command.Condition.MaxTimeShelved)))
         {
@@ -224,8 +227,10 @@ internal sealed class AlarmCommandAdapter
 
     private NodeId Resolve(BrowsePathResult result)
     {
-        if (StatusCode.IsBad(result.StatusCode) || result.Targets.Count != 1 ||
-            result.Targets[0].RemainingPathIndex != uint.MaxValue || result.Targets[0].TargetId.ServerIndex != 0)
+        if (StatusCode.IsBad(result.StatusCode) ||
+            result.Targets.Count != 1 ||
+            result.Targets[0].RemainingPathIndex != uint.MaxValue ||
+            result.Targets[0].TargetId.ServerIndex != 0)
         {
             return NodeId.Null;
         }
@@ -239,18 +244,23 @@ internal sealed class AlarmCommandAdapter
         if (executable.StatusCode == StatusCodes.BadUserAccessDenied ||
             userExecutable.StatusCode == StatusCodes.BadUserAccessDenied ||
             (StatusCode.IsGood(userExecutable.StatusCode) &&
-                userExecutable.WrappedValue.TryGetValue(out bool userCanExecute) && !userCanExecute))
+                userExecutable.WrappedValue.TryGetValue(out bool userCanExecute) &&
+                !userCanExecute))
         {
             return (AlarmAvailability.Denied, "UserExecutable is false, or its read was denied for this identity.");
         }
         if (StatusCode.IsGood(executable.StatusCode) &&
-            executable.WrappedValue.TryGetValue(out bool canExecute) && !canExecute)
+            executable.WrappedValue.TryGetValue(out bool canExecute) &&
+            !canExecute)
         {
             return (AlarmAvailability.Unavailable, "The method is not executable in the current server state.");
         }
-        return StatusCode.IsGood(executable.StatusCode) && StatusCode.IsGood(userExecutable.StatusCode) &&
-            executable.WrappedValue.TryGetValue(out bool enabled) && enabled &&
-            userExecutable.WrappedValue.TryGetValue(out bool authorized) && authorized
+        return StatusCode.IsGood(executable.StatusCode) &&
+            StatusCode.IsGood(userExecutable.StatusCode) &&
+            executable.WrappedValue.TryGetValue(out bool enabled) &&
+            enabled &&
+            userExecutable.WrappedValue.TryGetValue(out bool authorized) &&
+            authorized
             ? (AlarmAvailability.Supported, "The instance method is present, Executable and UserExecutable.")
             : (AlarmAvailability.Unknown, "Method executable/permission evidence is unavailable.");
     }

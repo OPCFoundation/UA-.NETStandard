@@ -14,6 +14,9 @@ namespace Opc.Ua.Server.Fluent
         /// Registers an asynchronous callback for successfully created
         /// monitored-item batches.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static INodeManagerBuilder OnMonitoredItemsCreated(
             this INodeManagerBuilder builder,
             MonitoredItemsBatchHandler handler)
@@ -35,6 +38,9 @@ namespace Opc.Ua.Server.Fluent
         /// Registers an asynchronous callback for successfully deleted
         /// monitored-item batches.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static INodeManagerBuilder OnMonitoredItemsDeleted(
             this INodeManagerBuilder builder,
             MonitoredItemsBatchHandler handler)

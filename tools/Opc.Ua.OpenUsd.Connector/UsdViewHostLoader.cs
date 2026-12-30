@@ -25,6 +25,7 @@ namespace Opc.Ua.OpenUsd.Connector
     {
 #if NET8_0_OR_GREATER
         private const string ViewerAssemblyName = "Opc.Ua.OpenUsd.Connector.Viewer";
+
         private const string ViewerTypeName =
             "Opc.Ua.OpenUsd.Connector.Viewer.OpenUsdViewHost";
 #endif

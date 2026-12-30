@@ -132,5 +132,4 @@ namespace Opc.Ua.Security
             string implementationInfo,
             string secureChannelId);
     }
-
 }

@@ -12,8 +12,8 @@ using IntentViewerClient;
 using NUnit.Framework;
 using Opc.Ua;
 using Opc.Ua.OpenUsd.Client;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.RobotIntent;
 using Robotics.IntentEnabledRobot;
 using Robotics.IntentEnabledRobot.Kinematics;
@@ -72,7 +72,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         [Test]
         public void IntentViewerHonorsExplicitHttpMcpTransportWithView()
         {
-            IntentViewerOptions options = IntentViewerOptions.Parse(["--view", "--transport", "http", "--port", "5201"]);
+            var options = IntentViewerOptions.Parse(["--view", "--transport", "http", "--port", "5201"]);
             IntentViewerMcpTransportSelection selection = options.SelectMcpTransport();
 
             Assert.Multiple(() =>

@@ -148,5 +148,4 @@ namespace Opc.Ua.Redundancy.Server
             Message = "Could not refresh authenticated redundant peer status. Retrying after the refresh interval.")]
         public static partial void PeerStatusRefreshFailed(this ILogger logger, Exception exception);
     }
-
 }

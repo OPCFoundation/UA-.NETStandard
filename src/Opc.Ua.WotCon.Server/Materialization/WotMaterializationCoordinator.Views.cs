@@ -24,10 +24,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static void AddPreparedSourceCorrelation(UANodeSet nodeSet, ExpandedNodeId root, WotResource resource)
         {
             var namespaces = new NamespaceTable([Ua.Namespaces.OpcUa, .. nodeSet.NamespaceUris ?? []]);
-            NodeId rootId = ExpandedNodeId.ToNodeId(root, namespaces);
+            var rootId = ExpandedNodeId.ToNodeId(root, namespaces);
             UANode? node = nodeSet.Items?.SingleOrDefault(candidate =>
-                NodeId.Parse(candidate.NodeId ?? throw new ServiceResultException(
-                    StatusCodes.BadNodeIdInvalid, "A converted source Node has no identity.")) == rootId);
+                NodeId.Parse(candidate.NodeId ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadNodeIdInvalid, "A converted source Node has no identity.")) == rootId);
             if (rootId.IsNull || node is null)
             {
                 throw new ServiceResultException(
@@ -39,7 +40,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             string typeId = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, namespaces).ToString();
             string targetId = resourceId.ToString();
             if (node.References?.Any(reference => !reference.IsForward &&
-                reference.ReferenceType == typeId && reference.Value == targetId) != true)
+                reference.ReferenceType == typeId &&
+                reference.Value == targetId) != true)
             {
                 node.References =
                 [

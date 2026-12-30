@@ -420,7 +420,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using MonitoredItem item = fixture.CreateItem();
             item.AsEvent().QueueEvent(new EventFieldList { EventFields = [s_id] });
             var notifications = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, notifications, 8);
 
             Assert.That(notifications, Has.Count.EqualTo(1), "Legacy native output must not be silently dropped.");
@@ -457,7 +457,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using MonitoredItem item = fixture.CreateItem();
             item.AsEvent().QueueEvent(Event(s_id));
             var notifications = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Has.Count.EqualTo(1));
             QueuedEvent fields = WithChangedFields(notifications.Dequeue(), [s_otherId]);
@@ -483,7 +483,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             await EventManager.ReportEventAsync(unowned, nodeManager.Object, [item.AsEvent()]).ConfigureAwait(false);
 
             var notifications = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Is.Empty, "A rejected receiver must not queue an unowned occurrence.");
             AssertStatus(() => item.AsEvent().QueueEvent(unowned), StatusCodes.BadSecurityChecksFailed);
@@ -537,7 +537,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             item.AsEvent().QueueEvent(Event(s_otherId));
             var notifications = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, notifications, 8);
             Assert.That(notifications, Has.Count.EqualTo(1));
             Assert.That(notifications.Peek().EventFields[0].TryGetValue(out ByteString id), Is.True);
@@ -612,7 +612,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var fixture = new IdentityFixture(1);
             using MonitoredItem item = fixture.CreateItem();
             Queue<QueuedEvent> published = PublishOccurrence(fixture, item);
-            SentMessageQueue restored = SentMessageQueue.CreateRestored(
+            var restored = SentMessageQueue.CreateRestored(
                 () => 1, 4, null,
                 fixture.Context.Telemetry.CreateLogger<EventIdentityAdmissionTests>(),
                 [NewMessage(NewQueue(4), published)],
@@ -879,7 +879,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static void PublishAndKeepIdentity(IdentityFixture fixture, MonitoredItem item)
         {
             var published = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             Assert.That(published.Peek().EventFields[0].TryGetValue(out ByteString id), Is.True);
@@ -902,7 +902,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             EnqueueProjectedOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             return published;
@@ -945,7 +945,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             QueueNativeOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             return NewLeasedMessage(queue, published, out rented);
@@ -1025,7 +1025,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             EnqueueProjectedOccurrence(fixture, item);
             var published = new Queue<QueuedEvent>();
-            using var context = NewContext();
+            using OperationContext context = NewContext();
             item.AsEvent().Publish(context, published, 8);
             Assert.That(published, Has.Count.EqualTo(1));
             var sent = new SentMessageQueue(
@@ -1129,7 +1129,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         }
                     ]
                 };
-                using var context = NewContext();
+                using OperationContext context = NewContext();
                 return (MonitoredItem)Manager.CreateMonitoredItem(
                     context, new Mock<IAsyncNodeManager>().Object, null!, 1, new MonitoredItemIdFactory(),
                     TimestampsToReturn.Neither, 0, request, filter, false);

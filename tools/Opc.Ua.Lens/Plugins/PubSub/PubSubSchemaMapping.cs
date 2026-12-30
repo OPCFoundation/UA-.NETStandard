@@ -67,7 +67,8 @@ namespace UaLens.Plugins.PubSub
             {
                 reads.Add(new ReadValueId
                 {
-                    NodeId = VariableIds.Server_NamespaceArray, AttributeId = Attributes.Value
+                    NodeId = VariableIds.Server_NamespaceArray,
+                    AttributeId = Attributes.Value
                 });
             }
             ArrayOf<DataValue> result = await m_session.ReadAsync([.. reads], cancellationToken).ConfigureAwait(false);

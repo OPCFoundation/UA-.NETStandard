@@ -41,6 +41,9 @@ namespace Opc.Ua.Machinery.Server.Results
         /// Whether the result is entering the store rather than leaving it;
         /// only the wording of the error depends on it.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void Validate(MachineryResult result, bool onIngestion)
         {
             if (result == null)

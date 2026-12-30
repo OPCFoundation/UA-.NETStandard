@@ -113,6 +113,72 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// Verifies that the event of a later change waits for the notification an async setter still runs.
+        /// </summary>
+        /// <param name="setter">The setter under test.</param>
+        [TestCase("enable")]
+        [TestCase("severity")]
+        [TestCase("acknowledged")]
+        [TestCase("confirmed")]
+        [TestCase("active")]
+        [TestCase("shelving")]
+        [TestCase("silence")]
+        [TestCase("latched")]
+        [CancelAfter(30_000)]
+        public async Task EventWaitsForTheNotificationOfAnAsyncSetterAsync(string setter)
+        {
+            AlarmConditionState alarm = CreateAlarmWithNestedStates();
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetConfirmedState(m_context, false);
+            alarm.ShelvingState = new ShelvedStateMachineState(alarm);
+            alarm.ShelvingState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ShelvingState), default, false);
+            alarm.ShelvingState.UnshelveTime =
+                PropertyState<double>.With<VariantBuilder>(alarm.ShelvingState);
+            alarm.SetShelvingState(m_context, false, false, 0);
+            alarm.SetEnableState(m_context, setter != "enable");
+            int events = 0;
+            alarm.SetAreEventsMonitored(m_context, true, false);
+            alarm.OnReportEvent = (_, _, _) => events++;
+            (NodeState node, Func<ValueTask> operation) = setter switch
+            {
+                "enable" => ((NodeState)alarm.EnabledState!.Id!,
+                    (Func<ValueTask>)(() => alarm.SetEnableStateAsync(m_context, true))),
+                "severity" => (alarm.Severity!, () => alarm.SetSeverityAsync(m_context, EventSeverity.High)),
+                "acknowledged" => (alarm.AckedState!.Id!, () => alarm.SetAcknowledgedStateAsync(m_context, true)),
+                "confirmed" => (alarm.ConfirmedState.Id!, () => alarm.SetConfirmedStateAsync(m_context, true)),
+                "active" => (alarm.ActiveState!.Id!, () => alarm.SetActiveStateAsync(m_context, true)),
+                "shelving" => (alarm.ShelvingState.CurrentState!.Id!,
+                    () => alarm.SetShelvingStateAsync(m_context, true, true, 0)),
+                "silence" => (alarm.SilenceState!.Id!, () => alarm.SetSilenceStateAsync(m_context, false)),
+                "latched" => (alarm.LatchedState!.Id!, () => alarm.SetLatchedStateAsync(m_context, true)),
+                _ => throw new ArgumentOutOfRangeException(nameof(setter))
+            };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            node.StateChangedAsync += async (_, _, _, _) =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            };
+
+            Task update = operation().AsTask();
+            await entered.Task.ConfigureAwait(false);
+            await alarm.ReportChangeAsync(m_context, () =>
+            {
+                alarm.Message!.Value = LocalizedText.From("changed");
+                return true;
+            }).ConfigureAwait(false);
+
+            Assert.That(events, Is.Zero, "the state-change sink did not get the state yet");
+            release.SetResult(true);
+            await update.ConfigureAwait(false);
+            Assert.That(events, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// Verifies async enable updates commit state, await notification, and bypass the sync override.
         /// </summary>
         [Test]
@@ -687,7 +753,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 throw new AggregateException("The test and its cleanup both failed.", failures);
             }
 
-            List<Exception> distinctFailures = cleanupFailures
+            var distinctFailures = cleanupFailures
                 .Where((failure, index) => !cleanupFailures.Take(index)
                     .Any(previous => ReferenceEquals(previous, failure)))
                 .ToList();
@@ -1968,6 +2034,31 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
             // Verify that change masks were cleared (indicating subscribers were notified)
             Assert.That(alarm.ActiveState.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
+        }
+
+        /// <summary>
+        /// The handlers of an awaited activation see all of its changes.
+        /// </summary>
+        [Test]
+        public async Task SetActiveStateAsyncIsOneTransitionAsync()
+        {
+            var alarm = new AlarmConditionState(m_telemetry, null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.AddLatchedState(m_context);
+            alarm.AddSilenceState(m_context);
+            alarm.SetSilenceState(m_context, true);
+            var active = new List<bool>();
+            alarm.LatchedState!.OnStateChangedAsync = (_, _, _, _) =>
+            {
+                active.Add(alarm.ActiveState!.Id!.Value && !alarm.SilenceState!.Id!.Value);
+                return default;
+            };
+
+            await alarm.SetActiveStateAsync(m_context, true).ConfigureAwait(false);
+
+            Assert.That(active, Is.Not.Empty);
+            Assert.That(active, Has.All.True);
+            Assert.That(alarm.LatchedState.Id!.Value, Is.True);
         }
 
         /// <summary>

@@ -409,7 +409,7 @@ namespace Opc.Ua.Client.FileSystem
                     StatusCodes.BadUnexpectedError,
                     "The file transfer path did not resolve to exactly one complete local node.");
             }
-            NodeId node = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, session.MessageContext.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, session.MessageContext.NamespaceUris);
             if (node.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);

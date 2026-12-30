@@ -93,6 +93,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Restores the retained application and signing key before resuming an existing request.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask RestoreSigningRequestAsync(
             PullDcaSigningBinding binding,
             CancellationToken cancellationToken = default)
@@ -155,8 +158,10 @@ namespace OnboardingDevice
             {
                 throw new ArgumentNullException(nameof(credentials));
             }
-            if (binding.ApplicationId.IsNull || m_applicationId.IsNull ||
-                binding.ApplicationId != m_applicationId || binding.AttemptId == Guid.Empty)
+            if (binding.ApplicationId.IsNull ||
+                m_applicationId.IsNull ||
+                binding.ApplicationId != m_applicationId ||
+                binding.AttemptId == Guid.Empty)
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }

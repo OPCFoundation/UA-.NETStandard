@@ -130,7 +130,7 @@ namespace Opc.Ua.AI.Inference
                 };
             }
 
-            InferenceParameters parameters = InferenceParameters.Parse(request.Parameters);
+            var parameters = InferenceParameters.Parse(request.Parameters);
             var options = new ChatOptions
             {
                 ModelId = request.Model,
@@ -139,7 +139,7 @@ namespace Opc.Ua.AI.Inference
                 TopP = parameters.TopP
             };
 
-            using var timeout = request.Timeout > TimeSpan.Zero
+            using CancellationTokenSource? timeout = request.Timeout > TimeSpan.Zero
                 ? new CancellationTokenSource(request.Timeout)
                 : null;
             using CancellationTokenSource? linked = timeout == null
@@ -209,7 +209,7 @@ namespace Opc.Ua.AI.Inference
 
         private static BackendModel[] BuildDefaultCatalogue(IChatClient client)
         {
-            ChatClientMetadata? metadata = client.GetService(typeof(ChatClientMetadata)) as ChatClientMetadata;
+            var metadata = client.GetService(typeof(ChatClientMetadata)) as ChatClientMetadata;
             string? id = metadata?.DefaultModelId;
             if (string.IsNullOrEmpty(id))
             {
@@ -236,7 +236,7 @@ namespace Opc.Ua.AI.Inference
                 return messages;
             }
 
-            using JsonDocument document = JsonDocument.Parse(payload.ToArray());
+            using var document = JsonDocument.Parse(payload.ToArray());
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 !document.RootElement.TryGetProperty("messages", out JsonElement array) ||
                 array.ValueKind != JsonValueKind.Array)

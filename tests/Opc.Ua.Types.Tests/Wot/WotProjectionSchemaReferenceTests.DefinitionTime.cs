@@ -18,15 +18,13 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that host prefix namespace is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
-        public async Task HostPrefixNamespaceIsBoundWhenDefined(
-            [Values] bool before, [Values] bool objectForm,
-            [Values("@type", "uav:semanticId")] string annotation)
+        public async Task HostPrefixNamespaceIsBoundWhenDefined([Values] bool before, [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 DefinitionTimePrefix("a", "https://first.test/ns/", objectForm));
             if (before)
             {
@@ -38,27 +36,27 @@ namespace Opc.Ua.Types.Tests.Wot
                 contexts.Add(DefinitionTimePrefix("g", "a:", objectForm));
             }
             plan["@context"] = contexts;
-            plan["properties"]!["reading"]![annotation] = "g:Signal";
+            plan["properties"]!["reading"]!["@type"] = "g:Signal";
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, ContextReviewSource())
                 .ConfigureAwait(false);
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, annotation,
+            AssertDefinitionTimeAnnotation(view,
                 before ? "https://first.test/ns/Signal" : "https://second.test/ns/Signal");
         }
 
         /// <summary>
         /// Verifies that host term alias is bound when defined.
         /// </summary>
-        /// <param name="objectForm">The object-form flag for this test case.</param>
         /// <param name="before">The before flag for this test case.</param>
+        /// <param name="objectForm">The object-form flag for this test case.</param>
         [Test]
         public async Task HostTermAliasIsBoundWhenDefined([Values] bool before, [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 new JsonObject { ["Kind"] = "https://first.test/ns/Signal" });
             var alias = new JsonObject
             {
@@ -81,7 +79,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, "@type",
+            AssertDefinitionTimeAnnotation(view,
                 before ? "https://first.test/ns/Signal" : "https://second.test/ns/Signal");
         }
 
@@ -95,7 +93,7 @@ namespace Opc.Ua.Types.Tests.Wot
             [Values] bool objectForm)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts();
+            JsonArray contexts = DefinitionTimeContexts();
             if (ordering == "after-rebind")
             {
                 contexts.Add(DefinitionTimePrefix("urn", "https://second.test/ns/", objectForm));
@@ -127,7 +125,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "after-rebind" => "https://second.test/ns/host:Signal",
                 _ => "https://first.test/ns/host:Signal"
             };
-            AssertDefinitionTimeAnnotation(view, "@type", expected);
+            AssertDefinitionTimeAnnotation(view, expected);
         }
 
         /// <summary>
@@ -149,7 +147,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, "@type", "https://first.test/ns/Signal");
+            AssertDefinitionTimeAnnotation(view, "https://first.test/ns/Signal");
         }
 
         /// <summary>
@@ -170,7 +168,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, "@type", "https://second.test/ns/Signal");
+            AssertDefinitionTimeAnnotation(view, "https://second.test/ns/Signal");
         }
 
         /// <summary>
@@ -225,7 +223,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, "@type",
+            AssertDefinitionTimeAnnotation(view,
                 urn ? "urn:host:Signal" : "https://first.test/ns/Signal");
         }
 
@@ -237,7 +235,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task SelfRestatedTermRetainsDefinitionTimePrefix([Values] bool rebind)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(
+            JsonArray contexts = DefinitionTimeContexts(
                 new JsonObject { ["h"] = "https://first.test/ns/" },
                 new JsonObject { ["h:Signal"] = new JsonObject { ["@id"] = "h:Signal" } });
             if (rebind)
@@ -252,7 +250,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view, "@type", "https://first.test/ns/Signal");
+            AssertDefinitionTimeAnnotation(view, "https://first.test/ns/Signal");
         }
 
         [TestCase("title")]
@@ -311,7 +309,7 @@ namespace Opc.Ua.Types.Tests.Wot
             [Values("none", "absolute", "null")] string term)
         {
             JsonObject plan = Plan();
-            var contexts = DefinitionTimeContexts(new JsonObject { ["Signal"] = "https://earlier.test/Signal" });
+            JsonArray contexts = DefinitionTimeContexts(new JsonObject { ["Signal"] = "https://earlier.test/Signal" });
             contexts.Add(barrier == "context"
                 ? JsonValue.Create("https://unacquired.test/context.jsonld")
                 : new JsonObject { ["@import"] = "https://unacquired.test/context.jsonld" });
@@ -334,7 +332,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 return;
             }
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            AssertDefinitionTimeAnnotation(view.Required(), "@type", "https://host.test/Signal");
+            AssertDefinitionTimeAnnotation(view.Required(), "https://host.test/Signal");
         }
 
         /// <summary>
@@ -363,7 +361,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             if (alias)
             {
-                AssertDefinitionTimeAnnotation(view.Required(), "@type", "https://other.example/Signal");
+                AssertDefinitionTimeAnnotation(view.Required(), "https://other.example/Signal");
             }
             else
             {
@@ -393,18 +391,11 @@ namespace Opc.Ua.Types.Tests.Wot
             };
         }
 
-        private static void AssertDefinitionTimeAnnotation(WotDocument view, string annotation, string expected)
+        private static void AssertDefinitionTimeAnnotation(WotDocument view, string expected)
         {
-            JsonElement value = view.Properties["reading"].GetProperty(annotation);
-            if (annotation == "@type")
-            {
-                Assert.That(value.EnumerateArray().Select(item => item.GetString()),
-                    Is.EquivalentTo(["uav:variable", expected]));
-            }
-            else
-            {
-                Assert.That(value.GetString(), Is.EqualTo(expected));
-            }
+            JsonElement value = view.Properties["reading"].GetProperty("@type");
+            Assert.That(value.EnumerateArray().Select(item => item.GetString()),
+                Is.EquivalentTo(["uav:variable", expected]));
         }
     }
 }

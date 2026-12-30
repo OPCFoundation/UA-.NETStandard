@@ -55,11 +55,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ReceivingInterruptedCallbackCanRetrySameIdAfterRecreation()
         {
-            await using var session = CreateSession();
-            NodeId startMethod = ExpandedNodeId.ToNodeId(
+            await using SessionRequestContextTestContext session = CreateSession();
+            var startMethod = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartSigningRequest,
                 session.MessageContext.NamespaceUris);
-            NodeId finishMethod = ExpandedNodeId.ToNodeId(
+            var finishMethod = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_FinishRequest,
                 session.MessageContext.NamespaceUris);
             int starts = 0;
@@ -102,8 +102,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             PullDcaSigningBinding retained;
             using (var files = new PushRegistrarCheckpointFiles(m_directory))
             {
-                var journal = CreateJournal(files);
-                var connection = CreateConnection(session, journal);
+                DevicePullJournal journal = CreateJournal(files);
+                PullDcaConnection connection = CreateConnection(session, journal);
                 NodeId requestId = await connection.StartWithEvidenceAsync(
                     m_binding.ApplicationId, m_binding.Profile, m_binding.SigningRequest,
                     m_binding.SigningKeyCertificate, CancellationToken.None).ConfigureAwait(false);
@@ -119,15 +119,15 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(retained.RegistrarChannelCertificate.ToArray(),
                     Is.EqualTo(m_binding.RegistrarChannelCertificate.ToArray()));
 
-                var entered = Barrier();
-                var release = Barrier();
+                TaskCompletionSource<bool> entered = Barrier();
+                TaskCompletionSource<bool> release = Barrier();
                 var interrupted = new IOException("The Finish result was interrupted before journal publication.");
                 Task<PullDcaCertificateReceipt> first = journal.GetOrCreateAsync(
                     retained.Registrar, retained.ApplicationId, retained.RequestId, retained.Profile,
                     async ct =>
                     {
                         Interlocked.Increment(ref callbacks);
-                        var (certificate, issuers) = await connection.FinishAsync(
+                        (ByteString certificate, ArrayOf<ByteString> issuers) = await connection.FinishAsync(
                             retained.ApplicationId, retained.RequestId, ct).ConfigureAwait(false);
                         AssertReceipt(new PullDcaCertificateReceipt(certificate, issuers), m_receipt);
                         entered.TrySetResult(true);
@@ -157,11 +157,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
 
             using var reopened = new PushRegistrarCheckpointFiles(m_directory);
-            var resumed = CreateJournal(reopened);
-            await using var resumedSession = CreateSession();
+            DevicePullJournal resumed = CreateJournal(reopened);
+            await using SessionRequestContextTestContext resumedSession = CreateSession();
             resumedSession.Handler = session.Handler;
             Assert.That(resumedSession.Channel.Object, Is.Not.SameAs(session.Channel.Object));
-            var resumedConnection = CreateConnection(resumedSession, resumed);
+            PullDcaConnection resumedConnection = CreateConnection(resumedSession, resumed);
             ServiceResultException? duplicateStart = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await resumedConnection.StartWithEvidenceAsync(
                     retained.ApplicationId, retained.Profile, retained.SigningRequest,
@@ -182,7 +182,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 async ct =>
                 {
                     Interlocked.Increment(ref callbacks);
-                    var (certificate, issuers) = await resumedConnection.FinishAsync(
+                    (ByteString certificate, ArrayOf<ByteString> issuers) = await resumedConnection.FinishAsync(
                         retained.ApplicationId, retained.RequestId, ct).ConfigureAwait(false);
                     return new PullDcaCertificateReceipt(certificate, issuers);
                 }).ConfigureAwait(false);
@@ -201,10 +201,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ReceivingPendingRollsBackAndCanRetrySameRequest()
         {
             using var files = new PushRegistrarCheckpointFiles(m_directory);
-            var journal = CreateJournal(files);
+            DevicePullJournal journal = CreateJournal(files);
             await PrepareStartedAsync(journal, m_binding).ConfigureAwait(false);
-            var entered = Barrier();
-            var release = Barrier();
+            TaskCompletionSource<bool> entered = Barrier();
+            TaskCompletionSource<bool> release = Barrier();
             int callbacks = 0;
             Task<PullDcaCertificateReceipt> pending = journal.GetOrCreateAsync(
                 m_binding.Registrar, m_binding.ApplicationId, m_binding.RequestId, m_binding.Profile,
@@ -256,11 +256,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ReceivingCancellationRemainsRetryable()
         {
             using var files = new PushRegistrarCheckpointFiles(m_directory);
-            var journal = CreateJournal(files);
+            DevicePullJournal journal = CreateJournal(files);
             await PrepareStartedAsync(journal, m_binding).ConfigureAwait(false);
             using var cancellation = new CancellationTokenSource();
-            var entered = Barrier();
-            var release = Barrier();
+            TaskCompletionSource<bool> entered = Barrier();
+            TaskCompletionSource<bool> release = Barrier();
             CancellationToken observedToken = default;
             int callbacks = 0;
             Task<PullDcaCertificateReceipt> cancelled = journal.GetOrCreateAsync(
@@ -317,7 +317,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new PushRegistrarCheckpointFiles(m_directory);
             var journal = new DevicePullJournal(
                 files, kApplicationUri, kRegistrarUri, m_telemetry, null, requireDispatchReservation: true);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             int starts = 0;
             session.Handler = (request, _) =>
             {
@@ -325,7 +325,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Interlocked.Increment(ref starts);
                 return Reply(Variant.From(m_binding.RequestId));
             };
-            var connection = CreateConnection(session, journal);
+            PullDcaConnection connection = CreateConnection(session, journal);
             ServiceResultException? missing = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await connection.StartWithEvidenceAsync(
                     m_binding.ApplicationId, m_binding.Profile, m_binding.SigningRequest,
@@ -415,10 +415,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 },
                 requireDispatchReservation: true);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            var entered = Barrier();
-            var release = Barrier();
+            TaskCompletionSource<bool> entered = Barrier();
+            TaskCompletionSource<bool> release = Barrier();
             session.Handler = async (_, ct) =>
             {
                 entered.TrySetResult(true);
@@ -429,7 +429,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 }
                 return await Reply(Variant.From(m_binding.RequestId)).ConfigureAwait(false);
             };
-            var connection = CreateConnection(session, journal);
+            PullDcaConnection connection = CreateConnection(session, journal);
             Task<NodeId> starting = connection.StartWithEvidenceAsync(
                 m_binding.ApplicationId, m_binding.Profile, m_binding.SigningRequest,
                 m_binding.SigningKeyCertificate, cancellation.Token).AsTask();
@@ -477,12 +477,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task SelectedIdentityMustMatchDcaStartChannelButNotLaterManagedStart(bool newKeyPair)
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             session.MessageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
-            NodeId provideMethod = ExpandedNodeId.ToNodeId(
+            var provideMethod = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.MethodIds.DeviceRegistrarType_ProvideIdentities,
                 session.MessageContext.NamespaceUris);
-            NodeId startMethod = ExpandedNodeId.ToNodeId(
+            var startMethod = ExpandedNodeId.ToNodeId(
                 newKeyPair
                     ? Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartNewKeyPairRequest
                     : Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartSigningRequest,
@@ -539,10 +539,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task IdentitySelectionUsesTheOfferCapturedBeforeDispatch()
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             session.MessageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
-            var entered = Barrier();
-            var release = Barrier();
+            TaskCompletionSource<bool> entered = Barrier();
+            TaskCompletionSource<bool> release = Barrier();
             ByteString[] identities = [m_binding.ClientChannelCertificate];
             var ticket = new DeviceIdentityTicketType { ProductInstanceUri = "urn:device" };
             session.Handler = async (_, _) =>
@@ -593,12 +593,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task InstalledManagerReadUsesTheRetainedRegistrarAndIssuedClientCertificate(bool resumed)
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             session.MessageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
-            NodeId startMethod = ExpandedNodeId.ToNodeId(
+            var startMethod = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.MethodIds.CertificateDirectoryType_StartSigningRequest,
                 session.MessageContext.NamespaceUris);
-            NodeId managersMethod = ExpandedNodeId.ToNodeId(
+            var managersMethod = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.MethodIds.DeviceRegistrarType_GetManagers, session.MessageContext.NamespaceUris);
             int managerCalls = 0;
             session.Handler = (request, _) =>
@@ -648,7 +648,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("transport-uri")]
         public async Task InstalledManagerReadRejectsChangedChannelBeforeDispatch(string mismatch)
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             session.MessageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             session.Channel.SetupGet(channel => channel.ClientChannelCertificate).Returns(
                 mismatch == "client" ? m_binding.ClientChannelCertificate.ToArray() : m_receipt.Certificate.ToArray());
@@ -697,7 +697,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledManagerReadRejectsSessionReplacementBeforeDispatch()
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             session.MessageContext.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             bool recreated = false;
             session.Channel.SetupGet(channel => channel.ClientChannelCertificate).Returns(() =>
@@ -726,7 +726,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledManagerReadRequiresRetainedBinding()
         {
-            await using var session = CreateSession();
+            await using SessionRequestContextTestContext session = CreateSession();
             var connection = new PullDcaConnection(
                 session.InnerSession, m_binding.Registrar, m_telemetry, 1024, _ => default);
 
@@ -919,7 +919,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .SetIssuer(root)
                 .SetRSAKeySize(2048)
                 .CreateForRSA();
-            ByteString csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(identity));
+            var csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(identity));
             var request = new Pkcs10CertificationRequest(csr.ToArray());
             using Certificate issued = CertificateBuilder.Create(request.Subject)
                 .SetNotBefore(s_notBefore)

@@ -734,6 +734,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .AddComponent<ISessionManager>((server, configuration) =>
                         Sessions = new SystemLifetimeSessions(server, configuration));
             }
+
             /// <summary>
             /// Gets the injected server node manager generation.
             /// </summary>
@@ -804,7 +805,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 await base.OnServerStoppingAsync(cancellationToken).ConfigureAwait(false);
             }
-
 
             /// <summary>Number of admitted owner shutdown attempts.</summary>
             private int m_stopCount;

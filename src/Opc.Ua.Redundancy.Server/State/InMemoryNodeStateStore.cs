@@ -100,14 +100,17 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Requires known in-process backing for the entire store, including all hybrid routes.
         /// </summary>
-        internal static bool HasProcessLocalWrites(ISharedKeyValueStore store) =>
-            HybridSharedKeyValueStore.UsesOnlyInProcessMemory(store);
+        internal static bool HasProcessLocalWrites(ISharedKeyValueStore store)
+        {
+            return HybridSharedKeyValueStore.UsesOnlyInProcessMemory(store);
+        }
 
         /// <summary>
         /// Checks that the same strong authority can enforce grant expiry for every managed write.
         /// </summary>
-        internal static bool HasGuardedWrites(ISharedKeyValueStore store) =>
-            store is IDeadlineGuardedSharedKeyValueStore { SupportsGuardedDeadlines: true } and
+        internal static bool HasGuardedWrites(ISharedKeyValueStore store)
+        {
+            return store is IDeadlineGuardedSharedKeyValueStore { SupportsGuardedDeadlines: true } and
                 ISharedKeyValueStoreConsistency consistency &&
             consistency.IsLinearizable(SequenceKey) &&
             consistency.IsLinearizable(NodePrefix) &&
@@ -116,6 +119,7 @@ namespace Opc.Ua.Redundancy.Server
             consistency.IsLinearizable(ManifestKey) &&
             consistency.IsLinearizable(SnapshotPrefix) &&
             consistency.IsLinearizable(PartitionPrefix);
+        }
 
         /// <summary>
         /// The highest write sequence this store has assigned or observed. A

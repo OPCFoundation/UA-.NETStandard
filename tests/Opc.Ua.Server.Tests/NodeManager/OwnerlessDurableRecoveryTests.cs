@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using var item = Restore(server.Object, queues);
+                using DataChangeMonitoredItem item = Restore(server.Object, queues);
                 ISubscription owner = Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long revision = binding.SourceRevision;
@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             server.SetupGet(value => value.IsRunning).Returns(false);
             using (queues)
             {
-                using var item = Restore(server.Object, queues);
+                using DataChangeMonitoredItem item = Restore(server.Object, queues);
                 Claim(item);
                 Mock<IAsyncNodeManager> manager = CreateManager(item.NodeId, out var source);
                 using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using var item = Restore(server.Object, queues);
+                using DataChangeMonitoredItem item = Restore(server.Object, queues);
                 Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long revision = binding.SourceRevision;
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using var item = Restore(server.Object, queues);
+                using DataChangeMonitoredItem item = Restore(server.Object, queues);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 if (state != "private")
                 {
@@ -207,7 +207,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (firstQueues)
             using (secondQueues)
             {
-                using var item = Restore(first.Object, firstQueues);
+                using DataChangeMonitoredItem item = Restore(first.Object, firstQueues);
                 Claim(item);
                 Mock<IAsyncNodeManager> foreign = CreateManager(item.NodeId, out var foreignSource);
                 using MasterNodeManager foreignMaster = DeterministicServerMock.CreateMasterNodeManager(
@@ -288,7 +288,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = CreateServer(out MonitoredItemQueueFactory queues);
             using (queues)
             {
-                using var item = Restore(server.Object, queues);
+                using DataChangeMonitoredItem item = Restore(server.Object, queues);
                 ISubscription owner = Claim(item);
                 var binding = (IMonitoredItemGenerationBinding)item;
                 long originalRevision = binding.SourceRevision;
@@ -431,7 +431,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static ISubscription Claim(MonitoredItem item)
         {
-            var subscription = new Mock<ISubscription>().Object;
+            ISubscription subscription = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = subscription;
             ((IMonitoredItemGenerationBinding)item).BindSubscription(subscription);
             return subscription;

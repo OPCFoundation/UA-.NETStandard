@@ -55,7 +55,7 @@ public sealed class AdministrationPersistenceTests
     [Test]
     public async Task EveryOwnedToolRejectsAnUnsupportedStateVersion()
     {
-        using JsonDocument document = JsonDocument.Parse("{\"version\":99}");
+        using var document = JsonDocument.Parse("{\"version\":99}");
         JsonElement unsupported = document.RootElement;
         foreach (PluginKind kind in s_ownedKinds)
         {

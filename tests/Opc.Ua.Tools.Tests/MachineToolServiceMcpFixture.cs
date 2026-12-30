@@ -14,12 +14,12 @@ using Moq;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.ISA95.Server.Providers;
-using Opc.Ua.MachineTool;
-using Opc.Ua.MachineTool.Server;
 using Opc.Ua.Machinery;
 using Opc.Ua.Machinery.Jobs;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
+using Opc.Ua.MachineTool;
+using Opc.Ua.MachineTool.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 using Opc.Ua.Server.TestFramework;
@@ -248,13 +248,16 @@ namespace Opc.Ua.Tools.Tests
         /// <summary>
         /// Creates standard orders with an explicit known WorkMaster and optional priority field.
         /// </summary>
-        internal static V2.ISA95JobOrderDataType Order(string id) => new()
+        internal static V2.ISA95JobOrderDataType Order(string id)
         {
-            EncodingMask = (uint)(V2.ISA95JobOrderDataTypeFields.WorkMasterID |
+            return new()
+            {
+                EncodingMask = (uint)(V2.ISA95JobOrderDataTypeFields.WorkMasterID |
                 V2.ISA95JobOrderDataTypeFields.Priority),
-            JobOrderID = id,
-            WorkMasterID = [new V2.ISA95WorkMasterDataType { ID = "WM-1" }]
-        };
+                JobOrderID = id,
+                WorkMasterID = [new V2.ISA95WorkMasterDataType { ID = "WM-1" }]
+            };
+        }
 
         /// <summary>
         /// Seeds application-owned provider data, not a second OPC UA file protocol.
@@ -462,7 +465,8 @@ namespace Opc.Ua.Tools.Tests
                 server.IdentityRegistry.Register(new UserNamePasswordAuthenticator((token, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
-                    if (token.UserName != "operator" || token.DecryptedPassword == null ||
+                    if (token.UserName != "operator" ||
+                        token.DecryptedPassword == null ||
                         !CryptographicOperations.FixedTimeEquals(token.DecryptedPassword, m_password))
                     {
                         throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
@@ -537,16 +541,28 @@ namespace Opc.Ua.Tools.Tests
             }
 
             /// <inheritdoc/>
-            public override void Flush() => inner.Flush();
+            public override void Flush()
+            {
+                inner.Flush();
+            }
 
             /// <inheritdoc/>
-            public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                return inner.Seek(offset, origin);
+            }
 
             /// <inheritdoc/>
-            public override void SetLength(long value) => inner.SetLength(value);
+            public override void SetLength(long value)
+            {
+                inner.SetLength(value);
+            }
 
             /// <inheritdoc/>
-            public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                return inner.Read(buffer, offset, count);
+            }
 
             /// <inheritdoc/>
             public override void Write(byte[] buffer, int offset, int count)

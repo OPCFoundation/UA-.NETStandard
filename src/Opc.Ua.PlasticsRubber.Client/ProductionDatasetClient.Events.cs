@@ -91,6 +91,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// Uses generated decoders after validating the exact event type or its standard subtype relationship.
         /// </summary>
         /// <typeparam name="T">The generated request-event record.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private IAsyncEnumerable<T> ObserveRequestsAsync<T>(
             NodeId notifier,
             uint eventType,
@@ -105,7 +108,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ArgumentNullException(nameof(streaming));
             }
-            NodeId declared = NodeId.Create(eventType, Namespaces.PlasticsRubber, Session.NamespaceUris);
+            var declared = NodeId.Create(eventType, Namespaces.PlasticsRubber, Session.NamespaceUris);
             return PlasticsRubberEventStream.ObserveAsync<T>(
                 Session, notifier, declared, registry, filter, streaming, options, ct);
         }

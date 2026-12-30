@@ -94,9 +94,11 @@ namespace Opc.Ua.Fuzzing
                 {
                     throw new InvalidOperationException("Reassembly completed at the wrong chunk boundary.");
                 }
-                if (i == 0 && chunks.Count > 1 &&
+                if (i == 0 &&
+                    chunks.Count > 1 &&
                     (reassembler.TryAddChunk(SeedPublisherId, 1, chunk, out ReadOnlyMemory<byte>? duplicate) ||
-                        duplicate is not null || reassembler.PendingCount != 1))
+                        duplicate is not null ||
+                        reassembler.PendingCount != 1))
                 {
                     throw new InvalidOperationException("A duplicate chunk changed the incomplete reassembly.");
                 }

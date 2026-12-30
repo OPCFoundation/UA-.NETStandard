@@ -338,7 +338,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 for (int documentIndex = 0; documentIndex < documents.Count; documentIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    WotDocument parsed = WotDocument.Parse(documents[documentIndex].Json.Memory,
+                    var parsed = WotDocument.Parse(documents[documentIndex].Json.Memory,
                         CreateLargeDocumentOptions());
                     parsedDocuments.Add(parsed);
                     if (parsed.RootElement.TryGetProperty("uav:nodes", out _) ||

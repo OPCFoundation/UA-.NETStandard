@@ -59,8 +59,8 @@ namespace Opc.Ua.PADIM.Server
                 }
                 else
                 {
-                    variable = PadimGroupBuilder.Instantiate(Context, declaration, parent, browseName)
-                        as BaseVariableState ??
+                    variable = PadimGroupBuilder.Instantiate(Context, declaration, parent, browseName) as
+                        BaseVariableState ??
                         throw new InvalidOperationException(
                             "The selected optional member did not instantiate as a variable.");
                     created = true;

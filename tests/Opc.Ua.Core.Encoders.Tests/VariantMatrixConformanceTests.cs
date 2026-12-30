@@ -248,7 +248,7 @@ namespace Opc.Ua.Core.Encoders.Tests
         private static byte[] ReplaceXmlDimensions(byte[] payload, int[] dimensions)
         {
             using var stream = new MemoryStream(payload);
-            XDocument document = XDocument.Load(stream);
+            var document = XDocument.Load(stream);
             XElement dimensionsElement = document.Root?
                 .DescendantsAndSelf()
                 .FirstOrDefault(element => element.Name.LocalName == "Dimensions")

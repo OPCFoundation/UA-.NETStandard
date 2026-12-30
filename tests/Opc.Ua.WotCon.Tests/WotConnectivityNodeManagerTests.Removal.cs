@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Tests
             MethodState oldAction = entry.Actions.Values.Single().Method;
             NodeId oldInputId = oldAction.InputArguments!.NodeId;
             NodeId oldOutputId = oldAction.OutputArguments!.NodeId;
-            NodeId component = ExpandedNodeId.ToNodeId(
+            var component = ExpandedNodeId.ToNodeId(
                 Opc.Ua.WotCon.ReferenceTypeIds.HasWoTComponent, harness.Manager.Server.NamespaceUris);
             Assert.That(entry.Asset.ReferenceExists(component, false, oldProperty.NodeId), Is.True);
             Assert.That(oldProperty.ReferenceExists(component, true, assetId), Is.True);

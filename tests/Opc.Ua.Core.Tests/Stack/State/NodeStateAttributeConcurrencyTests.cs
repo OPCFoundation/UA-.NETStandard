@@ -58,7 +58,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             var observed = new ConcurrentBag<double>();
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
-            Task writer = Task.Run(
+            var writer = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -79,7 +79,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task[] readers = new Task[kReaderCount];
+            var readers = new Task[kReaderCount];
             for (int r = 0; r < kReaderCount; r++)
             {
                 readers[r] = Task.Run(
@@ -154,7 +154,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var failures = new ConcurrentBag<string>();
 
-            Task writer = Task.Run(
+            var writer = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -179,7 +179,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task[] readers = new Task[kReaderCount];
+            var readers = new Task[kReaderCount];
             for (int r = 0; r < kReaderCount; r++)
             {
                 readers[r] = Task.Run(
@@ -241,7 +241,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
             int lastWritten = -1;
 
-            Task writer = Task.Run(
+            var writer = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -252,7 +252,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task syncReader = Task.Run(
+            var syncReader = Task.Run(
                 () =>
                 {
                     // do-while: guarantees at least one read even when the writer
@@ -276,7 +276,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task asyncReader = Task.Run(
+            var asyncReader = Task.Run(
                 async () =>
                 {
                     // do-while: guarantees at least one read even when the writer
@@ -334,7 +334,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             int lastValueWritten = -1;
             int lastDescriptionWritten = -1;
 
-            Task valueWriter = Task.Run(
+            var valueWriter = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -350,7 +350,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task descriptionWriter = Task.Run(
+            var descriptionWriter = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -407,7 +407,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
 
             int browsesCompleted = 0;
 
-            Task writer = Task.Run(
+            var writer = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -423,7 +423,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task[] browsers = new Task[kReaderCount];
+            var browsers = new Task[kReaderCount];
             for (int r = 0; r < kReaderCount; r++)
             {
                 browsers[r] = Task.Run(
@@ -534,7 +534,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             var faults = new ConcurrentBag<string>();
             int browsesCompleted = 0;
 
-            Task writer = Task.Run(
+            var writer = Task.Run(
                 () =>
                 {
                     for (int i = 0; i < kIterations && !cts.IsCancellationRequested; i++)
@@ -554,7 +554,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 },
                 cts.Token);
 
-            Task[] browsers = new Task[kReaderCount];
+            var browsers = new Task[kReaderCount];
             for (int r = 0; r < kReaderCount; r++)
             {
                 browsers[r] = Task.Run(

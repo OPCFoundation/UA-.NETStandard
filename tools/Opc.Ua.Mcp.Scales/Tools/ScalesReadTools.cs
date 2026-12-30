@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Mcp.Serialization;
 using Opc.Ua.Scales;
 using Opc.Ua.Scales.Client;
@@ -135,7 +136,7 @@ namespace Opc.Ua.Mcp.Tools
             {
                 ScalesClient client = m_accessor.CreateClient(sessionName);
                 NodeId target = ParseRequired(nodeId);
-                var streaming = McpCompanionTools.GetStreaming(client.Session);
+                IStreamingSubscription streaming = McpCompanionTools.GetStreaming(client.Session);
                 return facet switch
                 {
                     ScalesObservationFacet.Weight => await McpCompanionTools.ObserveAsync(

@@ -172,7 +172,7 @@ namespace Opc.Ua.Export
                     false);
                 foreach (IReference reference in references)
                 {
-                    NodeId targetId = ExpandedNodeId.ToNodeId(
+                    var targetId = ExpandedNodeId.ToNodeId(
                         reference.TargetId,
                         m_context.NamespaceUris);
                     if (!targetId.IsNull &&
@@ -204,7 +204,7 @@ namespace Opc.Ua.Export
                         true);
                     foreach (IReference reference in references)
                     {
-                        NodeId dataTypeId = ExpandedNodeId.ToNodeId(
+                        var dataTypeId = ExpandedNodeId.ToNodeId(
                             reference.TargetId,
                             m_context.NamespaceUris);
                         if (!dataTypeId.IsNull && !encodings.ContainsKey(dataTypeId))

@@ -125,7 +125,7 @@ public sealed class ConnectedAdministrationTests
             await using var plugin = new RoleManagementPlugin(context.Host);
             await plugin.RefreshAsync().ConfigureAwait(true);
             Assert.That(plugin.Roles, Has.Count.EqualTo(1));
-            var selected = plugin.Roles[0];
+            RoleVm selected = plugin.Roles[0];
             Assert.That(selected.DisplayName, Is.EqualTo("Operators"));
             Assert.That(selected.Applications, Is.EqualTo(s_applications));
             Assert.That(selected.ApplicationsExclude, Is.False);
@@ -581,7 +581,7 @@ public sealed class ConnectedAdministrationTests
     {
         context.Translate = (paths, _) =>
         {
-            BrowsePathResult[] result = new BrowsePathResult[paths.Count];
+            var result = new BrowsePathResult[paths.Count];
             for (int i = 0; i < paths.Count; i++)
             {
                 string name = paths[i].RelativePath.Elements[^1].TargetName.Name

@@ -20,7 +20,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     /// Exercises how the materialization coordinator wires a projection document
     /// (OPC 10101-2, WoT Connectivity Section 7.13) into the
     /// address-space pipeline: it is stored and refreshed as an ordinary
-    /// resource, its <c>uav:projects</c> sources are registry dependencies, it
+    /// resource, its <c>wot:projects</c> sources are registry dependencies, it
     /// is deferred past its sources and materialized as a View through the view
     /// host rather than as affordance Nodes, and a cyclic projection graph is
     /// rejected at dependency resolution.
@@ -149,8 +149,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(view.ResourceNodeId.IsNull, Is.False);
             Assert.That(view.ViewNodeId.IsNull, Is.False);
             Assert.That(view.ViewNodeId, Is.Not.EqualTo(view.ResourceNodeId));
-            NodeId viewId = ExpandedNodeId.ToNodeId(view.ViewNodeId, m_runtime.Namespaces);
-            NodeId resourceId = ExpandedNodeId.ToNodeId(view.ResourceNodeId, m_runtime.Namespaces);
+            var viewId = ExpandedNodeId.ToNodeId(view.ViewNodeId, m_runtime.Namespaces);
+            var resourceId = ExpandedNodeId.ToNodeId(view.ResourceNodeId, m_runtime.Namespaces);
             Assert.That(viewId.IdentifierAsString,
                 Does.EndWith("/View"));
             Assert.That(viewId.IdentifierAsString,
@@ -519,24 +519,24 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             builder.Append("{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\",")
                 .Append("{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\",")
                 .Append("\"tm\":\"https://www.w3.org/2019/wot/tm#\"}],")
-                .Append("\"@type\":[\"Thing\",\"uav:projection\"],")
+                .Append("\"@type\":[\"Thing\",\"wot:projection\"],")
                 .Append("\"id\":\"").Append(id).Append("\",")
                 .Append("\"title\":\"").Append(id).Append("\",")
-                .Append("\"uav:scenario\":\"").Append(scenario).Append("\",")
+                .Append("\"wot:scenario\":\"").Append(scenario).Append("\",")
                 .Append("\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}},")
                 .Append("\"security\":\"nosec_sc\",")
-                .Append("\"uav:projects\":[");
+                .Append("\"wot:projects\":[");
             for (int i = 0; i < projectHrefs.Length; i++)
             {
                 if (i > 0)
                 {
                     builder.Append(',');
                 }
-                builder.Append("{\"uav:sourceName\":\"s").Append(i).Append("\",")
+                builder.Append("{\"wot:sourceName\":\"s").Append(i).Append("\",")
                     .Append("\"href\":\"").Append(projectHrefs[i]).Append("\",")
                     .Append("\"type\":\"application/td+json\",")
-                    .Append("\"uav:routing\":\"source\",")
-                    .Append("\"uav:selectAll\":true}");
+                    .Append("\"wot:routing\":\"source\",")
+                    .Append("\"wot:selectAll\":true}");
             }
             builder.Append("]}");
             return Encoding.UTF8.GetBytes(builder.ToString());
@@ -655,22 +655,22 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",{
                     "tm":"https://www.w3.org/2019/wot/tm#","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                  "@type":["Thing","uav:projection"],"id":"urn:selector","title":"Instrument",
+                  "@type":["Thing","wot:projection"],"id":"urn:selector","title":"Instrument",
                   "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
-                  "uav:scenario":"urn:plant:instrument",
-                  "uav:projects":[{"uav:sourceName":"input","href":"urn:organizer","type":"application/td+json"}],
-                  "properties":{"AReading":{"tm:ref":"urn:organizer#/properties/Reading"}}
+                  "wot:scenario":"urn:plant:instrument",
+                  "wot:projects":[{"wot:sourceName":"input","href":"urn:organizer","type":"application/td+json"}],
+                  "properties":{"AReading":{"wot:ref":"urn:organizer#/properties/Reading"}}
                 }
                 """;
             const string organizer = """
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",{
                     "ua":"http://opcfoundation.org/UA/","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                  "@type":["Thing","uav:projection"],"id":"urn:organizer","title":"Plant",
+                  "@type":["Thing","wot:projection"],"id":"urn:organizer","title":"Plant",
                   "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
-                  "uav:scenario":"urn:plant:overview",
-                  "uav:projects":[{"uav:sourceName":"meter","href":"urn:meter","type":"application/td+json",
-                    "uav:selectAll":true}],
+                  "wot:scenario":"urn:plant:overview",
+                  "wot:projects":[{"wot:sourceName":"meter","href":"urn:meter","type":"application/td+json",
+                    "wot:selectAll":true}],
                   "properties":{"Reading":{"type":"integer","forms":[{"href":"https://plant.test/local"}]}},
                   "links":[{"rel":"ua:Organizes","href":"urn:selector","type":"application/td+json",
                     "uav:refName":"instrument"}]
@@ -692,7 +692,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 using WotDocument second = await ResolveAsync(b).ConfigureAwait(false);
                 Assert.That(first.Properties.Keys.Single(), Is.EqualTo("AReading"));
                 Assert.That(first.Properties["AReading"].GetProperty("type").GetString(), Is.EqualTo("integer"));
-                Assert.That(first.Properties["AReading"].GetProperty("uav:resolvedFrom").GetString(),
+                Assert.That(first.Properties["AReading"].GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo("urn:organizer#/properties/Reading"));
                 Assert.That(second.Properties.Keys, Has.Exactly(2).Items);
                 Assert.That(second.Properties["Reading"].GetProperty("type").GetString(), Is.EqualTo("integer"));
@@ -741,8 +741,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             (string, string, string)[] edges =
             [
                 (organizer.Xid, "ua:Organizes", selector.Xid),
-                (selector.Xid, "uav:projects", organizer.Xid),
-                (organizer.Xid, "uav:projects", meter.Xid)
+                (selector.Xid, "wot:projects", organizer.Xid),
+                (organizer.Xid, "wot:projects", meter.Xid)
             ];
             using (WotRefreshCapture capture = await coordinator.CaptureAsync(request).ConfigureAwait(false))
             {
@@ -770,7 +770,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     using WotDocument? resolved = result.Value;
                     Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
                     Assert.That(resolved!.Properties.Keys.Single(), Is.EqualTo("reading"));
-                    Assert.That(resolved.Properties["reading"].GetProperty("uav:resolvedFrom").GetString(),
+                    Assert.That(resolved.Properties["reading"].GetProperty("wot:resolvedFrom").GetString(),
                         Is.EqualTo("urn:meter#/properties/reading"));
                 }
             }
@@ -823,8 +823,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Is.EquivalentTo(new[]
                 {
                     (organizer.Xid, "ua:Organizes", selector.Xid),
-                    (selector.Xid, "uav:projects", meter.Xid),
-                    (organizer.Xid, "uav:projects", meter.Xid)
+                    (selector.Xid, "wot:projects", meter.Xid),
+                    (organizer.Xid, "wot:projects", meter.Xid)
                 }));
         }
 
@@ -1017,11 +1017,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private static string Selection(string source) => $$"""
             {
               "@context":["https://www.w3.org/2022/wot/td/v1.1",{"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-              "@type":["Thing","uav:projection"],"id":"urn:selector","title":"Instrument",
+              "@type":["Thing","wot:projection"],"id":"urn:selector","title":"Instrument",
               "security":"open","securityDefinitions":{"open":{"scheme":"nosec"} },
-              "uav:scenario":"urn:plant:instrument",
-              "uav:projects":[{"uav:sourceName":"input","href":"{{source}}","type":"application/td+json",
-                "uav:selectAll":true}]
+              "wot:scenario":"urn:plant:instrument",
+              "wot:projects":[{"wot:sourceName":"input","href":"{{source}}","type":"application/td+json",
+                "wot:selectAll":true}]
             }
             """;
 
@@ -1029,11 +1029,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
               "@context":["https://www.w3.org/2022/wot/td/v1.1",{
                 "ua":"http://opcfoundation.org/UA/","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-              "@type":["Thing","uav:projection"],"id":"urn:organizer","title":"Plant",
+              "@type":["Thing","wot:projection"],"id":"urn:organizer","title":"Plant",
               "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
-              "uav:scenario":"urn:plant:overview",
-              "uav:projects":[{"uav:sourceName":"meter","href":"urn:meter","type":"application/td+json",
-                "uav:selectAll":true}],
+              "wot:scenario":"urn:plant:overview",
+              "wot:projects":[{"wot:sourceName":"meter","href":"urn:meter","type":"application/td+json",
+                "wot:selectAll":true}],
               "links":[{"rel":"ua:Organizes","href":"urn:selector","type":"application/td+json",
                 "uav:refName":"instrument"}]
             }

@@ -1140,5 +1140,4 @@ namespace Opc.Ua.PubSub.Adapter.DependencyInjection
             Level = LogLevel.Error, Message = "Failed to apply external-server PubSub adapter hot reload.")]
         public static partial void ApplyHotReloadFailed(this ILogger logger, Exception exception);
     }
-
 }

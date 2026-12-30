@@ -247,7 +247,7 @@ namespace Opc.Ua.Features.Tests
             Assert.That(namespaceIndex, Is.Not.Zero,
                 "The provider is expected to own a namespace of its own.");
 
-            FileSystemClient serverFileSystem = FileSystemClient.OpenServerFileSystem(m_session);
+            var serverFileSystem = FileSystemClient.OpenServerFileSystem(m_session);
             string parentPath = $"/{namespaceIndex}:TestRoot/Uploads";
             UaDirectoryInfo created = await serverFileSystem
                 .CreateDirectoryAsync(

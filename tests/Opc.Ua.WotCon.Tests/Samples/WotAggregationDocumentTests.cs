@@ -159,7 +159,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 Assert.That(plan, Is.Not.Null, sample.Path);
                 Assert.That(diagnostics, Is.Empty, sample.Path);
                 Assert.That(plan.ResultKind, Is.EqualTo(WotDocumentKind.ThingDescription), sample.Path);
-                Assert.That(document.TypeTokens, Does.Contain("Thing").And.Contain("uav:projection"), sample.Path);
+                Assert.That(document.TypeTokens, Does.Contain("Thing").And.Contain("wot:projection"), sample.Path);
                 if (!sample.Path.Contains(".Members.", StringComparison.Ordinal))
                 {
                     Assert.That(plan.Sources.ToList().Select(source => source.MediaType),
@@ -395,12 +395,14 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 Assert.That(
                     assetResult.Success,
                     Is.True,
-                    pumpName + Environment.NewLine + string.Join(
+                    pumpName +
+                    Environment.NewLine +
+                    string.Join(
                         Environment.NewLine,
                         (assetResult.Diagnostics.ToArray() ?? Array.Empty<WotDiagnostic>()).Select(d => d.ToString())));
                 using WotDocument assetView = assetResult.Value!;
                 JsonElement root = assetView.RootElement;
-                Assert.That(TypeNames(root), Does.Not.Contain("uav:projection"));
+                Assert.That(TypeNames(root), Does.Not.Contain("wot:projection"));
                 Assert.That(
                     PropertyNames(root.GetProperty("properties")),
                     Is.EquivalentTo(s_identityMembers),
@@ -517,7 +519,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         : member.Name;
                     string localId = LocalNodeId(pumpName, localPath);
                     Affordance declaration = FindAffordance(documents, mapName, localId);
-                    string reference = member.Value.GetProperty("tm:ref").GetString()!;
+                    string reference = member.Value.GetProperty("wot:ref").GetString()!;
                     Assert.That(reference, Is.EqualTo(declaration.ResourceId + "#" + declaration.Pointer), member.Name);
                     Assert.That(ResolveReference(documents, reference).GetProperty("uav:id").GetString(),
                         Is.EqualTo(localId), member.Name);
@@ -525,7 +527,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 }
             }
             Assert.That(
-                members.RootElement.GetProperty("uav:projects").EnumerateArray()
+                members.RootElement.GetProperty("wot:projects").EnumerateArray()
                     .Select(source => source.GetProperty("href").GetString()),
                 Is.EquivalentTo(selectedResources));
         }
@@ -675,12 +677,12 @@ namespace Opc.Ua.WotCon.Tests.Samples
             var contexts = new WotNodeSetConverter.ArchiveContextIndex(options);
             foreach (string path in Directory.GetFiles(directory, "*.json"))
             {
-                using WotDocument sibling = WotDocument.Parse(File.ReadAllBytes(path), options);
+                using var sibling = WotDocument.Parse(File.ReadAllBytes(path), options);
                 contexts.Add(sibling);
             }
 
-            using WotDocument document = WotDocument.Parse(cpIdentifier, options);
-            using WotDocument wrong = WotDocument.Parse(conflicting, options);
+            using var document = WotDocument.Parse(cpIdentifier, options);
+            using var wrong = WotDocument.Parse(conflicting, options);
             WotConversionResult<UANodeSet> alone = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, options).ConfigureAwait(false);
             WotConversionResult<UANodeSet> withContext = await WotNodeSetConverter
@@ -696,7 +698,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             foreach (string path in Directory.GetFiles(directory, "*.json"))
             {
                 string siblingText = File.ReadAllText(path);
-                WotDocument parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(siblingText.Replace(
+                var parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(siblingText.Replace(
                     publication, "\"publicationDate\": \"2024-01-01T00:00:00Z\"", StringComparison.Ordinal)), options);
                 foreign.Add(parsed);
                 if (path.EndsWith("opc-ua-di-networktype.json", StringComparison.Ordinal))
@@ -717,7 +719,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             // The same identity spelled differently is one identity, not two witnesses.
             var respelled = new WotNodeSetConverter.ArchiveContextIndex(options);
             respelled.Add(document);
-            using WotDocument variant = WotDocument.Parse(Encoding.UTF8.GetBytes(text.Replace(
+            using var variant = WotDocument.Parse(Encoding.UTF8.GetBytes(text.Replace(
                 "nsu=http://opcfoundation.org/UA/DI/;i=", "ns=1;i=", StringComparison.Ordinal)), options);
             respelled.Add(variant);
 
@@ -902,6 +904,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             return [.. result.Diagnostics.Select(d =>
                 $"{d.Severity}|{d.Code}|{d.Location?.JsonPointer}|{d.Location?.NodeId}|{d.Message}")];
         }
+
         private static async Task<WotDocumentSet> ExportSetAsync(UANodeSet source, WotNodeSetConverterOptions options)
         {
             WotConversionResult<WotDocumentSet> result = await WotNodeSetConverter.FromNodeSetDocumentsAsync(
@@ -927,7 +930,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             {
                 byte[] bytes = File.ReadAllBytes(path);
                 bool model = Encoding.UTF8.GetString(bytes).Contains("tm:ThingModel", StringComparison.Ordinal);
-                ByteString content = ByteString.From(bytes);
+                var content = ByteString.From(bytes);
                 contents[Opc.Ua.WotCon.Server.Registry.WotContentDigest.ToHex(
                     Opc.Ua.WotCon.Server.Registry.WotContentDigest.Compute(content))] = content;
                 await registry.UpsertResourceAsync(new Opc.Ua.WotCon.Server.Registry.WotUpsertResourceRequest
@@ -1668,7 +1671,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 Assert.That(StringValues(form.GetProperty("op")),
                     Is.EqualTo(s_eventOperations), alarm);
                 Assert.That(value.TryGetProperty("uav:mapToNodeId", out _), Is.False, alarm);
-                Assert.That(value.TryGetProperty("uav:select", out _), Is.False, alarm);
+                Assert.That(value.TryGetProperty("wot:select", out _), Is.False, alarm);
                 Assert.That(value.GetProperty("uav:conditionType").GetString(), Is.EqualTo("ua:AlarmConditionType"));
                 Assert.That(value.GetProperty("uav:conditionTypeId").GetString(), Is.EqualTo("i=2915"));
 
@@ -1930,7 +1933,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     .Select(entry => entry.Value.GetProperty("uav:id").GetString()),
                 Is.EquivalentTo(expectedSupport.Select(support => support.Id)),
                 fileName + " supporting members");
-            Assert.That(TypeNames(view.RootElement), Does.Not.Contain("uav:projection"), fileName);
+            Assert.That(TypeNames(view.RootElement), Does.Not.Contain("wot:projection"), fileName);
             foreach ((string supportId, Affordance supportDeclaration) in expectedSupport)
             {
                 JsonProperty[] carried = map.EnumerateObject().Where(entry =>
@@ -1945,7 +1948,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 string supportReference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
                     supportDeclaration.ResourceId + "#" + supportDeclaration.Pointer;
                 Assert.That(
-                    support.Value.GetProperty("uav:resolvedFrom").GetString(),
+                    support.Value.GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo(supportReference),
                     support.Name);
                 Assert.That(
@@ -1985,7 +1988,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 string reference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
                     declaration.ResourceId + "#" + declaration.Pointer;
                 Assert.That(
-                    member.Value.GetProperty("uav:resolvedFrom").GetString(),
+                    member.Value.GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo(reference),
                     member.Name);
                 Assert.That(member.Value.GetProperty("uav:id").GetString(), Is.EqualTo(localId), member.Name);
@@ -2028,7 +2031,6 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     if (declaration.Value.TryGetProperty("const", out JsonElement constant))
                     {
                         AssertJsonEquivalent(member.Value.GetProperty("const"), constant, member.Name + " const");
-
                     }
                 }
                 else
@@ -2189,7 +2191,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     {
                         continue;
                     }
-                    if (property.Name is "href" or "tm:ref" or "uav:componentOf")
+                    if (property.Name is "href" or "tm:ref" or "wot:ref" or "uav:componentOf")
                     {
                         if (property.Value.ValueKind == JsonValueKind.String)
                         {
@@ -2224,10 +2226,14 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         JsonNode.Parse(actual.Value.GetRawText()),
                         JsonNode.Parse(expected.Value.GetRawText())),
                     Is.True,
-                    message + Environment.NewLine + actual.Value.GetRawText() + Environment.NewLine +
+                    message +
+                    Environment.NewLine +
+                    actual.Value.GetRawText() +
+                    Environment.NewLine +
                     expected.Value.GetRawText());
             }
         }
+
         private static Affordance FindAffordance(
             ArrayOf<SampleDocument> documents,
             string mapName,

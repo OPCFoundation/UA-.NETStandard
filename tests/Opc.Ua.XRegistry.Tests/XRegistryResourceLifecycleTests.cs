@@ -259,10 +259,11 @@ namespace Opc.Ua.XRegistry.Tests
             });
         }
 
-        [Test]
-        public async Task EmptyWriteAndEraseCloseDoNotCommitAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task EraseExistingStagesAnEmptyDocumentEvenWithoutNonemptyWritesAsync(bool emptyWrite)
         {
-            var store = new CountingResourceStore();
+            var store = new InMemoryResourceStore();
             using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync(
                 options => options.ResourceStore = store).ConfigureAwait(false);
             NodeId group = await CreateGroupAsync(nm).ConfigureAwait(false);
@@ -274,38 +275,51 @@ namespace Opc.Ua.XRegistry.Tests
                 s_document).ConfigureAwait(false);
             uint epoch = resource.Epoch!.Value;
             DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
-            store.ResetCounts();
+            string storeKey = resource.NodeId.ToString()!;
 
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext),
                 resource.Open,
                 resource.NodeId,
                 kWriteMode | kEraseExistingMode).ConfigureAwait(false);
-            WriteMethodStateResult empty = await resource.Write!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext),
-                resource.Write,
-                resource.NodeId,
-                opened.FileHandle,
-                ByteString.Empty).ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            if (emptyWrite)
+            {
+                WriteMethodStateResult empty = await resource.Write!.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext),
+                    resource.Write,
+                    resource.NodeId,
+                    opened.FileHandle,
+                    ByteString.Empty).ConfigureAwait(false);
+                Assert.That(empty.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
+            Assert.That(resource.ModifiedAt.Value, Is.EqualTo(modifiedAt));
+            Assert.That(await store.ReadAsync(storeKey, 0, int.MaxValue).ConfigureAwait(false),
+                Is.EqualTo(ByteString.From(s_document)));
+            DateTimeUtc start = DateTimeUtc.Now;
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
                 opened.FileHandle).ConfigureAwait(false);
 
+            DateTimeUtc end = DateTimeUtc.Now;
+            ByteString stored = await store.ReadAsync(storeKey, 0, int.MaxValue).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(ServiceResult.IsGood(empty.ServiceResult), Is.True);
                 Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
-                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
-                Assert.That(resource.ModifiedAt.Value, Is.EqualTo(modifiedAt));
-                Assert.That(store.WriteCount, Is.Zero);
-                Assert.That(store.DeleteCount, Is.Zero);
+                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch + 1));
+                Assert.That(resource.ModifiedAt.Value, Is.InRange(start, end));
+                Assert.That(stored.IsNull, Is.False);
+                Assert.That(stored.IsEmpty, Is.True);
+                Assert.That(resource.Size!.Value, Is.Zero);
+                Assert.That(nm.Find(new NodeId(ByteString.From(s_document), NamespaceIndex(nm))), Is.Null);
             });
         }
 
         [Test]
-        public async Task ByteIdenticalCloseDoesNotRewriteTheStoreAsync()
+        public async Task ByteIdenticalCloseAdvancesEpochWithoutReplacingOffsetStoreBytesAsync()
         {
             var store = new CountingResourceStore();
             using XRegistryRegistrationNodeManager nm = await CreateAddressSpaceAsync(
@@ -318,31 +332,41 @@ namespace Opc.Ua.XRegistry.Tests
                 "1",
                 s_document).ConfigureAwait(false);
             uint epoch = resource.Epoch!.Value;
-            DateTimeUtc modifiedAt = resource.ModifiedAt!.Value;
             store.ResetCounts();
 
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext),
                 resource.Open,
                 resource.NodeId,
-                kWriteMode | kEraseExistingMode).ConfigureAwait(false);
-            await resource.Write!.OnCall!(
+                kWriteMode).ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            WriteMethodStateResult written = await resource.Write!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext),
                 resource.Write,
                 resource.NodeId,
                 opened.FileHandle,
                 ByteString.From(s_document)).ConfigureAwait(false);
+            Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            WriteMethodStateResult empty = await resource.Write.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), resource.Write, resource.NodeId, opened.FileHandle, default)
+                .ConfigureAwait(false);
+            Assert.That(empty.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            DateTimeUtc start = DateTimeUtc.Now;
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext),
                 resource.Close,
                 resource.NodeId,
                 opened.FileHandle).ConfigureAwait(false);
 
+            DateTimeUtc end = DateTimeUtc.Now;
+            ByteString stored = await store.ReadAsync(resource.NodeId.ToString()!, 0, int.MaxValue)
+                .ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
-                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
-                Assert.That(resource.ModifiedAt.Value, Is.EqualTo(modifiedAt));
+                Assert.That(resource.Epoch.Value, Is.EqualTo(epoch + 1));
+                Assert.That(resource.ModifiedAt!.Value, Is.InRange(start, end));
+                Assert.That(stored, Is.EqualTo(ByteString.From(s_document)));
                 Assert.That(store.WriteCount, Is.Zero);
                 Assert.That(store.DeleteCount, Is.Zero);
             });
@@ -409,8 +433,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
-            // Close only commits a handle that was written to, so write first to reach the
-            // fingerprinting step that needs the provider.
+            // Stage a document on the registration handle to reach the fingerprinting step.
             await WriteAsync(nm, resource, created, [1, 2]).ConfigureAwait(false);
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext), resource.Close, created.ResourceNodeId, created.FileHandle).ConfigureAwait(false);

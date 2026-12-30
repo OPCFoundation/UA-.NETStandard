@@ -140,7 +140,7 @@ namespace Generators
                         {
                             X = 0.0,
                             Y = (twin.SetNumber - 1) * BaySpacingMetres,
-                            Z = 0.0,
+                            Z = 0.0
                         })));
 
             twin.FanAngle = CreateVariable(
@@ -222,7 +222,7 @@ namespace Generators
             {
                 X = 0.0,
                 Y = 0.0,
-                Z = tankFloor + (tankHeight * Numeric.Clamp(levelPercent, 0.0, 100.0) / 100.0),
+                Z = tankFloor + (tankHeight * Numeric.Clamp(levelPercent, 0.0, 100.0) / 100.0)
             };
         }
 
@@ -252,7 +252,7 @@ namespace Generators
                 AccessLevel = AccessLevels.CurrentRead,
                 UserAccessLevel = AccessLevels.CurrentRead,
                 Value = initialValue,
-                MinimumSamplingInterval = SignalSamplingIntervalMilliseconds,
+                MinimumSamplingInterval = SignalSamplingIntervalMilliseconds
             };
             set.AddChild(v);
             v.NodeId = SystemContext.NodeIdFactory.New(SystemContext, v);
@@ -407,7 +407,7 @@ namespace Generators
                         (twin.LoadNeedle!, () => twin.LoadNeedleDegrees),
                         (twin.TempNeedle!, () => twin.TempNeedleDegrees),
                         (twin.ExhaustCelsius!, () => twin.Simulation?.ExhaustCelsius ?? 25.0),
-                        (twin.RadiatorCelsius!, () => twin.Simulation?.CoolantCelsius ?? 25.0),
+                        (twin.RadiatorCelsius!, () => twin.Simulation?.CoolantCelsius ?? 25.0)
                     ];
                 }
             }
@@ -600,7 +600,7 @@ namespace Generators
         [
             BayPosition, FanAngle, LoadNeedle, TempNeedle, ExhaustCelsius,
             RadiatorCelsius, FuelSurface, ProtectionTripped, CoolantOverTemperature,
-            LowOilPressure, Running, OperatingStateName,
+            LowOilPressure, Running, OperatingStateName
         ];
 
         /// <summary>

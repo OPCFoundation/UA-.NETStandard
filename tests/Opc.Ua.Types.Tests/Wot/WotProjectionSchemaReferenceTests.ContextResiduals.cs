@@ -200,8 +200,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// Verifies that imported contexts invalidate earlier prefix authority.
         /// </summary>
         /// <param name="sameObject">The same-object flag for this test case.</param>
-        /// <param name="namespaceKind">The namespace kind used by this test case.</param>
         /// <param name="restored">The restored flag for this test case.</param>
+        /// <param name="namespaceKind">The namespace kind used by this test case.</param>
         [Test]
         public async Task ImportedContextsInvalidateEarlierPrefixAuthority(
             [Values] bool restored, [Values] bool sameObject,
@@ -239,7 +239,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }));
             JsonObject plan = Plan();
             plan["@context"] = contexts;
-            plan["properties"]!["reading"]!["uav:semanticId"] = "g:Signal";
+            plan["properties"]!["reading"]!["@type"] = "g:Signal";
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, ContextReviewSource())
                 .ConfigureAwait(false);
@@ -251,8 +251,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 return;
             }
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(view.Required().Properties["reading"].GetProperty("uav:semanticId").GetString(),
-                Is.EqualTo(namespaceKind == "https" ? "https://host.test/types/Signal" : "urn:host:Signal"));
+            AssertDefinitionTimeAnnotation(view.Required(),
+                namespaceKind == "https" ? "https://host.test/types/Signal" : "urn:host:Signal");
         }
 
         /// <summary>

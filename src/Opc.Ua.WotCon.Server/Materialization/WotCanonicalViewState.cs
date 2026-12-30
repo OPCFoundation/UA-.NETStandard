@@ -429,6 +429,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// </summary>
         /// <param name="payload">The byte string.</param>
         /// <param name="context">The WoT canonical view graph context.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public static WotCanonicalViewState Restore(ByteString payload, WotCanonicalViewGraphContext context)
         {
             if (context is null)
@@ -468,7 +471,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 throw new FormatException("The captured image violates canonical publication identities.", exception);
             }
         }
-
     }
 
     /// <summary>
@@ -513,8 +515,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
     /// <param name="ResourceNodeId">The resource node ID.</param>
     /// <param name="ViewNodeId">The view node ID.</param>
     /// <param name="DocumentKind">The document kind.</param>
-    /// <param name="Requested">The requested flag supplied by the caller.</param>
     /// <param name="Scenario">The scenario IRI naming the purpose the view serves.</param>
+    /// <param name="Requested">The requested flag supplied by the caller.</param>
     /// <param name="Members">The canonical identities of the view members.</param>
     /// <param name="Links">The organizing links to canonical projection resources.</param>
     /// <param name="Omissions">The canonical identities of the omitted members.</param>

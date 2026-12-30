@@ -142,11 +142,11 @@ namespace Opc.Ua.Types.Tests.Encoders
             using var buffer = new PooledBufferWriter();
             using (var writer = new JsonEncoder(buffer, messageContext))
             {
-                DataValue value = DataValue.FromStatusCode(StatusCodes.BadNotWritable);
+                var value = DataValue.FromStatusCode(StatusCodes.BadNotWritable);
                 writer.WriteDataValue(JsonProperties.Value, value);
             }
 
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             JsonElement dataValue = document.RootElement.GetProperty(JsonProperties.Value);
             Assert.Multiple(() =>
             {
@@ -168,7 +168,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 writer.WriteStatusCode(JsonProperties.Value, StatusCodes.BadNotWritable);
             }
 
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             JsonElement status = document.RootElement.GetProperty(JsonProperties.Value);
 
             Assert.Multiple(() =>
@@ -215,7 +215,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 writer.WriteExtensionObject(JsonProperties.Value, value);
             }
 
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             JsonElement valueElement = document.RootElement.GetProperty(JsonProperties.Value);
             Assert.Multiple(() =>
             {
@@ -238,7 +238,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 writer.WriteExtensionObject(JsonProperties.Value, value);
             }
 
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             JsonElement valueElement = document.RootElement.GetProperty(JsonProperties.Value);
 
             Assert.That(
@@ -260,7 +260,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 """{"Groups":[{"Samples":[1,2],"Token":"AQIDBA==","Other":true}]}""");
             using var encoder = new JsonEncoder(context);
             encoder.WriteExtensionObject("Value", body);
-            using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
             JsonElement group = document.RootElement.GetProperty("Value").GetProperty("Groups")[0];
             Assert.That(group.GetProperty("Samples").GetArrayLength(), Is.EqualTo(2));
             Assert.That(group.GetProperty("Token").GetString(), Is.EqualTo("AQIDBA=="));
@@ -497,7 +497,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             // null array is written as an empty array, which is semantically the same.
             ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
             var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
-            Variant value = Variant.CreateDefault(TypeInfo.Arrays.UInt16);
+            var value = Variant.CreateDefault(TypeInfo.Arrays.UInt16);
 
             foreach (JsonEncoderOptions options in new[] { JsonEncoderOptions.Verbose, JsonEncoderOptions.Compact })
             {
@@ -521,7 +521,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             // semantically equal empty array (Part 6 5.1.11) instead of failing to encode.
             ITelemetryContext telemetryContext = NUnitTelemetryContext.Create();
             var messageContext = ServiceMessageContext.CreateEmpty(telemetryContext);
-            Variant value = Variant.CreateDefault(
+            var value = Variant.CreateDefault(
                 TypeInfo.Create(BuiltInType.UInt16, ValueRanks.TwoDimensions));
 
             foreach (JsonEncoderOptions options in new[] { JsonEncoderOptions.Verbose, JsonEncoderOptions.Compact })
@@ -699,7 +699,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 writer.WriteQualifiedName(JsonProperties.Value, value);
             }
 
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             using var decoder = new JsonDecoder(buffer.WrittenMemory.ToReadOnlySequence(16), messageContext);
             Assert.Multiple(() =>
             {
@@ -738,7 +738,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             {
                 writer.WriteExtensionObject(JsonProperties.Value, opaque);
             }
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             JsonElement envelope = document.RootElement.GetProperty(JsonProperties.Value);
 
             ExtensionObject decoded;
@@ -809,7 +809,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             {
                 writer.WriteExtensionObject(JsonProperties.Value, opaque);
             }
-            using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+            using var document = JsonDocument.Parse(buffer.WrittenMemory);
             using var decoder = new JsonDecoder(buffer.WrittenMemory.ToReadOnlySequence(16), messageContext);
 
             Assert.Multiple(() =>
@@ -862,7 +862,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 writer.WriteExtensionObject(JsonProperties.Value, value);
             }
 
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 buffer.WrittenMemory,
                 new JsonDocumentOptions { MaxDepth = 200 });
             Assert.That(document.RootElement.GetProperty(JsonProperties.Value).GetProperty("a").ValueKind,
@@ -1038,7 +1038,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     encoder.EncodeMessage(argument, argument.TypeId);
                 }
 
-                using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+                using var document = JsonDocument.Parse(buffer.WrittenMemory);
                 JsonProperty first = document.RootElement.EnumerateObject().First();
                 using var decoder = new JsonDecoder(buffer.WrittenMemory.ToReadOnlySequence(16), messageContext);
                 Argument decoded = decoder.DecodeMessage<Argument>();

@@ -60,7 +60,8 @@ namespace Opc.Ua.Server.Tests.Roles
             IList<NodeId> granted = manager.ResolveGrantedRoles(
                 new UserIdentity("user", "password"u8), application,
                 new EndpointDescription { SecurityMode = mode });
-            bool expected = mode != MessageSecurityMode.None && certificateKind != "absent" &&
+            bool expected = mode != MessageSecurityMode.None &&
+                certificateKind != "absent" &&
                 (exclude ? certificateKind != "matching" : certificateKind == "matching");
             Assert.That(granted.Contains(ObjectIds.WellKnownRole_Operator), Is.EqualTo(expected));
         }

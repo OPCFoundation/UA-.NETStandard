@@ -21,7 +21,7 @@ namespace Opc.Ua.Aot.Tests
             using var fileSystem = new VirtualFileSystem();
             ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
             const string path = "onboarding-push-work.bin";
-            Guid id = Guid.NewGuid();
+            var id = Guid.NewGuid();
             var application = new ApplicationDescription
             {
                 ApplicationUri = "urn:aot:onboarding:device",
@@ -91,7 +91,7 @@ namespace Opc.Ua.Aot.Tests
             using var fileSystem = new VirtualFileSystem();
             ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
             const string path = "interrupted-push-work.bin";
-            Guid id = Guid.NewGuid();
+            var id = Guid.NewGuid();
             var application = new ApplicationDescription
             {
                 ApplicationUri = "urn:aot:onboarding:interrupted",

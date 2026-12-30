@@ -20,6 +20,7 @@ using Opc.Ua.Mcp.Tools;
 using Opc.Ua.PubSub.Application;
 using Opc.Ua.PubSub.Server;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 using Opc.Ua.Tools.Tests.McpCompanion;
 using Quickstarts.ReferenceServer;
@@ -69,7 +70,7 @@ namespace Opc.Ua.Tools.Tests.McpPubSub
             m_fixture.Config.ServerConfiguration!.UserTokenPolicies =
                 [new UserTokenPolicy(UserTokenType.Anonymous), new UserTokenPolicy(UserTokenType.UserName)];
             ReferenceServer server = await m_fixture.StartAsync().ConfigureAwait(false);
-            var userManagement = server.CurrentInstance!.UserManagement
+            IUserManagement userManagement = server.CurrentInstance!.UserManagement
                 ?? throw new AssertionException("The reference server must provide user management.");
             ServiceResult provisioned = userManagement.AddUser(
                 "pubsub-test-admin", password, UserConfigurationMask.None, string.Empty);
@@ -256,6 +257,7 @@ namespace Opc.Ua.Tools.Tests.McpPubSub
         private ServerFixture<ReferenceServer> m_fixture = null!;
         private IPubSubApplication m_application = null!;
         private ServiceProvider m_services = null!;
+
         /// <summary>The fixture-owned client configuration and certificate stores.</summary>
         private ClientFixture? m_client;
     }

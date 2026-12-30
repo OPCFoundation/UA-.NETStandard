@@ -10,6 +10,10 @@ SPDX-License-Identifier: MIT
 The package is the shared model contract used by `Opc.Ua.ISA95.Client` and `Opc.Ua.ISA95.Server`.
 It also provides [version-neutral Job Control records, conversions, and rules](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/ISA95.md#server-independent-job-control) in `Opc.Ua.ISA95.JobControl`, without a dependency on either hosting package.
 
+`Opc.Ua.ISA95.Wot` defines the input document and request dispositions for the
+[draft OPC 10101-6 mapping provider](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/ISA95.md#wot-mapping-opc-10101-6)
+in `Opc.Ua.ISA95.Server`.
+
 ## Overview
 
 The Common Model NodeSet2 XML in this package carries two normative repairs for ReferenceTypes that OPC-10030 requires but the published 2013 NodeSet omitted (`DefinedByMaterialClass`, `AssembledFromSublot`); see the [ISA-95 guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/ISA95.md#normative-common-model-repairs) for the full rationale and specification references.

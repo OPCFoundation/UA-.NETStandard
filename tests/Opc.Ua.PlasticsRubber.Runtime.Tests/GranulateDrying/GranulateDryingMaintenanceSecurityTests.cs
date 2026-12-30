@@ -92,7 +92,8 @@ namespace Opc.Ua.GranulateDrying.Tests
             }
             authority.Current = authority.Current with
             {
-                Values = initial.ToArrayOf(), RemoteControlEnabled = remote
+                Values = initial.ToArrayOf(),
+                RemoteControlEnabled = remote
             };
             var authorization = new Mock<IGranulateDryingAuthorization>(MockBehavior.Strict);
             authorization.Setup(value => value.CanControl(It.IsAny<ISystemContext>())).Returns(allowed);
@@ -204,7 +205,7 @@ namespace Opc.Ua.GranulateDrying.Tests
         private static async Task<MachineryNodeManager> CreateOwnerAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+            var message = ServiceMessageContext.Create(telemetry);
             message.NamespaceUris.GetIndexOrAppend("urn:gdd-security:instances");
             var server = new Mock<IServerInternal>();
             var master = new Mock<IMasterNodeManager>();

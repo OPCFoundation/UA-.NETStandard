@@ -114,6 +114,7 @@ namespace Opc.Ua.OpenUsd.Tests
         /// Returns the materialized children of <paramref name="parent"/> that are of type
         /// <typeparamref name="T"/>, in address-space order.
         /// </summary>
+        /// <typeparam name="T">The child node state type to select.</typeparam>
         public static List<T> ChildrenOfType<T>(ISystemContext context, NodeState parent)
             where T : NodeState
         {

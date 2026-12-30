@@ -16,9 +16,9 @@ using Opc.Ua.MachineTool;
 using Opc.Ua.MachineTool.Client;
 using Opc.Ua.Mcp.Tools;
 using Opc.Ua.Tests;
-using V2 = Opc.Ua.ISA95.JobControl.V2;
 using static Opc.Ua.Tools.Tests.MachineToolServiceMcpHarness;
 using static Opc.Ua.Tools.Tests.MachineToolServiceMcpParameterTests;
+using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.Tools.Tests
 {

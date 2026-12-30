@@ -368,7 +368,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private static ServiceMessageContext CreateContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             context.NamespaceUris.Append("urn:source");
             return context;

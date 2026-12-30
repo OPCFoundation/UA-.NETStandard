@@ -86,7 +86,7 @@ public sealed class ModelInspectorStateTests
     [TestCase("null")]
     public void MalformedConfigurationIsSurfacedRatherThanSilentlyDefaulted(string json)
     {
-        using JsonDocument document = JsonDocument.Parse(json);
+        using var document = JsonDocument.Parse(json);
         Assert.That(() => ModelInspectorStateCodec.Restore(document.RootElement), Throws.TypeOf<JsonException>());
     }
 
@@ -452,7 +452,7 @@ public sealed class ModelInspectorStateTests
         };
         await using (plugin.ConfigureAwait(false))
         {
-            using JsonDocument malformed = JsonDocument.Parse("""{"version":99}""");
+            using var malformed = JsonDocument.Parse("""{"version":99}""");
             await Assert.ThatAsync(() => plugin.RestoreStateAsync(malformed.RootElement),
                 Throws.TypeOf<JsonException>()).ConfigureAwait(false);
             Assert.That(plugin.Target, Is.EqualTo("i=2258"));

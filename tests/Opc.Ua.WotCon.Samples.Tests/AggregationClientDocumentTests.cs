@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
-using NUnit.Framework;
 using AggregationClient;
+using NUnit.Framework;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -40,7 +40,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
             byte[] output = AggregationClientRunner.EnsureDocumentIdentity(content, "model/type");
 
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             Assert.That(document.RootElement.GetProperty("id").GetString(),
                 Is.EqualTo("urn:opcfoundation.org:UA:WotAggregation:document:model%2Ftype"));
             Assert.That(document.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=urn:model;i=42"));
@@ -73,8 +73,8 @@ namespace Opc.Ua.WotCon.Samples.Tests
             byte[] content = Encoding.UTF8.GetBytes("""
                 {
                   "links":[{"href":"source#/schemaDefinitions/Reading"}],
-                  "uav:projects":[{"href":"source","uav:sourceName":"source"}],
-                  "properties":{"value":{"tm:ref":"source#/properties/Reading",
+                  "wot:projects":[{"href":"source","wot:sourceName":"source"}],
+                  "properties":{"value":{"wot:ref":"source#/properties/Reading",
                     "forms":[{"href":"source"}],"default":{"tm:ref":"source"}}},
                   "events":{"alarm":{"uav:eventSelectClauses":[{"tm:ref":"source#/schemaDefinitions/Alarm"}]}},
                   "uav:nodes":{"tm:ref":"source"},"x-vendor":{"links":[{"href":"source"}]}
@@ -84,16 +84,16 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
             byte[] output = AggregationClientRunner.RewriteDocumentReferences(content, identities);
 
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             JsonElement root = document.RootElement;
             Assert.That(root.GetProperty("links")[0].GetProperty("href").GetString(),
                 Is.EqualTo("urn:published:source#/schemaDefinitions/Reading"));
-            Assert.That(root.GetProperty("uav:projects")[0].GetProperty("href").GetString(),
+            Assert.That(root.GetProperty("wot:projects")[0].GetProperty("href").GetString(),
                 Is.EqualTo("urn:published:source"));
-            Assert.That(root.GetProperty("uav:projects")[0].GetProperty("uav:sourceName").GetString(),
+            Assert.That(root.GetProperty("wot:projects")[0].GetProperty("wot:sourceName").GetString(),
                 Is.EqualTo("source"));
             JsonElement value = root.GetProperty("properties").GetProperty("value");
-            Assert.That(value.GetProperty("tm:ref").GetString(),
+            Assert.That(value.GetProperty("wot:ref").GetString(),
                 Is.EqualTo("urn:published:source#/properties/Reading"));
             Assert.That(value.GetProperty("forms")[0].GetProperty("href").GetString(), Is.EqualTo("source"));
             Assert.That(value.GetProperty("default").GetProperty("tm:ref").GetString(), Is.EqualTo("source"));
@@ -128,7 +128,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 """;
             var options = new AggregationClientOptions();
             byte[] output = AggregationClientRunner.SubstituteEndpoints(input, options);
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             JsonElement root = document.RootElement;
             Assert.That(root.GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo(options.SourceAEndpoint));
@@ -167,7 +167,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 """;
             var options = new AggregationClientOptions();
             byte[] output = AggregationClientRunner.SubstituteEndpoints(input, options);
-            using JsonDocument document = JsonDocument.Parse(output);
+            using var document = JsonDocument.Parse(output);
             Assert.That(document.RootElement.GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo(options.SourceAEndpoint));
             Assert.That(document.RootElement.GetProperty(name)

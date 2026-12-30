@@ -103,6 +103,9 @@ namespace Opc.Ua.PubSub.Encoding.Json
         /// <returns>Decoded variant.</returns>
         /// <exception cref="ServiceResultException">A Verbose field of an
         /// abstract DataType has no <c>UaType</c>.</exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         public static Variant DecodeField(
             JsonElement element,
             JsonEncodingMode mode,
@@ -196,7 +199,7 @@ namespace Opc.Ua.PubSub.Encoding.Json
             ExpandedNodeId unregisteredTypeId = ExpandedNodeId.Null;
             if (builtInType == BuiltInType.ExtensionObject && !dataType.IsNull)
             {
-                ExpandedNodeId absoluteTypeId = NodeId.ToExpandedNodeId(dataType, context.NamespaceUris);
+                var absoluteTypeId = NodeId.ToExpandedNodeId(dataType, context.NamespaceUris);
                 if (absoluteTypeId.IsNull)
                 {
                     absoluteTypeId = dataType;

@@ -159,8 +159,8 @@ namespace Opc.Ua.WotCon.Client
         /// naming convention.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="groupId"/> is null or empty.</exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="groupId">The group ID.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<WotRegistryGroupClient> CreateGroupAsync(
             string groupId,
             CancellationToken ct = default)
@@ -179,8 +179,8 @@ namespace Opc.Ua.WotCon.Client
         /// newly created.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="groupId"/> is null or empty.</exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="groupId">The group ID.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<(WotRegistryGroupClient Group, bool Created)> GetOrCreateGroupAsync(
             string groupId,
             CancellationToken ct = default)

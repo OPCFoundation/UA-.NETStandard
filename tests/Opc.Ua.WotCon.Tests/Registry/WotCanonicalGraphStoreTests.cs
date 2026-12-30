@@ -364,7 +364,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         {
             using var storage = new PreparedWotTestStorage(m_root, forceLeasedContent: true);
             long generation;
-            using (var store = storage.OpenStore())
+            using (FileWotRegistryStore store = storage.OpenStore())
             using (var registry = new WotRegistryService(store))
             {
                 await registry.InitializeAsync().ConfigureAwait(false);
@@ -449,7 +449,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 Assert.That(changed, Is.EqualTo(2));
                 File.WriteAllText(path, manifest.ToJsonString());
             }
-            using var reopenedStore = storage.OpenStore();
+            using FileWotRegistryStore reopenedStore = storage.OpenStore();
             using var reopened = new WotRegistryService(reopenedStore);
             await reopened.InitializeAsync().ConfigureAwait(false);
             WotRegistrySnapshot before = reopened.Current;
@@ -485,7 +485,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             {
                 BindingUri = uri
             };
-            var plan = new WotBindingPlan("resource", [capability], [], [], [])
+            WotBindingPlan plan = new WotBindingPlan("resource", [capability], [], [], [])
                 .WithDeclarationContext(true);
             var publication = new WotCommittedPublicationState(
                 WotRegistrySnapshot.Empty.WithPublicationState(8, 3, s_graph), activeBindingPlans: [plan]);

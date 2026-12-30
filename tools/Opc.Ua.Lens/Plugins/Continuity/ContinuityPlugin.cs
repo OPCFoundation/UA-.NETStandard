@@ -85,8 +85,10 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
         m_run.Phase is not (
             ContinuityRunPhase.Ready or ContinuityRunPhase.Stopped or ContinuityRunPhase.RequiresSetup);
 
-    public bool CanStep => !m_busy && m_setupCanStart && (m_run?.Phase is
-        ContinuityRunPhase.Running or ContinuityRunPhase.WaitingForRestore) &&
+    public bool CanStep => !m_busy &&
+        m_setupCanStart &&
+        (m_run?.Phase is
+            ContinuityRunPhase.Running or ContinuityRunPhase.WaitingForRestore) &&
         SelectedScenario.Scenario != ContinuityScenario.Observe;
 
     public string StepLabel => m_run?.Phase == ContinuityRunPhase.WaitingForRestore
@@ -129,10 +131,14 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
         private set => SetProperty(ref m_diagnosticRows, value);
     }
 
-    private bool HasActiveRun => m_run is not null && m_run.Phase is not (
-        ContinuityRunPhase.Ready or ContinuityRunPhase.Stopped or ContinuityRunPhase.RequiresSetup);
+    private bool HasActiveRun => m_run is not null &&
+        m_run.Phase is not (
+            ContinuityRunPhase.Ready or ContinuityRunPhase.Stopped or ContinuityRunPhase.RequiresSetup);
 
-    public IReadOnlyList<MenuItem> ContributeMenuItems() => Array.Empty<MenuItem>();
+    public IReadOnlyList<MenuItem> ContributeMenuItems()
+    {
+        return Array.Empty<MenuItem>();
+    }
 
     public void OnActivated()
     {
@@ -146,7 +152,10 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
         Refresh();
     }
 
-    public void OnDeactivated() => m_timer?.Stop();
+    public void OnDeactivated()
+    {
+        m_timer?.Stop();
+    }
 
     public async Task OnConnectionStateChangedAsync(CancellationToken cancellationToken)
     {
@@ -213,8 +222,8 @@ internal sealed partial class ContinuityPlugin : ObservableObject, IPlugin, IWor
             host.Telemetry,
             host.Connection.PublishLog,
             sessions ??
-                new WorkspaceContinuitySessionFactory(
-                    host.Connection, host.Telemetry, host.Connection.ConfiguredBackend));
+            new WorkspaceContinuitySessionFactory(
+                host.Connection, host.Telemetry, host.Connection.ConfiguredBackend));
     }
 
     [RelayCommand(CanExecute = nameof(CanStart))]

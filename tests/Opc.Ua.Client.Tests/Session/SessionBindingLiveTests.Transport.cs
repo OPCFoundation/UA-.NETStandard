@@ -344,6 +344,7 @@ namespace Opc.Ua.Client.Tests
 
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly ManualResetEventSlim m_gate = new();
         }
 

@@ -269,9 +269,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new VirtualFileSystem();
             NamespaceTable namespaces = NamespacesWithApplications(false);
             var applicationId = new NodeId("dca", 1);
-            ByteString active = ByteString.From(new byte[] { 7, 7, 7 });
+            var active = ByteString.From(new byte[] { 7, 7, 7 });
             byte[] replacementBytes = { 8, 8, 8 };
-            ByteString replacement = ByteString.From(replacementBytes.AsSpan());
+            var replacement = ByteString.From(replacementBytes.AsSpan());
             using (var first = new FileSystemDeviceRegistrarLifecycle(Path, namespaces, files))
             {
                 await first.RecordCandidateAsync(Device, applicationId, Identity, false).ConfigureAwait(false);
@@ -306,8 +306,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new VirtualFileSystem();
             NamespaceTable namespaces = NamespacesWithApplications(false);
             var applicationId = new NodeId("dca", 1);
-            ByteString active = ByteString.From(new byte[] { 7, 7, 7 });
-            ByteString replacement = ByteString.From(new byte[] { 8, 8, 8 });
+            var active = ByteString.From(new byte[] { 7, 7, 7 });
+            var replacement = ByteString.From(new byte[] { 8, 8, 8 });
             using (var original = new FileSystemDeviceRegistrarLifecycle(Path, namespaces, files))
             {
                 await original.RecordCandidateAsync(Device, applicationId, Identity, false).ConfigureAwait(false);
@@ -485,7 +485,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             const string application = "{\"id\":\"i=102\",\"protocol\":\"\"}";
             const string device =
                 "{\"product\":\"urn:test:device:7\",\"application\":\"i=101\",\"certificate\":\"\"," +
-                "\"softwareStatus\":false,\"softwareRevision\":\"\",\"applications\":[" + application + "]}";
+                "\"softwareStatus\":false,\"softwareRevision\":\"\",\"applications\":[" +
+                application +
+                "]}";
             string candidates = candidate;
             string devices = device;
             switch (corruption)
@@ -506,12 +508,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     devices = device.Replace("i=101", "i=999", StringComparison.Ordinal);
                     break;
                 case "crossDeviceApplication":
-                    candidates += "," + candidate.Replace("device:7", "device:8", StringComparison.Ordinal)
-                        .Replace("i=101", "i=102", StringComparison.Ordinal)
-                        .Replace("AQID", "BAUG", StringComparison.Ordinal);
-                    devices += "," + device.Replace("device:7", "device:8", StringComparison.Ordinal)
-                        .Replace("i=101", "i=102", StringComparison.Ordinal)
-                        .Replace(application, string.Empty, StringComparison.Ordinal);
+                    candidates += "," +
+                        candidate.Replace("device:7", "device:8", StringComparison.Ordinal)
+                            .Replace("i=101", "i=102", StringComparison.Ordinal)
+                            .Replace("AQID", "BAUG", StringComparison.Ordinal);
+                    devices += "," +
+                        device.Replace("device:7", "device:8", StringComparison.Ordinal)
+                            .Replace("i=101", "i=102", StringComparison.Ordinal)
+                            .Replace(application, string.Empty, StringComparison.Ordinal);
                     break;
                 case "unstableNamespace":
                     candidates = candidate.Replace("i=101", "ns=2;i=101", StringComparison.Ordinal);
@@ -528,22 +532,25 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         "\"certificate\":\"\",\"pendingCertificate\":\"not-base64\"", StringComparison.Ordinal);
                     break;
                 case "pendingOwnedByAnotherIdentity":
-                    candidates += "," + candidate.Replace("device:7", "device:8", StringComparison.Ordinal)
-                        .Replace("i=101", "i=103", StringComparison.Ordinal)
-                        .Replace("AQID", "BAUG", StringComparison.Ordinal);
+                    candidates += "," +
+                        candidate.Replace("device:7", "device:8", StringComparison.Ordinal)
+                            .Replace("i=101", "i=103", StringComparison.Ordinal)
+                            .Replace("AQID", "BAUG", StringComparison.Ordinal);
                     devices = device.Replace("\"certificate\":\"\"",
                         "\"certificate\":\"\",\"pendingCertificate\":\"BAUG\"", StringComparison.Ordinal);
-                    devices += "," + device.Replace("device:7", "device:8", StringComparison.Ordinal)
-                        .Replace("i=101", "i=103", StringComparison.Ordinal)
-                        .Replace(application, string.Empty, StringComparison.Ordinal);
+                    devices += "," +
+                        device.Replace("device:7", "device:8", StringComparison.Ordinal)
+                            .Replace("i=101", "i=103", StringComparison.Ordinal)
+                            .Replace(application, string.Empty, StringComparison.Ordinal);
                     break;
                 case "pendingOwnedByAnotherActiveCredential":
                     devices = device.Replace("\"certificate\":\"\"",
                         "\"certificate\":\"\",\"pendingCertificate\":\"BAUG\"", StringComparison.Ordinal);
-                    devices += "," + device.Replace("device:7", "device:8", StringComparison.Ordinal)
-                        .Replace("i=101", "i=103", StringComparison.Ordinal)
-                        .Replace(application, string.Empty, StringComparison.Ordinal)
-                        .Replace("\"certificate\":\"\"", "\"certificate\":\"BAUG\"", StringComparison.Ordinal);
+                    devices += "," +
+                        device.Replace("device:7", "device:8", StringComparison.Ordinal)
+                            .Replace("i=101", "i=103", StringComparison.Ordinal)
+                            .Replace(application, string.Empty, StringComparison.Ordinal)
+                            .Replace("\"certificate\":\"\"", "\"certificate\":\"BAUG\"", StringComparison.Ordinal);
                     break;
             }
             string checkpoint = "{\"version\":1,\"candidates\":[" + candidates + "],\"devices\":[" + devices + "]}";

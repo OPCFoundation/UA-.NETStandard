@@ -1371,7 +1371,7 @@ namespace Opc.Ua.Server.Historian
 
         /// <summary>
         /// Maximum number of values one at-time HistoryRead may ask for: requested times per
-        /// node, and requested times times nodes per request (see
+        /// node, and requested times nodes per request (see
         /// <see cref="StandardServer.HistoryReadAsync"/>). Every requested time is answered
         /// with a value whatever the archive holds, so without a cap a request of a few hundred
         /// kilobytes makes the server build millions of values. More is rejected with

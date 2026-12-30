@@ -68,10 +68,10 @@ namespace Opc.Ua.Server.Tests.Programs
             Assert.That(harness.Manager.GetInstanceCount(ProgramTypeIds.ManagedProgramType), Is.Zero);
             Assert.That(harness.Manager.Find(harness.Manager.RootId), Is.TypeOf<FolderState>());
             Assert.That(harness.Manager.NamespaceIndexes, Does.Not.Contain((ushort)0));
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 ProgramTypeIds.ManagedProgramType, harness.Manager.SystemContext.NamespaceUris);
             NodeState type = harness.Manager.Find(typeId)!;
-            BaseVariableState count = (BaseVariableState)type.FindChildWithQualifiedName(
+            var count = (BaseVariableState)type.FindChildWithQualifiedName(
                 harness.Manager.SystemContext, new QualifiedName(BrowseNames.InstanceCount))!;
             Assert.That(count.WrappedValue.TryGetValue(out uint value), Is.True);
             Assert.That(value, Is.Zero);
@@ -306,10 +306,10 @@ namespace Opc.Ua.Server.Tests.Programs
         public async Task TypeCreateMethodUsesItsDeclaredSignatureAndChecksTheParent()
         {
             await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
-            NodeId methodId = ExpandedNodeId.ToNodeId(
+            var methodId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Programs.MethodIds.ManagedProgramType_Create, harness.Manager.SystemContext.NamespaceUris);
             var method = (MethodState)harness.Manager.Find(methodId)!;
-            NodeId typeId = ExpandedNodeId.ToNodeId(
+            var typeId = ExpandedNodeId.ToNodeId(
                 ProgramTypeIds.ManagedProgramType, harness.Manager.SystemContext.NamespaceUris);
             ServerSystemContext context = harness.Manager.SystemContext.Copy(harness.OperationContext);
             var outputs = new List<Variant>();
@@ -478,7 +478,7 @@ namespace Opc.Ua.Server.Tests.Programs
         {
             await using Harness harness = await Harness.CreateAsync().ConfigureAwait(false);
             IServerInternal server = harness.Manager.SystemContext.Server;
-            Mock<IServerInternal> mock = Mock.Get(server);
+            var mock = Mock.Get(server);
             mock.SetupGet(value => value.Auditing).Returns(auditing);
             var audits = new List<AuditEventState>();
             mock.Setup(value => value.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))

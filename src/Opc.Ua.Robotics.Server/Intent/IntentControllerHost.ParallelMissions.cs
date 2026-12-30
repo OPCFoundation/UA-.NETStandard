@@ -110,9 +110,13 @@ namespace Opc.Ua.RobotIntent.Server
             IntentDataType intent = CloneIntent(step.Intent!);
             string baseId = mission.GetBaseIntentId(step, index);
             int attempt = mission.IncrementAttempt(stepId);
-            string intentId = attempt == 1 ? baseId : FormattableString.Invariant($"{baseId}#attempt-{attempt}");
-            intent.IntentId = intentId;
-            parallel.RetryLimits.TryAdd(stepId, m_options.MaxStepRetries);
+            IntentEntry? predecessor = null;
+            if (attempt > 1 && !TryGetStepPredecessor(step, out predecessor))
+            {
+                return new ParallelEnd(ExecutionStateEnum.Failed, IntentFailureEnum.ParameterInvalid,
+                    "The retry predecessor is no longer available.", stepId);
+            }
+            intent.IntentId = baseId;
             ArrayOf<string> resources;
 #pragma warning disable CA1031 // application resource discovery must fail the step rather than start unclaimed work
             try
@@ -121,12 +125,12 @@ namespace Opc.Ua.RobotIntent.Server
             }
             catch (Exception ex)
             {
-                m_logger?.IntentExecutorFault(ex, intentId);
+                m_logger?.IntentExecutorFault(ex, baseId);
                 return new ParallelEnd(ExecutionStateEnum.Failed, IntentFailureEnum.Other, ex.Message, stepId);
             }
 #pragma warning restore CA1031
             IntentAdmission admission = SubmitCore(context, sessionId, ClientNameOf(context),
-                intent, mission.MissionId, intentId, baseId, resources);
+                intent, mission.MissionId, baseId, baseId, resources, mission, predecessor);
             if (!admission.Accepted)
             {
                 return new ParallelEnd(ExecutionStateEnum.Failed, admission.Failure,
@@ -213,7 +217,7 @@ namespace Opc.Ua.RobotIntent.Server
                 switch (step.ErrorPolicy)
                 {
                     case ErrorPolicyEnum.Retry when outcome.State == ExecutionStateEnum.Retriable &&
-                        mission.StepAttempts[stepId] <= parallel.RetryLimits[stepId]:
+                        mission.StepAttempts[stepId] <= mission.RetryLimit:
                         parallel.Operations.Remove(source.IntentId);
                         StartParallelStepsLocked(context, mission, ControlOwner);
                         return;
@@ -301,7 +305,6 @@ namespace Opc.Ua.RobotIntent.Server
         {
             public Dictionary<string, string> Operations { get; } = new(StringComparer.Ordinal);
             public Dictionary<string, ArrayOf<string>> Decisions { get; } = new(StringComparer.Ordinal);
-            public Dictionary<string, uint> RetryLimits { get; } = new(StringComparer.Ordinal);
             public Queue<string> PendingCompensations { get; } = new();
             public bool Stopping { get; set; }
             public ParallelEnd? End { get; set; }

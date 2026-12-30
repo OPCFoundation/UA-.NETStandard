@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Opc.Ua.Client;
+using Opc.Ua.Client.Subscriptions;
 
 namespace Opc.Ua.Recycling.OperatorConsole;
 
@@ -80,8 +82,10 @@ internal sealed class ConsoleFeed(
 
     /// <inheritdoc/>
     public ValueTask<RecyclingCommandOutcome> ExecuteAsync(
-        RecyclingCommand command, CancellationToken cancellationToken) =>
-        (Client ?? throw new IOException("Coordinator unavailable.")).ExecuteAsync(command, cancellationToken);
+        RecyclingCommand command, CancellationToken cancellationToken)
+    {
+        return (Client ?? throw new IOException("Coordinator unavailable.")).ExecuteAsync(command, cancellationToken);
+    }
 
     /// <inheritdoc/>
     public async ValueTask<ArrayOf<MaterialExecution>> ReadHistoryAsync(
@@ -113,13 +117,14 @@ internal sealed class ConsoleFeed(
                 ManagedSession session = await connect(stoppingToken).ConfigureAwait(false);
                 using var health = new SessionHealth(session, timeProvider ?? TimeProvider.System);
                 var client = new RecyclingCoordinatorClient(session, telemetry);
-                await using var clientScope = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable clientScope = client.ConfigureAwait(false);
                 Volatile.Write(ref m_client, client);
                 ushort model = checked((ushort)session.NamespaceUris.GetIndex(RecyclingModelMapping.NamespaceUri));
                 DataValue line = await session.ReadValueAsync(new NodeId(
                     Model.Variables.Coordinator_LineId, model), stoppingToken).ConfigureAwait(false);
                 if (!StatusCode.IsGood(line.StatusCode) ||
-                    !line.WrappedValue.TryGetValue(out string lineId) || lineId != options.LineId)
+                    !line.WrappedValue.TryGetValue(out string lineId) ||
+                    lineId != options.LineId)
                 {
                     throw new InvalidDataException("Coordinator line identity does not match the configured line.");
                 }
@@ -129,7 +134,7 @@ internal sealed class ConsoleFeed(
                 using var watchStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 IAsyncEnumerator<CoordinatorNotification> notifications = client.WatchAsync(watchStop.Token)
                     .GetAsyncEnumerator(watchStop.Token);
-                await using var notificationScope = notifications.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable notificationScope = notifications.ConfigureAwait(false);
                 while (!stoppingToken.IsCancellationRequested)
                 {
                     Task<bool> next = notifications.MoveNextAsync().AsTask();
@@ -178,7 +183,8 @@ internal sealed class ConsoleFeed(
                     }
                     bool hasNext = await next.ConfigureAwait(false);
                     if (hasNext &&
-                        notifications.Current.IsAvailable && StatusCode.IsGood(notifications.Current.StatusCode))
+                        notifications.Current.IsAvailable &&
+                        StatusCode.IsGood(notifications.Current.StatusCode))
                     {
                         health.ConfirmObservation();
                     }
@@ -258,17 +264,20 @@ internal sealed class ConsoleFeed(
                 return;
             }
             CommittedSnapshot snapshot = notification.Snapshot;
-            if (snapshot.RunId.Length == 0 || snapshot.ConfigurationId.Length == 0 ||
+            if (snapshot.RunId.Length == 0 ||
+                snapshot.ConfigurationId.Length == 0 ||
                 snapshot.Stages.Count == 0)
             {
                 throw new InvalidDataException("Coordinator returned an incomplete line snapshot.");
             }
-            if (m_snapshot is { } previous && previous.RunId == snapshot.RunId &&
+            if (m_snapshot is { } previous &&
+                previous.RunId == snapshot.RunId &&
                 previous.Revision > snapshot.Revision)
             {
                 return;
             }
-            if (m_snapshot is { } current && current.RunId == snapshot.RunId &&
+            if (m_snapshot is { } current &&
+                current.RunId == snapshot.RunId &&
                 current.ConfigurationId != snapshot.ConfigurationId)
             {
                 m_gap = true;
@@ -290,7 +299,8 @@ internal sealed class ConsoleFeed(
             SummaryDto summary = Summarize(snapshot);
             if (newRun || m_snapshot?.Tick != snapshot.Tick)
             {
-                bool gap = m_gap || (newRun && m_snapshot != null) ||
+                bool gap = m_gap ||
+                    (newRun && m_snapshot != null) ||
                     (!newRun && snapshot.Tick != m_snapshot!.Tick + 1);
                 m_trends.Enqueue(new TrendDto(snapshot.RunId, Text(snapshot.Tick), Text(snapshot.LogicalSeconds),
                     now, gap, summary.WipMg!, summary.PackagedMg!,
@@ -323,7 +333,8 @@ internal sealed class ConsoleFeed(
             .FirstOrDefault(item => item.Process == process);
         StageSnapshot[] stages = snapshot.Stages.Span.ToArray().Where(stage => stage.Process == process).ToArray();
         bool initialized = participant?.Initialized == true &&
-            participant.LeaseExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime && stages.Length > 0 &&
+            participant.LeaseExpiresUtc > m_timeProvider.GetUtcNow().UtcDateTime &&
+            stages.Length > 0 &&
             stages.All(static stage => stage.State != EquipmentState.Unavailable);
         return new ProcessDto(process.ToString(), initialized,
             participant?.LeaseExpiresUtc, options.ProcessEndpoints.ContainsKey(process.ToString()),
@@ -338,21 +349,30 @@ internal sealed class ConsoleFeed(
     /// <summary>
     /// Converts exact mass without floating-point arithmetic.
     /// </summary>
-    internal static MassDto Mass(MaterialMass mass) => new(
+    internal static MassDto Mass(MaterialMass mass)
+    {
+        return new(
         Text(mass.NaturalPolymer), Text(mass.ColoredPolymer), Text(mass.DensePolymer), Text(mass.Labels),
         Text(mass.Dirt), Text(mass.Water), Text(mass.Dry), Text(mass.Total));
+    }
 
     /// <summary>
     /// Produces invariant transport integers.
     /// </summary>
-    internal static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
+    internal static string Text(long value)
+    {
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
 
     /// <summary>
     /// Converts a retained disposition without losing identifiers or its revision.
     /// </summary>
-    internal static HoldDto ProjectHold(QualityHold hold) => new(
+    internal static HoldDto ProjectHold(QualityHold hold)
+    {
+        return new(
         Text(hold.Id), Text(hold.Tick), hold.Stage, hold.Reason, hold.Disposition.ToString(),
         hold.DisposedBy, Text(hold.DispositionRevision));
+    }
 
     /// <summary>
     /// Keeps the live preview focused on recent outstanding inspections; retained history is paged separately.
@@ -405,11 +425,14 @@ internal sealed class ConsoleFeed(
     /// <summary>
     /// Constructs an honestly unavailable initial state.
     /// </summary>
-    private ConsoleState Empty() => new(
+    private ConsoleState Empty()
+    {
+        return new(
         "Connecting", "Waiting for an authenticated encrypted coordinator connection.", false, null, null,
         "BadWaitingForInitialData", options.LineId, string.Empty, string.Empty, string.Empty,
         "0", "0", "0", "Unavailable", string.Empty,
         new SummaryDto(null, null, null, null, null, null, null), [], [], [], []);
+    }
 
     /// <summary>
     /// Shares one immutable projection among bounded latest-state channels.
@@ -435,7 +458,7 @@ internal sealed class ConsoleFeed(
         {
             m_session = session;
             m_clock = clock;
-            m_subscriptions = session.TryGetSubscriptionManager(out var manager) ? manager : null;
+            m_subscriptions = session.TryGetSubscriptionManager(out ISubscriptionManager? manager) ? manager : null;
             m_initialPublishFailures = m_subscriptions?.BadPublishRequestCount ?? 0;
             session.ChannelStateChanged += ChannelChanged;
             session.KeepAlive += KeepAliveChanged;
@@ -502,14 +525,19 @@ internal sealed class ConsoleFeed(
 
         /// <summary>The subscription diagnostics for this owned session.</summary>
         private readonly Opc.Ua.Client.Subscriptions.ISubscriptionManager? m_subscriptions;
+
         /// <summary>Publish failures already present before this feed attached.</summary>
         private int m_initialPublishFailures;
+
         /// <summary>Monotonic time for a persistent delivery failure, never the source timestamp.</summary>
         private long? m_publishFailureSince;
+
         /// <summary>The injected monotonic liveness clock.</summary>
         private readonly TimeProvider m_clock;
+
         /// <summary>The connection whose transport events are observed.</summary>
         private readonly ManagedSession m_session;
+
         /// <summary>The first transport failure for this connection.</summary>
         private readonly TaskCompletionSource<StatusCode> m_failure =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -517,20 +545,28 @@ internal sealed class ConsoleFeed(
 
     /// <summary>Protects bounded projection updates.</summary>
     private readonly System.Threading.Lock m_gate = new();
+
     /// <summary>At most sixteen latest-state channels.</summary>
     private readonly HashSet<Channel<ConsoleState>> m_consumers = [];
+
     /// <summary>At most 360 logical-time observations.</summary>
     private readonly Queue<TrendDto> m_trends = [];
+
     /// <summary>Last authoritative immutable coordinator image.</summary>
     private CommittedSnapshot? m_snapshot;
+
     /// <summary>One shared compact projection.</summary>
     private ConsoleState? m_state;
+
     /// <summary>Single owned current coordinator wrapper.</summary>
     private RecyclingCoordinatorClient? m_client;
+
     /// <summary>Bounded workstation receipts.</summary>
     private CommandResult[] m_commands = [];
+
     /// <summary>Whether continuity was interrupted since the last material tick.</summary>
     private bool m_gap;
+
     /// <summary>Injectable wall clock; material time remains coordinator-owned.</summary>
     private readonly TimeProvider m_timeProvider = timeProvider ?? TimeProvider.System;
 }

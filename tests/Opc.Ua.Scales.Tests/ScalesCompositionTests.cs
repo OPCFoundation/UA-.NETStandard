@@ -250,7 +250,7 @@ namespace Opc.Ua.Scales.Tests
             uint handle = 0;
             Assert.That(ServiceResult.IsGood(Assign(await file.Open!.OnCall!(
                 new NodeCallbackContext(runtime.SystemContext), file.Open, file.NodeId, 6), r => (r.ServiceResult, r.FileHandle), ref handle)), Is.True);
-            ByteString payload = ByteString.From([1, 2, 3]);
+            var payload = ByteString.From([1, 2, 3]);
             Assert.That(ServiceResult.IsGood((await file.Write!.OnCall!(
                 new NodeCallbackContext(runtime.SystemContext), file.Write, file.NodeId, handle, payload)).ServiceResult), Is.True);
             Task<ServiceResult> closing = Task.Run(async () => (await file.Close!.OnCall!(

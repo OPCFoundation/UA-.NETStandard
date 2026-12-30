@@ -207,7 +207,8 @@ namespace Opc.Ua.Wot
         {
             if (!m_identities.TryGetValue(
                 WotNodeSetConverter.NormalizeExpandedNodeId(nodeId), out WotResolvedNode? node) ||
-                node is null || node.Value.IsAbstract)
+                node is null ||
+                node.Value.IsAbstract)
             {
                 return false;
             }

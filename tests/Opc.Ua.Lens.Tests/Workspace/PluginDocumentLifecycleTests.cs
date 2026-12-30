@@ -164,14 +164,16 @@ public sealed partial class PluginDocumentLifecycleTests
         Mock.Get(host.Workspace).Verify(workspace => workspace.OpenToolAsync(
             It.IsAny<PluginKind>(), It.IsAny<EndpointDescription?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
+
     private static readonly string[] s_seedExistingBenchAddsDeduplicatedVariableContextWithoutOpeninExpected =
     [
         "ns=2;s=Temperature",
-        "ns=2;s=Pressure",
+        "ns=2;s=Pressure"
     ];
+
     private static readonly string[] s_seedExistingBenchAddsDeduplicatedVariableContextWithoutOpeninExpected2 =
     [
         "Boiler / Temperature",
-        "Pressure",
+        "Pressure"
     ];
 }

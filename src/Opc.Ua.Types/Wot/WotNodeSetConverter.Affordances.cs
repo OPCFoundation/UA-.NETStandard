@@ -19,6 +19,11 @@ namespace Opc.Ua.Wot
         /// <param name="document">The WoT document.</param>
         /// <param name="nodeSet">The node set.</param>
         /// <param name="rootNodeId">The root node identifier.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="document"/> is <see langword="null"/>;
+        /// <paramref name="nodeSet"/> is <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<WotConvertedAffordance> ResolveAffordanceNodes(
             WotDocument document,
             UANodeSet nodeSet,
@@ -52,7 +57,7 @@ namespace Opc.Ua.Wot
             string modelUri = GeneratedNamespaceUri(nodeSet);
             string rootLocal = LocalName(GetUavString(document, "browseName")) ??
                 SanitizeName(document.Title) ?? "Thing";
-            WotReferenceTypeNames references = WotReferenceTypeNames.Build(nodeSet);
+            var references = WotReferenceTypeNames.Build(nodeSet);
             var payloadDiagnostics = new List<WotDiagnostic>();
             DataTypeDefinitionContext? payloadTypes = null;
             var mapped = new List<WotConvertedAffordance>();
@@ -65,7 +70,8 @@ namespace Opc.Ua.Wot
             {
                 string? portable = ToPortableNodeId(identity, nodeSet.NamespaceUris);
                 if (string.IsNullOrEmpty(portable) ||
-                    !ExpandedNodeId.TryParse(portable, out ExpandedNodeId result) || result.IsNull ||
+                    !ExpandedNodeId.TryParse(portable, out ExpandedNodeId result) ||
+                    result.IsNull ||
                     result.ServerIndex != 0)
                 {
                     throw new FormatException("A converted Node has no valid local identity.");
@@ -130,7 +136,7 @@ namespace Opc.Ua.Wot
                     {
                         continue;
                     }
-                    QualifiedName qualified = QualifiedName.Parse(node.BrowseName);
+                    var qualified = QualifiedName.Parse(node.BrowseName);
                     string? nodeNamespace = qualified.NamespaceIndex == 0
                         ? WotVocabulary.OpcUaNamespace
                         : nodeSet.NamespaceUris is { } uris && qualified.NamespaceIndex <= uris.Length
@@ -162,7 +168,8 @@ namespace Opc.Ua.Wot
                 ExpandedNodeId identity = ReadIdentity(node.NodeId);
                 foreach (Reference reference in references.GetReferences(root))
                 {
-                    if (reference.IsForward && ReadIdentity(reference.Value) == identity &&
+                    if (reference.IsForward &&
+                        ReadIdentity(reference.Value) == identity &&
                         (kind == WotAffordanceKind.Event
                             ? references.TryGetIdentifier(reference.ReferenceType, out string referenceId) &&
                                 referenceId == WotVocabulary.GeneratesEvent

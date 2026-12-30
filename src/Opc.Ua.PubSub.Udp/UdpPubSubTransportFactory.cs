@@ -327,5 +327,4 @@ namespace Opc.Ua.PubSub.Udp
                 "but NOT encrypted. Enable an AES-GCM or ChaCha20-Poly1305 profile to restore confidentiality.")]
         public static partial void IntegrityOnlyDtlsProfileSelected(this ILogger logger, string profile);
     }
-
 }

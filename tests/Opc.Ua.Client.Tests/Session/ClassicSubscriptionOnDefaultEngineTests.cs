@@ -8,8 +8,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 
