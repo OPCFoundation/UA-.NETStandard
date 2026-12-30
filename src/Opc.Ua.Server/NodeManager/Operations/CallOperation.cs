@@ -96,6 +96,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Retains outputs for final selection only while the shared batch has room for them.
+        /// </summary>
+        internal bool TryRetainOutputs(long size, long limit)
+        {
+            if (m_batch.TryRetain(size, limit))
+            {
+                return true;
+            }
+            // The dispatcher must not invoke the same application projection again.
+            m_batch.RecordInlineCost(m_index, -1);
+            return false;
+        }
+
+        /// <summary>
         /// Sets the operation result.
         /// </summary>
         /// <param name="error">The operation result; <c>null</c> or Good for success.</param>

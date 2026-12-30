@@ -3145,8 +3145,7 @@ namespace Opc.Ua.Server
             }
             var target = new RefreshEventTarget(systemContext, e, createEvent);
             eventManager?.AdmitRefreshEvent(systemContext, target, e);
-            Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>?
-                evaluations = null;
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
 
             foreach (IEventMonitoredItem monitoredItem in monitoredItems)
             {
@@ -3161,15 +3160,7 @@ namespace Opc.Ua.Server
                 }
                 else if (native.GetSharedEventFilterKey() is { } key)
                 {
-                    evaluations ??= [];
-                    if (!evaluations.TryGetValue(
-                        key,
-                        out EventMonitoredItem.SharedEventEvaluation? evaluation))
-                    {
-                        evaluation = new EventMonitoredItem.SharedEventEvaluation();
-                        evaluations.Add(key, evaluation);
-                    }
-                    native.QueueSharedEvent(target, key, evaluation, bypassFilter: true);
+                    native.QueueSharedEvent(target, key, evaluations.GetOrAdd(key), bypassFilter: true);
                 }
             }
 

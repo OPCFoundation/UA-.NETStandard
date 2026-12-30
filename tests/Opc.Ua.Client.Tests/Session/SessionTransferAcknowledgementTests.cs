@@ -772,6 +772,25 @@ namespace Opc.Ua.Client.Tests
                 Is.Zero);
         }
 
+        /// <summary>
+        /// A successful transfer retains its ID on the target session without a retry after header conversion fails.
+        /// </summary>
+        [Test]
+        public async Task CompletedTransferSurvivesHeaderConversionFailureAsync()
+        {
+            await using var fixture = await TransferFixture.CreateAsync(
+                (channel, request, _, _) => throw new ComplexTypeDeliveryException(
+                    CreateGoodTransferResponse(channel, request), ["ResponseHeader.AdditionalHeader"],
+                    new ServiceResultException(StatusCodes.BadDecodingError))).ConfigureAwait(false);
+            uint id = fixture.Subscription.Id;
+            bool transferred = await fixture.Target.TransferSubscriptionsAsync(
+                [fixture.Subscription], false, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(transferred, Is.True);
+            Assert.That(fixture.Subscription.Session, Is.SameAs(fixture.Target));
+            Assert.That(fixture.Subscription.Id, Is.EqualTo(id));
+            Assert.That(fixture.TransferRequestCount, Is.EqualTo(1));
+        }
+
         [Test]
         public async Task CancelledTransferWaitDoesNotStartServiceRequestAsync()
         {

@@ -1321,7 +1321,9 @@ await foreach (HistoryReadPage<DataValue> page in historian.ReadRawPagesAsync(
 - When you stop early, or the read fails or is cancelled, the continuation
   points the server still holds for the batch are released in one request, with
   the release options above (each point is reported to
-  `ContinuationPointReleased`).
+  `ContinuationPointReleased`). If local complex type conversion fails after
+  the response arrives, the client releases the returned points together with
+  the last known point for each node missing from the response.
 - `MaxPagesPerRead` counts the HistoryRead requests of the enumeration;
   `MaxReadDuration` and `MaxDecodedPageItems` apply as for the single-node reads.
 

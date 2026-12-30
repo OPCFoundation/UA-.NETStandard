@@ -34,6 +34,9 @@ internal sealed class IndustrialCompanionTestSession
         }
         InstanceNamespaceIndex = NamespaceUris.GetIndexOrAppend("urn:ualens:test:instances");
         Session = new Mock<ISession>(MockBehavior.Strict);
+        Session.SetupGet(session => session.SessionId).Returns(Id("session"));
+        Session.SetupGet(session => session.TransportChannel)
+            .Returns(new Mock<ITransportChannel>(MockBehavior.Strict).Object);
         Session.SetupGet(session => session.NamespaceUris).Returns(NamespaceUris);
         Session.SetupGet(session => session.MessageContext).Returns(MessageContext);
         Session.Setup(session => session.BrowseAsync(

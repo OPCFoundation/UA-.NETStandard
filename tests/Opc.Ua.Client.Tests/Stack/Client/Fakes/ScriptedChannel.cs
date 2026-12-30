@@ -71,6 +71,15 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         public ITransportChannel Channel => Mock.Object;
 
         /// <summary>
+        /// Enables per-request response policies for tests using a lazy session. The scripted responses
+        /// are already decoded, so both send paths use the same handler.
+        /// </summary>
+        public ITransportChannel WithResponsePolicy()
+        {
+            return new PolicyChannel(Channel);
+        }
+
+        /// <summary>
         /// Gets or sets the transport capabilities advertised by the mock, including optional reconnect support.
         /// </summary>
         public TransportChannelFeatures SupportedFeatures { get; set; }
@@ -295,6 +304,56 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 values[index] = new DataValue(value, StatusCodes.Good);
             }
             return new ArrayOf<DataValue>(values);
+        }
+
+        private sealed class PolicyChannel(ITransportChannel channel) :
+            ITransportChannel, ISecureChannel, IResponsePolicyChannel
+        {
+            private ISecureChannel Secure => (ISecureChannel)channel;
+
+            public ChannelToken? CurrentToken => Secure.CurrentToken;
+            public TransportChannelFeatures SupportedFeatures => channel.SupportedFeatures;
+            public EndpointDescription EndpointDescription => channel.EndpointDescription;
+            public EndpointConfiguration EndpointConfiguration => channel.EndpointConfiguration;
+            public byte[] ChannelThumbprint => channel.ChannelThumbprint;
+            public byte[] ClientChannelCertificate => channel.ClientChannelCertificate;
+            public byte[] ServerChannelCertificate => channel.ServerChannelCertificate;
+            public IServiceMessageContext MessageContext => channel.MessageContext;
+            public int OperationTimeout
+            {
+                get => channel.OperationTimeout;
+                set => channel.OperationTimeout = value;
+            }
+
+            public event ChannelTokenActivatedEventHandler OnTokenActivated
+            {
+                add => Secure.OnTokenActivated += value;
+                remove => Secure.OnTokenActivated -= value;
+            }
+
+            public ValueTask OpenAsync(Uri url, TransportChannelSettings settings, CancellationToken ct)
+                => Secure.OpenAsync(url, settings, ct);
+
+            public ValueTask OpenAsync(
+                ITransportWaitingConnection connection, TransportChannelSettings settings, CancellationToken ct)
+                => Secure.OpenAsync(connection, settings, ct);
+
+            public ValueTask ReconnectAsync(ITransportWaitingConnection? connection, CancellationToken ct)
+                => channel.ReconnectAsync(connection, ct);
+
+            public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct)
+                => channel.SendRequestAsync(request, ct);
+
+            public ValueTask<IServiceResponse> SendRequestAsync(
+                IServiceRequest request, IResponseContextFactory responseContextFactory, CancellationToken ct)
+            {
+                responseContextFactory.ValidateDispatch();
+                return channel.SendRequestAsync(request, ct);
+            }
+
+            public ValueTask CloseAsync(CancellationToken ct) => channel.CloseAsync(ct);
+
+            public void Dispose() => channel.Dispose();
         }
 
         /// <summary>

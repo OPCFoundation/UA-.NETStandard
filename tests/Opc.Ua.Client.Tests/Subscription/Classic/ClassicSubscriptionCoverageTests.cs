@@ -554,6 +554,58 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
+        /// <summary>
+        /// A completed modification updates the sampling interval and notifies observers before surfacing the error.
+        /// </summary>
+        [Test]
+        public async Task ModifyNotifiesObserversBeforeReportingLocalDeliveryFailureAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            Mock<ISession> session = CreateItemSession(8);
+            subscription.Session = session.Object;
+            MonitoredItem item = CreateItem(1, "Observed");
+            subscription.AddItem(item);
+            await subscription.CreateAsync().ConfigureAwait(false);
+            item.SamplingInterval = 500;
+            var error = new ComplexTypeDeliveryException(new ModifyMonitoredItemsResponse
+            {
+                Results = [new MonitoredItemModifyResult { RevisedSamplingInterval = 600 }]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            session.Setup(s => s.ModifyMonitoredItemsAsync(null, 8, It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(), It.IsAny<CancellationToken>())).ThrowsAsync(error);
+            SubscriptionChangeMask changed = default;
+            subscription.StateChanged += (_, e) => changed |= e.Status;
+            ComplexTypeDeliveryException? reported = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.ModifyItemsAsync()).ConfigureAwait(false);
+            Assert.That(reported, Is.SameAs(error));
+            Assert.That(changed.HasFlag(SubscriptionChangeMask.ItemsModified), Is.True);
+            Assert.That(item.Status.SamplingInterval, Is.EqualTo(600));
+            Assert.That(item.AttributesModified, Is.False);
+        }
+
+        /// <summary>
+        /// Durable, resend and refresh calls use their successful method results despite local header failures.
+        /// </summary>
+        [Test]
+        public async Task ControlCallsKeepSuccessfulResultsWhenHeaderDeliveryFailsAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            Mock<ISession> session = CreateItemSession(8);
+            session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).ThrowsAsync(new ComplexTypeDeliveryException(
+                    new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(12u)] }] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)));
+            subscription.Session = session.Object;
+            await subscription.CreateAsync().ConfigureAwait(false);
+            Assert.That(await subscription.SetSubscriptionDurableAsync(24).ConfigureAwait(false),
+                Is.EqualTo((true, 12u)));
+            Assert.That(await subscription.ResendDataAsync().ConfigureAwait(false), Is.True);
+            Assert.That(await subscription.ConditionRefreshAsync().ConfigureAwait(false), Is.True);
+            Assert.That(await subscription.ConditionRefresh2Async(123).ConfigureAwait(false), Is.True);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(4));
+        }
+
         [Test]
         public async Task ConditionRefreshMethodsReturnFalseForBadMethodResultsAsync()
         {
@@ -924,13 +976,35 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A timeout from GetMonitoredItems fails the transfer rather than recreating the subscription.
+        /// </summary>
+        [Test]
+        public async Task ReceivedGetMonitoredItemsTimeoutPreventsDestructiveRecreationAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            subscription.AddItem(CreateItem(4330u, "Clone"));
+            Mock<ISession> session = CreateGetMonitoredItemsSession([], []);
+            session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).ThrowsAsync(new ComplexTypeDeliveryException(
+                    new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.BadTimeout }] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)));
+            subscription.Session = session.Object;
+            (bool transferred, _) = await subscription.TransferWithAcknowledgementsAsync(
+                session.Object, 9, [], true, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(transferred, Is.False);
+            session.Verify(s => s.DeleteSubscriptionsAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
         /// A clone of a live subscription carries no server ids, so without
         /// GetMonitoredItems its items could never be modified or deleted.
         /// The transferred subscription is replaced by a new one with the same
         /// items and client handles, and the transfer still succeeds.
         /// </summary>
-        [Test]
-        public async Task TransferOfCloneWithoutGetMonitoredItemsRecreatesTheSubscriptionAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TransferOfCloneWithoutGetMonitoredItemsRecreatesTheSubscriptionAsync(bool headerFailure)
         {
             using Subscription subscription = CreateSubscription();
             MonitoredItem first = CreateItem(4330u, "First");
@@ -948,7 +1022,16 @@ namespace Opc.Ua.Client.Tests
                     It.IsAny<RequestHeader>(),
                     It.IsAny<ArrayOf<uint>>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] });
+                .Returns(() =>
+                {
+                    var deleted = new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] };
+                    if (headerFailure)
+                    {
+                        throw new ComplexTypeDeliveryException(deleted, ["ResponseHeader.AdditionalHeader"],
+                            new ServiceResultException(StatusCodes.BadDecodingError));
+                    }
+                    return new ValueTask<DeleteSubscriptionsResponse>(deleted);
+                });
             subscription.Session = session.Object;
 
             (bool transferred, ArrayOf<uint> acknowledgements) = await subscription

@@ -566,7 +566,8 @@ namespace UaLens.Tests.Companions
             Assert.That(async () => await provider.ExecutePreparedAsync(
                 model.Context, model.Response, "request-job-response", prepared, null, CancellationToken.None)
                 .ConfigureAwait(false),
-                Throws.TypeOf<ServiceResultException>().With.Property("StatusCode")
+                Throws.TypeOf(malformed ? typeof(MethodOutputException) : typeof(ServiceResultException))
+                    .With.Property("StatusCode")
                     .EqualTo(malformed ? StatusCodes.BadUnexpectedError : StatusCodes.BadInvalidState));
             Assert.That(model.Session.Calls, Has.Count.EqualTo(1));
         }
@@ -615,7 +616,7 @@ namespace UaLens.Tests.Companions
 
             Assert.That(async () => await provider.ExecutePreparedAsync(
                 model.Context, model.Order, "start-job", prepared, null, CancellationToken.None).ConfigureAwait(false),
-                Throws.TypeOf<ServiceResultException>().With.Property("StatusCode")
+                Throws.TypeOf<MethodOutputException>().With.Property("StatusCode")
                     .EqualTo(StatusCodes.BadUnexpectedError));
             Assert.That(model.Session.Calls, Has.Count.EqualTo(1));
         }

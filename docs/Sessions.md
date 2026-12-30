@@ -286,8 +286,7 @@ an `ISession` facade that wraps a raw `Session` and adds:
   `ManagedSessionOptions.ServerRedundancy` (`ServerRedundancyOptions`), which
   bounds the metadata read (`RefreshTimeout`) and each peer endpoint lookup
   (`PeerDiscoveryTimeout`) at two seconds each by default. Raise them on a
-  high-latency link, or set `Timeout.InfiniteTimeSpan` when the caller already
-  bounds the operation. A failed or unresponsive refresh retains the previous
+  high-latency link; both must be positive and finite. A failed or unresponsive refresh retains the previous
   snapshot, so an unavailable primary cannot prevent selecting a cached
   backup. A provider that ignores cancellation is still observed, and no
   overlapping refresh is started while it remains in flight.
@@ -309,6 +308,11 @@ an `ISession` facade that wraps a raw `Session` and adds:
   does not itself refresh that snapshot. Calling `FailoverAsync` without an
   explicit target refreshes the available members before selecting a target;
   polling the snapshot alone does not initiate discovery.
+
+  `FailoverAsync` can be called while the session is `Connected` or
+  `Reconnecting`. See
+  [Application-selected failover](HighAvailability.md#application-selected-failover)
+  for a custom handler.
 - A **service gate** (`m_serviceLock`) that pauses caller-issued service
   calls (Read/Write/Browse/Call/...) for the duration of a reconnect or
   failover, so consumers see one transparent retry rather than a torn
@@ -445,7 +449,7 @@ connection state machine transitions `Connected → Reconnecting` and:
    inner session reference atomically.
 4. If the redundancy handler is enabled and the active server is
    unreachable, it consults
-   `IServerRedundancyHandler.GetNextEndpointAsync` and recreates the
+   `IServerRedundancyHandler.SelectFailoverTarget` and recreates the
    session against a failover endpoint with the same message-security mode
    and security-policy URI. Targets with a different mode or policy are
    skipped before opening their channels; recovery continues to the next
@@ -1510,6 +1514,9 @@ with `MonitoredItemOptions.Affinity` so per-subscription features like
 developer guide: [Subscriptions § Unbounded monitored items](Subscriptions.md#unbounded-monitored-items).
 
 ### Deferred notification decoding
+
+This controls the **outer** notification, independently of
+[lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client) for values inside the message.
 
 Both subscription engines decode the `DataChangeNotification` and
 `EventNotificationList` of a Publish response right before they are

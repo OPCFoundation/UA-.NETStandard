@@ -22,6 +22,108 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     public sealed class ComplexTypeDiscoveryTests
     {
         /// <summary>
+        /// A failed traversal is retryable. A completed pass that reports unsupported types is not a failure.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FullLoadOnlyMarksCompletedTraversalsAsync(bool interrupt)
+        {
+            await using var session = SessionMock.Create();
+            session.SetConnected();
+            var resolver = new Mock<IComplexTypeResolver>();
+            resolver.SetupGet(r => r.FactoryBuilder).Returns(session.Factory.Builder);
+            resolver.SetupGet(r => r.NamespaceUris).Returns(session.NamespaceUris);
+            int reads = 0;
+            resolver.Setup(r => r.LoadDataTypesAsync(It.IsAny<ExpandedNodeId>(), It.IsAny<bool>(),
+                It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(() => ++reads == 1 && interrupt
+                    ? Task.FromException<ArrayOf<INode>>(new ServiceResultException(StatusCodes.BadConnectionClosed))
+                    : Task.FromResult(ArrayOf<INode>.Empty));
+            var factory = new Mock<IComplexTypeSystemFactory>();
+            factory.Setup(f => f.Create(session)).Returns(() => new ComplexTypeSystem(
+                resolver.Object, session.MessageContext.Telemetry)
+            {
+                DisableDataTypeDefinition = true,
+                DisableDataTypeDictionary = true
+            });
+            session.ConfigureComplexTypes(new ClientComplexTypeOptions
+            {
+                Mode = ComplexTypeMode.Full,
+                SystemFactory = factory.Object
+            });
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                await session.InitializeComplexTypesAsync(session, CancellationToken.None).ConfigureAwait(false);
+            }
+            Assert.That(reads, Is.EqualTo(interrupt ? 3 : 2));
+        }
+
+        /// <summary>
+        /// An unmapped namespace contributes no references and must not hide a valid sibling.
+        /// </summary>
+        [Test]
+        public async Task BoundedDiscoverySkipsUnmappedSourcesAsync()
+        {
+            await using var session = SessionMock.Create();
+            var unknown = new ExpandedNodeId("type", "urn:test:unmapped");
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            using var resolver = new NodeCacheResolver(session, cache, telemetry) { MaxDictionaryTypes = 1 };
+
+            ArrayOf<NodeId> missing = await resolver.BrowseForEncodingsAsync([unknown], [BrowseNames.DefaultBinary])
+                .ConfigureAwait(false);
+            Assert.That(missing.IsEmpty, Is.True);
+
+            var type = new NodeId(1, session.NamespaceUris.GetIndexOrAppend("urn:test:mapped"));
+            NodeId encoding = EncodingId(type);
+            context.Setup(c => c.FetchReferencesAsync(null, type, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(EncodingPage(type, omitNames: false).References);
+            context.Setup(c => c.FetchNodesAsync(null, It.Is<ArrayOf<NodeId>>(ids =>
+                    ids.Count == 1 && ids[0] == encoding), false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ResultSet<Node>(
+                    [new ObjectNode { NodeId = encoding, BrowseName = new QualifiedName(BrowseNames.DefaultBinary) }],
+                    [ServiceResult.Good]));
+            context.Setup(c => c.FetchReferencesAsync(null, encoding, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            ArrayOf<NodeId> encodings = await resolver.BrowseForEncodingsAsync(
+                [unknown, type], [BrowseNames.DefaultBinary]).ConfigureAwait(false);
+            Assert.That(encodings.Count, Is.EqualTo(1));
+            Assert.That(encodings[0], Is.EqualTo(encoding));
+        }
+
+        /// <summary>
+        /// Legacy discovery rejects an oversized set of enumeration subtypes before fetching their attributes.
+        /// </summary>
+        [Test]
+        public async Task LegacyLimitRejectsEnumTargetsBeforeReadingAttributesAsync()
+        {
+            await using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:enum-limit");
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            context.Setup(c => c.FetchReferencesAsync(null, DataTypeIds.Enumeration, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([Target(1), Target(2)]);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            using var resolver = new NodeCacheResolver(session, cache, telemetry) { MaxDictionaryTypes = 1 };
+            await Assert.ThatAsync(() => resolver.LoadDataTypesAsync(DataTypeIds.Enumeration),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
+            context.Verify(c => c.FetchNodesAsync(null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+
+            ReferenceDescription Target(uint id) => new()
+            {
+                NodeId = new NodeId(id, ns),
+                ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                IsForward = true,
+                NodeClass = NodeClass.DataType
+            };
+        }
+
+        /// <summary>
         /// A level wider than the LRU must not be fetched again to discover its children or encodings.
         /// </summary>
         [TestCase(390, 4096, 0u, false)]
@@ -36,6 +138,116 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         public Task LoadBatchesEncodingDiscoveryWithInjectedCacheAsync()
         {
             return LoadAndAssertDiscoveryAsync(21, 4096, 0, false, true);
+        }
+
+        /// <summary>
+        /// Duplicate encoding IDs share an inverse browse. A paged owner must remain in its own slot.
+        /// </summary>
+        [Test]
+        public async Task EncodingOwnersPreserveOrderAcrossBatchesAndPagesAsync()
+        {
+            await using var session = SessionMock.Create();
+            session.OperationLimits.MaxNodesPerBrowse = 2;
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:owners");
+            var first = new NodeId(1, ns);
+            var second = new NodeId(2, ns);
+            var third = new NodeId(3, ns);
+            var batches = new List<int>();
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((BrowseRequest request, CancellationToken _) =>
+                {
+                    batches.Add(request.NodesToBrowse.Count);
+                    var results = new List<BrowseResult>();
+                    foreach (BrowseDescription item in request.NodesToBrowse)
+                    {
+                        Assert.That(item.BrowseDirection, Is.EqualTo(BrowseDirection.Inverse));
+                        Assert.That(item.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HasEncoding));
+                        Assert.That(item.IncludeSubtypes, Is.False);
+                        Assert.That(item.NodeClassMask, Is.EqualTo((uint)NodeClass.DataType));
+                        results.Add(item.NodeId == EncodingId(first)
+                            ? new BrowseResult { ContinuationPoint = ByteString.From("owner"u8), References = [] }
+                            : new BrowseResult
+                            {
+                                References = [Owner(item.NodeId == EncodingId(second) ? second : third)]
+                            });
+                    }
+                    return new ValueTask<IServiceResponse>(new BrowseResponse { Results = results.ToArrayOf() });
+                });
+            var firstId = NodeId.ToExpandedNodeId(first, session.NamespaceUris);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IServiceResponse>(new BrowseNextResponse
+                {
+                    Results = [new BrowseResult { References = [Owner(first), Owner(firstId)] }]
+                })).Verifiable(Times.Once);
+            using var resolver = new NodeCacheResolver(session, NUnitTelemetryContext.Create());
+
+            ArrayOf<ExpandedNodeId> owners = await resolver.ResolveEncodingIdsAsync(
+                [
+                    EncodingId(first), EncodingId(second),
+                    NodeId.ToExpandedNodeId(EncodingId(first), session.NamespaceUris), EncodingId(third)
+                ], default).ConfigureAwait(false);
+
+            Assert.That(owners.ToList(), Is.EqualTo(new[]
+            {
+                firstId, NodeId.ToExpandedNodeId(second, session.NamespaceUris),
+                firstId, NodeId.ToExpandedNodeId(third, session.NamespaceUris)
+            }));
+            Assert.That(batches, Is.EqualTo([2, 1]));
+            session.Channel.Verify();
+        }
+
+        /// <summary>
+        /// A valid result for a sibling cannot compensate for a failed or ambiguous source.
+        /// </summary>
+        [TestCase("missing")]
+        [TestCase("ambiguous")]
+        [TestCase("wrongClass")]
+        [TestCase("remote")]
+        [TestCase("denied")]
+        public async Task EncodingOwnersRejectInvalidSourceAsync(string failure)
+        {
+            await using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:invalid-owner");
+            var first = new NodeId(1, ns);
+            var second = new NodeId(2, ns);
+            ReferenceDescription wrongClass = Owner(second);
+            wrongClass.NodeClass = NodeClass.Object;
+            BrowseResult result = failure switch
+            {
+                "ambiguous" => new BrowseResult { References = [Owner(first), Owner(second)] },
+                "wrongClass" => new BrowseResult { References = [wrongClass] },
+                "remote" => new BrowseResult
+                {
+                    References = [Owner(NodeId.ToExpandedNodeId(second, session.NamespaceUris).WithServerIndex(1))]
+                },
+                "denied" => new BrowseResult { StatusCode = StatusCodes.BadUserAccessDenied },
+                _ => new BrowseResult { References = [] }
+            };
+            StatusCode status = failure switch
+            {
+                "missing" => StatusCodes.BadNodeIdUnknown,
+                "remote" => StatusCodes.BadNodeIdInvalid,
+                "denied" => StatusCodes.BadUserAccessDenied,
+                _ => StatusCodes.BadTypeMismatch
+            };
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IServiceResponse>(new BrowseResponse
+                {
+                    Results = [new BrowseResult { References = [Owner(first)] }, result]
+                }));
+            using var resolver = new NodeCacheResolver(session, NUnitTelemetryContext.Create());
+
+            await Assert.ThatAsync(
+                () => resolver.ResolveEncodingIdsAsync([EncodingId(first), EncodingId(second)], default),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(status)).ConfigureAwait(false);
+            if (failure == "missing")
+            {
+                ArrayOf<ExpandedNodeId> owners = await resolver.ResolveEncodingIdsAsync(
+                    [EncodingId(first), second], allowDataTypeIds: true, default).ConfigureAwait(false);
+                Assert.That(owners[0], Is.EqualTo(NodeId.ToExpandedNodeId(first, session.NamespaceUris)));
+                Assert.That(owners[1].IsNull, Is.True);
+            }
         }
 
         /// <summary>
@@ -374,6 +586,20 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         private static NodeId EncodingId(NodeId type)
         {
             return new NodeId("Binary" + type.IdentifierAsString, type.NamespaceIndex);
+        }
+
+        /// <summary>
+        /// Builds an inverse HasEncoding reference from a wire encoding to its owning data type.
+        /// </summary>
+        private static ReferenceDescription Owner(ExpandedNodeId id)
+        {
+            return new ReferenceDescription
+            {
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IsForward = false,
+                NodeClass = NodeClass.DataType,
+                NodeId = id
+            };
         }
 
         private static BrowseResult EncodingPage(NodeId type, bool omitNames)
