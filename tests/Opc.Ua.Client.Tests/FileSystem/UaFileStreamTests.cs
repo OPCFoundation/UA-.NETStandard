@@ -381,10 +381,12 @@ namespace Opc.Ua.Client.Tests.FileSystem
 
             Assert.That(await held.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo(1));
             await dispose.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            await Assert.ThrowsAsync<ObjectDisposedException>(
+            ObjectDisposedException? firstError = await Assert.ThrowsAsync<ObjectDisposedException>(
                 async () => await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
-            await Assert.ThrowsAsync<ObjectDisposedException>(
+            Assert.That(firstError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
+            ObjectDisposedException? secondError = await Assert.ThrowsAsync<ObjectDisposedException>(
                 async () => await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+            Assert.That(secondError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
         }
 
         [Test]
@@ -416,7 +418,10 @@ namespace Opc.Ua.Client.Tests.FileSystem
             m_session.OnRead((_, _) =>
             {
                 started.TrySetResult(true);
-                release.Wait(TimeSpan.FromSeconds(5));
+                if (!release.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new TimeoutException("The held read was not released.");
+                }
                 return [1];
             });
             Task<int> read = Task.Run(() => stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None));
