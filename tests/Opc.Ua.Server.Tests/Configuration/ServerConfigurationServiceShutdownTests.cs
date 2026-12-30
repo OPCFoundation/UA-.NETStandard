@@ -259,7 +259,7 @@ namespace Opc.Ua.Server.Tests
                 Task firstDrain = serverConfiguration.DrainPendingApplyChangesAsync();
                 await cutting.Task.WaitAsync(limit).ConfigureAwait(false);
 
-                // The state between the check of the shutdown token and the submission.
+                // Signal shutdown without draining the cut, which this test still holds.
                 ((BackgroundTaskScope)typeof(ServerPushConfiguration)
                     .GetField("m_backgroundWork", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .GetValue(serverConfiguration.PushConfiguration)!).Dispose();

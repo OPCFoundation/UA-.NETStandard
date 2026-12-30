@@ -1384,8 +1384,8 @@ namespace Opc.Ua.Bindings
             }
 
             string? currentThumbprint = GetCurrentTlsThumbprint();
-            bool pinnedIsCurrent = currentThumbprint != null && string.Equals(
-                currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
+            bool pinnedIsCurrent = currentThumbprint != null &&
+                string.Equals(currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
             if (rotation == SharedHostRotation.Unchanged && !pinnedIsCurrent)
             {
                 // Another listener rotated the host already, and clients may

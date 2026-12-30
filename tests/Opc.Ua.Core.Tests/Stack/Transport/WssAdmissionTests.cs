@@ -776,7 +776,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
             using var request = new UpgradeRequest(stream.ToArray());
             request.Context.Request.Protocol = "HTTP/1.1";
-            request.Context.Request.Headers["Sec-WebSocket-Protocol"] = subProtocol;
+            request.Context.Request.Headers.SecWebSocketProtocol = subProtocol;
             await using var connection = new KestrelAdmissionTests.TestConnectionContext();
 
             await HttpsTransportListener.RunHttpsConnectionAsync(
@@ -867,7 +867,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var registry = new Mock<ICertificateRegistry>();
             registry.Setup(value => value.AcquireApplicationCertificateBySecurityPolicy(It.IsAny<string>()))
                 .Returns(() => new CertificateEntry(
-                    current, new CertificateCollection(), ObjectTypeIds.RsaSha256ApplicationCertificateType));
+                    current, [], ObjectTypeIds.RsaSha256ApplicationCertificateType));
             SetField(listener, "m_serverCertProvider", registry.Object);
             var key = new SharedHostKey($"wss-rotated-{Guid.NewGuid():N}", 4843);
             typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
