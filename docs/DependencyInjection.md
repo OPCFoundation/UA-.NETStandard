@@ -106,6 +106,7 @@ the manual constructors when you need finer control.
 | `Opc.Ua.Server` (node manager)| `builder.AddNodeManager<T>()`            | `IOpcUaServerBuilder`    | —       | —                        |
 | `Opc.Ua.Server` (runtime NodeSet) | `builder.AddRuntimeNodeSet(…)`       | `IOpcUaServerBuilder`    | —       | —                        |
 | `Opc.Ua.Server` (live NodeManagers) | resolve `INodeManagerLifecycle`   | `INodeManagerLifecycle`  | yes     | —                        |
+| `Opc.Ua.Server` ([UrisVersion](SessionlessInvocation.md#keeping-the-urisversion-across-restarts)) | `serverBuilder.AddPersistentUrisVersion("…")` | `IOpcUaServerBuilder` | — | — |
 | `Opc.Ua.Positioning.Server`    | `serverBuilder.AddPositioningServer()` / `AddPositioningFor<T>()` | `IPositioningServerBuilder` | yes (via `AddServer`) | — |
 | `Opc.Ua.Positioning.Client`    | `clientBuilder.AddPositioningClient()`   | `IOpcUaClientBuilder`    | —       | —                        |
 | `Opc.Ua.Robotics.Server`       | `serverBuilder.AddRobotics(opt => …)`    | `IOpcUaServerBuilder`    | yes (via `AddServer`) | — |
@@ -1113,7 +1114,7 @@ described in [Role-based user management](RoleBasedUserManagement.md).
 | `AddDefaultIdentityAuthenticators(Action<DefaultAuthenticatorOptions>)` / `(IConfiguration)` | Registers the four in-box authenticators (Anonymous, UserNamePassword, X509, Jwt) with toggles per type plus the JWT audience / clock-skew settings. |
 | `AddJwtIssuer(Action<JwtIssuerOptions>)` / `(IConfiguration)` | Registers a trusted JWT issuer. Multiple calls coexist; each contributes a `StaticIssuerKeyResolver` and / or `JwksIssuerKeyResolver` keyed by `IssuerUri`. |
 | `WithKeyCredentialPush(Action<KeyCredentialPushOptions>?)` | Enables the Part 12 §8 resource-server Push binding and registers an `IKeyCredentialStore` if none is supplied. |
-| `AddSessionlessInvocation(Action<SessionlessInvocationOptions>?)` | Enables Session-less Service invocation (OPC 10000-4 §6.3) with an Access Token in the RequestHeader; anonymous callers only with `AllowAnonymous`. See [Session-less invocation](SessionlessInvocation.md). |
+| `AddSessionlessInvocation(Action<SessionlessInvocationOptions>?)` | Enables Session-less Service invocation (OPC 10000-4 §6.3) with an Access Token in the RequestHeader; a user name and password over HTTPS only with `AcceptBasicAuthentication`, anonymous callers only with `AllowAnonymous`. See [Session-less invocation](SessionlessInvocation.md). |
 
 Configuration binding under `OpcUa:Server:Identity`:
 
@@ -1584,11 +1585,20 @@ or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `Manag
 
 ## Complex types
 
+Choose [one client mode](ComplexTypes.md#lazy-complex-types-in-the-client) with
+`ManagedSessionOptions.ComplexTypes`. `AddClient` defaults to `Manual`. `AddManagedClient`
+defaults to `OnDemand` on transports that can select a decoder context per request. On other
+transports it defaults to `Manual`. An explicit `OnDemand` or `Explicit` selection still requires
+that capability.
+
+The policy applies to managed connections, not to the shared `ISessionFactory`. Clients such as
+GDS and server push use that factory with `Manual` and register their own generated types.
+
 ```csharp
 services.AddOpcUa().AddClient(/* … */).AddComplexTypes();
 ```
 
-`AddComplexTypes()` can be chained directly after `AddClient(...)`. It
+`AddComplexTypes()` registers loaders without selecting a mode. It
 registers a `ComplexTypeSystemFactory` (singleton) that can be resolved
 and used to build a `ComplexTypeSystem` for a connected session:
 
@@ -1598,19 +1608,48 @@ ComplexTypeSystem cts = factory.Create(session);
 await cts.LoadAsync(...);
 ```
 
-For a managed client that should load complex types automatically after
-connect, use either `ManagedSessionBuilder.WithLoadComplexTypes()` or set
-`ManagedSessionOptions.LoadComplexTypes = true`. The one-shot
-`AddManagedClient(...)` helper registers client services, reconnect defaults,
-and complex-type loading together:
+For a managed client that should preload the model, select `Full`. The one-shot
+`AddManagedClient(...)` helper registers client services, reconnect defaults and the full loader:
 
 ```csharp
 services.AddOpcUa().AddManagedClient(opt =>
 {
     opt.Configuration = applicationConfiguration;
-    opt.Session = new ManagedSessionOptions { Endpoint = endpoint };
+    opt.Session = new ManagedSessionOptions
+    {
+        Endpoint = endpoint,
+        ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Full }
+    };
 });
 ```
+
+Use the same settings with `AddClient(configuration)` or `AddManagedClient(configuration)`.
+For example, to decode only the required types before delivery:
+
+```json
+{
+  "OpcUa": {
+    "Client": {
+      "Session": {
+        "ComplexTypes": {
+          "Mode": "OnDemand",
+          "MaxCachedTypes": 512,
+          "ResolutionTimeout": "00:00:05",
+          "TypeIdleTimeout": null
+        }
+      }
+    }
+  }
+}
+```
+
+Supply `Mode` when the `ComplexTypes` section is present. Omitting `TypeIdleTimeout` selects
+the five-minute default. A null or empty setting disables idle expiry, as in the example above.
+Calling `builder.WithComplexTypes(...)` replaces the registered policy for that connection.
+`Full` uses `IComplexTypeSystemFactory`. `OnDemand` and `Explicit` use a fresh
+`IComplexTypeFactory` per discovery batch. Register `Func<IComplexTypeFactory>` in code to
+provide a host default. An explicit `TypeBuilderFactory` on the session or connection takes
+precedence. Both paths have built-in implementations if none are registered.
 
 The direct constructor fallback remains available:
 

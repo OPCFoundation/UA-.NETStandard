@@ -7,7 +7,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -137,6 +136,94 @@ namespace Opc.Ua.Core.Tests.Stack.State
             time.Advance(TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(1));
 
             Assert.That(timedUnshelveCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A timer callback that was already waiting when the alarm was unshelved, deleted or shelved again
+        /// does not end the shelving.
+        /// </summary>
+        [TestCase("Unshelve")]
+        [TestCase("Delete")]
+        [TestCase("ShelveAgain")]
+        public void LateTimedUnshelveCallbackIsIgnored(string change)
+        {
+            var time = new CapturingTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out int[] timedUnshelveCount);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            Action waiting = time.LastCallback!;
+            time.Advance(TimeSpan.FromSeconds(59));
+
+            switch (change)
+            {
+                case "Unshelve":
+                    alarm.SetShelvingState(m_context, false, false, 0);
+                    break;
+                case "Delete":
+                    alarm.Delete(m_context);
+                    break;
+                default:
+                    alarm.SetShelvingState(m_context, true, false, 60_000);
+                    break;
+            }
+            time.Advance(TimeSpan.FromSeconds(2));
+            waiting();
+
+            Assert.That(timedUnshelveCount[0], Is.Zero);
+        }
+
+        /// <summary>
+        /// A handler that ends the expired shelving does not end the one a client starts at the same moment.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TimedUnshelveHandlerOnlyEndsTheExpiredShelving(bool shelveAgain)
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                if (shelveAgain)
+                {
+                    // Stands for a client whose call comes between the expiry and the handler.
+                    shelveAgain = false;
+                    condition.SetShelvingState(context, true, false, 60_000);
+                }
+                condition.SetShelvingState(context, false, false, 0);
+                return ServiceResult.Good;
+            };
+            NodeId expected = shelveAgain
+                ? ObjectIds.ShelvedStateMachineType_TimedShelved
+                : ObjectIds.ShelvedStateMachineType_Unshelved;
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            time.Advance(TimeSpan.FromSeconds(60));
+            Assert.That(alarm.ShelvingState!.CurrentState!.Id!.Value, Is.EqualTo(expected));
+
+            time.Advance(TimeSpan.FromSeconds(60));
+            Assert.That(
+                alarm.ShelvingState.CurrentState.Id.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
+        }
+
+        [Test]
+        public void TimedUnshelveHandlerDoesNotChangeADeletedAlarm()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                // Stands for a deletion that comes between the expiry and the change of the state.
+                condition.Delete(context);
+                condition.SetShelvingState(context, false, false, 0);
+                return ServiceResult.Good;
+            };
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            time.Advance(TimeSpan.FromSeconds(60));
+
+            Assert.That(
+                alarm.ShelvingState!.CurrentState!.Id!.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved));
         }
 
         /// <summary>
@@ -297,1037 +384,6 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
-        /// The EventIds of the state that a branch keeps identify the branch (Part 9 §5.7.3), and those of
-        /// an earlier state do not.
-        /// </summary>
-        [Test]
-        public void EventIdsOfTheEndedStateAcknowledgeTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            ByteString earlier = Report(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString first = Report(alarm);
-            Assert.That(
-                ServiceResult.IsGood(alarm.CallAddComment(m_context, first, LocalizedText.From("state"))), Is.True);
-            ByteString commented = alarm.EventId!.Value;
-
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            alarm.SetAcknowledgedState(m_context, false);
-            Report(alarm);
-
-            Assert.That(alarm.GetReportedCondition(earlier), Is.SameAs(alarm));
-            Assert.That(alarm.GetReportedCondition(first), Is.SameAs(branch));
-            Assert.That(alarm.GetReportedCondition(commented), Is.SameAs(branch));
-            Assert.That(alarm.GetReportedCondition(branch.EventId!.Value), Is.SameAs(branch));
-            Assert.That(alarm.GetReportedCondition(alarm.EventId.Value), Is.SameAs(alarm));
-            Assert.That(alarm.GetReportedCondition(Uuid.NewUuid().ToByteString()), Is.Null);
-
-            ServiceResult ack = alarm.CallAcknowledge(m_context, first);
-            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
-            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.True);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
-            Assert.That(alarm.GetBranchCount(), Is.Zero);
-            Assert.That(alarm.GetReportedCondition(first), Is.Null, "The branch is removed.");
-            Assert.That(
-                alarm.CallAcknowledge(m_context, commented).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-        }
-
-        /// <summary>
-        /// An EventId that is still the current one of the condition acknowledges the condition, also after
-        /// a branch was created.
-        /// </summary>
-        [Test]
-        public void CurrentEventIdAcknowledgesTheConditionAfterCreateBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString current = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-
-            ServiceResult ack = alarm.CallAcknowledge(m_context, current);
-            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
-            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
-            Assert.That(
-                alarm.CallAcknowledge(m_context, current).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.False);
-        }
-
-        /// <summary>
-        /// Looking up the current EventId after a branch was created does not take it from the branch.
-        /// </summary>
-        [Test]
-        public void LookupOfTheCurrentEventIdKeepsItWithTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString ended = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-
-            Assert.That(alarm.GetReportedCondition(ended), Is.SameAs(alarm));
-            alarm.OnAcknowledge = (_, _, _, _) => StatusCodes.BadUserAccessDenied;
-            Assert.That(
-                alarm.CallAcknowledge(m_context, ended).StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            alarm.OnAcknowledge = null!;
-            Report(alarm);
-
-            AssertAcknowledgesBranch(alarm, branch, ended);
-        }
-
-        /// <summary>
-        /// An OnAcknowledge handler that reports a new event does not redirect the method to the branch.
-        /// </summary>
-        [Test]
-        public void EventReportedByOnAcknowledgeDoesNotRedirectTheMethodToTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString current = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            alarm.OnAcknowledge = (_, _, _, _) =>
-            {
-                Report(alarm);
-                return ServiceResult.Good;
-            };
-
-            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, current)), Is.True);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
-            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.False);
-        }
-
-        /// <summary>
-        /// An event that was captured before its state became a branch and is published later identifies the
-        /// branch.
-        /// </summary>
-        [Test]
-        public async Task EventPublishedAfterCreateBranchIdentifiesTheBranchAsync([Values] bool reportAsync)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString late = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-            var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(m_context, alarm);
-            Report(alarm);
-
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            alarm.SetAcknowledgedState(m_context, false);
-            Report(alarm);
-            if (reportAsync)
-            {
-                await alarm.ReportEventAsync(m_context, snapshot).ConfigureAwait(false);
-            }
-            else
-            {
-                alarm.ReportEvent(m_context, snapshot);
-            }
-
-            AssertAcknowledgesBranch(alarm, branch, late);
-        }
-
-        /// <summary>
-        /// An event that is published after many later branches identifies the branch that keeps its state,
-        /// also when other branches were removed in between.
-        /// </summary>
-        [Test]
-        public void EventPublishedAfterManyBranchesIdentifiesItsBranch([Values] bool removeLaterBranches)
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(1000))!;
-
-            CreateBranches(alarm, 100, removeLaterBranches);
-            alarm.ReportEvent(m_context, late);
-
-            AssertAcknowledgesBranch(alarm, branch, lateEventId);
-        }
-
-        /// <summary>
-        /// An event whose branch was removed long ago does not identify the current state of the condition.
-        /// </summary>
-        [Test]
-        public void EventPublishedLongAfterItsBranchWasRemovedIsUnknown()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
-            alarm.RemoveBranch(alarm.CreateBranch(m_context, new NodeId(1000))!);
-
-            CreateBranches(alarm, 100, remove: true);
-            ByteString current = Report(alarm);
-            alarm.ReportEvent(m_context, late);
-
-            Assert.That(alarm.GetReportedCondition(lateEventId), Is.Null);
-            Assert.That(
-                alarm.CallAcknowledge(m_context, lateEventId).StatusCode,
-                Is.EqualTo(StatusCodes.BadEventIdUnknown));
-            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
-            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
-        }
-
-        /// <summary>
-        /// An event of a state that ended without a branch belongs to the condition, however late it is
-        /// published.
-        /// </summary>
-        [Test]
-        public void EventOfAStateWithoutABranchStaysWithTheConditionAfterManyBranches()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString lateEventId);
-            alarm.SetAcknowledgedState(m_context, false);
-
-            CreateBranches(alarm, 100, remove: true);
-            Report(alarm);
-            alarm.ReportEvent(m_context, late);
-
-            Assert.That(alarm.GetReportedCondition(lateEventId), Is.SameAs(alarm));
-            Assert.That(
-                ServiceResult.IsGood(alarm.CallAddComment(m_context, lateEventId, LocalizedText.From("late"))),
-                Is.True);
-            Assert.That(
-                alarm.CallAcknowledge(m_context, lateEventId).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-        }
-
-        /// <summary>
-        /// The event of an acknowledged state does not acknowledge the branch of a later state that was not
-        /// reported before the branch was created.
-        /// </summary>
-        [Test]
-        public void EventOfAnEarlierStateDoesNotAcknowledgeTheBranchOfAnUnreportedState(
-            [Values] bool autoReport)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = autoReport;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            ByteString acknowledged = Report(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(alarm);
-
-            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(acknowledged));
-            Assert.That(
-                alarm.CallAcknowledge(m_context, acknowledged).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(branch.AckedState!.Id!.Value, Is.False);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
-            AssertAcknowledgesBranch(alarm, branch, branch.EventId.Value);
-        }
-
-        /// <summary>
-        /// An EventId that was reported as confirmed stays confirmed when it acknowledges the condition after
-        /// a branch was created.
-        /// </summary>
-        [Test]
-        public void AcknowledgeAfterCreateBranchKeepsTheEventIdConfirmed()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            alarm.ConfirmedState = new TwoStateVariableState(alarm);
-            alarm.ConfirmedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
-            alarm.SetConfirmedState(m_context, true);
-            alarm.SetAcknowledgedState(m_context, false);
-            MonitorEvents(alarm);
-            ByteString reported = Report(alarm);
-            alarm.CreateBranch(m_context, new NodeId(42));
-
-            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, reported)), Is.True);
-            ByteString acknowledged = alarm.EventId!.Value;
-            Assert.That(acknowledged, Is.Not.EqualTo(reported));
-
-            Assert.That(
-                alarm.CallConfirm(m_context, reported).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
-            Assert.That(alarm.ConfirmedState.Id!.Value, Is.False);
-            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, acknowledged)), Is.True);
-        }
-
-        /// <summary>
-        /// A branch of a condition that cannot be acknowledged keeps all EventIds of its state as well, also
-        /// one that is published after the branch was created.
-        /// </summary>
-        [Test]
-        public void CommentOnAnEndedStateOfAPlainConditionGoesToTheBranch([Values] bool publishLate)
-        {
-            var condition = new TestCondition(null!);
-            condition.Create(m_context, new NodeId(1), QualifiedName.From("Condition"), default, true);
-            condition.SetEnableState(m_context, true);
-            MonitorEvents(condition);
-            InstanceStateSnapshot first = Capture(condition, out ByteString firstEventId);
-            if (!publishLate)
-            {
-                condition.ReportEvent(m_context, first);
-            }
-            Report(condition);
-
-            ConditionState branch = condition.CreateBranch(m_context, new NodeId(42))!;
-            ByteString current = Report(condition);
-            if (publishLate)
-            {
-                condition.ReportEvent(m_context, first);
-            }
-
-            ServiceResult result = condition.CallAddComment(m_context, firstEventId, LocalizedText.From("branch"));
-
-            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
-            Assert.That(branch.Comment!.Value.Text, Is.EqualTo("branch"));
-            Assert.That(condition.Comment!.Value.Text, Is.Not.EqualTo("branch"));
-            Assert.That(condition.GetReportedCondition(current), Is.SameAs(condition));
-        }
-
-        /// <summary>
-        /// A timer that expired before the alarm was shelved again does not end the new shelving period.
-        /// </summary>
-        [Test]
-        public void ShelvingPeriodIsNotExpiredAfterTheAlarmWasShelvedAgain()
-        {
-            var time = new FakeTimeProvider();
-            TestAlarm alarm = CreateShelvableAlarm(time, out _);
-            var expired = new List<bool>();
-            alarm.OnTimedUnshelve = (context, a) =>
-            {
-                expired.Add(a.IsShelvingPeriodExpired);
-                a.SetShelvingState(context, false, false, 0);
-                expired.Add(a.IsShelvingPeriodExpired);
-                a.SetShelvingState(context, true, false, 5000);
-                expired.Add(a.IsShelvingPeriodExpired);
-                return ServiceResult.Good;
-            };
-
-            Assert.That(alarm.IsShelvingPeriodExpired, Is.False, "Not shelved");
-            alarm.SetShelvingState(m_context, true, false, 1000);
-            Assert.That(alarm.IsShelvingPeriodExpired, Is.False, "Shelved");
-            time.Advance(TimeSpan.FromSeconds(1));
-
-            Assert.That(expired, Has.Count.EqualTo(3));
-            Assert.That(expired[0], Is.True, "The timer expired.");
-            Assert.That(expired[1], Is.False, "Unshelved");
-            Assert.That(expired[2], Is.False, "Shelved again");
-        }
-
-        /// <summary>
-        /// Setting an unacknowledged condition unacknowledged again does not start a new occurrence.
-        /// </summary>
-        [Test]
-        public async Task RedundantUnacknowledgeKeepsTheOccurrenceAsync([Values] bool setAsync)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString first = Report(alarm);
-            if (setAsync)
-            {
-                await alarm.SetAcknowledgedStateAsync(m_context, false).ConfigureAwait(false);
-            }
-            else
-            {
-                alarm.SetAcknowledgedState(m_context, false);
-            }
-            Report(alarm);
-
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(alarm);
-
-            AssertAcknowledgesBranch(alarm, branch, first);
-        }
-
-        /// <summary>
-        /// An EventId that was reported as confirmed stays confirmed when a branch takes over its state, and
-        /// the EventIds of the state that waits for Confirm confirm the branch.
-        /// </summary>
-        [Test]
-        public void BranchKeepsTheConfirmationHistoryOfItsEventIds([Values] bool publishLate)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            alarm.ConfirmedState = new TwoStateVariableState(alarm);
-            alarm.ConfirmedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
-            alarm.SetConfirmedState(m_context, true);
-            alarm.SetAcknowledgedState(m_context, false);
-            MonitorEvents(alarm);
-            ByteString confirmed = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-            var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(m_context, alarm);
-            if (!publishLate)
-            {
-                alarm.ReportEvent(m_context, snapshot);
-            }
-            ByteString next = Report(alarm);
-
-            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, next)), Is.True);
-            ByteString unconfirmed = alarm.EventId.Value;
-            Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(alarm);
-            if (publishLate)
-            {
-                alarm.ReportEvent(m_context, snapshot);
-            }
-
-            Assert.That(alarm.GetReportedCondition(confirmed), Is.SameAs(branch));
-            Assert.That(
-                alarm.CallConfirm(m_context, confirmed).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
-            Assert.That(
-                alarm.CallAcknowledge(m_context, confirmed).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(alarm.GetReportedCondition(unconfirmed), Is.SameAs(branch));
-            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, unconfirmed)), Is.True);
-            Assert.That(alarm.GetBranchCount(), Is.Zero);
-            Assert.That(alarm.ConfirmedState.Id!.Value, Is.False);
-        }
-
-        /// <summary>
-        /// The event of a new branch carries the time that the caller gives, else the current time.
-        /// </summary>
-        [Test]
-        public void CreateBranchReportsTheBranchWithTheGivenTime()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            DateTimeUtc change = DateTime.UtcNow.AddMinutes(-1);
-
-            ConditionState withTime = alarm.CreateBranch(m_context, new NodeId(42), change)!;
-            ConditionState withoutTime = alarm.CreateBranch(m_context, new NodeId(43))!;
-
-            Assert.That(withTime.Time!.Value, Is.EqualTo(change));
-            Assert.That(withTime.ReceiveTime!.Value > change, Is.True);
-            Assert.That(withoutTime.Time!.Value > change, Is.True);
-        }
-
-        /// <summary>
-        /// Whoever handles the first event of a new branch finds the branch by the EventId of this event, and
-        /// by the EventId of the state that it keeps once the condition reported again.
-        /// </summary>
-        [Test]
-        public void HandlerOfTheFirstBranchEventFindsTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            Report(alarm);
-            var found = new List<ConditionState?>();
-            alarm.OnReportEvent = (_, _, e) => found.Add(
-                alarm.GetReportedCondition(((InstanceStateSnapshot)e).ConditionEventId));
-
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-
-            Assert.That(found, Is.EqualTo(new[] { branch }));
-            Assert.That(alarm.GetBranchCount(), Is.EqualTo(1));
-        }
-
-        /// <summary>
-        /// The EventIds of an ended state identify its branch as long as the branch exists, however many events
-        /// the condition and its other branches report.
-        /// </summary>
-        [Test]
-        public void EventsOfOthersDoNotDisplaceTheEventIdsOfABranch([Values] bool removeOthers)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString first = Report(alarm);
-            ByteString last = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(1000))!;
-
-            CreateBranches(alarm, 100, removeOthers);
-            for (int ii = 0; ii < 100; ii++)
-            {
-                Report(alarm);
-            }
-
-            Assert.That(alarm.GetReportedCondition(last), Is.SameAs(branch));
-            AssertAcknowledgesBranch(alarm, branch, first);
-        }
-
-        /// <summary>
-        /// The current EventId of the condition keeps its history while a branch reports many events, so it does
-        /// not acknowledge the branch of a later state that was not reported.
-        /// </summary>
-        [Test]
-        public void CurrentEventIdKeepsItsHistoryWhileABranchReportsManyEvents([Values] bool sharedWithBranch)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString current = Report(alarm);
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            if (!sharedWithBranch)
-            {
-                alarm.SetAcknowledgedState(m_context, true);
-                current = Report(alarm);
-                alarm.SetAcknowledgedState(m_context, false);
-            }
-            for (int ii = 0; ii < 100; ii++)
-            {
-                Report(branch);
-            }
-
-            var later = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(43))!;
-            Report(alarm);
-
-            Assert.That(alarm.GetReportedCondition(current), Is.Not.SameAs(later));
-            Assert.That(
-                alarm.CallAcknowledge(m_context, current).StatusCode,
-                Is.EqualTo(sharedWithBranch
-                    ? (StatusCode)StatusCodes.Good
-                    : StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(branch.AckedState!.Id!.Value, Is.EqualTo(sharedWithBranch));
-            Assert.That(later.AckedState!.Id!.Value, Is.False);
-            AssertAcknowledgesBranch(alarm, later, later.EventId!.Value);
-        }
-
-        /// <summary>
-        /// Many older events of the condition that are published late do not displace its current EventId, so
-        /// this EventId does not identify the branch of a later state that was not reported.
-        /// </summary>
-        [Test]
-        public void EventsPublishedLateDoNotDisplaceTheCurrentEventId()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            var late = new List<InstanceStateSnapshot>();
-            for (int ii = 0; ii < 100; ii++)
-            {
-                late.Add(Capture(alarm, out _));
-            }
-            ByteString current = Report(alarm);
-            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
-            alarm.SetAcknowledgedState(m_context, false);
-
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            ByteString branchEventId = branch.EventId!.Value;
-            Report(alarm);
-
-            Assert.That(branchEventId, Is.Not.EqualTo(current));
-
-            // once it is superseded, it is older than the last 64 published events.
-            Assert.That(
-                alarm.CallAcknowledge(m_context, current).StatusCode,
-                Is.EqualTo(StatusCodes.BadEventIdUnknown));
-            Assert.That(branch.AckedState!.Id!.Value, Is.False);
-            AssertAcknowledgesBranch(alarm, branch, branchEventId);
-        }
-
-        /// <summary>
-        /// The current EventId is not forgotten, but it keeps its place: once it is superseded, it is forgotten
-        /// before the EventIds that were published after it.
-        /// </summary>
-        [Test]
-        public void SupersededEventIdIsForgottenBeforeTheEventIdsPublishedAfterIt()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            var late = new List<InstanceStateSnapshot>();
-            for (int ii = 0; ii < 64; ii++)
-            {
-                late.Add(Capture(alarm, out _));
-            }
-            ByteString superseded = Report(alarm);
-            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
-            Assert.That(alarm.GetReportedCondition(superseded), Is.SameAs(alarm));
-
-            ByteString current = Report(alarm);
-
-            Assert.That(alarm.GetReportedCondition(superseded), Is.Null);
-            Assert.That(alarm.GetReportedCondition(late[0].ConditionEventId), Is.Null);
-            Assert.That(
-                late.Skip(1).Count(snapshot => alarm.GetReportedCondition(snapshot.ConditionEventId) == alarm),
-                Is.EqualTo(63));
-            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
-        }
-
-        /// <summary>
-        /// The event of an acknowledged state that is published after a branch of the next state was created
-        /// does not acknowledge the branch.
-        /// </summary>
-        [Test]
-        public void EventCapturedBeforeTheStateOfTheBranchDoesNotAcknowledgeTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString acknowledged);
-            alarm.SetAcknowledgedState(m_context, false);
-
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(branch);
-            Report(alarm);
-            alarm.ReportEvent(m_context, late);
-
-            Assert.That(
-                alarm.CallAcknowledge(m_context, acknowledged).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(branch.AckedState!.Id!.Value, Is.False);
-            AssertAcknowledgesBranch(alarm, branch, branch.EventId!.Value);
-        }
-
-        /// <summary>
-        /// An EventId that acknowledged the condition after a branch was created does not acknowledge the
-        /// branch as well, when an event with this EventId is published much later.
-        /// </summary>
-        [Test]
-        public void EventPublishedLongAfterItsEventIdWasUsedDoesNotAcknowledgeTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString used);
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, used)), Is.True);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
-
-            for (int ii = 0; ii < 100; ii++)
-            {
-                Report(alarm);
-            }
-            alarm.ReportEvent(m_context, late);
-
-            Assert.That(alarm.GetReportedCondition(used), Is.SameAs(alarm));
-            Assert.That(
-                alarm.CallAcknowledge(m_context, used).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
-            Assert.That(branch.AckedState!.Id!.Value, Is.False);
-        }
-
-        /// <summary>
-        /// Events that are published after their branches were removed count for the common limit of the
-        /// removed branches.
-        /// </summary>
-        [Test]
-        public void EventsPublishedAfterTheirBranchesWereRemovedAreLimited()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            var late = new List<InstanceStateSnapshot>();
-            for (uint ii = 1; ii <= 100; ii++)
-            {
-                late.Add(Capture(alarm, out _));
-                ConditionState branch = alarm.CreateBranch(m_context, new NodeId(ii))!;
-                Report(alarm);
-                AssertAcknowledgesBranch(alarm, branch, branch.EventId!.Value);
-            }
-            Assert.That(alarm.GetBranchCount(), Is.Zero);
-
-            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
-
-            Assert.That(
-                late.Count(snapshot => alarm.CallAcknowledge(m_context, snapshot.ConditionEventId).StatusCode ==
-                    StatusCodes.BadConditionBranchAlreadyAcked),
-                Is.EqualTo(64));
-            Assert.That(
-                alarm.CallAcknowledge(m_context, late[0].ConditionEventId).StatusCode,
-                Is.EqualTo(StatusCodes.BadEventIdUnknown));
-            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
-        }
-
-        /// <summary>
-        /// Branches of a state that was reported only once do not share its EventId.
-        /// </summary>
-        [Test]
-        public void BranchesOfAnUnchangedStateHaveTheirOwnEventIds()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString reported = Report(alarm);
-
-            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
-            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
-            Report(alarm);
-
-            Assert.That(second.EventId!.Value, Is.Not.EqualTo(reported));
-            AssertAcknowledgesBranch(alarm, first, reported);
-        }
-
-        /// <summary>
-        /// Without automatic reports a new branch does not share the EventId of the condition either, so the
-        /// methods and the lookup agree on what an EventId identifies.
-        /// </summary>
-        [Test]
-        public void BranchDoesNotShareTheCurrentEventIdWithoutAutomaticReports()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString current = Report(alarm);
-
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-
-            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(current));
-            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
-            Assert.That(
-                ServiceResult.IsGood(alarm.CallAddComment(m_context, current, LocalizedText.From("current"))), Is.True);
-            Assert.That(alarm.Comment!.Value.Text, Is.EqualTo("current"));
-            Assert.That(branch.Comment!.Value.Text, Is.Not.EqualTo("current"));
-            AssertAcknowledgesBranch(alarm, branch, branch.EventId.Value);
-            Assert.That(ServiceResult.IsGood(alarm.CallAcknowledge(m_context, current)), Is.True);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.True);
-        }
-
-        /// <summary>
-        /// Branches that are created at the same time are all registered.
-        /// </summary>
-        [Test]
-        public async Task BranchesCreatedAtTheSameTimeAreAllRegisteredAsync()
-        {
-            const int threads = 4;
-            for (int round = 0; round < 200; round++)
-            {
-                TestAlarm alarm = CreateAlarm();
-                MonitorEvents(alarm);
-                alarm.SetAcknowledgedState(m_context, false);
-                Report(alarm);
-
-                using var barrier = new Barrier(threads);
-                var tasks = new Task[threads];
-                for (int ii = 0; ii < threads; ii++)
-                {
-                    var branchId = new NodeId((uint)(100 + ii));
-                    tasks[ii] = Task.Factory.StartNew(
-                        () =>
-                        {
-                            barrier.SignalAndWait();
-                            alarm.CreateBranch(m_context, branchId);
-                        },
-                        CancellationToken.None,
-                        TaskCreationOptions.LongRunning,
-                        TaskScheduler.Default);
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-
-                Assert.That(alarm.GetBranchCount(), Is.EqualTo(threads));
-            }
-        }
-
-        /// <summary>
-        /// A second snapshot of the condition with its unchanged EventId, taken after the branch was created,
-        /// identifies the branch as well when it is published much later.
-        /// </summary>
-        [Test]
-        public void EventCapturedAgainAfterCreateBranchIdentifiesTheBranch()
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString ended = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            var late = new InstanceStateSnapshot();
-            late.Initialize(m_context, alarm);
-            Assert.That(late.ConditionEventId, Is.EqualTo(ended));
-
-            Report(alarm);
-            for (int ii = 0; ii < 100; ii++)
-            {
-                Report(branch);
-            }
-            Assert.That(alarm.GetReportedCondition(ended), Is.Null, "The EventId is forgotten.");
-            alarm.ReportEvent(m_context, late);
-
-            AssertAcknowledgesBranch(alarm, branch, ended);
-        }
-
-        /// <summary>
-        /// The events of an inactive state do not identify the branch of the next active state, although the
-        /// alarm was not acknowledged in between. Setting the active state again changes nothing.
-        /// </summary>
-        [Test]
-        public async Task EventsOfTheInactiveStateDoNotIdentifyTheBranchOfTheNextActiveStateAsync(
-            [Values] bool setAsync)
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            ByteString firstActive = await ActivateAsync(true).ConfigureAwait(false);
-            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
-            ByteString inactive = await ActivateAsync(false).ConfigureAwait(false);
-            ByteString secondActive = await ActivateAsync(true).ConfigureAwait(false);
-            ByteString stillActive = await ActivateAsync(true).ConfigureAwait(false);
-            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
-            await ActivateAsync(false).ConfigureAwait(false);
-
-            Assert.That(alarm.GetReportedCondition(firstActive), Is.SameAs(first));
-            Assert.That(alarm.GetReportedCondition(inactive), Is.SameAs(alarm));
-            Assert.That(alarm.GetReportedCondition(secondActive), Is.SameAs(second));
-            Assert.That(alarm.GetReportedCondition(stillActive), Is.SameAs(second));
-
-            async Task<ByteString> ActivateAsync(bool active)
-            {
-                if (setAsync)
-                {
-                    await alarm.SetActiveStateAsync(m_context, active).ConfigureAwait(false);
-                }
-                else
-                {
-                    alarm.SetActiveState(m_context, active);
-                }
-                if (active)
-                {
-                    alarm.SetAcknowledgedState(m_context, false);
-                }
-                return Report(alarm);
-            }
-        }
-
-        /// <summary>
-        /// An event that an observer of the latched state reports, before ActiveState changes, belongs to the
-        /// inactive state and does not identify the branch of the active state.
-        /// </summary>
-        [Test]
-        public async Task EventReportedWhileTheAlarmLatchesDoesNotIdentifyTheBranchAsync([Values] bool setAsync)
-        {
-            TestAlarm alarm = CreateAlarm();
-            MonitorEvents(alarm);
-            alarm.LatchedState = new TwoStateVariableState(alarm);
-            alarm.LatchedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.LatchedState), default, true);
-            alarm.SetActiveState(m_context, false);
-            alarm.SetAcknowledgedState(m_context, false);
-            ByteString latching = default;
-            alarm.LatchedState.OnStateChanged = (_, _, _) =>
-            {
-                if (latching.IsEmpty)
-                {
-                    Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
-                    latching = Report(alarm);
-                }
-            };
-
-            if (setAsync)
-            {
-                await alarm.SetActiveStateAsync(m_context, true).ConfigureAwait(false);
-            }
-            else
-            {
-                alarm.SetActiveState(m_context, true);
-            }
-            ByteString active = Report(alarm);
-            ConditionState branch = alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(alarm);
-
-            Assert.That(latching.IsEmpty, Is.False);
-            Assert.That(alarm.GetReportedCondition(latching), Is.SameAs(alarm));
-            Assert.That(alarm.GetReportedCondition(active), Is.SameAs(branch));
-        }
-
-        /// <summary>
-        /// An old branch does not keep the branches alive that were created and removed after it, also when each
-        /// time a method used the EventId of the ended state for the condition.
-        /// </summary>
-        [Test]
-        public void OldBranchDoesNotKeepRemovedBranchesAlive()
-        {
-            const int count = 200;
-            TestAlarm alarm = CreateAlarm();
-            alarm.ConfirmedState = new TwoStateVariableState(alarm);
-            alarm.ConfirmedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
-            alarm.SetAcknowledgedState(m_context, true);
-            ByteString old = Report(alarm);
-            var removed = new List<WeakReference>();
-            ConditionState first = CreateAndRemoveBranches(alarm, count, removed);
-
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-
-            // the condition remembers the last 64 EventIds of all removed branches together.
-            Assert.That(removed.Take(count - 65).Count(branch => branch.IsAlive), Is.Zero);
-            Assert.That(alarm.GetReportedCondition(old), Is.SameAs(first));
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private ConditionState CreateAndRemoveBranches(TestAlarm alarm, int count, List<WeakReference> removed)
-        {
-            ConditionState? first = null;
-            for (int ii = 0; ii <= count; ii++)
-            {
-                ByteString ended = Report(alarm);
-                ConditionState branch = alarm.CreateBranch(m_context, new NodeId((uint)ii + 1))!;
-                ServiceResult confirm = alarm.CallConfirm(m_context, ended);
-                Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
-                Assert.That(alarm.ConfirmedState!.Id!.Value, Is.True);
-                alarm.SetConfirmedState(m_context, false);
-                if (first == null)
-                {
-                    first = branch;
-                }
-                else
-                {
-                    alarm.RemoveBranch(branch);
-                    removed.Add(new WeakReference(branch));
-                }
-            }
-            return first!;
-        }
-
-        /// <summary>
-        /// An event that is published late identifies the state that a method used its EventId for last, also
-        /// when the EventIds of this state were forgotten and earlier states of the EventId were removed.
-        /// </summary>
-        /// <param name="uses">How often a method used the EventId, each time after another branch.</param>
-        /// <param name="endWithBranch">If a branch keeps the state that the method used the EventId for last.</param>
-        [Test]
-        public void EventPublishedLateIdentifiesTheLastStateOfItsEventId(
-            [Values(1, 2)] int uses,
-            [Values] bool endWithBranch)
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.ConfirmedState = new TwoStateVariableState(alarm);
-            alarm.ConfirmedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
-            alarm.SetAcknowledgedState(m_context, true);
-            InstanceStateSnapshot late = Capture(alarm, out ByteString used);
-            var removed = new List<WeakReference>();
-
-            ConditionState? last = UseEventIdAfterBranches(alarm, used, uses, endWithBranch, removed);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
-            GC.Collect();
-            Assert.That(removed.Count(branch => branch.IsAlive), Is.Zero);
-            Assert.That(alarm.GetReportedCondition(used), Is.Null);
-            alarm.ReportEvent(m_context, late);
-
-            Assert.That(alarm.GetReportedCondition(used), Is.SameAs(last ?? alarm));
-            Assert.That(
-                alarm.CallConfirm(m_context, used).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private ConditionState? UseEventIdAfterBranches(
-            TestAlarm alarm,
-            ByteString used,
-            int uses,
-            bool endWithBranch,
-            List<WeakReference> removed)
-        {
-            // the first branch stays, it keeps the state that the event was captured for.
-            alarm.CreateBranch(m_context, new NodeId(1));
-            ConditionState? last = null;
-            for (int ii = 1; ii <= uses; ii++)
-            {
-                ServiceResult confirm = alarm.CallConfirm(m_context, used);
-                Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
-                alarm.SetConfirmedState(m_context, false);
-                if (ii < uses)
-                {
-                    ConditionState branch = alarm.CreateBranch(m_context, new NodeId((uint)ii + 1))!;
-                    removed.Add(new WeakReference(branch));
-                    alarm.RemoveBranch(branch);
-                }
-            }
-            if (endWithBranch)
-            {
-                last = alarm.CreateBranch(m_context, new NodeId(100))!;
-            }
-            else
-            {
-                alarm.BeginOccurrence();
-            }
-
-            // the EventIds of all these states are forgotten.
-            CreateBranches(alarm, 100, remove: true);
-            for (int ii = 0; ii < 100; ii++)
-            {
-                Report(last ?? alarm);
-            }
-            Report(alarm);
-            return last;
-        }
-
-        /// <summary>
-        /// An EventId that was reported as confirmed does not confirm the branch when the confirmation was reset
-        /// without another event before the branch was created.
-        /// </summary>
-        [Test]
-        public void ConfirmationResetWithoutAnEventKeepsTheEventIdConfirmed()
-        {
-            TestAlarm alarm = CreateAlarm();
-            alarm.AutoReportStateChanges = true;
-            alarm.ConfirmedState = new TwoStateVariableState(alarm);
-            alarm.ConfirmedState.Create(
-                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
-            MonitorEvents(alarm);
-            alarm.SetAcknowledgedState(m_context, true);
-            alarm.SetConfirmedState(m_context, true);
-            ByteString confirmed = Report(alarm);
-            alarm.SetConfirmedState(m_context, false);
-
-            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
-            Report(alarm);
-
-            Assert.That(
-                alarm.CallConfirm(m_context, confirmed).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
-            Assert.That(branch.ConfirmedState!.Id!.Value, Is.False);
-            Assert.That(ServiceResult.IsGood(alarm.CallConfirm(m_context, branch.EventId!.Value)), Is.True);
-        }
-
-        private void AssertAcknowledgesBranch(TestAlarm alarm, ConditionState branch, ByteString eventId)
-        {
-            Assert.That(alarm.GetReportedCondition(eventId), Is.SameAs(branch));
-            ServiceResult ack = alarm.CallAcknowledge(m_context, eventId);
-            Assert.That(ServiceResult.IsGood(ack), Is.True, ack.ToString());
-            Assert.That(((AcknowledgeableConditionState)branch).AckedState!.Id!.Value, Is.True);
-            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
-        }
-
-        private ByteString Report(ConditionState condition)
-        {
-            condition.ReportEvent(m_context, Capture(condition, out ByteString eventId));
-            return eventId;
-        }
-
-        private InstanceStateSnapshot Capture(ConditionState condition, out ByteString eventId)
-        {
-            eventId = condition.EventId!.Value = Uuid.NewUuid().ToByteString();
-            var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(m_context, condition);
-            return snapshot;
-        }
-
-        private void CreateBranches(ConditionState condition, uint count, bool remove)
-        {
-            for (uint ii = 1; ii <= count; ii++)
-            {
-                Report(condition);
-                ConditionState branch = condition.CreateBranch(m_context, new NodeId(ii))!;
-                if (remove)
-                {
-                    condition.RemoveBranch(branch);
-                }
-            }
-        }
-
-        /// <summary>
         /// A4-4: a comment on a branch re-keys the branch table by the new EventId, so the
         /// branch is held (and refreshed) once and Acknowledge + Confirm remove it for good.
         /// </summary>
@@ -1366,6 +422,377 @@ namespace Opc.Ua.Core.Tests.Stack.State
             ServiceResult confirm = alarm.CallConfirm(m_context, branch.EventId.Value);
             Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
             Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// The EventId of the state that ended acknowledges the branch, not the next state of the condition. The
+        /// first event of the branch has the time of the change, and its handler finds the branch.
+        /// </summary>
+        [Test]
+        public void CreateBranchMovesTheEventIdsOfTheEndedStateToTheBranch([Values] bool autoReport)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = autoReport;
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString ended = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            var found = new List<ConditionState?>();
+            MonitorEvents(alarm);
+            alarm.OnReportEvent = (_, _, e) =>
+            {
+                if (e is InstanceStateSnapshot snapshot)
+                {
+                    found.Add(alarm.GetBranch(snapshot.ConditionEventId));
+                }
+            };
+            DateTimeUtc time = DateTimeUtc.Now + TimeSpan.FromMinutes(1);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42), time)!;
+
+            Assert.That(alarm.EventId.Value, Is.Not.EqualTo(ended));
+            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(ended));
+            Assert.That(branch.EventId.Value, Is.Not.EqualTo(alarm.EventId.Value));
+            if (autoReport)
+            {
+                Assert.That(found, Is.EqualTo(new[] { branch }));
+                Assert.That(branch.Time!.Value, Is.EqualTo(time));
+            }
+            ServiceResult acknowledge = alarm.CallAcknowledge(m_context, ended);
+            Assert.That(ServiceResult.IsGood(acknowledge), Is.True, acknowledge.ToString());
+            Assert.That(branch.AckedState!.Id!.Value, Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// Each branch is reported a last time with Retain false, and the condition that only the branches
+        /// retained too (Part 9 5.5.2). The EventIds of the branches are unknown afterwards.
+        /// </summary>
+        [Test]
+        public void EndBranchesReportsTheEndOfTheBranches([Values] bool acknowledgeCondition)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.SetAcknowledgedState(m_context, false);
+            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
+            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
+            alarm.SetAcknowledgedState(m_context, acknowledgeCondition);
+            Assert.That(alarm.Retain!.Value, Is.True);
+            List<IFilterTarget> events = MonitorEvents(alarm);
+
+            alarm.EndBranches(m_context);
+            alarm.EndBranches(m_context);
+
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            Assert.That(alarm.Retain.Value, Is.EqualTo(!acknowledgeCondition));
+            ConditionState[] expected = acknowledgeCondition ? [first, second, alarm] : [first, second];
+            Assert.That(
+                events.OfType<InstanceStateSnapshot>().Select(e => e.Handle), Is.EquivalentTo(expected));
+            Assert.That(expected.Select(condition => condition.Retain!.Value), Is.All.False);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, first.EventId!.Value).StatusCode,
+                Is.EqualTo(StatusCodes.BadEventIdUnknown));
+        }
+
+        /// <summary>
+        /// A branch that is confirmed while the event of its acknowledgement is delivered stays removed.
+        /// </summary>
+        [Test]
+        public void BranchConfirmedBeforeItsAcknowledgementReturnsStaysRemoved()
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetConfirmedState(m_context, true);
+            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            MonitorEvents(alarm);
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42))!;
+            branch.SetAcknowledgedState(m_context, false);
+            branch.SetConfirmedState(m_context, false);
+            ServiceResult? confirm = null;
+            NodeStateReportEventHandler? onReport = (_, _, _) =>
+            {
+                if (confirm == null && branch.AckedState!.Id!.Value)
+                {
+                    confirm = ServiceResult.Good;
+                    confirm = alarm.CallConfirm(m_context, branch.EventId!.Value);
+                }
+            };
+            alarm.OnReportEvent = onReport;
+            branch.OnReportEvent = onReport;
+
+            ServiceResult acknowledge = alarm.CallAcknowledge(m_context, branch.EventId!.Value);
+
+            Assert.That(ServiceResult.IsGood(acknowledge), Is.True, acknowledge.ToString());
+            Assert.That(confirm, Is.Not.Null);
+            Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm!.ToString());
+            Assert.That(branch.ConfirmedState!.Id!.Value, Is.True);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// The timer that counts the UnshelveTime down publishes only that variable.
+        /// </summary>
+        [Test]
+        public void UnshelveTimeUpdateLeavesOtherChangesAlone()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            alarm.SetSeverity(m_context, EventSeverity.High, clearChangeMasks: false);
+            int severities = 0;
+            int unshelveTimes = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            alarm.ShelvingState!.UnshelveTime!.StateChanged += (_, _, _) => unshelveTimes++;
+
+            time.Advance(TimeSpan.FromSeconds(30));
+
+            Assert.That(unshelveTimes, Is.GreaterThan(0));
+            Assert.That(severities, Is.Zero);
+            Assert.That(alarm.Severity.ChangeMasks, Is.Not.EqualTo(NodeStateChangeMasks.None));
+            alarm.SetShelvingState(m_context, false, false, 0);
+            Assert.That(severities, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// An observer of the countdown that reads the time during a transition of another thread waits for the
+        /// transition, and that transition still reports the variable itself.
+        /// </summary>
+        [Test]
+        public async Task UnshelveTimeUpdateDoesNotPublishAPartOfATransitionAsync()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            PropertyState<double> unshelveTime = alarm.ShelvingState!.UnshelveTime!;
+            using var changing = new ManualResetEventSlim();
+            using var reading = new ManualResetEventSlim();
+            Task? transition = null;
+            Variant read = default;
+            EventSeverity severity = default;
+            int unshelveTimes = 0;
+            unshelveTime.StateChanged += (context, _, _) =>
+            {
+                if (++unshelveTimes > 1)
+                {
+                    return;
+                }
+                transition = Task.Run(() =>
+                {
+                    using (alarm.EnterTransition(context))
+                    {
+                        alarm.SetShelvingState(context, false, false, 0);
+                        changing.Set();
+                        reading.Wait(TimeSpan.FromSeconds(10));
+                        Thread.Sleep(100);
+                        alarm.SetSeverity(context, EventSeverity.High);
+                    }
+                });
+                changing.Wait(TimeSpan.FromSeconds(10));
+                reading.Set();
+                alarm.CallReadUnshelveTime(context, ref read);
+                severity = (EventSeverity)alarm.Severity!.Value;
+            };
+
+            time.Advance(TimeSpan.FromSeconds(1));
+            await transition!.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+
+            Assert.That(read, Is.EqualTo(new Variant(0.0)));
+            Assert.That(severity, Is.EqualTo(EventSeverity.High), "the transition ended before the read");
+            Assert.That(unshelveTimes, Is.EqualTo(2));
+            Assert.That(unshelveTime.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
+        }
+
+        /// <summary>
+        /// The countdown leaves a new UnshelveTime to the notification of the transition that wrote it.
+        /// </summary>
+        [Test]
+        public void UnshelveTimeUpdateLeavesTheVariableToARunningNotification()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            PropertyState<double> unshelveTime = alarm.ShelvingState!.UnshelveTime!;
+            int unshelveTimes = 0;
+            int early = -1;
+            unshelveTime.StateChanged += (_, _, _) => unshelveTimes++;
+            // One of the other children is notified before the shelving state.
+            var children = new List<BaseInstanceState>();
+            alarm.GetChildren(m_context, children);
+            foreach (BaseInstanceState child in children)
+            {
+                if (!ReferenceEquals(child, alarm.ShelvingState))
+                {
+                    child.UpdateChangeMasks(NodeStateChangeMasks.Value);
+                    child.StateChanged += (_, _, _) =>
+                    {
+                        if (early < 0 && unshelveTime.ChangeMasks != NodeStateChangeMasks.None)
+                        {
+                            time.Advance(TimeSpan.FromSeconds(5));
+                            early = unshelveTimes;
+                        }
+                    };
+                }
+            }
+
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            Assert.That(early, Is.Zero);
+            Assert.That(unshelveTimes, Is.EqualTo(1));
+            Assert.That(unshelveTime.Value, Is.EqualTo(55_000));
+            time.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(unshelveTimes, Is.GreaterThan(1), "the countdown goes on");
+        }
+
+        /// <summary>
+        /// A transition of the limit state whose callback changes the alarm and a change of the alarm that sets the
+        /// limit state take the locks of both in the same order.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CallbackOfTheLimitStateCanChangeTheAlarmAsync(bool before)
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            using var inCallback = new ManualResetEventSlim();
+            using var changing = new ManualResetEventSlim();
+            int reported = -1;
+            int severities = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            StateMachineTransitionHandler handler = (context, _, _, _, _, _) =>
+            {
+                inCallback.Set();
+                changing.Wait(TimeSpan.FromSeconds(10));
+                Thread.Sleep(100);
+                alarm.SetSeverity(context, EventSeverity.High);
+                reported = severities;
+                return ServiceResult.Good;
+            };
+            if (before)
+            {
+                alarm.LimitState!.OnBeforeTransition = handler;
+            }
+            else
+            {
+                alarm.LimitState!.OnAfterTransition = handler;
+            }
+
+            Task<ServiceResult> transition = Task.Run(() => alarm.LimitState.DoTransition(
+                m_context, Objects.ExclusiveLimitStateMachineType_HighToHighHigh, 0, default, []));
+            var change = Task.Run(() =>
+            {
+                inCallback.Wait(TimeSpan.FromSeconds(10));
+                changing.Set();
+                alarm.SetLimitState(m_context, LimitAlarmStates.Low);
+            });
+
+            ServiceResult result = await transition.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            await change.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+            Assert.That(reported, Is.Zero, "observers are not notified while the alarm is locked");
+            Assert.That(severities, Is.EqualTo(1));
+            Assert.That(
+                alarm.LimitState.CurrentState!.Id!.Value,
+                Is.EqualTo(ObjectIds.ExclusiveLimitStateMachineType_Low));
+        }
+
+        /// <summary>
+        /// The sinks of the events and changes of a limit state run when the alarm is free, in the order of the
+        /// transitions.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SinkOfTheLimitStateCanChangeTheAlarmOnAnotherThreadAsync(bool eventSink)
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            alarm.ClearChangeMasks(m_context, true);
+            ExclusiveLimitStateMachineState machine = alarm.LimitState!;
+            machine.SetAreEventsMonitored(m_context, true, true);
+            int sinks = 0;
+            async ValueTask ChangeAsync()
+            {
+                sinks++;
+                await Task.Run(() => alarm.SetSeverity(m_context, EventSeverity.High)).ConfigureAwait(false);
+            }
+            if (eventSink)
+            {
+                machine.OnReportEventAsync = (_, _, _, _) => ChangeAsync();
+            }
+            else
+            {
+                machine.CurrentState!.OnStateChangedAsync = (_, _, _, _) => ChangeAsync();
+            }
+
+            var transition = Task.Run(() =>
+            {
+                ServiceResult result = machine.DoCause(m_context, new MethodState(machine), 1, default, []);
+                Assert.That(ServiceResult.IsBad(result), Is.True, "the machine has no causes");
+                machine.SetActive(m_context, false);
+            });
+            await transition.WaitAsync(TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+
+            Assert.That(sinks, Is.Positive);
+            Assert.That(alarm.Severity!.Value, Is.EqualTo((ushort)EventSeverity.High));
+        }
+
+        /// <summary>
+        /// A sink of the limit state that fails does not keep the observers of the alarm from their notification,
+        /// and the caller gets the failure.
+        /// </summary>
+        [Test]
+        public void FailureOfASinkOfTheLimitStateReachesTheCaller()
+        {
+            var alarm = new ExclusiveLimitAlarmState(null!);
+            alarm.Create(m_context, new NodeId(1), QualifiedName.From("Alarm"), default, true);
+            alarm.SetEnableState(m_context, true);
+            alarm.SetLimitState(m_context, LimitAlarmStates.High);
+            alarm.ClearChangeMasks(m_context, true);
+            int severities = 0;
+            alarm.Severity!.StateChanged += (_, _, _) => severities++;
+            bool rejected = false;
+            alarm.LimitState!.StateChanged += (_, _, _) =>
+            {
+                if (!rejected)
+                {
+                    rejected = true;
+                    throw new InvalidOperationException("rejected");
+                }
+            };
+            alarm.LimitState.Description = LocalizedText.From("changed");
+
+            Assert.That(
+                () =>
+                {
+                    using (alarm.EnterTransition(m_context))
+                    {
+                        alarm.SetSeverity(m_context, EventSeverity.High);
+                        alarm.LimitState.PublishChanges(m_context, alarm.LimitState);
+                    }
+                },
+                Throws.InvalidOperationException);
+            Assert.That(severities, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Methods that are added later are bound without another run of the life cycle of a derived class.
+        /// </summary>
+        [Test]
+        public void AddedMethodIsBoundWithoutTheLifecycle()
+        {
+            TestAlarm alarm = CreateAlarm();
+            int created = alarm.Created;
+            alarm.AddSuppress(m_context);
+
+            alarm.BindAddedMethods();
+
+            Assert.That(alarm.Suppress!.OnCall, Is.Not.Null);
+            Assert.That(alarm.Created, Is.EqualTo(created));
         }
 
         /// <summary>
@@ -1574,6 +1001,18 @@ namespace Opc.Ua.Core.Tests.Stack.State
             {
             }
 
+            /// <summary>
+            /// How often the life cycle callback ran.
+            /// </summary>
+            public int Created { get; private set; }
+
+            protected override void OnAfterCreate(
+                ISystemContext context, NodeState node, CancellationToken ct = default)
+            {
+                base.OnAfterCreate(context, node, ct);
+                Created++;
+            }
+
             public ServiceResult CallAcknowledge(ISystemContext context, ByteString eventId)
             {
                 return OnAcknowledgeCalled(context, Acknowledge!, NodeId, eventId, LocalizedText.From("ack"));
@@ -1599,6 +1038,11 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 RemoveBranchEvent(eventId);
             }
 
+            public ServiceResult CallReadUnshelveTime(ISystemContext context, ref Variant value)
+            {
+                return OnReadUnshelveTime(context, ShelvingState!.UnshelveTime!, ref value);
+            }
+
             public ServiceResult CallTimedShelve(ISystemContext context, double shelvingTime)
             {
                 return OnTimedShelve(context, ShelvingState!.TimedShelve ?? new MethodState(this), NodeId, shelvingTime);
@@ -1606,18 +1050,17 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
-        /// A condition that cannot be acknowledged.
+        /// A fake time provider that keeps the callback of the last timer.
         /// </summary>
-        private sealed class TestCondition : ConditionState
+        private sealed class CapturingTimeProvider : FakeTimeProvider
         {
-            public TestCondition(NodeState parent)
-                : base(parent)
-            {
-            }
+            public Action? LastCallback { get; private set; }
 
-            public ServiceResult CallAddComment(ISystemContext context, ByteString eventId, LocalizedText comment)
+            public override ITimer CreateTimer(
+                TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
             {
-                return OnAddCommentCalled(context, AddComment!, NodeId, eventId, comment);
+                LastCallback = () => callback(state);
+                return base.CreateTimer(callback, state, dueTime, period);
             }
         }
 

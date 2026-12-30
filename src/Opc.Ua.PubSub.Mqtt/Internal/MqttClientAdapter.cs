@@ -5,6 +5,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 #if !NET8_0_OR_GREATER
+using System.Linq;
 using System.Net.Security;
 #endif
 using System.Runtime.InteropServices;
@@ -204,8 +205,25 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
                     o.WithTrustChain(trustChain);
 #else
                     bool validate = tls is null || tls.ValidateServerCertificate;
+                    // The adapter may dispose the trust chain while a handshake is still
+                    // being validated, so every validation uses its own copies.
+                    byte[][] trustedIssuers = [.. trustChain.Cast<X509Certificate2>().Select(c => c.RawData)];
                     o.WithCertificateValidationHandler(context =>
-                        ValidateAgainstTrustChain(context, trustChain, validate));
+                    {
+                        var issuers = new X509Certificate2Collection();
+                        try
+                        {
+                            foreach (byte[] issuer in trustedIssuers)
+                            {
+                                issuers.Add(X509CertificateLoader.LoadCertificate(issuer));
+                            }
+                            return ValidateAgainstTrustChain(context, issuers, validate);
+                        }
+                        finally
+                        {
+                            DisposeTrustChain(issuers);
+                        }
+                    });
 #endif
                 }
             });
@@ -607,16 +625,26 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
             }
 
             using var brokerCertificate = new X509Certificate2(context.Certificate);
-            using var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-            chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
-            chain.ChainPolicy.ExtraStore.AddRange(trustChain);
+            var policy = new X509ChainPolicy
+            {
+                RevocationMode = X509RevocationMode.NoCheck,
+                VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority
+            };
+            policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+            policy.ExtraStore.AddRange(trustChain);
+            if (context.Chain is not null)
+            {
+                // the intermediates that the broker sent
+                foreach (X509ChainElement element in context.Chain.ChainElements)
+                {
+                    policy.ExtraStore.Add(element.Certificate);
+                }
+            }
 
-            // Build populates ChainStatus/ChainElements; the return value is ignored because
-            // MQTTnet v4 (net48) cannot set a custom root trust store and a
-            // self-signed configured CA always reports UntrustedRoot.
-            _ = chain.Build(brokerCertificate);
+            // The build result is ignored because MQTTnet v4 (net48) cannot set a custom
+            // root trust store and a self-signed configured CA always reports UntrustedRoot.
+            using X509Chain chain = CertificateChainBuilder.Build(
+                brokerCertificate, policy, allowDownload: false, out _);
             if (!HasOnlyTrustAnchorErrors(chain))
             {
                 return false;

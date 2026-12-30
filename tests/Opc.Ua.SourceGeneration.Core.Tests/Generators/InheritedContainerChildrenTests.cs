@@ -192,7 +192,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     ModelDesign = producer,
                     OutputFolder = string.Empty,
                     Telemetry = telemetry,
-                    Options = new GeneratorOptions { OmitFluentApi = true }
+                    Options = new GeneratorOptions
+                    {
+                        NodeStateFormat = NodeStateFormat.Code,
+                        OmitFluentApi = true
+                    }
                 });
                 dependencyGenerator.Emit();
                 string payloadCode = Encoding.UTF8.GetString(files.Get(files.CreatedFiles.Single(
@@ -235,7 +239,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 ModelDesign = model,
                 OutputFolder = string.Empty,
                 Telemetry = telemetry,
-                Options = new GeneratorOptions { OmitFluentApi = true }
+                Options = new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                }
             });
             generator.Emit();
             return files.CreatedFiles

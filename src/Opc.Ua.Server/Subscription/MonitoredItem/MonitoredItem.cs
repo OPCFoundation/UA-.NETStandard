@@ -1400,18 +1400,12 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
-            bool sameSession = ReferenceEquals(m_notificationSession, session);
-            bool sameAuthorization = ReferenceEquals(m_notificationAuthorization, authorization) ||
-                (m_notificationAuthorization != null &&
-                    authorization != null &&
-                    m_notificationAuthorization.IsEquivalentTo(authorization, sameSession));
-            if (m_notificationSession != null && !sameAuthorization)
+            var epoch = NotificationEpoch.Capture(session);
+            if (m_notificationEpoch.IsReplacedBy(epoch))
             {
                 ClearQueuedNotifications();
             }
-            m_notificationSession = session;
-            m_notificationAuthorization = authorization;
+            m_notificationEpoch = epoch;
         }
 
         /// <summary>
@@ -2165,11 +2159,8 @@ namespace Opc.Ua.Server
 
         private protected readonly Lock m_lock = new();
 
-        /// <summary>The owner of this item's notification epoch.</summary>
-        private protected ISession? m_notificationSession;
-
         /// <summary>The epoch of this item's queued values, events, and aggregate state.</summary>
-        private protected NotificationAuthorization? m_notificationAuthorization;
+        private protected NotificationEpoch m_notificationEpoch;
         private protected bool m_queueRestoreStaged;
 
         /// <summary>

@@ -960,9 +960,6 @@ namespace Opc.Ua
                     RevocationMode = X509RevocationMode.NoCheck,
                     VerificationTime = m_timeProvider.GetUtcNow().UtcDateTime,
                     VerificationFlags = X509VerificationFlags.NoFlag,
-#if NET5_0_OR_GREATER
-                    DisableCertificateDownloads = !(options?.AllowCertificateDownload ?? false),
-#endif
                     UrlRetrievalTimeout = options?.UrlRetrievalTimeout ?? TimeSpan.FromMilliseconds(1)
                 };
 
@@ -987,12 +984,13 @@ namespace Opc.Ua
 
                 // build chain.
                 bool chainIncomplete = false;
-                using (var chain = new X509Chain())
+                using (X509Certificate2 certX509 = m_copyNativeCertificate(certificate))
+                using (X509Chain chain = CertificateChainBuilder.Build(
+                    certX509,
+                    policy,
+                    options?.AllowCertificateDownload ?? false,
+                    out _))
                 {
-                    chain.ChainPolicy = policy;
-                    using X509Certificate2 certX509 = m_copyNativeCertificate(certificate);
-                    chain.Build(certX509);
-
                     // check the chain results.
                     // The fallback target wraps the leaf cert with default
                     // validation options when there's no trusted-list match.
@@ -1344,10 +1342,20 @@ namespace Opc.Ua
 
                 if (issuedByCA && chainIncomplete)
                 {
+                    // The macOS chain engine finds no issuer for a certificate whose
+                    // signature is broken and does not report the signature. When every
+                    // issuer up to the root is known, the signature is the reason, which
+                    // OPC 10000-4 6.1.3 Table 100 reports as Bad_CertificateInvalid.
+                    bool signatureInvalid = issuers.Count > 0 &&
+                        HasInvalidSignature(certificate, issuers);
                     sresult = new ServiceResult(
                         null,
-                        StatusCodes.BadCertificateChainIncomplete,
-                        LocalizedText.From("Certificate chain validation incomplete."),
+                        signatureInvalid
+                            ? StatusCodes.BadCertificateInvalid
+                            : StatusCodes.BadCertificateChainIncomplete,
+                        LocalizedText.From(signatureInvalid
+                            ? "Certificate validation failed. The signature of a certificate in the chain is invalid."
+                            : "Certificate chain validation incomplete."),
                         null,
                         sresult);
                 }
@@ -2044,6 +2052,76 @@ namespace Opc.Ua
                 throw srex;
             }
             return result;
+        }
+
+        /// <summary>
+        /// Returns whether every signer up to the root is known and a signature in the
+        /// chain, including the one of the root itself, does not match its signer.
+        /// </summary>
+        private static bool HasInvalidSignature(
+            Certificate certificate,
+            List<CertificateIssuerReference> issuers)
+        {
+            Certificate root = issuers[^1].Certificate;
+            if (!X509Utils.IsSelfSigned(root))
+            {
+                // Its issuer is missing, even if that one uses the same key.
+                return false;
+            }
+            bool isInvalid = false;
+            for (int ii = 0; ii <= issuers.Count; ii++)
+            {
+                // The root is its own signer. Its signature proves that if it names no signer.
+                // Otherwise the names decide: a missing CA can have the key of a known one.
+                bool isRoot = ii == issuers.Count;
+                Certificate signer = isRoot ? root : issuers[ii].Certificate;
+                bool? isValid = CertificateValidationHelpers.CheckSignature(certificate, signer);
+                bool? isNamedSigner = IsNamedSigner(certificate, signer);
+                if (isNamedSigner == false || (isNamedSigner == null && !(isRoot && isValid == true)))
+                {
+                    // Another certificate signed this one, so an issuer is missing.
+                    return false;
+                }
+                isInvalid |= isValid == false;
+                certificate = signer;
+            }
+            return isInvalid;
+        }
+
+        /// <summary>
+        /// Returns whether the authority key identifier of the certificate names the signer.
+        /// Unlike <see cref="Match"/>, this checks a key identifier also if the signer has none,
+        /// and the name of the signer's own issuer: a serial number is only unique for one issuer.
+        /// </summary>
+        /// <returns>Null if the certificate has no authority key identifier.</returns>
+        private static bool? IsNamedSigner(Certificate certificate, Certificate signer)
+        {
+            try
+            {
+                X509AuthorityKeyIdentifierExtension? authority =
+                    certificate.FindExtension<X509AuthorityKeyIdentifierExtension>();
+                if (authority == null)
+                {
+                    return null;
+                }
+                if (!Match(signer, certificate.IssuerName, authority.SerialNumber, authority.KeyIdentifier))
+                {
+                    return false;
+                }
+                bool hasKeyIdentifier = !string.IsNullOrEmpty(authority.KeyIdentifier);
+                if (hasKeyIdentifier && signer.FindExtension<X509SubjectKeyIdentifierExtension>() == null)
+                {
+                    return false;
+                }
+                return authority.Issuer == null
+                    ? hasKeyIdentifier
+                    : X509Utils.CompareDistinguishedName(authority.Issuer, signer.IssuerName);
+            }
+            catch (CryptographicException)
+            {
+                // The extension cannot be decoded.
+                return false;
+            }
         }
 
         /// <summary>

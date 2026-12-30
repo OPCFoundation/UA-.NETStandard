@@ -113,6 +113,11 @@ namespace Opc.Ua
         public const int FileStorageQuota = 770;
 
         /// <summary>
+        /// Event identifier offset for messages about the stored UrisVersion.
+        /// </summary>
+        public const int ServerUrisVersion = 780;
+
+        /// <summary>
         /// Event identifier offset for historian sample capture messages.
         /// </summary>
         public const int HistorianCaptureSink = 170;
@@ -326,6 +331,16 @@ namespace Opc.Ua
         /// Event identifier offset for value monitoring (start/stop notifications of value sources).
         /// </summary>
         public const int ValueMonitoring = 760;
+
+        /// <summary>
+        /// Event identifier offset for notification batch creation.
+        /// </summary>
+        public const int NotificationBatch = 790;
+
+        /// <summary>
+        /// Event identifier offset for the evaluation of fluent alarms.
+        /// </summary>
+        public const int AlarmMonitor = 800;
     }
 
     /// <summary>

@@ -347,9 +347,23 @@ When a client rotates a server's application certificate through the standard `S
 The stack implements this contract in two pieces:
 
 1. **`ApplyChanges`** (served by the `ServerConfigurationService` that the server node manager hosts for namespace 0) captures the old certificate per group at staging time, then schedules a deferred apply that (a) waits ~250 ms for the method response to flush, (b) re-syncs the registry from disk via `CertificateManager.UpdateAsync`, and (c) calls the new channel-cut hook on every transport listener.
-2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`).
+2. **`ITransportListenerCertificateRotation`** is an optional capability interface on `ITransportListener`. `TcpTransportListener` implements it by thumbprint-matching the per-channel `ServerCertificate` and force-closing only affected channels, not those whose certificate is current again (listener socket stays bound). `HttpsTransportListener` implements it by cycling its Kestrel host (`Stop()` + `Start()`) when its TLS certificate changed.
 
 Tests and hosts that need deterministic timing can await the deferred work via `IServerConfigurationService.DrainPendingApplyChangesAsync(CancellationToken)`, reached through `server.ServerConfiguration` (`IServerInternal`).
+
+A listener keeps a channel whose certificate is the one the server presents for
+the security policy of that channel now. This is the case when a client rotates
+to a new certificate and back within the grace period, or when the same
+certificate is configured for several certificate types and only another one is
+rotated. `HttpsTransportListener` restarts its host only when the TLS certificate
+changed; otherwise it closes only the WSS SecureChannels that use the old
+certificate. When a restart fails, the next cut repeats it.
+
+While a later `ApplyChanges` is running or waits for its grace period, the pending
+channel cuts are left to it. They run after its grace period, also when it fails
+and is rolled back. `DrainPendingApplyChangesAsync` waits for these cuts too. A
+server shutdown drops them and completes the drain, without waiting for the
+running `ApplyChanges`.
 
 The commit installs the key-bearing certificate in the live registry before
 that deferred reload. Signing and token decryption can use the new key during
@@ -367,7 +381,9 @@ public sealed class MyTransportListener : ITransportListener, ITransportListener
         CancellationToken ct = default)
     {
         // Close every channel whose negotiated ServerCertificate.Thumbprint
-        // matches oldCertificate.Thumbprint. Keep the listener socket bound.
+        // matches oldCertificate.Thumbprint, unless the server presents the same
+        // certificate for the security policy of the channel now: it may be
+        // current again. Keep the listener socket bound.
         // Return the global channel ids that were closed (for diagnostics).
         return new ValueTask<IReadOnlyList<string>>([]);
     }
@@ -1090,6 +1106,7 @@ Per-call validation behaviour can be overridden via
 | `RejectUnknownRevocationStatus` | Override the global revocation-unknown rejection policy. |
 | `MinimumCertificateKeySize` | Override the minimum acceptable RSA key size. |
 | `AutoAcceptUntrustedCertificates` | Override the global auto-accept policy. |
+| `AllowCertificateDownload` | Allow the platform to download missing issuer certificates while it builds the chain (default `false`, on every target framework). Does not control TLS handshakes. |
 | `AcceptError` | `Func<Certificate, ServiceResult, bool>` — invoked for each suppressible error encountered. Returning `true` accepts the specific error and validation continues. Structured replacement for the legacy `CertificateValidator.CertificateValidation += handler` + mutable `e.Accept = true` pattern. |
 
 ### ICertificateLifecycle

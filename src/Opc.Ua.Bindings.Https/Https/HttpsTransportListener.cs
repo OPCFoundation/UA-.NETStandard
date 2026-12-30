@@ -492,7 +492,7 @@ namespace Opc.Ua.Bindings
                 MaxEncodingNestingLevels = configuration.MaxEncodingNestingLevels,
                 MaxDecoderRecoveries = configuration.MaxDecoderRecoveries,
                 NamespaceUris = namespaceUris,
-                ServerUris = new StringTable()
+                ServerUris = settings.ServerUris ?? new StringTable()
             })
             {
                 MaxBufferSize = configuration.MaxBufferSize,
@@ -663,7 +663,7 @@ namespace Opc.Ua.Bindings
                     new ReverseConnectChannelOwner(this),
                     m_bufferManager,
                     m_quotas,
-                    m_serverCertProvider,
+                    CurrentCertificateRegistry.Create(() => m_serverCertProvider),
                     m_descriptions,
                     m_telemetry);
 
@@ -871,9 +871,7 @@ namespace Opc.Ua.Bindings
                 IServiceRequest input;
                 try
                 {
-                    input = BinaryDecoder.DecodeMessage<IServiceRequest>(
-                        buffer,
-                        m_quotas.MessageContext);
+                    input = ServiceRequestDecoder.FromBinary(buffer, m_quotas.MessageContext);
                 }
                 catch (ServiceResultException sre)
                 {
@@ -986,8 +984,12 @@ namespace Opc.Ua.Bindings
                     endpoint,
                     RequestEncoding.Binary,
                     context.Connection.ClientCertificate?.RawData,
-                    ServerChannelCertificate,
-                    peerAddress: context.Connection.RemoteIpAddress);
+                    GetTlsServerCertificate(context),
+                    peerAddress: context.Connection.RemoteIpAddress)
+                {
+                    LocaleIds = HttpsRequestHeaders.GetLocaleIds(context.Request),
+                    BasicCredentials = GetBasicCredentials(context, input)
+                };
 
                 IServiceResponse output =
                     await m_callback.ProcessRequestAsync(
@@ -1090,7 +1092,8 @@ namespace Opc.Ua.Bindings
                 }
                 catch (ServiceResultException sre)
                 {
-                    IServiceResponse fault = JsonRequestMapper.CreateFault(m_logger, payload, sre);
+                    IServiceResponse fault = JsonRequestMapper.CreateFault(
+                        m_logger, payload, sre, m_quotas.MessageContext);
                     await WriteJsonResponseAsync(context, fault, ct).ConfigureAwait(false);
                     return;
                 }
@@ -1154,8 +1157,12 @@ namespace Opc.Ua.Bindings
                     endpoint,
                     RequestEncoding.Json,
                     context.Connection.ClientCertificate?.RawData,
-                    ServerChannelCertificate,
-                    peerAddress: context.Connection.RemoteIpAddress);
+                    GetTlsServerCertificate(context),
+                    peerAddress: context.Connection.RemoteIpAddress)
+                {
+                    LocaleIds = HttpsRequestHeaders.GetLocaleIds(context.Request),
+                    BasicCredentials = GetBasicCredentials(context, input)
+                };
 
                 IServiceResponse output = await m_callback
                     .ProcessRequestAsync(secureChannelContext, input, ct)
@@ -1175,6 +1182,20 @@ namespace Opc.Ua.Bindings
 
             await WriteResponseAsync(context.Response, message, HttpStatusCode.InternalServerError)
                 .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The Basic credentials of a request that names no Session and has no Access Token.
+        /// Like the Bearer token, they are not used to create a Session.
+        /// </summary>
+        private static UserNameIdentityTokenHandler? GetBasicCredentials(
+            HttpContext context,
+            IServiceRequest request)
+        {
+            return request.RequestHeader.AuthenticationToken.IsNull &&
+                request.TypeId != DataTypeIds.CreateSessionRequest
+                ? HttpsRequestHeaders.GetBasicCredentials(context.Request)
+                : null;
         }
 
         /// <summary>
@@ -1332,6 +1353,58 @@ namespace Opc.Ua.Bindings
                 return [];
             }
 
+            // A shared host serves one TLS certificate for every listener on
+            // its (host, port): rotate it at host level. A stop / start of
+            // only this listener would leave the host on the old certificate
+            // for the other listeners and could not rebind the port. What the
+            // host serves can differ from the pinned certificate: another
+            // listener rotated the host, or a rotation failed.
+            SharedHostRotation rotation = SharedHostRotation.NotShared;
+            if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
+            {
+                rotation = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
+                    new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
+                    this,
+                    GetCurrentTlsThumbprint,
+                    () =>
+                    {
+                        // Closed before PrepareTlsCertificate releases the pinned
+                        // certificate the reverse transports present.
+                        CloseActiveConnections();
+                        PrepareTlsCertificate();
+                        return m_pinnedServerCertX509!.Thumbprint;
+                    },
+                    BuildSharedHostInstance,
+                    BuildSharedHostInstance,
+                    ct).ConfigureAwait(false);
+                if (rotation == SharedHostRotation.Rotated)
+                {
+                    return [];
+                }
+            }
+
+            string? currentThumbprint = GetCurrentTlsThumbprint();
+            bool pinnedIsCurrent = currentThumbprint != null && string.Equals(
+                currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
+            if (rotation == SharedHostRotation.Unchanged && !pinnedIsCurrent)
+            {
+                // Another listener rotated the host already, and clients may
+                // have connected to it since. Only follow with the pinned
+                // certificate. The outbound connections still present the
+                // previous one and are closed before it is released.
+                CloseReverseConnections();
+                PrepareTlsCertificate();
+                pinnedIsCurrent = true;
+            }
+
+            // The TLS certificate of the host did not change: another certificate
+            // slot was rotated, or the certificate was restored before this cut ran.
+            // Only the SecureChannels that use the old certificate are affected.
+            if (pinnedIsCurrent && (rotation == SharedHostRotation.Unchanged || m_sharedHostLease == null))
+            {
+                return CloseSecureChannelsForCertificate(oldCertificate.Thumbprint);
+            }
+
             // HTTPS owns the server certificate at the Kestrel / HTTP.sys
             // listener level, so we can't surgically close individual TLS
             // connections without restarting the host. Per OPC UA Part 12
@@ -1339,37 +1412,7 @@ namespace Opc.Ua.Bindings
             // "force renegotiate" requirement; existing Sessions remain
             // valid and the client's reconnect logic re-binds them over
             // the freshly-issued TLS endpoint.
-            //
-            // A shared host serves one TLS certificate for every listener on
-            // its (host, port): rotate it at host level. A stop / start of
-            // only this listener would leave the host on the old certificate
-            // for the other listeners and could not rebind the port.
-            if (m_sharedHostLease != null && m_pinnedServerCert != null && EndpointUrl != null)
-            {
-                // The host keeps its TLS certificate when only a non-TLS
-                // application certificate (e.g. ECC) rotates, so the WSS
-                // SecureChannels and the outbound reverse-connect channels of
-                // this listener are cut here rather than by a host restart.
-                // Closed before PrepareTlsCertificate releases the pinned
-                // certificate the reverse transports present.
-                CloseActiveConnections();
-
-                // Keep the previous TLS certificate so the registry can restart
-                // the shared host with it when the new host fails to start.
-                using Certificate previousCertificate = m_pinnedServerCert.AddRef();
-                PrepareTlsCertificate();
-                if (await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
-                        new SharedHostKey(EndpointUrl.Host, EndpointUrl.Port),
-                        this,
-                        BuildSharedHostInstance,
-                        m_pinnedServerCertX509!.Thumbprint,
-                        accessor => BuildSharedHostInstance(accessor, previousCertificate),
-                        ct).ConfigureAwait(false))
-                {
-                    return [];
-                }
-            }
-
+            // A failed start releases the pinned certificate, so the next cut restarts again.
             await StopAsync(ct).ConfigureAwait(false);
             await StartAsync(ct).ConfigureAwait(false);
 
@@ -1378,6 +1421,44 @@ namespace Opc.Ua.Bindings
             // HTTP), so there is nothing meaningful to return for
             // diagnostics here.
             return [];
+        }
+
+        /// <summary>
+        /// The thumbprint of the TLS certificate a restart of the host would use.
+        /// </summary>
+        private string? GetCurrentTlsThumbprint()
+        {
+            using CertificateEntry? current = m_serverCertProvider
+                .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Https);
+            return current?.Certificate.Thumbprint;
+        }
+
+        /// <summary>
+        /// Closes the accepted and outbound WebSocket SecureChannels that use the
+        /// replaced server certificate and returns their global channel ids.
+        /// </summary>
+        private List<string> CloseSecureChannelsForCertificate(string oldThumbprint)
+        {
+            TcpListenerChannel[] channels = [.. m_wssChannels.Values, .. m_reverseConnectChannels.Keys];
+            var closed = new List<string>(channels.Length);
+            foreach (TcpListenerChannel channel in channels)
+            {
+                try
+                {
+                    if (channel.TryCloseForCertificateRotation(
+                            oldThumbprint, out string? globalChannelId) &&
+                        !string.IsNullOrEmpty(globalChannelId))
+                    {
+                        closed.Add(globalChannelId!);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Failure to close one channel must not keep the others open.
+                    m_logger.WssCertificateRotationCloseFailed(ex, channel.GlobalChannelId);
+                }
+            }
+            return closed;
         }
 
         /// <inheritdoc/>
@@ -1509,7 +1590,14 @@ namespace Opc.Ua.Bindings
                     m_logger.WssAdmissionStopFailed(ex);
                 }
             }
+            CloseReverseConnections();
+        }
 
+        /// <summary>
+        /// Disposes the outbound reverse-connect channels of this listener.
+        /// </summary>
+        private void CloseReverseConnections()
+        {
             // Snapshot the set under the concurrent dictionary's enumerator
             // contract; status callbacks of the disposed channels no longer
             // find them in the set and so do not dispose them twice.
@@ -1548,6 +1636,17 @@ namespace Opc.Ua.Bindings
         }
 
         internal byte[] ServerChannelCertificate { get; set; } = [];
+
+        /// <summary>
+        /// The certificate the TLS connection of the request was accepted with. On a
+        /// shared host that another listener rotated, it can be newer than
+        /// <see cref="ServerChannelCertificate"/>, which follows at the next cut.
+        /// </summary>
+        private byte[] GetTlsServerCertificate(HttpContext context)
+        {
+            return context.Features.Get<IHttpsTransportAdmissionFeature>()?.ServerCertificate ??
+                ServerChannelCertificate;
+        }
 
         /// <summary>
         /// Per-listener collection of startup contributors propagated from
@@ -1643,7 +1742,8 @@ namespace Opc.Ua.Bindings
             UaScConnectionAdmission? admission,
             Func<bool>? tryReclaimCapacity = null,
             Func<bool>? sharedReclaimCapacity = null,
-            HttpConnectionActivityRegistry? httpConnections = null)
+            HttpConnectionActivityRegistry? httpConnections = null,
+            byte[]? serverCertificate = null)
         {
             if (connection == null)
             {
@@ -1685,7 +1785,8 @@ namespace Opc.Ua.Bindings
                 // keep-alive time between requests.
                 activity = httpConnections?.Register(lease);
                 connection.Features.Set<IHttpsTransportAdmissionFeature>(
-                    new HttpsTransportAdmissionFeature(lease, sharedReclaimCapacity, activity, httpConnections));
+                    new HttpsTransportAdmissionFeature(
+                        lease, sharedReclaimCapacity, activity, httpConnections, serverCertificate));
                 await next(connection).ConfigureAwait(false);
             }
             finally
@@ -1984,7 +2085,7 @@ namespace Opc.Ua.Bindings
             // outlive this listener (other listeners keep it alive), so it must
             // not serve the listener's pinned instance that Dispose releases.
             X509Certificate2 hostCertificate = tlsCertificate.AsX509Certificate2();
-            accessor.Instance!.OwnCertificate(hostCertificate);
+            accessor.Instance!.OwnCertificate(hostCertificate, tlsCertificate);
             var httpsOptions = new HttpsConnectionAdapterOptions
             {
                 // TLS-layer revocation is intentionally disabled: certificate
@@ -2235,6 +2336,7 @@ namespace Opc.Ua.Bindings
             UaScConnectionAdmission? admission = physicalAdmission ?? m_admission;
             HttpConnectionActivityRegistry? connections =
                 m_reverseConnectListener ? null : httpConnections ?? m_httpConnections;
+            byte[]? serverCertificate = httpsOptions.ServerCertificate?.RawData;
             options.Use(next => connection =>
                 RunHttpsConnectionAsync(
                     connection,
@@ -2242,7 +2344,13 @@ namespace Opc.Ua.Bindings
                     admission,
                     sharedReclaimCapacity ?? GetReclaimCallback(),
                     sharedReclaimCapacity,
-                    connections));
+                    connections,
+                    serverCertificate));
+#if NET
+            // The chain is validated by ValidateClientCertificate.
+            httpsOptions.OnAuthenticate =
+                (_, sslOptions) => sslOptions.CertificateChainPolicy = OfflineTls.CreateChainPolicy();
+#endif
             options.UseHttps(httpsOptions);
         }
 
@@ -2585,7 +2693,7 @@ namespace Opc.Ua.Bindings
                             perWsListener,
                             m_bufferManager,
                             m_quotas,
-                            m_serverCertProvider,
+                            CurrentCertificateRegistry.Create(() => m_serverCertProvider),
                             m_descriptions,
                             m_telemetry,
                             TimeProvider);
@@ -2926,17 +3034,8 @@ namespace Opc.Ua.Bindings
                 }
 
                 using TcpListenerChannel.PendingRequestScope usage = channel.TrackPendingRequest();
-                var context = new SecureChannelContext(
-                    channel.GlobalChannelId,
-                    channel.EndpointDescription,
-                    RequestEncoding.Binary,
-                    channel.ClientCertificateRawData,
-                    channel.ServerCertificateRawData,
-                    channel.ChannelThumbprint,
-                    peerAddress: (channel.Transport?.RemoteEndpoint as IPEndPoint)?.Address);
-
                 IServiceResponse response = await m_callback
-                    .ProcessRequestAsync(context, request)
+                    .ProcessRequestAsync(channel.GetRequestContext(), request)
                     .ConfigureAwait(false);
 
                 if (!await serverChannel.SendResponseAsync(requestId, response).ConfigureAwait(false))
@@ -3117,7 +3216,7 @@ namespace Opc.Ua.Bindings
                 endpoint,
                 RequestEncoding.Json,
                 context.Connection.ClientCertificate?.RawData,
-                ServerChannelCertificate,
+                GetTlsServerCertificate(context),
                 peerAddress: context.Connection.RemoteIpAddress);
 
             byte[]? receiveBuffer = null;
@@ -3199,7 +3298,7 @@ namespace Opc.Ua.Bindings
                         IServiceRequest request;
                         try
                         {
-                            request = JsonDecoder.DecodeMessage<IServiceRequest>(
+                            request = ServiceRequestDecoder.FromJson(
                                 messageBytes,
                                 m_quotas.MessageContext);
                         }
@@ -3229,12 +3328,14 @@ namespace Opc.Ua.Bindings
                     }
                     catch (ServiceResultException sre)
                     {
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, sre);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, sre, m_quotas.MessageContext);
                     }
                     catch (Exception ex)
                     {
                         m_logger.ErrorProcessingJsonRequest(ex);
-                        responseToSend = JsonRequestMapper.CreateFault(m_logger, messageBytes, ex);
+                        responseToSend = JsonRequestMapper.CreateFault(
+                            m_logger, messageBytes, ex, m_quotas.MessageContext);
                     }
 
                     byte[] responseBytes = JsonRequestMapper.EncodeResponse(
@@ -3477,7 +3578,7 @@ namespace Opc.Ua.Bindings
                 endpoint,
                 RequestEncoding.Json,
                 context.Connection.ClientCertificate?.RawData,
-                ServerChannelCertificate,
+                GetTlsServerCertificate(context),
                 peerAddress: context.Connection.RemoteIpAddress)
             {
                 // Publish the principal authenticated on the upgrade like
@@ -4158,11 +4259,27 @@ namespace Opc.Ua.Bindings
             byte[] messageBytes,
             CancellationToken ct)
         {
+            // OPC 10000-6 §7.5.2 and G.3 name the Service in the envelope of the message;
+            // a message with a UaTypeId, as in opcua+uajson, is accepted as well. The
+            // response has the form of the request.
+            bool hasEnvelope = OpenApiMessageEnvelope.IsEnvelope(messageBytes, m_quotas.MessageContext);
             IServiceResponse response;
             try
             {
-                IServiceRequest request = JsonDecoder.DecodeMessage<IServiceRequest>(
-                    messageBytes, m_quotas.MessageContext);
+                IServiceRequest request;
+                if (hasEnvelope)
+                {
+                    request = OpenApiMessageEnvelope.Decode<IServiceRequest>(
+                        messageBytes, m_quotas.MessageContext, out ArrayOf<string?> localeIds);
+                    if (localeIds.Count > 0)
+                    {
+                        channelContext = channelContext.ForRequest(localeIds);
+                    }
+                }
+                else
+                {
+                    request = ServiceRequestDecoder.FromJson(messageBytes, m_quotas.MessageContext);
+                }
                 request.RequestHeader ??= new RequestHeader();
                 if (channelContext.EndpointDescription == null && !IsDiscoveryRequest(request.TypeId))
                 {
@@ -4187,15 +4304,17 @@ namespace Opc.Ua.Bindings
             }
             catch (ServiceResultException exception)
             {
-                response = JsonRequestMapper.CreateFault(m_logger, messageBytes, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             catch (Exception exception)
             {
                 m_logger.ErrorProcessingOpenApiRequest(exception);
-                response = JsonRequestMapper.CreateFault(m_logger, messageBytes, exception);
+                response = JsonRequestMapper.CreateOpenApiFault(
+                    m_logger, messageBytes, hasEnvelope, exception, m_quotas.MessageContext);
             }
             ct.ThrowIfCancellationRequested();
-            byte[] payload = JsonRequestMapper.EncodeResponse(response, m_quotas.MessageContext);
+            byte[] payload = JsonRequestMapper.EncodeResponse(response, m_quotas.MessageContext, hasEnvelope);
 
             // encoded: the response is no longer read (releases pooled and leased payloads).
             (response as IPooledEncodeable)?.Reuse();
@@ -4406,6 +4525,11 @@ namespace Opc.Ua.Bindings
             /// counts this connection, or null when they are not tracked.
             /// </summary>
             HttpConnectionActivityRegistry? Connections { get; }
+
+            /// <summary>
+            /// Gets the TLS certificate the host presents on this connection.
+            /// </summary>
+            byte[]? ServerCertificate { get; }
         }
 
         /// <summary>
@@ -4415,11 +4539,13 @@ namespace Opc.Ua.Bindings
         /// <param name="sharedReclaimCapacity">Reclaim callback of a shared host.</param>
         /// <param name="activity">Request activity of the connection.</param>
         /// <param name="connections">Tracked HTTP connections of the admission scope.</param>
+        /// <param name="serverCertificate">TLS certificate the host presents on the connection.</param>
         private sealed class HttpsTransportAdmissionFeature(
             UaScConnectionAdmission.Lease lease,
             Func<bool>? sharedReclaimCapacity,
             HttpConnectionActivity? activity,
-            HttpConnectionActivityRegistry? connections)
+            HttpConnectionActivityRegistry? connections,
+            byte[]? serverCertificate)
             : IHttpsTransportAdmissionFeature
         {
             /// <inheritdoc/>
@@ -4430,6 +4556,9 @@ namespace Opc.Ua.Bindings
 
             /// <inheritdoc/>
             public HttpConnectionActivityRegistry? Connections { get; } = connections;
+
+            /// <inheritdoc/>
+            public byte[]? ServerCertificate { get; } = serverCertificate;
 
             /// <summary>
             /// Gets the physical reservation rather than a separate per-request admission.
@@ -4635,7 +4764,7 @@ namespace Opc.Ua.Bindings
         private IWebHost? m_host;
 #endif
         private SharedHostLease? m_sharedHostLease;
-        private ICertificateRegistry m_serverCertProvider = null!;
+        private volatile ICertificateRegistry m_serverCertProvider = null!;
         private Certificate? m_pinnedServerCert;
         private X509Certificate2? m_pinnedServerCertX509;
         private bool m_mutualTlsEnabled;
@@ -4764,6 +4893,16 @@ namespace Opc.Ua.Bindings
         [LoggerMessage(EventId = BindingsHttpsEventIds.HttpsTransportListener + 19, Level = LogLevel.Error,
             Message = "WSSLISTENER - failed to revalidate or close peer channel {ChannelId}.")]
         public static partial void WssPeerTrustRevalidationFailed(
+            this ILogger logger,
+            Exception exception,
+            string channelId);
+
+        /// <summary>
+        /// Reports a channel that could not be closed after its server certificate was rotated.
+        /// </summary>
+        [LoggerMessage(EventId = BindingsHttpsEventIds.HttpsCertificateRotation + 0, Level = LogLevel.Warning,
+            Message = "WSSLISTENER - failed to close channel {ChannelId} for certificate rotation.")]
+        public static partial void WssCertificateRotationCloseFailed(
             this ILogger logger,
             Exception exception,
             string channelId);

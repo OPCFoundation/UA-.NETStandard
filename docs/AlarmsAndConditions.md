@@ -17,6 +17,9 @@ For the formal model, see
 - [Server side](#server-side)
   - [Creating an alarm](#creating-an-alarm)
   - [Driving state from your process](#driving-state-from-your-process)
+  - [Evaluating alarms](#evaluating-alarms)
+  - [Reporting a transition](#reporting-a-transition)
+  - [Condition branches](#condition-branches)
   - [Latched alarms](#latched-alarms)
   - [Re-alarming](#re-alarming)
   - [Audible alarms and silencing](#audible-alarms-and-silencing)
@@ -41,6 +44,8 @@ For the formal model, see
 | Concern | Server entry point | Client entry point |
 |---|---|---|
 | Create an alarm | `new AlarmConditionState(telemetry, parent); alarm.Create(...)` | n/a |
+| Create and evaluate an alarm | `node.CreateExclusiveLimitAlarm(...).WithLimits(...).MonitorVariable(...).EvaluateLimits()` | n/a |
+| Report a state change | `AlarmConditionReporter` | n/a |
 | Acknowledge / Confirm | `AcknowledgeableConditionState.OnAcknowledge` / `OnConfirm` (methods auto-wired) | `AlarmClient.AcknowledgeAsync` / `ConfirmAsync` |
 | Silence | `AlarmConditionState.SetSilenceState` | `AlarmClient.SilenceAsync` |
 | Suppress / Unsuppress | `SetSuppressedState` | `AlarmClient.SuppressAsync` / `UnsuppressAsync` |
@@ -127,9 +132,7 @@ alarm.ReportEvent(context, alarm);
 
 Before calling `Create`, assign any optional state nodes to properties such as
 `alarm.SilenceState`, `alarm.OutOfServiceState`, and `alarm.LatchedState`.
-The quickstart reference server creates these nodes through
-`AlarmConditionTypeHolder.Initialize` in
-`samples/Quickstarts.Servers/Alarms/AlarmHolders/`.
+With the fluent builder, `WithSilence`, `WithOutOfService` and `WithLatching` add them.
 
 ### Driving state from your process
 
@@ -167,6 +170,232 @@ retention policy to complete its attribute writes without invoking that
 provider. Deferred active-state notification is rejected before any attribute
 change when deactivation would unshelve a one-shot shelving machine; that
 machine has separate transition callbacks.
+
+### Evaluating alarms
+
+In a node manager that derives from `FluentNodeManagerBase`, the fluent
+builder can evaluate an alarm whenever its input changes. Set the limits and
+the input first:
+
+```csharp
+builder.Node("Boiler/Events")
+    .CreateExclusiveLimitAlarm(new QualifiedName("Level", ns))
+    .WithLimits(highHigh: 90, high: 70)
+    .WithSeverities(highHigh: EventSeverity.Max)
+    .MonitorVariable(level)
+    .EvaluateLimits(o => o.Deadband = 2);
+
+builder.Node("Boiler/Events")
+    .CreateAlarm(new QualifiedName("LevelDeviation", ns), p => new ExclusiveDeviationAlarmState(p))
+    .WithLimits(high: 20, low: -20)
+    .MonitorVariable(level)
+    .EvaluateDeviation(setpoint, o => o.OnDelay = TimeSpan.FromSeconds(5));
+```
+
+| Method | Alarm type | Compares |
+|---|---|---|
+| `EvaluateLimits` | limit and level alarms | the input with the limits |
+| `EvaluateDeviation` | deviation alarms | input minus setpoint with the limits |
+| `EvaluateRateOfChange` | rate of change alarms | the change per second, sampled at a fixed interval |
+| `EvaluateOffNormal` | off-normal alarms | the input with a constant or a variable |
+| `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, within `Tolerance`, once `ExpectedTime` is over since the target last changed its value; `OnDelay` starts then |
+| `EvaluateState` | every alarm | nothing: your function returns the state for a sample of the input |
+| `UpdateOnChange` | every condition | nothing: your function changes the condition itself, see [Reporting other changes](#reporting-other-changes) |
+
+To evaluate an alarm that is already in the address space, for example one of an
+imported model or one you added with `Add`, get its builder with `AsAlarm`. The
+alarm keeps its NodeId and its parent, which can also be the variable it monitors:
+
+```csharp
+builder.Add(alarm, level.NodeId)
+    .AsAlarm()
+    .MonitorVariable(level)
+    .EvaluateState((sample, current) =>
+        sample.WrappedValue.GetInt32() > 80 ? LimitAlarmStates.High : LimitAlarmStates.Inactive);
+```
+
+`AlarmEvaluationOptions` sets the deadband, `OnDelay`, `OffDelay`, the severities,
+the message and whether a state must be acknowledged:
+
+- A deadband only delays the return to normal. With a high limit of 20 and a
+  deadband of 1 the alarm is active from 20 until the value is below 19.
+- `ActiveAtLimit` selects whether a value equal to a limit is in alarm. It is by
+  default.
+- The severity of an active alarm is the one the alarm publishes for its state
+  (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
+- Severities are between 1 and 1000. The builder rejects other values, also those of an
+  imported alarm. A severity property without a value is ignored.
+- Call `MonitorVariable` before the `Evaluate` method. After it, another variable is
+  rejected, also another instance with the same `NodeId`, because the evaluation would
+  keep the first one.
+- A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
+- A non-exclusive alarm gets the state of each of its limits, such as `HighState`.
+- Only published values are evaluated, also by `EvaluateRateOfChange`: call
+  `ClearChangeMasks` after you set the variable, or let its value source report the
+  value with `MonitoredValue.ReportAsync`. An evaluation does not ask a source to
+  report: one that only does it for monitored items has to do it for the alarm, too.
+- The alarm evaluates what a client reads: the value after the value source and the read
+  middleware of the variable, read with the context that publishes it. Access levels do
+  not apply to the evaluation. `ClearChangeMasks` waits for a slow value source;
+  `ClearChangeMasksAsync` does not block the thread.
+- The evaluation does not depend on the clients. The server reads the value again for
+  the monitored items, with the access of each client: if the source returns another
+  value for each read, the alarm and the clients see different ones. Use
+  `MonitoredValue.ReportAsync` for such a source.
+- The value is queued for the monitored items before the alarm is evaluated, but a
+  client can get the event before the value. The event has the source timestamp of the
+  value that caused it.
+- If your code changes the state of the alarm directly, the next evaluation continues
+  from it, for example with the deadband of the limit that is active now.
+- An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
+  model, keeps it unless the options set another one.
+- The evaluation starts with the node manager and ends with it. An input that is
+  normal at the start is not reported. An alarm of the address space that is active
+  or waits for its acknowledgement keeps its state, and the evaluation continues
+  from it.
+- Each published value of the input is evaluated in the order of the publications, once
+  the change handlers of the variable returned. The value is also evaluated if an
+  asynchronous handler or the delivery to a client fails: neither can suppress an alarm.
+  If a synchronous change handler (`OnStateChanged`, `StateChanged`) throws, the value is
+  not published and not evaluated until you publish it again. If such a handler replaces
+  the value, only the new one is evaluated.
+  The alarm does not wait for the event sinks: its state always follows the input. If a
+  sink is much slower than the input, up to 100 events wait for it. Then a new one
+  replaces the newest of them: the last state is always reported, but not each change
+  before it. The server logs a warning.
+- With `RequireAcknowledgement = false`, a new alarm starts acknowledged.
+- The evaluation of an alarm ends when the alarm is removed from the address space.
+
+Other builder options add the optional parts of an alarm together with their
+methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
+`WithSilence`, `WithLatching` and `InAlarmGroup`. Pass `clientMethods: false` to
+`WithSuppression`, `WithOutOfService` or `WithSilence` if only the server changes
+the state.
+
+`WithShelving` also ends the shelving when its time is over. Then the alarm reports
+one event with the state `Unshelved`, as after a call of `Unshelve`. This includes a
+one-shot shelving that reaches `MaxTimeShelved`. A disabled alarm is unshelved
+without an event. Like the events of the condition methods, this one needs
+`AutoReportStateChanges`, which every `Evaluate` method sets. If you set `OnShelve` or
+`OnTimedUnshelve` before, your handler stays and has to change the state itself.
+
+### Reporting a transition
+
+`AlarmConditionReporter` is the step the evaluations share. Use it when your code
+decides about the state itself. One call updates the active and limit state,
+severity, quality, acknowledgement, `Retain` and message, and reports one event:
+
+```csharp
+var reporter = new AlarmConditionReporter(context, alarm);
+
+await reporter.ApplyAsync(new AlarmTransition
+{
+    State = AlarmLimitEvaluator.GetState(alarm, value),
+    Severity = EventSeverity.High,
+    Message = new LocalizedText("Level is too high.")
+}, cancellationToken);
+```
+
+- `Severity` is required. A value outside 1 to 1000 throws an
+  `ArgumentOutOfRangeException` and leaves the alarm unchanged.
+- `AlarmLimitEvaluator.GetState` throws for a value that is not a number. Pass the
+  current state and a bad `Quality` for such a value.
+- Nothing is reported if state, quality and severity are unchanged. They are compared
+  with those the alarm has at the moment, also if your code changed them directly.
+- `Time` of the event is the source timestamp of the value that caused it, and
+  `ReceiveTime` the current time. If the alarm reported a newer event before, for
+  example for an acknowledgement, `Time` is the current time too.
+- A disabled alarm is updated but not reported.
+- Transitions are serialized and their events are delivered in order. If a sink
+  fails, the caller gets the exception and the next call delivers the event again.
+- Up to 100 events wait for a slow or failing sink. Then a new event of the alarm
+  replaces its newest waiting one, and all but the last events of branches that ended are
+  dropped. The last state of the alarm and of each branch is always reported.
+- Create one reporter per alarm. It continues from the state the alarm has. A branch
+  is rejected: the reporter of its alarm creates and ends the branches.
+- The cancellation token cancels a call until its evaluation starts, and after that
+  only the delivery of the event, which the next call repeats. If you already
+  published the input, pass `CancellationToken.None`, or the alarm misses the value.
+
+`EvaluateAsync` passes the current state to a callback. The callback needs it for
+deadbands and to keep the state while the input is unusable. If something else changes
+the state in the meantime, the callback runs again with the new one.
+
+Transitions are applied and their events delivered in order. If another call is
+delivering events or notifying the state-change sinks at the moment, it also delivers
+yours, and your call returns at once. Set `WaitForDelivery` in `AlarmReporterOptions`
+when a call must not end before its own events are delivered. It does not wait for the
+events of later transitions. If the queue is full and a later event replaces its own, it
+waits for that one. A call from a method
+handler or a sink of the alarm never waits, because the events follow after it.
+
+The events of the condition methods and of an expired shelving take the same path.
+They follow the events of earlier transitions and never show a part of a transition.
+If a sink fails, their events are delivered again, too.
+A method does not wait for a delivery that is running, so a client can get the
+response of `Acknowledge` before its event. The state-change sinks of the alarm are
+notified once per transition, after all of its nodes changed and before its event. If
+a sink fails, the event waits until the next transition or evaluation notifies the
+sinks again. If your handler of a shelving, suppression, silence, reset or service
+method, for example `OnShelve`, changes the condition, the notifications and events of
+other transitions wait until the handler returned. So keep such a handler short.
+
+The alarm uses the clock of the server for its events, its methods and its shelving.
+
+### Reporting other changes
+
+`ConditionState.ReportChangeAsync` is for changes no evaluation covers, for example of
+a condition without an active state or of the suppression. Your function changes the
+condition and returns whether to report it with one event:
+
+```csharp
+await alarm.ReportChangeAsync(context, () =>
+{
+    alarm.SetSuppressedState(context, true);
+    alarm.Message.Value = new LocalizedText("en", "The alarm is suppressed");
+    return alarm.ActiveState.Id.Value;
+});
+```
+
+The change is one transition: no method, timer or evaluation sees or reports a part of
+it, and its event follows those of earlier transitions. The function runs while the
+condition is locked, so it must not wait for anything. `UpdateOnChange` calls such a
+function for each value a variable publishes, in their order. If a state-change sink of
+the condition is slower than the variable, up to 100 values wait, and then a new one
+replaces the newest of them.
+
+A synchronous transition of a state machine of the alarm, such as `LimitState`, is a
+transition of the alarm, too. Its callbacks can change the alarm, and what they change
+is reported after the callbacks. They run while the alarm is locked, so they must not
+wait for another thread that uses it.
+
+The latched, silence and shelving states change together with the active state in one
+transition. If you override `SetLatchedState`, `SetSilenceState` or `SetShelvingState`,
+override the synchronous and the asynchronous method: `SetActiveStateAsync` and the
+evaluations call the synchronous ones.
+
+### Condition branches
+
+By default a new state replaces an unacknowledged one. Then the events of the replaced
+state can no longer be acknowledged or confirmed: the methods return
+`Bad_EventIdUnknown`, or that the condition is already acknowledged or confirmed once
+the newer state is. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
+`AlarmEvaluationOptions` or `AlarmReporterOptions`, an active state that ends
+unacknowledged stays as a branch (Part 9 B.1.3):
+
+- The new state of the alarm is reported first, then the branch, with the same time.
+- A return to normal needs no acknowledgement of its own, because the branch has to
+  be acknowledged.
+- The alarm is retained while it has branches. A branch ends when it is acknowledged,
+  and confirmed if the alarm supports it.
+- `MaxBranches` (10 by default) limits the branches of an alarm. Above it, the alarm
+  behaves as without branches.
+
+A condition you change yourself, for example with `ReportChangeAsync`, creates its
+branches with `ConditionState.CreateBranch`. Call it in the change, before you set the
+next state. Without a branch, call `ReplaceReportedState` there, so the events of the
+replaced state no longer acknowledge the new one. `EndBranches` removes all branches and
+reports each of them a last time with `Retain` false; `ClearBranches` reports nothing.
 
 ### Latched alarms
 
@@ -327,20 +556,14 @@ transition is required.
 > `samples/Quickstarts.Servers/Alarms/AlarmNodeManager.cs` exposes an
 > `/Alarms/AnalogGroup` (`AlarmGroupType`) containing every analog-source
 > alarm and a writable `/Alarms/MaintenanceMode` boolean. Writing `true` to
-> `MaintenanceMode` runs `AlarmSuppressionEngine.Evaluate(...)` and
-> suppresses every group member. Writing `false` clears suppression on the
-> next evaluation. The reference node manager derives from
-> `AsyncCustomNodeManager`, so this file also demonstrates the modern async
-> base class.
+> `MaintenanceMode` suppresses every group member and writing `false` ends it.
+> The sample uses `ReportChangeAsync` instead of the engine, because it reports
+> the change of each active alarm with an event. The node manager derives from
+> `FluentNodeManagerBase` and declares its nodes and alarms with the fluent builder.
 >
-> The method `/Alarms/Start` starts the alarm simulation. The
-> `NonExclusiveLevelAlarmType` alarm and the `AcknowledgeableConditionType`
-> condition keep each state that ends before it is acknowledged (and
-> confirmed, if supported) as a branch (Part 9, B.1.3). Each of them keeps
-> its 10 newest branches, because the simulation can run without a client
-> that acknowledges them; a removed branch is reported a last time with
-> `Retain` false. `/Alarms/Start` replaces the former method
-> `/Alarms/StartBranch`.
+> The method `/Alarms/Start` starts the alarm simulation. The `NonExclusiveLevelAlarmType`
+> alarm and the `AcknowledgeableConditionType` condition keep up to 10 states that end
+> unacknowledged as branches. `/Alarms/End` ends the simulation and the branches.
 
 ### Alarm metrics (rate tracking)
 

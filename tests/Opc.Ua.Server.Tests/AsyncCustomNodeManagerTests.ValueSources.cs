@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
 
@@ -14,6 +15,130 @@ namespace Opc.Ua.Server.Tests
     /// </summary>
     public partial class AsyncCustomNodeManagerTests
     {
+        /// <summary>
+        /// Complete and bound a provider's optional samples before requesting more, while
+        /// preserving the order and full input of each middleware callback.
+        /// </summary>
+        [TestCase(128, false)]
+        [TestCase(16384, true)]
+        public async Task ExternalReadResponseBudgetCompletesProvidersInOrderAsync(int budget, bool coalesced)
+        {
+            ITestNodeManager manager = CreateManager();
+            MasterNodeManager dispatcher = CreateDispatcher(manager);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                var encoding = new ServiceMessageContext(m_mockServer.Object.Telemetry, m_mockServer.Object.Factory)
+                {
+                    MaxByteStringLength = 4096
+                };
+                m_mockServer.SetupGet(server => server.MessageContext).Returns(encoding);
+                var log = new List<int>();
+                var first = new BudgetProvider(log);
+                var second = new BudgetProvider(log);
+                var requests = new ReadValueId[4];
+                for (int i = 0; i < requests.Length; i++)
+                {
+                    BaseDataVariableState node = await AddVariableAsync(
+                        manager, "External" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), 0)
+                        .ConfigureAwait(false);
+                    node.ValueSource = new ExternalValueSource(i == 2 ? second : first, i + 1);
+                    node.DataType = DataTypeIds.ByteString;
+                    node.OmitValueOnResponseOverflow = true;
+                    requests[i] = new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value };
+                }
+                ((AsyncCustomNodeManager)manager).UseMiddleware(AttributeMiddleware.TransformRead(
+                    Attributes.Value, (in AttributeAccess _, ref DataValue value) =>
+                    {
+                        Assert.That(value.WrappedValue.TryGetValue(out ByteString bytes), Is.True);
+                        log.Add(bytes.Span[0]);
+                    }));
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
+                    context, 0, TimestampsToReturn.Neither, requests).ConfigureAwait(false);
+
+                Assert.That(log, Is.EqualTo(coalesced ? s_externalCoalescedOrder : s_externalBudgetOrder));
+                Assert.That(values.Count, Is.EqualTo(4));
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.That(values[i].StatusCode,
+                        Is.EqualTo(coalesced ? StatusCodes.Good : StatusCodes.BadEncodingLimitsExceeded));
+                    Assert.That(values[i].WrappedValue.IsNull, Is.EqualTo(!coalesced));
+                }
+                Assert.That(values[3].WrappedValue.TryGetValue(out ByteString last), Is.True);
+                Assert.That(last.Span[0], Is.EqualTo(4));
+            }
+        }
+
+        /// <summary>
+        /// Alternating inexpensive optional scalars require one device round trip per
+        /// provider, without running the completion middleware out of request order.
+        /// </summary>
+        [Test]
+        public async Task ExternalReadResponseBudgetCoalescesAlternatingScalarsAsync()
+        {
+            ITestNodeManager manager = CreateManager();
+            MasterNodeManager dispatcher = CreateDispatcher(manager);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                var first = new BatchRecordingProvider();
+                var second = new BatchRecordingProvider();
+                var requests = new ReadValueId[100];
+                for (int i = 0; i < requests.Length; i++)
+                {
+                    BaseDataVariableState node = await AddVariableAsync(
+                        manager, "Scalar" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), 0)
+                        .ConfigureAwait(false);
+                    node.ValueSource = new ExternalValueSource(i % 2 == 0 ? first : second, i + 1);
+                    node.OmitValueOnResponseOverflow = true;
+                    requests[i] = new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value };
+                }
+                var completed = new List<int>();
+                ((AsyncCustomNodeManager)manager).UseMiddleware(AttributeMiddleware.TransformRead(
+                    Attributes.Value, (in AttributeAccess _, ref DataValue value) =>
+                        completed.Add(value.WrappedValue.GetInt32())));
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(4096);
+                (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
+                    context, 0, TimestampsToReturn.Neither, requests).ConfigureAwait(false);
+
+                Assert.That(first.Batches, Has.Count.EqualTo(1));
+                Assert.That(second.Batches, Has.Count.EqualTo(1));
+                Assert.That(first.Batches[0], Has.Length.EqualTo(50));
+                Assert.That(second.Batches[0], Has.Length.EqualTo(50));
+                Assert.That(completed, Has.Count.EqualTo(requests.Length));
+                for (int i = 0; i < requests.Length; i++)
+                {
+                    Assert.That(completed[i], Is.EqualTo(i + 1));
+                    Assert.That(values[i].WrappedValue.GetInt32(), Is.EqualTo(i + 1));
+                }
+            }
+        }
+
+        private sealed class BudgetProvider(List<int> log) : IValueIo
+        {
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
+            {
+                log.Add(-reads.Length);
+                foreach (ref ValueIoRead read in reads.Span)
+                {
+                    int id = (int)read.Address!;
+                    var bytes = new byte[id == 4 ? 4 : 4096];
+                    bytes[0] = (byte)id;
+                    read.Result = new ValueReadResult(Variant.From(ByteString.From(bytes)));
+                }
+                return default;
+            }
+
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
+            {
+                throw new NotSupportedException();
+            }
+        }
+
+        private static readonly int[] s_externalBudgetOrder = [-2, 1, 2, -1, 3, -1, 4];
+        private static readonly int[] s_externalCoalescedOrder = [-3, 1, 2, -1, 3, 4];
+
         /// <summary>
         /// Verifies that the middleware of the node manager runs outside the middleware of
         /// the node on a Read: manager pre, node pre, source, node post, manager post.

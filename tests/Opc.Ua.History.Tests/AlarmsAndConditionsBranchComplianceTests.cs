@@ -416,7 +416,7 @@ namespace Opc.Ua.History.Tests
 
             Assert.That(
                 await AcknowledgeAsync(Session, condition, normal.EventId, LocalizedText.Null).ConfigureAwait(false),
-                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown));
+                Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked));
 
             ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
             Assert.That(
@@ -458,7 +458,7 @@ namespace Opc.Ua.History.Tests
 
             Assert.That(
                 await AcknowledgeAsync(Session, condition, high.EventId, LocalizedText.Null).ConfigureAwait(false),
-                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown));
+                Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked));
             ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
             Assert.That(refreshed.Single(e => !e.BranchId.IsNull).Acked, Is.False);
         }
@@ -477,45 +477,6 @@ namespace Opc.Ua.History.Tests
 
             await AcknowledgeBranchAsync(probe, condition, state.Branches[0], LocalizedText.Null)
                 .ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// A state that is acknowledged but not confirmed becomes a branch, which can still be confirmed.
-        /// </summary>
-        [Test]
-        public async Task StateThatNeedsAConfirmationBecomesABranchAsync()
-        {
-            NodeId condition = RequireCttAlarm(ConfirmAlarm);
-            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
-            int mark = probe.Events(0).Count;
-            await WriteSourceAsync(HighHigh).ConfigureAwait(false);
-            ConditionEvent active = await WaitForEventAsync(probe, condition, mark, e => e.HighHigh == true)
-                .ConfigureAwait(false);
-            mark = probe.Events(0).Count;
-            Assert.That(
-                await AcknowledgeAsync(Session, condition, active.EventId, LocalizedText.Null).ConfigureAwait(false),
-                Is.EqualTo((StatusCode)StatusCodes.Good));
-            ConditionEvent acked = await WaitForEventAsync(probe, condition, mark, e => e.Acked)
-                .ConfigureAwait(false);
-            Assert.That(acked.Confirmed, Is.False);
-
-            mark = probe.Events(0).Count;
-            await WriteSourceAsync(High).ConfigureAwait(false);
-            ConditionEvent branch = await WaitForEventAsync(probe, condition, mark, e => !e.BranchId.IsNull)
-                .ConfigureAwait(false);
-            Assert.That(branch with { EventId = acked.EventId, BranchId = acked.BranchId }, Is.EqualTo(acked));
-
-            mark = probe.Events(0).Count;
-            Assert.That(
-                await ConfirmAsync(Session, condition, acked.EventId, LocalizedText.Null).ConfigureAwait(false),
-                Is.EqualTo((StatusCode)StatusCodes.Good));
-            ConditionEvent confirmed = await WaitForEventAsync(
-                probe, condition, mark, e => e.BranchId == branch.BranchId).ConfigureAwait(false);
-            Assert.That(confirmed.Confirmed, Is.True);
-            Assert.That(confirmed.Retain, Is.False, "The branch is removed.");
-            ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
-            Assert.That(refreshed.Select(e => e.BranchId.IsNull), Is.EqualTo(s_trunkOnly));
-            Assert.That(refreshed[0].Acked, Is.False, "The current state is a new one.");
         }
 
         /// <summary>
@@ -600,27 +561,33 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
-        /// The sample keeps the 10 newest branches of a condition. An older one is reported a last time with
-        /// Retain false.
+        /// A condition that has 10 branches creates no further one: its next state replaces the current one, whose
+        /// EventIds can no longer be acknowledged.
         /// </summary>
-        [Test]
-        public async Task OldestBranchIsRemovedWhenThereAreTooManyAsync()
+        [TestCase(ConfirmAlarm)]
+        [TestCase(AcknowledgeOnlyCondition)]
+        public async Task StateIsReplacedWhenThereAreTooManyBranchesAsync(string type)
         {
             const int maxBranches = 10;
-            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
+            NodeId condition = RequireCttAlarm(type);
             await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
             BranchedState state = await CreateBranchesAsync(probe, condition, maxBranches).ConfigureAwait(false);
 
             int mark = probe.Events(0).Count;
-            await WriteSourceAsync(Normal).ConfigureAwait(false);
-            ConditionEvent removed = await WaitForEventAsync(
-                probe, condition, mark, e => !e.BranchId.IsNull && !e.Retain).ConfigureAwait(false);
-            Assert.That(removed.BranchId, Is.EqualTo(state.Branches[0].BranchId));
+            await WriteSourceAsync(High).ConfigureAwait(false);
+            ConditionEvent next = await WaitForEventAsync(
+                probe, condition, mark, e => e.BranchId.IsNull && e.Severity != state.Trunk.Severity)
+                .ConfigureAwait(false);
+            Assert.That(next.Acked, Is.False);
 
+            Assert.That(
+                await AcknowledgeAsync(Session, condition, state.Trunk.EventId, LocalizedText.Null)
+                    .ConfigureAwait(false),
+                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown));
             ConditionEvent[] refreshed = await RefreshAsync(probe, condition).ConfigureAwait(false);
-            NodeId[] branches = [.. refreshed.Where(e => !e.BranchId.IsNull).Select(e => e.BranchId)];
-            Assert.That(branches, Has.Length.EqualTo(maxBranches));
-            Assert.That(state.Branches.Skip(1).Select(e => e.BranchId), Is.SubsetOf(branches));
+            Assert.That(
+                refreshed.Where(e => !e.BranchId.IsNull).Select(e => e.BranchId),
+                Is.EquivalentTo(state.Branches.Select(e => e.BranchId)));
         }
 
         /// <summary>
@@ -674,156 +641,6 @@ namespace Opc.Ua.History.Tests
                 await ConfirmAsync(Session, condition, branch.EventId, LocalizedText.Null).ConfigureAwait(false),
                 Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(await RefreshAsync(probe, condition).ConfigureAwait(false), Is.Empty);
-        }
-
-        /// <summary>
-        /// The end of a timed shelving waits for a condition method that runs, so it cannot change the state
-        /// between a write to the source and the branch that keeps the previous state.
-        /// </summary>
-        [Test]
-        public async Task TimedUnshelveWaitsForARunningConditionMethodAsync()
-        {
-            NodeId condition = RequireCttAlarm(ConfirmAlarm);
-            var alarm = (AlarmConditionState)(await ReferenceServer.CurrentInstance.NodeManager
-                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
-
-            // The test calls the handler itself, once the timer has ended the shelving period.
-            AlarmConditionTimedUnshelveEventHandler onTimedUnshelve = alarm.OnTimedUnshelve;
-            var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            alarm.OnTimedUnshelve = (_, _) =>
-            {
-                expired.TrySetResult(true);
-                return ServiceResult.Good;
-            };
-            try
-            {
-                CallMethodResult result = await CallMethodOnAlarmAsync(
-                    condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(50.0)).ConfigureAwait(false);
-                Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
-                Assert.That(
-                    await Task.WhenAny(expired.Task, Task.Delay(s_eventTimeout)).ConfigureAwait(false),
-                    Is.SameAs(expired.Task),
-                    "The shelving period ends.");
-            }
-            finally
-            {
-                alarm.OnTimedUnshelve = onTimedUnshelve;
-            }
-
-            ConditionAddCommentEventHandler onAddComment = alarm.OnAddComment!;
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            alarm.OnAddComment = (context, target, eventId, comment) =>
-            {
-                entered.Set();
-                release.Wait(s_eventTimeout);
-                return onAddComment(context, target, eventId, comment);
-            };
-            try
-            {
-                Task<CallMethodResult> call = CallMethodOnAlarmAsync(
-                    condition,
-                    MethodIds.ConditionType_AddComment,
-                    new Variant(alarm.EventId!.Value),
-                    new Variant(s_resetComment));
-                Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
-
-                Task unshelve = Task.Run(() => onTimedUnshelve(
-                    ReferenceServer.CurrentInstance.DefaultSystemContext, alarm));
-                await Task.WhenAny(unshelve, Task.Delay(500)).ConfigureAwait(false);
-                bool waited = !unshelve.IsCompleted;
-                release.Set();
-                await unshelve.ConfigureAwait(false);
-
-                Assert.That(waited, Is.True, "The unshelve waits for AddComment.");
-                Assert.That((await call.ConfigureAwait(false)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
-                Assert.That(
-                    alarm.ShelvingState!.CurrentState!.Id!.Value,
-                    Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
-            }
-            finally
-            {
-                release.Set();
-                alarm.OnAddComment = onAddComment;
-            }
-        }
-
-        /// <summary>
-        /// A refresh waits for a change of the conditions that is in progress, so it cannot report a new
-        /// branch and the condition with the same EventId.
-        /// </summary>
-        [Test]
-        public async Task RefreshWaitsForARunningConditionMethodAsync()
-        {
-            NodeId condition = RequireCttAlarm(AcknowledgeOnlyCondition);
-            var alarm = (ConditionState)(await ReferenceServer.CurrentInstance.NodeManager
-                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
-            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync(Session).ConfigureAwait(false);
-            await CreateBranchesAsync(probe, condition, 1).ConfigureAwait(false);
-
-            ConditionAddCommentEventHandler onAddComment = alarm.OnAddComment!;
-            using var entered = new ManualResetEventSlim();
-            using var release = new ManualResetEventSlim();
-            alarm.OnAddComment = (_, _, _, _) =>
-            {
-                entered.Set();
-                release.Wait(s_eventTimeout);
-                return StatusCodes.BadInvalidState; // reports no event, so all events are those of the refresh.
-            };
-            try
-            {
-                Task<CallMethodResult> call = CallMethodOnAlarmAsync(
-                    condition,
-                    MethodIds.ConditionType_AddComment,
-                    new Variant(alarm.EventId!.Value),
-                    new Variant(s_resetComment));
-                Assert.That(entered.Wait(s_eventTimeout), Is.True, "AddComment runs.");
-
-                Task<ConditionEvent[]> refresh = RefreshAsync(probe, condition);
-                await Task.WhenAny(refresh, Task.Delay(2000)).ConfigureAwait(false);
-                bool waited = !refresh.IsCompleted;
-                release.Set();
-                ConditionEvent[] refreshed = await refresh.ConfigureAwait(false);
-
-                Assert.That(waited, Is.True, "The refresh waits for AddComment.");
-                Assert.That(refreshed, Has.Length.EqualTo(2), "The condition and its branch");
-                Assert.That(
-                    (await call.ConfigureAwait(false)).StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
-            }
-            finally
-            {
-                release.Set();
-                alarm.OnAddComment = onAddComment;
-            }
-        }
-
-        /// <summary>
-        /// A timer that expired for an earlier shelving period does not unshelve an alarm that a client
-        /// shelved again in the meantime.
-        /// </summary>
-        [Test]
-        public async Task TimerOfAnEarlierPeriodDoesNotUnshelveTheAlarmAsync()
-        {
-            NodeId condition = RequireCttAlarm(ConfirmAlarm);
-            var alarm = (AlarmConditionState)(await ReferenceServer.CurrentInstance.NodeManager
-                .FindNodeInAddressSpaceAsync(condition).ConfigureAwait(false))!;
-            CallMethodResult result = await CallMethodOnAlarmAsync(
-                condition, MethodIds.ShelvedStateMachineType_TimedShelve, new Variant(300000.0)).ConfigureAwait(false);
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "TimedShelve");
-            try
-            {
-                alarm.OnTimedUnshelve(ReferenceServer.CurrentInstance.DefaultSystemContext, alarm);
-
-                Assert.That(
-                    alarm.ShelvingState!.CurrentState!.Id!.Value,
-                    Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved));
-            }
-            finally
-            {
-                result = await CallMethodOnAlarmAsync(
-                    condition, MethodIds.ShelvedStateMachineType_Unshelve).ConfigureAwait(false);
-            }
-            Assert.That(result.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good), "Unshelve");
         }
 
         // ---------------------------------------------------------------

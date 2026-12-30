@@ -10,6 +10,7 @@
 //           [--subs S] [--pub ms] [--write-interval ms] [--write-nodes K]
 //           [--trace file] [--trace-profile p] [--out file]
 //           [--client managed|classic|shared] [--callback fast|item] [--trace-side server|client]
+//           [--complex-types manual|full|ondemand|explicit] [--node-type structure] [--resolve 0|1]
 //           [--security-policy name|uri] [--security-mode None|Sign|SignAndEncrypt]
 //           [--identity anonymous|username|issued] [--password-length B] [--token-length B]
 //           [--token-encryption auto|legacy|secret] [--wrong-credentials 0|1]
@@ -349,6 +350,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 server.AddNodeManager(new LifecyclePolledFactory(ArgInt("lc-polled", 0)));
             }
+            if (ArgInt("test-data", 0) != 0)
+            {
+                server.AddNodeManager(new TestData.TestDataNodeManagerFactory());
+            }
             if (Arg("isolation", "default") == "sharedonly")
             {
                 server.ResourceIsolationOptions.Mode = Opc.Ua.Server.ServerResourceIsolationMode.SharedOnly;
@@ -471,8 +476,43 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         private static async Task<int> RunDriverAsync(string[] args)
         {
             string scenario = Arg("scenario", "read");
+            string clientKind = Arg("client", "managed");
+            bool complexScenario = scenario is "complex-load" or "complex-read";
+            ComplexTypeMode? selection = Arg("complex-types", complexScenario ? "full" : "manual") switch
+            {
+                "manual" or "off" => ComplexTypeMode.Manual,
+                "full" or "eager" => ComplexTypeMode.Full,
+                "ondemand" or "materialized" => ComplexTypeMode.OnDemand,
+                "explicit" => ComplexTypeMode.Explicit,
+                _ => null
+            };
+            if (selection is not ComplexTypeMode complexTypes ||
+                (complexTypes != ComplexTypeMode.Manual &&
+                    (clientKind != "managed" || scenario is "connect" or "channel")))
+            {
+                Console.WriteLine(
+                    "--complex-types requires a managed workload and manual, full, ondemand or explicit.");
+                return 1;
+            }
+            if (complexScenario && (clientKind != "managed" || ArgInt("sessions", 1) != 1 ||
+                ArgInt("nodes", 1) != 1 || ArgInt("inflight", 1) != 1))
+            {
+                Console.WriteLine("complex-load and complex-read use one managed session and one value at a time.");
+                return 1;
+            }
+            if (TryGetArg("resolve", out string? resolve) &&
+                (!complexScenario || complexTypes != ComplexTypeMode.Explicit || resolve is not ("0" or "1")))
+            {
+                Console.WriteLine("--resolve 0|1 requires complex-load or complex-read with --complex-types explicit.");
+                return 1;
+            }
+            if (Arg("node-type", "int") == "structure" && scenario != "read")
+            {
+                Console.WriteLine("--node-type structure requires --scenario read.");
+                return 1;
+            }
             bool counters = scenario == "counters";
-            int sessionCount = ArgInt("sessions", counters ? 1 : 20);
+            int sessionCount = ArgInt("sessions", counters || complexScenario ? 1 : 20);
             // lifecycle-reload: --sessions subscriber sessions of the sub load (none with --load 0),
             // then --readers, one monitor session (--lc-monitor) and --idle sessions
             bool lifecycleScenario = scenario == "lifecycle-reload";
@@ -552,7 +592,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     $"--password-length {passwordLength} --token-length {tokenLength} ") +
                 FormattableString.Invariant(
                     $"--inject-alloc {Arg("inject-alloc", "0")} --inject-spin-us {Arg("inject-spin-us", "0")} ") +
-                FormattableString.Invariant($"--simulation {Arg("simulation", "1")}"),
+                FormattableString.Invariant($"--simulation {Arg("simulation", "1")}") +
+                (complexScenario ? " --test-data 1" : string.Empty),
                 serverEnvironment);
             using Process server = startedServer;
             using BlockingCollection<string> serverLines = startedLines;
@@ -639,7 +680,6 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             // managed (default): ManagedSession with the default V2 subscription engine.
             // classic: Session from the default session factory (classic subscription engine).
             // shared: classic Sessions whose secure channels come from one ClientChannelManager.
-            string clientKind = Arg("client", "managed");
             bool connectScenario = scenario is "connect" or "channel";
             ConfiguredEndpoint? endpointForBuilder = clientKind is "managed" or "shared" || connectScenario ||
                 (lifecycleScenario && ArgInt("probe", 0) > 0)
@@ -652,23 +692,28 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             int extraSessions = lifecycleReaders + lifecycleMonitors + idleSessions;
             // connect/channel open their own sessions or channels per operation; idle
             // preconnected sessions would only add keep-alive traffic to the measurement
-            var sessions = new ISession[connectScenario ? 0 : sessionCount + writerCount + extraSessions];
+            var sessions = new ISession[connectScenario || scenario == "complex-load"
+                ? 0
+                : sessionCount + writerCount + extraSessions];
             var connectTime = Stopwatch.StartNew();
             // Shared sessions connect one at a time by default: concurrent creation
             // on one ClientChannelManager fails with BadSecureChannelClosed.
             int connectParallel = clientKind == "shared" ? ArgInt("connect-parallel", 1) : 32;
+            ManagedSessionBuilder CreateManagedClient()
+            {
+                var builder = new ManagedSessionBuilder(client.Config, telemetry)
+                    .UseEndpoint(endpointForBuilder!)
+                    .WithSessionTimeout(TimeSpan.FromSeconds(60))
+                    .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0);
+                return complexTypes == ComplexTypeMode.Manual ? builder : builder.WithComplexTypes(complexTypes);
+            }
             await Parallel.ForAsync(
                 0,
                 sessions.Length,
                 new ParallelOptions { MaxDegreeOfParallelism = connectParallel },
                 async (i, ct) => sessions[i] = clientKind switch
                 {
-                    "managed" => await new ManagedSessionBuilder(client.Config, telemetry)
-                        .UseEndpoint(endpointForBuilder!)
-                        .WithSessionTimeout(TimeSpan.FromSeconds(60))
-                        .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0)
-                        .ConnectAsync(ct)
-                        .ConfigureAwait(false),
+                    "managed" => await CreateManagedClient().ConnectAsync(ct).ConfigureAwait(false),
                     "shared" => await Session.CreateAsync(
                             channelManager,
                             client.Config,
@@ -701,6 +746,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
             Workload workload = connectScenario
                 ? new ConnectWorkload(scenario, client, endpointForBuilder!, ArgInt("workers", 8), identity)
+                : complexScenario
+                ? new ComplexReadWorkload(sessions.FirstOrDefault(), CreateManagedClient, complexTypes, resolve == "1")
                 : counters
                 ? new CounterWorkload(sessions, counterSubs, ArgInt("nodes", 1), ArgInt("sampling", 10), ArgInt("pub", 1000))
                 : scenario == "events"
@@ -813,7 +860,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             var window = Stopwatch.StartNew();
             TimeSpan clientCpuStart = Process.GetCurrentProcess().TotalProcessorTime;
             await Task.Delay(TimeSpan.FromSeconds(durationSeconds)).ConfigureAwait(false);
-            string clientProcess = ProcessStats.Capture().Delta(clientMark);
+            ProcessStats clientEnd = ProcessStats.Capture();
+            if (workload is ComplexReadWorkload complexWorkload)
+            {
+                complexWorkload.EndMeasurement(clientMark, clientEnd);
+            }
+            string clientProcess = clientEnd.Delta(clientMark);
             // the window ends here; GC events stamped before this arrive later and still count
             s_gcListener?.End();
             await server.StandardInput.WriteLineAsync("report").ConfigureAwait(false);
@@ -884,10 +936,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             }
             if (operations > 0)
             {
-                (double allocatedMb, double cpuMs) = ParseProcessReport(clientProcess);
+                long allocated = clientEnd.Allocated - clientMark.Allocated;
+                double cpuMs = (clientEnd.Cpu - clientMark.Cpu).TotalMilliseconds;
                 result.Append(
                     CultureInfo.InvariantCulture,
-                    $"  client-per-op: allocB={allocatedMb * 1048576 / operations:F0} ")
+                    $"  client-per-op: allocB={allocated / operations:F0} ")
                     .Append("cpuUs=").Append(ProcessCpuReport.FormatPerOperation(cpuMs, operations))
                     .Append("  (").Append(workload.OperationName).Append(")\n");
             }
@@ -1341,7 +1394,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         public override Task SetupAsync()
         {
-            List<NodeId> nodes = Program.GetNodes(m_sessions[0], m_nodes, m_kind == "write" ? typeof(int) : null);
+            List<NodeId> nodes = m_kind == "read" && Program.Arg("node-type", "int") == "structure"
+                ? [.. Enumerable.Repeat<NodeId>(VariableIds.Server_ServerStatus_BuildInfo, m_nodes)]
+                : Program.GetNodes(m_sessions[0], m_nodes, m_kind == "write" ? typeof(int) : null);
             m_read = nodes.Select(n => new ReadValueId { NodeId = n, AttributeId = Attributes.Value }).ToArray();
             m_write = nodes.Select(n => new WriteValue
             {
@@ -1397,6 +1452,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_call = Enumerable.Repeat(call, m_nodes).ToArray();
             Console.WriteLine(FormattableString.Invariant(
                 $"{m_kind}: {nodes.Count} nodes/request, inflight {m_inflight}/session"));
+            if (m_kind is "churn" or "subchurn")
+            {
+                CreateChurnItems();
+            }
+            // subchurn creates its own subscriptions; more of them would only use up the quota.
             return m_kind == "churn" ? CreateChurnSubscriptionsAsync() : Task.CompletedTask;
         }
 
@@ -1412,6 +1472,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     null, 1000, 600, 10, 0, true, 0, CancellationToken.None).ConfigureAwait(false);
                 m_churnSubscriptions[session] = response.SubscriptionId;
             }
+        }
+
+        private void CreateChurnItems()
+        {
             m_churnItems = (m_read.ToArray() ?? []).Select((r, i) => new MonitoredItemCreateRequest
             {
                 ItemToMonitor = r,
@@ -1456,6 +1520,69 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             if (!StatusCode.IsGood(failure))
             {
                 throw new ServiceResultException(failure, "churn: a CreateMonitoredItems or DeleteMonitoredItems operation failed");
+            }
+        }
+
+        /// <summary>
+        /// subchurn: one operation creates a subscription with its monitored items and deletes it.
+        /// It only counts when every item was created and the subscription was deleted.
+        /// </summary>
+        private async Task SubscriptionChurnAsync(ISession session, CancellationToken ct)
+        {
+            CreateSubscriptionResponse subscription = await session.CreateSubscriptionAsync(
+                null, 1000, 600, 10, 0, true, 0, ct).ConfigureAwait(false);
+            StatusCode failure;
+            try
+            {
+                CreateMonitoredItemsResponse created = await session.CreateMonitoredItemsAsync(
+                    null, subscription.SubscriptionId, TimestampsToReturn.Both, m_churnItems, ct).ConfigureAwait(false);
+                MonitoredItemCreateResult[] createResults = created.Results.ToArray() ?? [];
+                failure = createResults.Length != m_churnItems.Count
+                    ? StatusCodes.BadUnexpectedError
+                    : createResults.Select(r => r.StatusCode).FirstOrDefault(s => !StatusCode.IsGood(s));
+            }
+            catch
+            {
+                try
+                {
+                    await DeleteChurnSubscriptionAsync(session, subscription.SubscriptionId).ConfigureAwait(false);
+                }
+                catch (ServiceResultException)
+                {
+                    // the error of the create is the one to report
+                }
+                throw;
+            }
+
+            StatusCode deleted = await DeleteChurnSubscriptionAsync(session, subscription.SubscriptionId)
+                .ConfigureAwait(false);
+            if (StatusCode.IsGood(failure))
+            {
+                failure = deleted;
+            }
+            if (!StatusCode.IsGood(failure))
+            {
+                throw new ServiceResultException(
+                    failure, "subchurn: a CreateMonitoredItems or DeleteSubscriptions operation failed");
+            }
+        }
+
+        /// <summary>
+        /// Deletes a subscription within a time limit of its own, so that it does not stay
+        /// behind when the workload is cancelled.
+        /// </summary>
+        private static async Task<StatusCode> DeleteChurnSubscriptionAsync(ISession session, uint subscriptionId)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                DeleteSubscriptionsResponse deleted = await session.DeleteSubscriptionsAsync(
+                    null, new uint[] { subscriptionId }, timeout.Token).ConfigureAwait(false);
+                return deleted.Results.Count == 1 ? deleted.Results[0] : StatusCodes.BadUnexpectedError;
+            }
+            catch (OperationCanceledException ex)
+            {
+                throw new ServiceResultException(StatusCodes.BadTimeout, "subchurn: DeleteSubscriptions timed out", ex);
             }
         }
 
@@ -1514,6 +1641,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                         case "churn":
                             await ChurnAsync(session, ct).ConfigureAwait(false);
                             break;
+                        case "subchurn":
+                            await SubscriptionChurnAsync(session, ct).ConfigureAwait(false);
+                            break;
                         case "browse":
                             await session.BrowseAsync(null, null, 0, m_browse, ct).ConfigureAwait(false);
                             break;
@@ -1558,6 +1688,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 }
                 catch (OperationCanceledException)
                 {
+                    return;
+                }
+                catch (ComplexTypeDeliveryException ex) when (ct.IsCancellationRequested &&
+                    ex.InnerException is OperationCanceledException)
+                {
+                    // The measurement ended between receipt and local delivery. Do not count that request.
                     return;
                 }
                 catch (ServiceResultException) when (ct.IsCancellationRequested)

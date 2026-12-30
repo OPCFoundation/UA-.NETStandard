@@ -17,16 +17,6 @@ namespace Opc.Ua
     public class SessionClientBatched : SessionClient
     {
         /// <summary>
-        /// The operation limits are used to batch the service requests.
-        /// </summary>
-        public OperationLimits OperationLimits { get; } = new();
-
-        /// <summary>
-        /// The server capabilities
-        /// </summary>
-        public ServerCapabilities ServerCapabilities { get; } = new();
-
-        /// <summary>
         /// Intializes the object with a channel and logger factory.
         /// </summary>
         /// <param name="channel"></param>
@@ -34,10 +24,33 @@ namespace Opc.Ua
         protected SessionClientBatched(
             ITransportChannel channel,
             ITelemetryContext telemetry)
+            : this(channel, telemetry, null)
+        {
+        }
+
+        /// <summary>
+        /// A generation-bound batch client shares its owner's live batching limits.
+        /// </summary>
+        private protected SessionClientBatched(
+            ITransportChannel channel,
+            ITelemetryContext telemetry,
+            SessionClientBatched? owner)
             : base(channel, telemetry)
         {
             m_telemetry = telemetry;
+            OperationLimits = owner?.OperationLimits ?? new OperationLimits();
+            ServerCapabilities = owner?.ServerCapabilities ?? new ServerCapabilities();
         }
+
+        /// <summary>
+        /// The operation limits are used to batch the service requests.
+        /// </summary>
+        public OperationLimits OperationLimits { get; }
+
+        /// <summary>
+        /// The server capabilities.
+        /// </summary>
+        public ServerCapabilities ServerCapabilities { get; }
 
         /// <inheritdoc/>
         public override ValueTask<BrowseResponse> BrowseAsync(
@@ -132,14 +145,7 @@ namespace Opc.Ua
             ArrayOf<ByteString> continuationPoints,
             CancellationToken ct)
         {
-            uint operationLimit = OperationLimits.MaxNodesPerBrowse;
-            ushort maxBrowseContinuationPoints = ServerCapabilities.MaxBrowseContinuationPoints;
-            if (maxBrowseContinuationPoints != 0)
-            {
-                operationLimit = operationLimit == 0
-                    ? maxBrowseContinuationPoints
-                    : Math.Min(operationLimit, maxBrowseContinuationPoints);
-            }
+            uint operationLimit = GetBrowseNextLimit();
 
             if (operationLimit == 0 || operationLimit >= continuationPoints.Count)
             {
@@ -173,6 +179,7 @@ namespace Opc.Ua
                     out List<string> stringTable,
                     continuationPoints.Count,
                     operationLimit);
+                int emptyReleaseCount = 0;
                 try
                 {
                     foreach (ArrayOf<ByteString> continuationPointsBatch in continuationPoints.Batch((int)operationLimit))
@@ -187,9 +194,29 @@ namespace Opc.Ua
                         ArrayOf<BrowseResult> batchResults = response.Results;
                         ArrayOf<DiagnosticInfo> batchDiagnosticInfos = response.DiagnosticInfos;
 
+                        // Part 4 5.9.3.2 specifies empty results for a release. Some servers
+                        // instead return a status per point, which callers still need to see.
+                        if (releaseContinuationPoints && batchResults.Count == 0 && batchDiagnosticInfos.Count == 0)
+                        {
+                            if (results.Count == 0)
+                            {
+                                emptyReleaseCount += continuationPointsBatch.Count;
+                                continue;
+                            }
+                            batchResults = continuationPointsBatch.ConvertAll(static _ => new BrowseResult());
+                        }
                         ValidateResponse(batchResults, continuationPointsBatch);
                         ValidateDiagnosticInfos(batchDiagnosticInfos, continuationPointsBatch);
 
+                        // Keep an all-empty release empty; only mixed replies need positional padding.
+                        if (emptyReleaseCount != 0)
+                        {
+                            for (int i = 0; i < emptyReleaseCount; i++)
+                            {
+                                results.Add(new BrowseResult());
+                            }
+                            emptyReleaseCount = 0;
+                        }
                         AddResponses(
                             ref results,
                             ref diagnosticInfos,
@@ -446,12 +473,7 @@ namespace Opc.Ua
             ArrayOf<HistoryReadValueId> nodesToRead,
             CancellationToken ct)
         {
-            uint operationLimit = OperationLimits.MaxNodesPerHistoryReadData;
-            if (historyReadDetails.TypeId == DataTypeIds.ReadEventDetails ||
-                historyReadDetails.TryGetValue(out ReadEventDetails? _))
-            {
-                operationLimit = OperationLimits.MaxNodesPerHistoryReadEvents;
-            }
+            uint operationLimit = GetHistoryReadLimit(historyReadDetails);
 
             if (operationLimit == 0 || operationLimit >= nodesToRead.Count)
             {
@@ -608,15 +630,7 @@ namespace Opc.Ua
             ArrayOf<ExtensionObject> historyUpdateDetails,
             CancellationToken ct)
         {
-            uint operationLimit = OperationLimits.MaxNodesPerHistoryUpdateData;
-            if (historyUpdateDetails.Count > 0 &&
-                (historyUpdateDetails[0].TypeId == DataTypeIds.UpdateEventDetails ||
-                    historyUpdateDetails[0].TypeId == DataTypeIds.DeleteEventDetails ||
-                    historyUpdateDetails[0].TryGetValue(out UpdateEventDetails? _) ||
-                    historyUpdateDetails[0].TryGetValue(out DeleteEventDetails? _)))
-            {
-                operationLimit = OperationLimits.MaxNodesPerHistoryUpdateEvents;
-            }
+            uint operationLimit = GetHistoryUpdateLimit(historyUpdateDetails);
             if (operationLimit == 0 || operationLimit >= historyUpdateDetails.Count)
             {
                 return base.HistoryUpdateAsync(
@@ -1031,27 +1045,10 @@ namespace Opc.Ua
                     out _,
                     linksToRemove.Count,
                     operationLimit);
-                foreach (ArrayOf<uint> batchLinksToAdd in linksToAdd
-                    .Batch((int)operationLimit))
+                foreach (var batch in TriggeringBatches(linksToAdd.Count, linksToRemove.Count, operationLimit))
                 {
-                    ArrayOf<uint> batchLinksToRemove;
-                    if (operationLimit == 0)
-                    {
-                        batchLinksToRemove = linksToRemove;
-                        linksToRemove = [];
-                    }
-                    else if (batchLinksToAdd.Count < operationLimit)
-                    {
-                        int removeCount = Math.Min(
-                            linksToRemove.Count,
-                            (int)operationLimit - batchLinksToAdd.Count);
-                        batchLinksToRemove = linksToRemove[..removeCount];
-                        linksToRemove = linksToRemove[batchLinksToRemove.Count..];
-                    }
-                    else
-                    {
-                        batchLinksToRemove = [];
-                    }
+                    ArrayOf<uint> batchLinksToAdd = linksToAdd[batch.AddStart..batch.AddEnd];
+                    ArrayOf<uint> batchLinksToRemove = linksToRemove[batch.RemoveStart..batch.RemoveEnd];
 
                     requestHeader.RequestHandle = 0;
                     response = await base.SetTriggeringAsync(
@@ -1087,49 +1084,6 @@ namespace Opc.Ua
                         batchRemoveResults,
                         batchRemoveDiagnosticInfos,
                         response.ResponseHeader.StringTable);
-                }
-
-                if (linksToRemove.Count > 0)
-                {
-                    foreach (ArrayOf<uint> batchLinksToRemove in linksToRemove
-                        .Batch((int)operationLimit))
-                    {
-                        requestHeader.RequestHandle = 0;
-                        var batchLinksToAdd = ArrayOf.Empty<uint>();
-                        response = await base.SetTriggeringAsync(
-                            requestHeader,
-                            subscriptionId,
-                            triggeringItemId,
-                            batchLinksToAdd,
-                            batchLinksToRemove,
-                            ct).ConfigureAwait(false);
-
-                        ArrayOf<StatusCode> batchAddResults = response.AddResults;
-                        ArrayOf<DiagnosticInfo> batchAddDiagnosticInfos = response.AddDiagnosticInfos;
-                        ArrayOf<StatusCode> batchRemoveResults = response.RemoveResults;
-                        ArrayOf<DiagnosticInfo> batchRemoveDiagnosticInfos = response.RemoveDiagnosticInfos;
-
-                        ValidateResponse(batchAddResults, batchLinksToAdd);
-                        ValidateDiagnosticInfos(batchAddDiagnosticInfos, batchLinksToAdd);
-                        ValidateResponse(batchRemoveResults, batchLinksToRemove);
-                        ValidateDiagnosticInfos(batchRemoveDiagnosticInfos, batchLinksToRemove);
-
-                        AddResponses(
-                            ref addResults,
-                            ref addDiagnosticInfos,
-                            ref stringTable,
-                            batchAddResults,
-                            batchAddDiagnosticInfos,
-                            response.ResponseHeader.StringTable);
-
-                        AddResponses(
-                            ref removeResults,
-                            ref removeDiagnosticInfos,
-                            ref stringTable,
-                            batchRemoveResults,
-                            batchRemoveDiagnosticInfos,
-                            response.ResponseHeader.StringTable);
-                    }
                 }
 
                 ValidateResponse(response);
@@ -1460,6 +1414,202 @@ namespace Opc.Ua
                 response.ResponseHeader.StringTable = stringTable;
                 return response;
             }
+        }
+
+        /// <summary>
+        /// Validates every planned wire request before dispatching an opaque relay. Temporarily
+        /// slice the private request copy, never the caller's operation list or header.
+        /// </summary>
+        internal void ValidateRelayBatches(
+            IServiceRequest request, Action<IServiceRequest> validate, CancellationToken ct)
+        {
+            RequestHeader original = request.RequestHeader;
+            var header = (RequestHeader)original.Clone();
+            request.RequestHeader = header;
+            try
+            {
+                OperationLimits limits = OperationLimits;
+                switch (request)
+                {
+                    case WriteRequest r:
+                        Check(r.NodesToWrite, limits.MaxNodesPerWrite, batch => r.NodesToWrite = batch);
+                        break;
+                    case CallRequest r:
+                        Check(r.MethodsToCall, limits.MaxNodesPerMethodCall, batch => r.MethodsToCall = batch);
+                        break;
+                    case ReadRequest r:
+                        Check(r.NodesToRead, limits.MaxNodesPerRead, batch => r.NodesToRead = batch);
+                        break;
+                    case HistoryReadRequest r:
+                        Check(r.NodesToRead, GetHistoryReadLimit(r.HistoryReadDetails), batch => r.NodesToRead = batch);
+                        break;
+                    case HistoryUpdateRequest r:
+                        Check(r.HistoryUpdateDetails, GetHistoryUpdateLimit(r.HistoryUpdateDetails),
+                            batch => r.HistoryUpdateDetails = batch);
+                        break;
+                    case BrowseRequest r:
+                        Check(r.NodesToBrowse, limits.MaxNodesPerBrowse, batch => r.NodesToBrowse = batch);
+                        break;
+                    case BrowseNextRequest r:
+                        Check(r.ContinuationPoints, GetBrowseNextLimit(), batch => r.ContinuationPoints = batch);
+                        break;
+                    case TranslateBrowsePathsToNodeIdsRequest r:
+                        Check(r.BrowsePaths, limits.MaxNodesPerTranslateBrowsePathsToNodeIds,
+                            batch => r.BrowsePaths = batch);
+                        break;
+                    case RegisterNodesRequest r:
+                        Check(r.NodesToRegister, limits.MaxNodesPerRegisterNodes, batch => r.NodesToRegister = batch);
+                        break;
+                    case UnregisterNodesRequest r:
+                        Check(r.NodesToUnregister, limits.MaxNodesPerRegisterNodes,
+                            batch => r.NodesToUnregister = batch);
+                        break;
+                    case CreateMonitoredItemsRequest r:
+                        Check(r.ItemsToCreate, limits.MaxMonitoredItemsPerCall, batch => r.ItemsToCreate = batch);
+                        break;
+                    case ModifyMonitoredItemsRequest r:
+                        Check(r.ItemsToModify, limits.MaxMonitoredItemsPerCall, batch => r.ItemsToModify = batch);
+                        break;
+                    case SetMonitoringModeRequest r:
+                        Check(r.MonitoredItemIds, limits.MaxMonitoredItemsPerCall, batch => r.MonitoredItemIds = batch);
+                        break;
+                    case DeleteMonitoredItemsRequest r:
+                        Check(r.MonitoredItemIds, limits.MaxMonitoredItemsPerCall, batch => r.MonitoredItemIds = batch);
+                        break;
+                    case SetTriggeringRequest r when limits.MaxMonitoredItemsPerCall > 0 &&
+                        r.LinksToAdd.Count + r.LinksToRemove.Count > limits.MaxMonitoredItemsPerCall:
+                        CheckTriggering(r, limits.MaxMonitoredItemsPerCall);
+                        break;
+                    case AddNodesRequest r:
+                        Check(r.NodesToAdd, limits.MaxNodesPerNodeManagement, batch => r.NodesToAdd = batch);
+                        break;
+                    case AddReferencesRequest r:
+                        Check(r.ReferencesToAdd, limits.MaxNodesPerNodeManagement, batch => r.ReferencesToAdd = batch);
+                        break;
+                    case DeleteNodesRequest r:
+                        Check(r.NodesToDelete, limits.MaxNodesPerNodeManagement, batch => r.NodesToDelete = batch);
+                        break;
+                    case DeleteReferencesRequest r:
+                        Check(r.ReferencesToDelete, limits.MaxNodesPerNodeManagement,
+                            batch => r.ReferencesToDelete = batch);
+                        break;
+                    default:
+                        PrepareHeader(split: false);
+                        validate(request);
+                        break;
+                }
+            }
+            finally
+            {
+                request.RequestHeader = original;
+            }
+
+            void PrepareHeader(bool split)
+            {
+                // Include the normal header defaults without reserving a handle or starting a
+                // service call. A split request can start a child activity after this preflight.
+                if (split || header.RequestHandle == 0)
+                {
+                    header.RequestHandle = uint.MaxValue;
+                }
+                base.UpdateRequestHeader(request, useDefaults: false);
+                header.Timestamp = new DateTimeUtc(1); // Reserve all seven fractional digits in JSON.
+                if ((ActivityTraceFlags & ClientTraceFlags.Traces) != 0 &&
+                    (Activity.Current != null || (split && CachedActivitySource.HasListeners())))
+                {
+                    ApplyTraceHeader(header, null);
+                }
+            }
+
+            void Check<T>(ArrayOf<T> all, uint limit, Action<ArrayOf<T>> select)
+            {
+                bool split = limit > 0 && limit < all.Count;
+                PrepareHeader(split);
+                if (!split)
+                {
+                    validate(request);
+                    return;
+                }
+                try
+                {
+                    foreach (ArrayOf<T> batch in all.Batch((int)limit))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        select(batch);
+                        validate(request);
+                    }
+                }
+                finally
+                {
+                    select(all);
+                }
+            }
+
+            void CheckTriggering(SetTriggeringRequest links, uint limit)
+            {
+                PrepareHeader(split: true);
+                ArrayOf<uint> adds = links.LinksToAdd;
+                ArrayOf<uint> removes = links.LinksToRemove;
+                try
+                {
+                    foreach (var batch in TriggeringBatches(adds.Count, removes.Count, limit))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        links.LinksToAdd = adds[batch.AddStart..batch.AddEnd];
+                        links.LinksToRemove = removes[batch.RemoveStart..batch.RemoveEnd];
+                        validate(links);
+                    }
+                }
+                finally
+                {
+                    links.LinksToAdd = adds;
+                    links.LinksToRemove = removes;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Splits additions and removals in wire order. Both lists share one operation limit.
+        /// </summary>
+        internal static IEnumerable<(int AddStart, int AddEnd, int RemoveStart, int RemoveEnd)> TriggeringBatches(
+            int adds, int removes, uint operationLimit)
+        {
+            int limit = operationLimit == 0 ? int.MaxValue : (int)Math.Min(operationLimit, int.MaxValue);
+            int add = 0;
+            int remove = 0;
+            while (add < adds || remove < removes)
+            {
+                int addCount = Math.Min(limit, adds - add);
+                int removeCount = Math.Min(limit - addCount, removes - remove);
+                yield return (add, add + addCount, remove, remove + removeCount);
+                add += addCount;
+                remove += removeCount;
+            }
+        }
+
+        private uint GetBrowseNextLimit()
+        {
+            uint limit = OperationLimits.MaxNodesPerBrowse;
+            ushort points = ServerCapabilities.MaxBrowseContinuationPoints;
+            return points == 0 ? limit : limit == 0 ? points : Math.Min(limit, points);
+        }
+
+        private uint GetHistoryReadLimit(ExtensionObject details)
+        {
+            return details.TypeId == DataTypeIds.ReadEventDetails || details.TryGetValue(out ReadEventDetails? _)
+                ? OperationLimits.MaxNodesPerHistoryReadEvents
+                : OperationLimits.MaxNodesPerHistoryReadData;
+        }
+
+        private uint GetHistoryUpdateLimit(ArrayOf<ExtensionObject> details)
+        {
+            return details.Count > 0 &&
+                (details[0].TypeId == DataTypeIds.UpdateEventDetails ||
+                    details[0].TypeId == DataTypeIds.DeleteEventDetails ||
+                    details[0].TryGetValue(out UpdateEventDetails? _) ||
+                    details[0].TryGetValue(out DeleteEventDetails? _))
+                ? OperationLimits.MaxNodesPerHistoryUpdateEvents
+                : OperationLimits.MaxNodesPerHistoryUpdateData;
         }
 
         /// <summary>

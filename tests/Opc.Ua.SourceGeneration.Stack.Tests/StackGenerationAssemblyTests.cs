@@ -6,6 +6,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using NUnit.Framework;
 
 namespace Opc.Ua.SourceGeneration.Tests
@@ -51,8 +52,9 @@ namespace Opc.Ua.SourceGeneration.Tests
         /// An opt-in the generator cannot make sense of is a misconfiguration
         /// and must still be reported.
         /// </summary>
-        [Test]
-        public void GeneratorWithAnUnknownModeReportsError()
+        [TestCase("Nonsense")]
+        [TestCase("Client, Stack")]
+        public void GeneratorWithAnUnknownModeReportsError(string mode)
         {
             var generator = new StackSourceGenerator();
 
@@ -62,7 +64,7 @@ namespace Opc.Ua.SourceGeneration.Tests
                     new Dictionary<string, string>().WithOpcUaCoreStubs(),
                     LanguageVersion.Latest);
 
-            GeneratorDriver driver = CreateDriver(generator, "Nonsense");
+            GeneratorDriver driver = CreateDriver(generator, mode);
             driver = driver.RunGeneratorsAndUpdateCompilation(
                 compilation,
                 out _,
@@ -75,6 +77,74 @@ namespace Opc.Ua.SourceGeneration.Tests
             Assert.That(generatorResult.Diagnostics.Any(d =>
                 d.Id == "STACKGEN001"), Is.True);
             Assert.That(generatorResult.GeneratedSources, Is.Empty);
+        }
+
+        /// <summary>
+        /// Client mode uses the same service definitions as Core without needing a compiled Core reference.
+        /// The subscription engine owns notification receipt, and session control bypasses delivery.
+        /// </summary>
+        [Test]
+        public void ClientModeEmitsOnlyTheSessionImplementations()
+        {
+            var compilation = CSharpCompilation.Create("Client").AddSyntaxTrees(
+                CSharpSyntaxTree.ParseText(string.Empty, new CSharpParseOptions(LanguageVersion.Latest)));
+            var generator = new StackSourceGenerator();
+            GeneratorDriverRunResult core = CreateDriver(generator, "Stack")
+                .RunGenerators(compilation).GetRunResult();
+            GeneratorDriverRunResult client = CreateDriver(generator, "Client")
+                .RunGenerators(compilation).GetRunResult();
+            Assert.That(core.Diagnostics, Is.Empty);
+            Assert.That(client.Diagnostics, Is.Empty);
+            Assert.That(client.Results.Single().GeneratedSources.Single().HintName,
+                Is.EqualTo("Session.Services.g.cs"));
+            SyntaxNode root = client.GeneratedTrees.Single().GetRoot();
+            Assert.That(root.GetDiagnostics(), Is.Empty);
+            Assert.That(root.DescendantNodes().OfType<InterfaceDeclarationSyntax>(), Is.Empty);
+
+            SyntaxNode coreApi = core.GeneratedTrees.Single(tree =>
+                tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
+                    .Any(type => type.Identifier.ValueText == "SessionClient")).GetRoot();
+            Dictionary<string, MethodDeclarationSyntax> services = Methods(coreApi, "SessionClient");
+            Dictionary<string, MethodDeclarationSyntax> adapter = Methods(root, "ComplexTypeServiceAdapter");
+            Dictionary<string, MethodDeclarationSyntax> session = Methods(root, "Session");
+            string[] control = ["CreateSessionAsync", "ActivateSessionAsync", "CloseSessionAsync", "CancelAsync"];
+            string bypassCode = adapter["BypassesDelivery"].ToString();
+            adapter.Remove("BypassesDelivery");
+            Assert.That(bypassCode, Does.Contain("BrowseNextRequest { ReleaseContinuationPoints: true }")
+                .And.Contain("HistoryReadRequest { ReleaseContinuationPoints: true }")
+                .And.Contain("QueryNextRequest { ReleaseContinuationPoint: true }"));
+            Assert.That(adapter.Keys, Is.EquivalentTo(services.Keys));
+            Assert.That(session.Keys, Is.EquivalentTo(services.Keys.Except(control)));
+            foreach (string name in services.Keys)
+            {
+                Assert.That(adapter[name].ParameterList.IsEquivalentTo(services[name].ParameterList), Is.True, name);
+                Assert.That(adapter[name].ReturnType.IsEquivalentTo(services[name].ReturnType), Is.True, name);
+            }
+            foreach (string name in control)
+            {
+                Assert.That(adapter[name].ToString(), Does.Contain($"m_session.{name}("));
+                Assert.That(bypassCode, Does.Contain(name[..^5] + "Request"));
+            }
+            foreach (string name in session.Keys)
+            {
+                Assert.That(session[name].ToString(), Does.Contain($"base.{name}(")
+                    .And.Contain($"m_serviceAdapter.{name}("));
+                Assert.That(adapter[name].ToString(), Does
+                    .Contain("ExecuteDeliveryAsync(request, requestHeader == null,")
+                    .And.Contain($"next.{name}(useDefaults ? null : prepared.RequestHeader"));
+            }
+            Dictionary<string, MethodDeclarationSyntax> engine = Methods(root, "SessionEngineContext");
+            Assert.That(engine.Keys, Is.EquivalentTo(Methods(coreApi, "ISubscriptionServiceSetClientMethods")
+                .Keys.Except(["PublishAsync", "RepublishAsync"])));
+            Assert.That(engine["TransferSubscriptionsAsync"].ToString(),
+                Does.Contain("m_session.ControlServices.TransferSubscriptionsAsync("));
+
+            static Dictionary<string, MethodDeclarationSyntax> Methods(SyntaxNode file, string type)
+            {
+                return file.DescendantNodes().OfType<TypeDeclarationSyntax>()
+                    .Single(c => c.Identifier.ValueText == type).Members.OfType<MethodDeclarationSyntax>()
+                    .ToDictionary(m => m.Identifier.ValueText);
+            }
         }
 
         /// <summary>

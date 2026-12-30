@@ -51,6 +51,24 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Endpoints
             Assert.That(ReadResponseBody(context.Response), Is.Not.Empty);
         }
 
+        /// <summary>
+        /// OPC 10000-6 §7.4.2: the Accept-Language header names the locales of the request.
+        /// </summary>
+        [Test]
+        public async Task HandleAsyncPassesTheAcceptedLanguagesOnAsync()
+        {
+            var server = new StubServer();
+            DefaultHttpContext context = BuildContext("/read", server);
+            context.Request.Headers["Accept-Language"] = "en;q=0.5, de";
+            WriteJsonBody(context.Request, "{}");
+
+            await WebApiEndpointDispatcher
+                .HandleAsync<ReadRequest, ReadResponse>(context)
+                .ConfigureAwait(false);
+
+            Assert.That(string.Join(",", server.LastInvocation!.LocaleIds.ToArray()!), Is.EqualTo("de,en"));
+        }
+
         [Test]
         public async Task HandleAsyncReleasesTheResponseOnceAfterEncodingAsync(
             [Values(false, true)] bool unexpectedType)

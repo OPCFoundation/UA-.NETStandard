@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using NUnit.Framework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -13,6 +14,66 @@ namespace Opc.Ua.Server.Tests
     [Parallelizable(ParallelScope.All)]
     public sealed class OperationBatchPoolTests
     {
+        /// <summary>
+        /// Read-ahead across owners must account for both retained and pending results.
+        /// </summary>
+        [Test]
+        public void ReadAheadSharesRemainingCapacityAcrossOperations()
+        {
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var batch = OperationBatch<ReadValueId, DataValue>.Rent(
+                new ReadValueId[3], null, null, new DataValue[3], new ServiceResult[3], null);
+            try
+            {
+                var first = new ReadOperation(batch, 0);
+                var second = new ReadOperation(batch, 1);
+                var third = new ReadOperation(batch, 2);
+                first.SetOptionalResult(new DataValue(ByteString.From(new byte[59])), null, context, 100);
+                Assert.That(second.TryReserveReadAhead(40, 100), Is.True);
+                Assert.That(third.TryReserveReadAhead(1, 100), Is.False);
+                second.ReleaseReadAhead(40);
+                Assert.That(third.TryReserveReadAhead(41, 100), Is.False);
+                Assert.That(third.TryReserveReadAhead(40, 100), Is.True);
+                third.ReleaseReadAhead(40);
+            }
+            finally
+            {
+                batch.Return();
+            }
+        }
+
+        /// <summary>
+        /// Completed optional samples stay bounded before dispatch finishes, including
+        /// when owners finish out of request order and a later value displaces a larger one.
+        /// </summary>
+        [Test]
+        public void ReadResponseBudgetReleasesExcessPayloadsDuringDispatch()
+        {
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var values = new DataValue[4];
+            var batch = OperationBatch<ReadValueId, DataValue>.Rent(
+                new ReadValueId[4], null, null, values, new ServiceResult[4], null);
+            try
+            {
+                var large = new DataValue(Variant.From(ByteString.From(new byte[90])));
+                var small = new DataValue(Variant.From(ByteString.From(new byte[40])));
+                new ReadOperation(batch, 0).SetOptionalResult(large, null, context, 100);
+                new ReadOperation(batch, 3).SetOptionalResult(small, null, context, 100);
+                Assert.That(values[0].WrappedValue.IsNull, Is.True);
+                Assert.That(values[3], Is.EqualTo(small));
+                new ReadOperation(batch, 2).SetOptionalResult(small, null, context, 100);
+                new ReadOperation(batch, 1).SetOptionalResult(small, null, context, 100);
+                Assert.That(values[1], Is.EqualTo(small));
+                Assert.That(values[2], Is.EqualTo(small));
+                Assert.That(values[3].WrappedValue.IsNull, Is.True);
+                Assert.That(values[3].StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+            finally
+            {
+                batch.Return();
+            }
+        }
+
         /// <summary>
         /// A rented batch carries what it was rented with, and a returned batch releases
         /// everything it referenced.

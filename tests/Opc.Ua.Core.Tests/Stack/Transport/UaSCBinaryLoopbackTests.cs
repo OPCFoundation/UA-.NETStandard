@@ -90,6 +90,21 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(channel.CurrentToken, Is.Not.Null);
             Assert.That(channel.SupportedFeatures, Is.Not.EqualTo(TransportChannelFeatures.None));
 
+            using TransportChannelBinding binding = await ((ITransportChannelBindingProvider)channel)
+                .CreateTransportBindingAsync(CancellationToken.None).ConfigureAwait(false);
+            await Assert.ThatAsync(
+                async () => await ResponsePolicyChannel.SendAsync(
+                    binding,
+                    new ReadRequest(),
+                    new TestResponseContextFactory(maxMessageSize: 1),
+                    CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(callback.RequestCount, Is.EqualTo(2), "The response limit must not affect request encoding.");
+            Assert.That(binding.IsCurrent, Is.True);
+            Assert.That(channel.MessageContext.MaxMessageSize, Is.EqualTo(configuration.MaxMessageSize));
+
             await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             await listener.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }

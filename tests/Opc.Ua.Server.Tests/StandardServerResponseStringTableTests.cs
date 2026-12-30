@@ -229,7 +229,7 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// A server whose response hook a test replaces.
         /// </summary>
-        private sealed class HookServer : StandardServer
+        internal sealed class HookServer : StandardServer
         {
             public HookServer()
                 : base(NUnitTelemetryContext.Create())
@@ -238,6 +238,26 @@ namespace Opc.Ua.Server.Tests
 
             public Func<RequestHeader, StringTable, ResponseHeader>? Hook { get; set; }
 
+            /// <summary>
+            /// Counts the invocations of the response override.
+            /// </summary>
+            internal int HeaderCalls { get; private set; }
+
+            /// <summary>
+            /// Adds data that is only known when the response header is created.
+            /// </summary>
+            internal void AddResponseOverhead()
+            {
+                Hook = (request, strings) =>
+                {
+                    strings.Append("Custom response");
+                    ResponseHeader header = BaseCreateResponse(request, strings);
+                    header.AdditionalHeader = new ExtensionObject(
+                        new ExpandedNodeId(1234u), ByteString.From(new byte[128]));
+                    return header;
+                };
+            }
+
             public ResponseHeader BaseCreateResponse(RequestHeader requestHeader, StringTable stringTable)
             {
                 return base.CreateResponse(requestHeader, stringTable);
@@ -245,6 +265,7 @@ namespace Opc.Ua.Server.Tests
 
             protected override ResponseHeader CreateResponse(RequestHeader requestHeader, StringTable stringTable)
             {
+                HeaderCalls++;
                 Func<RequestHeader, StringTable, ResponseHeader>? hook = Hook;
                 return hook != null ? hook(requestHeader, stringTable) : base.CreateResponse(requestHeader, stringTable);
             }

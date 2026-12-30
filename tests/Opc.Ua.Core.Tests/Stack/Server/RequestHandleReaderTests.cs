@@ -33,6 +33,22 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// A nested JSON response yields its handle only when the configured depth permits reading the header.
+        /// </summary>
+        [Test]
+        public void ResponseHandleHonorsTheConfiguredJsonDepth()
+        {
+            string json = "{\"Results\":" + new string('[', 65) + "0" + new string(']', 65) +
+                ",\"ResponseHeader\":{\"RequestHandle\":4711}}";
+            byte[] message = Encoding.UTF8.GetBytes(json);
+            ServiceMessageContext context = CreateContext(0);
+            context.MaxEncodingNestingLevels = 64;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.Zero);
+            context.MaxEncodingNestingLevels = 200;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.EqualTo(kRequestHandle));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void FromBinaryReadsHandleOfRequestAboveMaxStringLength(bool stringAuthenticationToken)
@@ -149,7 +165,9 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     encoder.EncodeMessage(request, request.TypeId);
                 }
 
-                Assert.That(RequestHandleReader.FromJson(memory.ToArray()), Is.EqualTo(kRequestHandle));
+                Assert.That(
+                    RequestHandleReader.FromJson(memory.ToArray(), CreateContext(0)),
+                    Is.EqualTo(kRequestHandle));
             }
         }
 
@@ -160,6 +178,21 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
         [TestCase("{\"UaBody\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
         [TestCase("{\"Other\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}}}", 0u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"RequestHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"RequestHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":42},\"Body\":{\"RequestHeader\":{\"RequestHandle\":1}},\"UaTypeId\":\"i=629\"}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"nsu=http://opcfoundation.org/UA/;i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"nsu=http://other.org/;i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":15901,\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":[\"i=15901\"],\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"UaTypeId\":\"i=15901\"}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":1},\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"UaTypeId\":\"i=15901\"}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"RequestHeader\":{\"RequestHandle\":42}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
         [TestCase("{\"RequestHandle\":42}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":\"42\"}}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":-1}}", 0u)]
@@ -168,7 +201,217 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase("junk!", 0u)]
         public void FromJsonFindsOnlyTheRequestHeaderHandle(string json, uint expected)
         {
-            Assert.That(RequestHandleReader.FromJson(Encoding.UTF8.GetBytes(json)), Is.EqualTo(expected));
+            Assert.That(
+                RequestHandleReader.FromJson(Encoding.UTF8.GetBytes(json), CreateContext(0)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The fields are in any order: what precedes the handle, or the type that tells where
+        /// it is, may be nested as deep as the decoder accepts it, which is more than the
+        /// default of the JSON reader (64).
+        /// </summary>
+        [TestCase(100, 200, 42u)]
+        [TestCase(200, 100, 0u)]
+        public void HandleIsReadBehindANestedValue(int depth, int limit, uint expected)
+        {
+            string value = "\"Value\":" + new string('[', depth) + new string(']', depth);
+            const string header = "\"RequestHeader\":{\"RequestHandle\":42}";
+            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            context.MaxEncodingNestingLevels = limit;
+
+            Assert.That(
+                RequestHandleReader.FromJson(
+                    Encoding.UTF8.GetBytes("{\"UaTypeId\":\"i=629\"," + value + "," + header + "}"), context),
+                Is.EqualTo(expected));
+            Assert.That(
+                RequestHandleReader.FromJson(
+                    Encoding.UTF8.GetBytes("{\"Body\":{" + header + "," + value + "},\"UaTypeId\":\"i=15901\"}"),
+                    context),
+                Is.EqualTo(expected));
+            Assert.That(
+                RequestHandleReader.FromOpenApiEnvelope(
+                    Encoding.UTF8.GetBytes("{\"ServiceId\":\"i=629\",\"Body\":{" + value + "," + header + "}}"),
+                    context),
+                Is.EqualTo(expected));
+            Assert.That(
+                RequestHandleReader.FromJsonResponse(
+                    Encoding.UTF8.GetBytes(
+                        "{" + value + ",\"ResponseHeader\":{\"RequestHandle\":42},\"UaTypeId\":\"i=632\"}"),
+                    context),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The envelope of the OpenAPI mapping (OPC 10000-6 G.3) has no UaTypeId and the
+        /// request in its Body.
+        /// </summary>
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}},\"ServiceId\":\"i=629\"}", 42u)]
+        [TestCase("{\"RequestHeader\":{\"RequestHandle\":1},\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"RequestHeader\":{\"RequestHandle\":42}}", 0u)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
+        [TestCase("", 0u)]
+        public void FromOpenApiEnvelopeFindsTheHandleInTheBody(string json, uint expected)
+        {
+            Assert.That(
+                RequestHandleReader.FromOpenApiEnvelope(Encoding.UTF8.GetBytes(json), CreateContext(0)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A SessionlessInvoke envelope has a UaTypeId and a ServiceId that is a number. The
+        /// decoder accepts a number for the NodeId of the other envelope as well.
+        /// </summary>
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{}}", true)]
+        [TestCase("{\"Body\":{\"UaTypeId\":\"i=629\"},\"LocaleIds\":[\"en\"],\"ServiceId\":\"i=629\"}", true)]
+        [TestCase("{\"ServiceId\":\"i=629\", broken", true)]
+        [TestCase("{\"ServiceId\":629,\"Body\":{}}", true)]
+        [TestCase("{\"Body\":{\"UaTypeId\":\"i=629\"},\"ServiceId\":629}", true)]
+        [TestCase("{\"ServiceId\":629,\"Body\":{} broken", true)]
+        [TestCase("{\"ServiceId\":629,\"UaTypeId\":\"i=15901\",\"Body\":{}}", false)]
+        [TestCase("{\"ServiceId\":629,\"Body\":{},\"UaTypeId\":\"i=15901\"}", false)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"UaTypeId\":\"i=15901\",\"Body\":{}}", false)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{},\"UaTypeId\":\"i=15901\"}", false)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"ServiceId\":\"i=629\",\"Body\":{}}", false)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{\"UaTypeId\":\"i=15901\"}}", true)]
+        [TestCase("{\"ServiceId\":\"i=629\",\"Body\":{} broken", true)]
+        [TestCase("{\"ServiceId\":null,\"Body\":{}}", false)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"ServiceId\":629,\"Body\":{}}", false)]
+        [TestCase("{\"UaTypeId\":\"i=629\",\"RequestHeader\":{}}", false)]
+        [TestCase("{\"Body\":{\"ServiceId\":\"i=629\"}}", false)]
+        [TestCase("{\"ServiceId\":", false)]
+        [TestCase("{\"Body\": broken", false)]
+        [TestCase("[\"ServiceId\",\"i=629\"]", false)]
+        [TestCase("{}", false)]
+        [TestCase("", false)]
+        public void OpenApiEnvelopeIsRecognizedByItsServiceId(string json, bool expected)
+        {
+            Assert.That(
+                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(
+                    Encoding.UTF8.GetBytes(json), ServiceMessageContext.Create(m_telemetry)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// What is recognized as an envelope is decoded as one.
+        /// </summary>
+        [TestCase("629")]
+        [TestCase("\"i=629\"")]
+        public void OpenApiEnvelopeIsDecodedForEachFormOfTheServiceId(string serviceId)
+        {
+            byte[] message = Encoding.UTF8.GetBytes(
+                "{\"ServiceId\":" + serviceId + ",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}");
+            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+
+            Assert.That(Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(message, context), Is.True);
+            IServiceRequest request = Opc.Ua.Bindings.OpenApiMessageEnvelope.Decode<IServiceRequest>(
+                message, context, out _);
+            Assert.That(request, Is.InstanceOf<ReadRequest>());
+            Assert.That(request.RequestHeader!.RequestHandle, Is.EqualTo(42u));
+        }
+
+        /// <summary>
+        /// The fields are in any order: the Body before the ServiceId may be nested as deep as
+        /// the decoder accepts it, which is more than the default of the JSON reader (64).
+        /// </summary>
+        [TestCase(100, 200, true)]
+        [TestCase(200, 100, false)]
+        public void OpenApiEnvelopeIsRecognizedBehindANestedBody(int depth, int limit, bool expected)
+        {
+            string json = "{\"Body\":{\"Value\":" + new string('[', depth) + new string(']', depth) +
+                "},\"ServiceId\":\"i=629\"}";
+            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            context.MaxEncodingNestingLevels = limit;
+
+            Assert.That(
+                Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(Encoding.UTF8.GetBytes(json), context),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The same for a response, whose envelope has another type.
+        /// </summary>
+        [TestCase("{\"UaTypeId\":\"i=632\",\"ResponseHeader\":{\"RequestHandle\":42}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=632\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"UaTypeId\":\"i=20999\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"UaTypeId\":\"i=15901\",\"Body\":{\"ResponseHeader\":{\"RequestHandle\":42}}}", 0u)]
+        public void FromJsonResponseFindsOnlyTheResponseHeaderHandle(string json, uint expected)
+        {
+            Assert.That(
+                RequestHandleReader.FromJsonResponse(Encoding.UTF8.GetBytes(json), CreateContext(0)),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The RequestHeader of a SessionlessInvoke request is in its body
+        /// (OPC 10000-4 §6.3.2).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReadsHandleInSessionlessInvokeRequest(bool emptyLists)
+        {
+            var request = new SessionlessInvokeRequest
+            {
+                NamespaceUris = emptyLists ? default : ["urn:a", null, string.Empty],
+                ServerUris = emptyLists ? [] : ["urn:b"],
+                LocaleIds = emptyLists ? default : ["en", "de"],
+                ServiceId = DataTypes.ReadRequest,
+                Request = CreateOversizedRequest(stringAuthenticationToken: true)
+            };
+            byte[] message = BinaryEncoder.EncodeMessage(request, CreateContext(0));
+            using var memory = new MemoryStream();
+            using (var encoder = new JsonEncoder(memory, CreateContext(0), JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(request, request.TypeId);
+            }
+
+            Assert.That(RequestHandleReader.FromBinary(message), Is.EqualTo(kRequestHandle));
+            Assert.That(
+                RequestHandleReader.FromJson(memory.ToArray(), CreateContext(0)),
+                Is.EqualTo(kRequestHandle));
+
+            // truncated in the envelope, and with string and array lengths beyond the message
+            for (int length = 0; length < 40; length++)
+            {
+                Assert.That(RequestHandleReader.FromBinary(message.AsSpan(0, length).ToArray()), Is.Zero);
+            }
+            byte[] damaged = (byte[])message.Clone();
+            damaged[8] = 0xFF; // the namespaceUris follow the encoding id and the urisVersion
+            damaged[9] = 0xFF;
+            damaged[10] = 0xFF;
+            damaged[11] = 0x7F;
+            Assert.That(RequestHandleReader.FromBinary(damaged), Is.Zero);
+        }
+
+        /// <summary>
+        /// The encoding id may also be written in the longer numeric form
+        /// (OPC 10000-6 §5.2.2.9).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReadsHandleAfterNumericEncodingId(bool envelope)
+        {
+            ReadRequest read = CreateOversizedRequest(stringAuthenticationToken: true);
+            IServiceRequest request = envelope
+                ? new SessionlessInvokeRequest { ServiceId = DataTypes.ReadRequest, Request = read }
+                : read;
+            byte[] fourByte = BinaryEncoder.EncodeMessage(request, CreateContext(0));
+            Assert.That(fourByte[0], Is.EqualTo(1), "The encoder writes the four byte form.");
+            byte[] numeric = [2, 0, 0, fourByte[2], fourByte[3], 0, 0, .. fourByte.AsSpan(4)];
+
+            Assert.That(RequestHandleReader.FromBinary(numeric), Is.EqualTo(kRequestHandle));
+            for (int length = 0; length < 30; length++)
+            {
+                Assert.That(RequestHandleReader.FromBinary(numeric.AsSpan(0, length).ToArray()), Is.Zero);
+            }
+
+            // the same identifier in another namespace is not the envelope
+            numeric[1] = 1;
+            Assert.That(
+                RequestHandleReader.FromBinary(numeric),
+                envelope ? Is.Not.EqualTo(kRequestHandle) : Is.EqualTo(kRequestHandle));
         }
 
         [Test]

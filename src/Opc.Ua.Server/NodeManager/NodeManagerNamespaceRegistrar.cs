@@ -304,7 +304,8 @@ namespace Opc.Ua.Server
             await ChangeNamespaceRegistrationAsync(
                 namespaceUri, nodeManager, register: true, visible, cancellationToken).ConfigureAwait(false);
 
-            ServerUrisVersion.Update(m_server);
+            // the namespace is registered: no longer cancelled.
+            await ServerUrisVersion.UpdateAsync(m_server, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>

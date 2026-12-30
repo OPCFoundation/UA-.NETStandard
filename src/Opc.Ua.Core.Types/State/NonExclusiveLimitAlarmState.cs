@@ -14,6 +14,7 @@ namespace Opc.Ua
         /// <param name="limit">The bit masks specifying the current state.</param>
         public virtual void SetLimitState(ISystemContext context, LimitAlarmStates limit)
         {
+            using TransitionScope transition = EnterTransition(context);
             if (HighState != null)
             {
                 UpdateState(
@@ -78,7 +79,7 @@ namespace Opc.Ua
             }
 
             // update the active superstae.
-            SetActiveEffectiveSubState(context, new LocalizedText(displayName), DateTime.UtcNow);
+            SetActiveEffectiveSubState(context, new LocalizedText(displayName), UtcNow.ToDateTime());
             UpdateEffectiveState(context);
         }
 
@@ -87,7 +88,7 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="limit">The limit.</param>
         /// <param name="active">if set to <c>true</c> is the state is active.</param>
-        private static void UpdateState(TwoStateVariableState limit, bool active)
+        private void UpdateState(TwoStateVariableState limit, bool active)
         {
             TranslationInfo state;
             if (active)
@@ -108,7 +109,7 @@ namespace Opc.Ua
             limit.Value = new LocalizedText(state);
             limit.Id!.Value = active; // Id property is initialized as part of the LimitAlarm state machine construction
 
-            limit.TransitionTime?.Value = DateTime.UtcNow;
+            limit.TransitionTime?.Value = UtcNow;
         }
     }
 }
