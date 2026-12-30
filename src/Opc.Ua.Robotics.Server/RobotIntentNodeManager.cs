@@ -95,7 +95,86 @@ namespace Opc.Ua.Robotics.Server
         /// <inheritdoc/>
         public ArrayOf<string> ServerProfiles => ComputeServerProfileArrayEntries();
 
+        /// <inheritdoc/>
+        public override bool AllowNodeManagement => true;
+
         internal bool BaseDisposeStarted => Volatile.Read(ref m_baseDisposeStarted) != 0;
+
+        /// <inheritdoc/>
+        public override ValueTask<ServiceResult> DeleteNodeAsync(
+            OperationContext context,
+            DeleteNodesItem item,
+            CancellationToken cancellationToken = default)
+        {
+            if (context == null)
+            {
+                throw new ArgumentNullException(nameof(context));
+            }
+            return ExecuteNodeManagerOperationAsync<ServiceResult>(async ct =>
+            {
+                if (item == null)
+                {
+                    return StatusCodes.BadNothingToDo;
+                }
+                NodeState? target = Find(item.NodeId);
+                if (target == null)
+                {
+                    return StatusCodes.BadNodeIdUnknown;
+                }
+                // The dispatcher validates access restrictions and DeleteNode. Also
+                // check the role here for callers invoking the owner directly.
+                if (context.SessionId.IsNull || target is not ProgramStateMachineState invocation ||
+                    invocation.Parent is not FolderState folder)
+                {
+                    return StatusCodes.BadUserAccessDenied;
+                }
+                ServiceResult permission = await ValidateRolePermissionsAsync(
+                    context, item.NodeId, PermissionType.DeleteNode, ct).ConfigureAwait(false);
+                if (ServiceResult.IsBad(permission))
+                {
+                    return permission;
+                }
+                ArrayOf<IntentControllerHost> hosts = IntentControllerHosts;
+                for (int ii = 0; ii < hosts.Count; ii++)
+                {
+                    IntentControllerHost host = hosts[ii];
+                    if (ReferenceEquals(folder, host.Controller.Intents) ||
+                        ReferenceEquals(folder, host.Controller.Missions))
+                    {
+                        return await host.DeleteInvocationAsync(invocation, ct).ConfigureAwait(false);
+                    }
+                }
+                return StatusCodes.BadUserAccessDenied;
+            }, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
+            OperationContext context,
+            AddNodesItem item,
+            CancellationToken cancellationToken = default)
+        {
+            return new ValueTask<(ServiceResult, NodeId)>(
+                (new ServiceResult(StatusCodes.BadUserAccessDenied), NodeId.Null));
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask<ServiceResult> AddReferenceAsync(
+            OperationContext context,
+            AddReferencesItem item,
+            CancellationToken cancellationToken = default)
+        {
+            return new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied));
+        }
+
+        /// <inheritdoc/>
+        public override ValueTask<ServiceResult> DeleteReferenceAsync(
+            OperationContext context,
+            DeleteReferencesItem item,
+            CancellationToken cancellationToken = default)
+        {
+            return new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied));
+        }
 
         /// <summary>
         /// Creates a direct build context for non-DI configuration.

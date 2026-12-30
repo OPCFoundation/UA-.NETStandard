@@ -22,7 +22,7 @@ Strict acceptance requires the reviewed target bytes.
 | Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |
 |---|---:|---:|---:|---:|---:|---:|
 | [OPC 12001-1 (ai-model-management)](inventory/ai-model-management.md) | 134 | 23 | 42 | 62 | 7 | 0 |
-| [OPC 12001-2 (robot-intent)](inventory/robot-intent.md) | 316 | 15 | 208 | 23 | 70 | 0 |
+| [OPC 12001-2 (robot-intent)](inventory/robot-intent.md) | 316 | 18 | 206 | 23 | 69 | 0 |
 | [OPC 12001-3 (vision)](inventory/vision.md) | 183 | 5 | 111 | 0 | 67 | 0 |
 | [OPC 12000-1 (openusd-binding)](inventory/openusd-binding.md) | 234 | 58 | 72 | 19 | 85 | 0 |
 | [OPC 12000-2 (openusd-scene)](inventory/openusd-scene.md) | 81 | 3 | 46 | 13 | 19 | 0 |
@@ -36,7 +36,7 @@ Strict acceptance requires the reviewed target bytes.
 | [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 2 | 9 | 32 | 0 |
 | [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 19 | 0 | 0 | 0 | 19 | 0 |
 | [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 17 | 0 | 0 | 0 | 17 | 0 |
-| **All** | **1640** | **158** | **769** | **225** | **488** | **0** |
+| **All** | **1640** | **161** | **767** | **225** | **487** | **0** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been

@@ -139,32 +139,22 @@ namespace Opc.Ua.RobotIntent.Server
         public double DefaultGoalTimeTolerance { get; set; } = 100;
 
         /// <summary>
-        /// How many terminal operations to keep browsable per controller, or zero to
-        /// keep every one of them.
-        /// <para>
-        /// An operation instance survives the work it describes, because a client has
-        /// to be able to read the result after the fact. Nothing then removes it, so a
-        /// controller that runs continuously accumulates operation nodes for as long as
-        /// it is up. Setting a bound lets the host drop the oldest terminal operations
-        /// once that many have accrued. When no <c>removeNode</c> callback was supplied,
-        /// the host still drops its retained bookkeeping and cancellation resources.
-        /// </para>
-        /// <para>
-        /// The default keeps the latest 128 terminal operations, which gives reconnecting
-        /// clients a result window without letting a continuously running controller retain
-        /// every operation forever. Set zero only when the embedding server supplies a
-        /// separate retention policy.
-        /// </para>
+        /// Minimum time in milliseconds from each terminal transition until a client
+        /// may delete the invocation. The host snapshots this positive, finite value.
         /// </summary>
-        public uint RetainedTerminalOperations { get; set; } = 128;
+        public double MinimumResultRetentionDuration { get; set; } = 60000;
 
         /// <summary>
-        /// How many terminal missions to keep browsable per controller, or zero to keep
-        /// every one of them. The default keeps the latest 32 terminal missions.
-        /// Older missions reserve their identifiers until the node removal callback
-        /// succeeds. Without a removal callback, all missions remain held.
+        /// Positive storage limit for held intent operations, including slots reserved
+        /// for admitted missions. Reaching it never evicts an earlier invocation.
         /// </summary>
-        public uint RetainedTerminalMissions { get; set; } = 32;
+        public uint MaxHeldOperations { get; set; } = 128;
+
+        /// <summary>
+        /// Positive storage limit for held missions, including those still running.
+        /// Only successful client deletion frees a slot.
+        /// </summary>
+        public uint MaxHeldMissions { get; set; } = 32;
 
         /// <summary>
         /// How long asynchronous disposal waits for an executing intent to observe
@@ -219,6 +209,26 @@ namespace Opc.Ua.RobotIntent.Server
                 RetrySupported = retrySupported
             });
             return this;
+        }
+
+        /// <summary>
+        /// Validates the guaranteed interval and the finite invocation store.
+        /// </summary>
+        internal static void ValidateRetention(double minimumDurationMilliseconds, uint maxOperations, uint maxMissions)
+        {
+            if (double.IsNaN(minimumDurationMilliseconds) || double.IsInfinity(minimumDurationMilliseconds) ||
+                minimumDurationMilliseconds <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(minimumDurationMilliseconds));
+            }
+            if (maxOperations == 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxOperations));
+            }
+            if (maxMissions == 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxMissions));
+            }
         }
 
         /// <summary>

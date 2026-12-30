@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # Opc.Ua.Robotics.Server
 
 Server hosting for the **OPC 40010 Robotics** companion model.
@@ -119,6 +124,11 @@ standalone NodeManager path.
 Executors implement `IIntentExecutor`. The host owns admission, queueing,
 state transitions, cancellation admission, and outcomes; the executor owns the
 actual robot work and reports progress through `IIntentProgress`.
+
+`WithResultRetention` sets the minimum result lifetime and finite storage
+limits. An authorized client must use `DeleteNodes` after the retention
+interval. Expiry alone does not free a slot. If a new invocation cannot
+fit, the host reports `Bad_ResourceUnavailable` without evicting results.
 
 > The namespace `http://opcfoundation.org/UA/RobotIntent/` and every NodeId in
 > it are **provisional**. The model is a working-group draft.

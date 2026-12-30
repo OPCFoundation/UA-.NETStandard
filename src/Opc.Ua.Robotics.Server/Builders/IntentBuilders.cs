@@ -66,6 +66,20 @@ namespace Opc.Ua.Robotics.Server.Builders
             return this;
         }
 
+        public IIntentControllerBuilder WithResultRetention(
+            double minimumDurationMilliseconds,
+            uint maxOperations = 128,
+            uint maxMissions = 32)
+        {
+            EnsureMutable();
+            IntentControllerHostOptions.ValidateRetention(minimumDurationMilliseconds, maxOperations, maxMissions);
+            m_hostOptions.MinimumResultRetentionDuration = minimumDurationMilliseconds;
+            m_hostOptions.MaxHeldOperations = maxOperations;
+            m_hostOptions.MaxHeldMissions = maxMissions;
+            SetValue(State.MinimumResultRetentionDuration!, minimumDurationMilliseconds);
+            return this;
+        }
+
         public IIntentControllerBuilder WithExecutor(IIntentExecutor executor)
         {
             EnsureMutable();
@@ -505,7 +519,8 @@ namespace Opc.Ua.Robotics.Server.Builders
                     node, new AddNodeOptions { EmitModelChange = false }, ct)
                     .ConfigureAwait(false),
                 m_hostOptions,
-                RemovePredefinedNodeAsync);
+                RemovePredefinedNodeAsync,
+                m_context.Manager.Context.TimeProvider);
 
             // Command authority is held per Session, so it has to be given back when the
             // Session goes away. Without this subscription a client that crashes or is
@@ -520,12 +535,11 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private async ValueTask RemovePredefinedNodeAsync(NodeState node, CancellationToken cancellationToken)
         {
-            if (node.NodeId.IsNull || m_context.Context is not ServerSystemContext)
+            if (!await m_context.Manager.AddressSpace.RemoveNodeAsync(node, cancellationToken: cancellationToken)
+                .ConfigureAwait(false))
             {
-                return;
+                throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
-            await m_context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId,
-                cancellationToken).ConfigureAwait(false);
         }
 
         private void SynchronizeHostOptions()
@@ -916,6 +930,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             State.CreateOrReplaceOperationalMode(m_context.Context, null);
             State.CreateOrReplaceReady(m_context.Context, null);
             State.CreateOrReplaceControlOwner(m_context.Context, null);
+            State.CreateOrReplaceMinimumResultRetentionDuration(m_context.Context, null);
             State.CreateOrReplaceActiveIntent(m_context.Context, null);
             State.CreateOrReplaceActiveIntents(m_context.Context, null);
             State.CreateOrReplaceActiveMission(m_context.Context, null);
@@ -935,6 +950,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             SetValue(State.OperationalMode!, OperationalModeEnum.AutomaticExternal);
             SetValue(State.Ready!, true);
             SetValue(State.MaxQueueDepth!, m_hostOptions.MaxQueueDepth);
+            SetValue(State.MinimumResultRetentionDuration!, m_hostOptions.MinimumResultRetentionDuration);
             SetValue(State.ControlOwner!, NodeId.Null);
             SetValue(State.ActiveIntent!, NodeId.Null);
             SetValue(State.ActiveIntents!, ArrayOf.Empty<NodeId>());
@@ -943,6 +959,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             MarkReadOnly(State.Ready!);
             MarkReadOnly(State.ControlOwner!);
             MarkReadOnly(State.MaxQueueDepth!);
+            MarkReadOnly(State.MinimumResultRetentionDuration!);
             MarkReadOnly(State.ActiveIntent!);
             MarkReadOnly(State.ActiveIntents!);
             MarkReadOnly(State.ActiveMission!);

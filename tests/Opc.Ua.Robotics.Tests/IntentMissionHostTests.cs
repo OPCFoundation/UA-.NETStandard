@@ -37,6 +37,7 @@ namespace Opc.Ua.Robotics.Tests
 
             m_controller = CreateController("Controller");
             m_executor = new ScriptedExecutor();
+            m_clock = new RetentionClock();
             m_added.Clear();
         }
 
@@ -69,31 +70,43 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task TerminalMissionsArePrunedAtRetentionBound()
+        public async Task CancellationBeforeFirstStepStartsItsOwnGuaranteedWindow()
         {
             IntentControllerHostOptions options = Options();
-            options.RetainedTerminalMissions = 2;
+            options.MinimumResultRetentionDuration = 1000;
+            options.MaxHeldMissions = 1;
             m_host = NewHost(options);
-
-            var admissions = new List<MissionAdmission>();
-            for (int i = 0; i < 4; i++)
-            {
-                MissionAdmission a = m_host.SubmitMission(m_context, null, SimpleMission($"m-{i}"));
-                Assert.That(a.Accepted, Is.True);
-                admissions.Add(a);
-                await WaitForCompletion(a.Operation).ConfigureAwait(false);
-            }
-
-            await WaitForRemoval(admissions[0].Operation).ConfigureAwait(false);
-            await WaitForRemoval(admissions[1].Operation).ConfigureAwait(false);
-            MissionObjectState? previous = FindMissionNode(admissions[2].Operation);
-            MissionObjectState? newest = FindMissionNode(admissions[3].Operation);
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(previous, Is.Not.Null, "the retention bound includes the previous terminal mission");
-                Assert.That(newest, Is.Not.Null, "newest terminal mission should be retained");
-            });
+            MissionDataType pending = SimpleMission("pending");
+            pending.Steps[0].Released = false;
+            MissionAdmission first = m_host.SubmitMission(m_context, null, pending);
+            Assert.That(first.Accepted, Is.True, first.Message);
+            MissionObjectState node = FindMissionNode(first.Operation)!;
+            m_clock.Advance(2000);
+            Assert.That((await m_host.DeleteInvocationAsync(node).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(m_host.CancelMission(m_context, null, first.MissionId), Is.True);
+            var result = (MissionResultDataType)node.Result!.Value!.Clone();
+            Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Cancelled));
+            Assert.That(Held<IntentOperationState>(), Is.Empty);
+            Assert.That(node.AutoDelete!.Value, Is.False);
+            Assert.That(node.Deletable!.Value, Is.True);
+            m_clock.Advance(999);
+            Assert.That((await m_host.DeleteInvocationAsync(node).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidState));
+            m_clock.Advance(1);
+            ServiceResultException? full = Assert.Throws<ServiceResultException>(
+                () => m_host.SubmitMission(m_context, null, SimpleMission("other")));
+            Assert.That(full!.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(FindMissionNode(first.Operation), Is.SameAs(node));
+            Assert.That(node.Result.Value!.IsEqual(result), Is.True);
+            var part10 = (BaseDataVariableState)node.FinalResultData!.FindChild(m_context, node.Result.BrowseName)!;
+            Assert.That(part10.WrappedValue.TryGetStructure<MissionResultDataType>(
+                out MissionResultDataType? retained), Is.True);
+            Assert.That(retained!.IsEqual(result), Is.True);
+            Assert.That((await m_host.DeleteInvocationAsync(node).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(FindMissionNode(first.Operation), Is.Null);
+            Assert.That(m_host.SubmitMission(m_context, null, SimpleMission("other")).Accepted, Is.True);
         }
 
         /// <summary>
@@ -103,7 +116,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task GeneratedMissionIdsSkipHeldExplicitIds()
         {
             m_host = NewHost(Options(requireAuthority: true));
-            string[] supplied = ["mission-3", "mission-4"];
+            string[] supplied = ["mission-1", "mission-2", "mission-3", "mission-4"];
             foreach (string id in supplied)
             {
                 SubmitMissionMethodStateResult seed = await SubmitAsync(m_host, SimpleMission(id))
@@ -190,7 +203,7 @@ namespace Opc.Ua.Robotics.Tests
             string[] candidates = ["left", "right"];
             foreach (string candidate in candidates)
             {
-                using var control = new IntentControllerHost(
+                await using var control = new IntentControllerHost(
                     CreateController(candidate),
                     new ScriptedExecutor(),
                     (_, _) => default,
@@ -372,23 +385,37 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task TerminalMissionRetentionParallelsOperationRetention()
+        public async Task MissionReservesStorageForItsStepsAndAutomaticRetriesBeforeAdmission()
         {
-            IntentControllerHostOptions options = Options();
-            options.RetainedTerminalOperations = 4;
-            options.RetainedTerminalMissions = 4;
+            IntentControllerHostOptions options = Options(retrySupported: true);
+            options.MaxHeldOperations = 3;
+            options.MaxStepRetries = 2;
             m_host = NewHost(options);
-
-            for (int i = 0; i < 6; i++)
-            {
-                MissionAdmission a = m_host.SubmitMission(m_context, null, SimpleMission($"par-{i}"));
-                Assert.That(a.Accepted, Is.True);
-                await WaitForCompletion(a.Operation).ConfigureAwait(false);
-            }
-
-            int missionCount = m_added.OfType<MissionObjectState>().Count();
-            Assert.That(missionCount, Is.GreaterThanOrEqualTo(4),
-                "at least RetainedTerminalMissions missions should survive");
+            MissionDataType mission = SimpleMission("reserved");
+            mission.Steps[0].ErrorPolicy = ErrorPolicyEnum.Retry;
+            mission.Steps[0].Released = false;
+            MissionAdmission admission = m_host.SubmitMission(m_context, null, mission);
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            ServiceResultException? full = Assert.Throws<ServiceResultException>(
+                () => m_host.SubmitIntent(m_context, null, MoveWithId("other")));
+            Assert.That(full!.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            var extra = new MissionStepDataType { StepId = "extra", SequenceId = 2, Intent = Move() };
+            ServiceResultException? update = Assert.Throws<ServiceResultException>(
+                () => m_host.UpdateMission(m_context, null, admission.MissionId, 1, [mission.Steps[0], extra]));
+            Assert.That(update!.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(mission.Steps, Has.Count.EqualTo(1));
+            Assert.That(mission.MissionUpdateId, Is.Zero);
+            Assert.That(Held<IntentOperationState>(), Is.Empty);
+            Assert.That(m_host.CancelMission(m_context, null, admission.MissionId), Is.True);
+            IntentAdmission other = m_host.SubmitIntent(m_context, null, MoveWithId("other"));
+            Assert.That(other.Accepted, Is.True);
+            await WaitForIntentCompletion(other.Operation).ConfigureAwait(false);
+            MissionDataType next = SimpleMission("another");
+            next.Steps[0].ErrorPolicy = ErrorPolicyEnum.Retry;
+            ServiceResultException? insufficient = Assert.Throws<ServiceResultException>(
+                () => m_host.SubmitMission(m_context, null, next));
+            Assert.That(insufficient!.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(Held<MissionObjectState>().Single().NodeId, Is.EqualTo(admission.Operation));
         }
 
         [Test]
@@ -590,10 +617,13 @@ namespace Opc.Ua.Robotics.Tests
                 ? value
                 : new MissionDataType();
             MissionStepDataType step = mission.Steps[0];
+            IntentOperationState retry = Held<IntentOperationState>().Single(op => op.NodeId == step.Operation);
 
             Assert.Multiple(() =>
             {
                 Assert.That(executed, Is.EqualTo(["stable-intent", "stable-intent#attempt-2"]));
+                Assert.That(retry.PreviousIntentId!.Value, Is.EqualTo("stable-intent"));
+                Assert.That(retry.SubmittingSessionId!.Value.IsNull, Is.True);
                 Assert.That(step.Intent!.IntentId, Is.EqualTo("stable-intent#attempt-2"));
                 Assert.That(step.Operation.IsNull, Is.False);
                 Assert.That(step.Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
@@ -1093,8 +1123,10 @@ namespace Opc.Ua.Robotics.Tests
         public async Task RetiredMissionIdCanBeReusedWithoutReusingRetainedStepId()
         {
             IntentControllerHostOptions options = Options(requireAuthority: true);
-            options.RetainedTerminalMissions = 1;
+            options.MinimumResultRetentionDuration = 2000;
+            options.MaxHeldMissions = 1;
             m_host = NewHost(options);
+            Assert.That(m_controller.MinimumResultRetentionDuration!.Value, Is.EqualTo(2000));
             SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("reuse-generated"))
                 .ConfigureAwait(false);
             Assert.That(first.Accepted, Is.True);
@@ -1104,11 +1136,15 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(candidate.Steps[0].Intent!.IntentId, Is.Empty);
             Assert.That(candidate.Steps[0].Operation.IsNull, Is.True);
 
-            SubmitMissionMethodStateResult other = await SubmitAsync(m_host, SimpleMission("other"))
-                .ConfigureAwait(false);
-            Assert.That(other.Accepted, Is.True);
-            await WaitForCompletion(other.Operation).ConfigureAwait(false);
-            await WaitForRemoval(first.Operation).ConfigureAwait(false);
+            MissionObjectState original = FindMissionNode(first.Operation)!;
+            var result = (MissionResultDataType)original.Result!.Value!.Clone();
+            m_clock.Advance(2000);
+            AssertCollision(await SubmitAsync(m_host, candidate).ConfigureAwait(false), "reuse-generated");
+            Assert.That(FindMissionNode(first.Operation), Is.SameAs(original));
+            Assert.That(original.Result.Value!.IsEqual(result), Is.True);
+            Assert.That((await m_host.DeleteInvocationAsync(original).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(FindMissionNode(first.Operation), Is.Null);
             Assert.That(Held<IntentOperationState>().Select(step => step.IntentId!.Value),
                 Does.Contain("reuse-generated/s1"));
 
@@ -1122,6 +1158,36 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         /// <summary>
+        /// A retired mission does not turn its retained step into a standalone retry opportunity.
+        /// </summary>
+        [Test]
+        public async Task RetriableStepRemainsMissionOwnedAfterMissionDeletion()
+        {
+            m_host = NewHost(Options(retrySupported: true, requireAuthority: true));
+            m_executor.OutcomeFunc = _ => IntentOutcome.Retriable(IntentFailureEnum.Other, "retry");
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("owner", "step"))
+                .ConfigureAwait(false);
+            Assert.That(first.Accepted, Is.True);
+            await WaitForCompletion(first.Operation).ConfigureAwait(false);
+            MissionObjectState mission = FindMissionNode(first.Operation)!;
+            IntentOperationState step = Held<IntentOperationState>().Single();
+            Assert.That(step.NodeId, Is.EqualTo(mission.Mission!.Value!.Steps[0].Operation));
+            Assert.That(step.SubmittingSessionId!.Value.IsNull, Is.True);
+            var result = (IntentResultDataType)step.Result!.Value!.Clone();
+            Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Retriable));
+            Assert.That(m_host.Retry(m_context, m_session.Id, "step").Failure,
+                Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+            m_clock.Advance(60000);
+            Assert.That((await m_host.DeleteInvocationAsync(mission).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.Good));
+            Assert.That(m_host.Retry(m_context, m_session.Id, "step").Failure,
+                Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+            Assert.That(Held<MissionObjectState>(), Is.Empty);
+            Assert.That(Held<IntentOperationState>().Single(), Is.SameAs(step));
+            Assert.That(step.Result.Value!.IsEqual(result), Is.True);
+        }
+
+        /// <summary>
         /// A delayed or failed removal is not evidence that the old mission is gone.
         /// </summary>
         [Test]
@@ -1131,7 +1197,7 @@ namespace Opc.Ua.Robotics.Tests
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var failed = new TaskCompletionSource<NodeId>(TaskCreationOptions.RunContinuationsAsynchronously);
             IntentControllerHostOptions options = Options(requireAuthority: true);
-            options.RetainedTerminalMissions = 1;
+            options.MaxHeldMissions = 1;
             m_host = NewHost(options, beforeRemoval: async node =>
             {
                 pending.TrySetResult(node.NodeId);
@@ -1143,19 +1209,24 @@ namespace Opc.Ua.Robotics.Tests
                 .ConfigureAwait(false);
             Assert.That(first.Accepted, Is.True);
             await WaitForCompletion(first.Operation).ConfigureAwait(false);
-            SubmitMissionMethodStateResult other = await SubmitAsync(m_host, SimpleMission("other"))
-                .ConfigureAwait(false);
-            Assert.That(other.Accepted, Is.True);
+            MissionObjectState node = FindMissionNode(first.Operation)!;
+            Assert.That((await m_host.DeleteInvocationAsync(node).ConfigureAwait(false)).StatusCode,
+                Is.EqualTo(StatusCodes.BadInvalidState));
+            m_clock.Advance(60000);
+            Task<ServiceResult> deletion = m_host.DeleteInvocationAsync(node).AsTask();
             Assert.That(await pending.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
                 Is.EqualTo(first.Operation));
             try
             {
+                Assert.That((await m_host.DeleteInvocationAsync(node).ConfigureAwait(false)).StatusCode,
+                    Is.EqualTo(StatusCodes.BadInvalidState));
                 AssertCollision(await SubmitAsync(m_host, SimpleMission("pending")).ConfigureAwait(false), "pending");
             }
             finally
             {
                 release.TrySetResult(true);
             }
+            Assert.That((await deletion.ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
             Assert.That(await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
                 Is.EqualTo(first.Operation));
             Assert.That(FindMissionNode(first.Operation), Is.Not.Null);
@@ -1520,7 +1591,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 RequireControlAuthority = requireAuthority,
                 MissionsSupported = true,
-                RetainedTerminalMissions = 32
+                MaxHeldMissions = 32
             };
             options.Accept(global::Opc.Ua.RobotIntent.DataTypeIds.LinearMoveIntentDataType,
                 retrySupported: retrySupported);
@@ -1555,7 +1626,8 @@ namespace Opc.Ua.Robotics.Tests
                     {
                         m_added.Remove(node);
                     }
-                });
+                },
+                m_clock);
             host.Start(m_context);
             if (options.RequireControlAuthority)
             {
@@ -1615,15 +1687,6 @@ namespace Opc.Ua.Robotics.Tests
             }
         }
 
-        private async Task WaitForRemoval(NodeId operation)
-        {
-            for (int i = 0; i < 200 && FindMissionNode(operation) != null; i++)
-            {
-                await Task.Delay(10).ConfigureAwait(false);
-            }
-            Assert.That(FindMissionNode(operation), Is.Null);
-        }
-
         private async Task WaitForIntentCompletion(NodeId operationNodeId)
         {
             for (int i = 0; i < 200; i++)
@@ -1676,6 +1739,7 @@ namespace Opc.Ua.Robotics.Tests
         private ServiceMessageContext m_messageContext = null!;
         private SystemContext m_context = null!;
         private IntentControllerState m_controller = null!;
+        private RetentionClock m_clock = null!;
         private ScriptedExecutor m_executor = null!;
         private IntentControllerHost? m_host;
         private readonly ISession m_session = CreateSession();
