@@ -629,8 +629,8 @@ the methods of the condition find the branch by the EventId.
 - `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
-  both and requires both; it answers `Bad_UserAccessDenied` when only the user is
-  denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
+  both, for the node last, and requires both; it answers `Bad_UserAccessDenied` when
+  only the user is denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
   answers itself is limited to what both allow. `UserRolePermissions` that `ReadAsync`
   answers show no role that the user does not have, and no permission that the host
   denies: it combines the `RolePermissions` and the `UserRolePermissions` that
@@ -707,7 +707,8 @@ the methods of the condition find the branch by the EventId.
   metadata of a sampled node after every read, the first one included, and checks the
   permissions and the `AccessLevel` before it reports a sample. The last answer of
   `GetMetadataAsync` counts, so an access that ends during the check hides the value, also for
-  the values of an `IMonitoringNodeProvider`. The host checks the permissions
+  the values of an `IMonitoringNodeProvider`; the `RolePermissions` and `AccessRestrictions` for
+  the user and for the node both have to allow it. The host checks the permissions
   before a sample too, and does not read a value its subscriber may not see.
 - When `ReadAsync` throws for a sample, the items it has not answered yet report the failure and are
   sampled again; those that were answered report their values. When `GetMetadataAsync` throws, only

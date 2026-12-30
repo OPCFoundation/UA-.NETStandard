@@ -112,6 +112,69 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The node can stop allowing the access whenever the provider tells what the user may do, also when
+        /// that takes no time. A request is refused then.
+        /// </summary>
+        [Test]
+        public async Task AccessOfTheNodeThatEndsDuringARequestIsDeniedAsync(
+            [Values(RequestType.Read, RequestType.Write, RequestType.Call)] RequestType request)
+        {
+            const string speed = "Plant.Line.Station.Speed";
+            const string echo = "Tools.Echo";
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            string path = request == RequestType.Call ? echo : speed;
+            StatusCode expected = request switch
+            {
+                RequestType.Read => StatusCodes.BadNotReadable,
+                RequestType.Write => StatusCodes.BadNotWritable,
+                _ => StatusCodes.BadNotExecutable
+            };
+            int lookups = 0;
+            int last = 0;
+            raw.UserOverlays[path] = _ =>
+            {
+                // the answer for the user still allows the access.
+                if (++lookups == last)
+                {
+                    raw.Overlays[path] = metadata =>
+                    {
+                        metadata.AccessLevel = AccessLevels.None;
+                        metadata.Executable = false;
+                    };
+                }
+            };
+            try
+            {
+                Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+                int count = lookups;
+                Assert.That(count, Is.GreaterThan(1));
+
+                for (last = 1; last <= count; last++)
+                {
+                    lookups = 0;
+                    raw.Overlays.Clear();
+                    raw.ForgetReceived();
+                    Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(expected), $"Lookup {last}");
+                    Assert.That(raw.Received, Is.Empty);
+                }
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+
+            async Task<StatusCode> RequestAsync()
+            {
+                return request switch
+                {
+                    RequestType.Read => await ReadStatusAsync(raw.Id(speed)).ConfigureAwait(false),
+                    RequestType.Write => await WriteValueAsync(raw.Id(speed), Variant.From(42.0)).ConfigureAwait(false),
+                    _ => (await CallAsync(raw.Id("Tools"), raw.Id(echo)).ConfigureAwait(false)).StatusCode
+                };
+            }
+        }
+
+        /// <summary>
         /// The references a provider returns count towards the work of a translation, also when their
         /// type or direction does not match or no target has the name.
         /// </summary>

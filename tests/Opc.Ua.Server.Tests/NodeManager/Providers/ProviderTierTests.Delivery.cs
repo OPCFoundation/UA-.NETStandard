@@ -91,11 +91,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
                 Assert.That(denied.WrappedValue.IsNull, Is.True);
-                // the last lookup asks for the user only: the node was still readable before it.
+                // the last lookup asks for the node: the user was still allowed to read it before.
                 Assert.That(denied.StatusCode, Is.EqualTo(
-                    revokesPermission || lookup == 3
-                        ? StatusCodes.BadUserAccessDenied
-                        : StatusCodes.BadNotReadable));
+                    revokesPermission ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNotReadable));
             }
             finally
             {
@@ -109,7 +107,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// value is not delivered then, although the provider still allows that user the access.
         /// </summary>
         [Test]
-        public async Task AccessOfTheNodeThatEndsDuringASlowCheckHidesTheValueAsync([Values(1, 2)] int lookup)
+        public async Task AccessOfTheNodeThatEndsDuringTheCheckHidesTheValueAsync(
+            [Values(1, 2)] int lookup, [Values] bool isSlow, [Values] bool revokesPermission)
         {
             PushingNodeProvider provider = m_server.PushingProvider;
             await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
@@ -121,13 +120,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 if (user == null)
                 {
-                    metadata.AccessLevel = Volatile.Read(ref isRevoked)
-                        ? AccessLevels.CurrentWrite
-                        : AccessLevels.CurrentRead;
+                    if (!Volatile.Read(ref isRevoked))
+                    {
+                        return;
+                    }
+                    if (revokesPermission)
+                    {
+                        metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                    }
+                    else
+                    {
+                        metadata.AccessLevel = AccessLevels.CurrentWrite;
+                    }
                 }
                 else if (Interlocked.Increment(ref lookups) == lookup)
                 {
-                    await Task.Delay(100).ConfigureAwait(false);
+                    if (isSlow)
+                    {
+                        await Task.Delay(100).ConfigureAwait(false);
+                    }
                     Volatile.Write(ref isRevoked, true);
                 }
             };
@@ -136,7 +147,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 provider.Push(7.0);
 
                 DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
-                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+                Assert.That(denied.StatusCode, Is.EqualTo(
+                    revokesPermission ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNotReadable));
                 Assert.That(denied.WrappedValue.IsNull, Is.True);
             }
             finally
@@ -170,6 +182,102 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 provider.UserValue = null;
                 provider.UserResult = null;
             }
+        }
+
+        /// <summary>
+        /// The defaults of the namespace can take time to read, and the provider can change the access
+        /// meanwhile. They are read before the provider is asked for the last time.
+        /// </summary>
+        [Test]
+        public async Task AccessThatEndsWhileTheDefaultsAreReadHidesTheValueAsync(
+            [Values(1, 2)] int read, [Values] bool revokesPermission)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            NamespaceMetadataState defaults = await GetPushingDefaultsAsync().ConfigureAwait(false);
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+            int reads = 0;
+            try
+            {
+                defaults.DefaultAccessRestrictions!.ValueSource = VariableValueSource.Callback(
+                    (NodeCallbackContext _, BaseVariableState _, ref Variant _) =>
+                    {
+                        if (Interlocked.Increment(ref reads) == read)
+                        {
+                            provider.Overlay = revokesPermission
+                                ? RevokePermissions
+                                : metadata => metadata.AccessLevel = AccessLevels.CurrentWrite;
+                        }
+                        return ServiceResult.Good;
+                    });
+                provider.Push(7.0);
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+                Assert.That(denied.StatusCode, Is.EqualTo(
+                    revokesPermission ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNotReadable));
+            }
+            finally
+            {
+                defaults.DefaultAccessRestrictions!.ValueSource = VariableValueSource.Stored;
+                provider.Overlay = null;
+            }
+        }
+
+        /// <summary>
+        /// The defaults of the namespace can also change while the provider is asked. The new ones count.
+        /// </summary>
+        [Test]
+        public async Task DefaultsThatChangeWhileTheProviderIsAskedHideTheValueAsync([Values(1, 2, 3)] int lookup)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            NamespaceMetadataState defaults = await GetPushingDefaultsAsync().ConfigureAwait(false);
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+            int lookups = 0;
+            provider.BeforeMetadata = () =>
+            {
+                if (Interlocked.Increment(ref lookups) == lookup)
+                {
+                    SetRestrictions(AccessRestrictionType.EncryptionRequired);
+                }
+            };
+            try
+            {
+                provider.Push(7.0);
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
+            }
+            finally
+            {
+                provider.BeforeMetadata = null;
+                SetRestrictions(AccessRestrictionType.None);
+            }
+            provider.Push(8.0);
+            Assert.That(Value((await client.PublishAsync(1).ConfigureAwait(false))[0]), Is.EqualTo(8.0));
+
+            void SetRestrictions(AccessRestrictionType restrictions)
+            {
+                defaults.DefaultAccessRestrictions!.Value = (ushort)restrictions;
+                defaults.ClearChangeMasks(m_server.CurrentInstance.DefaultSystemContext, true);
+            }
+        }
+
+        private async Task<NamespaceMetadataState> GetPushingDefaultsAsync()
+        {
+            IServerInternal server = m_server.CurrentInstance;
+            NamespaceMetadataState? defaults = await server.NamespaceMetadata!
+                .CreateNamespaceMetadataStateAsync(PushingNodeProvider.NamespaceUri).ConfigureAwait(false);
+            Assert.That(defaults, Is.Not.Null);
+            if (defaults!.DefaultAccessRestrictions == null)
+            {
+                defaults.AddDefaultAccessRestrictions(server.DefaultSystemContext);
+            }
+            return defaults;
         }
 
         /// <summary>

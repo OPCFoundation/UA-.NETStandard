@@ -110,8 +110,10 @@ namespace Opc.Ua.Server
         /// These three attributes can depend on the user: with a <paramref name="context"/> they
         /// are the UserAccessLevel, UserWriteMask and UserExecutable of its user, and with a null
         /// context those of the node. A provider that does not distinguish users returns the same
-        /// for both. The host asks for both, and an access needs both: it answers
-        /// <c>Bad_UserAccessDenied</c> when only the user is denied.
+        /// for both. The host asks for both, for the node last, and an access needs both: it answers
+        /// <c>Bad_UserAccessDenied</c> when only the user is denied. The same holds for the
+        /// <see cref="NodeMetadata.RolePermissions"/> and the <see cref="NodeMetadata.AccessRestrictions"/>
+        /// when it checks a value that is reported to a subscriber.
         /// </para>
         /// <para>
         /// Set <see cref="NodeMetadata.AccessRestrictions"/> only when the node has restrictions of
