@@ -1684,6 +1684,158 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A channel of the channel manager does not tell everybody that its state changes: a handler
+        /// that throws keeps the event from those after it. The client still notices the reconnect.
+        /// </summary>
+        [Test]
+        public async Task AReconnectIsNoticedWithoutTheEventAsync([Values] ReconnectTime time)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            IManagedTransportChannel? lease = null;
+            bool isLostByTheRead = false;
+            bool isLostByTheWrite = false;
+            var connecting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var connected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var transport = new Mock<IChannel>();
+            transport.SetupGet(c => c.SupportedFeatures).Returns(TransportChannelFeatures.Reconnect);
+            transport.SetupGet(c => c.MessageContext).Returns(server.ClientContext);
+            transport.SetupGet(c => c.EndpointDescription).Returns(server.Channel.EndpointDescription);
+            transport
+                .Setup(c => c.ReconnectAsync(It.IsAny<ITransportWaitingConnection>(), It.IsAny<CancellationToken>()))
+                .Returns(async () =>
+                {
+                    connecting.TrySetResult(true);
+                    if (time == ReconnectTime.WhileACallWaits)
+                    {
+                        await connected.Task.ConfigureAwait(false);
+                    }
+                    server.Restart();
+                });
+            transport
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(async (IServiceRequest request, CancellationToken ct) =>
+                {
+                    if (isLostByTheWrite)
+                    {
+                        isLostByTheWrite = false;
+                        await lease!.ReconnectAsync(null, ct).ConfigureAwait(false);
+                    }
+                    IServiceResponse response = await server.Channel.SendRequestAsync(request, ct)
+                        .ConfigureAwait(false);
+                    if (isLostByTheRead)
+                    {
+                        isLostByTheRead = false;
+                        await lease!.ReconnectAsync(null, ct).ConfigureAwait(false);
+                    }
+                    return response;
+                });
+            var bindings = new Mock<ITransportChannelBindings>();
+            bindings.Setup(b => b.Create(It.IsAny<string>(), It.IsAny<ITelemetryContext>()))
+                .Returns(transport.Object);
+            var manager = new ClientChannelManager(
+                new ApplicationConfiguration(m_telemetry),
+                m_telemetry,
+                bindings.Object,
+                new ExponentialBackoffChannelReconnectPolicy
+                {
+                    MinDelay = TimeSpan.FromMilliseconds(1),
+                    MaxDelay = TimeSpan.FromMilliseconds(1)
+                });
+            await using (manager.ConfigureAwait(false))
+            {
+                var endpoint = new ConfiguredEndpoint(null!, new EndpointDescription
+                {
+                    EndpointUrl = "opc.tcp://localhost:4840",
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None
+                });
+                lease = await manager.GetAsync(
+                    new ClientChannelReconnectParticipant("test", endpoint), CancellationToken.None)
+                    .ConfigureAwait(false);
+                lease.StateChanged += (_, _) => throw new InvalidOperationException("a faulty observer");
+                using var client = new SessionlessClient(lease, m_telemetry, s_versionMode);
+                ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+                NodeId received = default;
+                server.Handler = request =>
+                {
+                    if (request is not WriteRequest write)
+                    {
+                        return FakeServer.Response(new Variant(1));
+                    }
+                    received = write.NodesToWrite[0].NodeId;
+                    return new WriteResponse { Results = [StatusCodes.Good] };
+                };
+                async Task WriteNodeAsync()
+                {
+                    await client.WriteAsync(
+                        null,
+                        [new WriteValue { NodeId = new NodeId("x", a), AttributeId = Attributes.Value }],
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                if (time != ReconnectTime.WhileTheTablesAreRead)
+                {
+                    await WriteNodeAsync().ConfigureAwait(false);
+                    Assert.That(received, Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+                    server.Requests.Clear();
+                }
+
+                switch (time)
+                {
+                    case ReconnectTime.BetweenCalls:
+                        await lease.ReconnectAsync(null, CancellationToken.None).ConfigureAwait(false);
+                        await WriteNodeAsync().ConfigureAwait(false);
+                        break;
+                    case ReconnectTime.WhileACallWaits:
+                        Task reconnect = lease.ReconnectAsync(null, CancellationToken.None).AsTask();
+                        await connecting.Task.ConfigureAwait(false);
+                        Task call = WriteNodeAsync();
+                        Assert.That(call.IsCompleted, Is.False);
+                        connected.SetResult(true);
+                        await reconnect.ConfigureAwait(false);
+                        await call.ConfigureAwait(false);
+                        break;
+                    case ReconnectTime.BeforeTheCallIsEncoded:
+                        isLostByTheWrite = true;
+                        await WriteNodeAsync().ConfigureAwait(false);
+                        break;
+                    case ReconnectTime.WhileTheTablesAreRead:
+                        isLostByTheRead = true;
+                        await WriteNodeAsync().ConfigureAwait(false);
+                        break;
+                    default:
+                        // the manager gives up and gets another channel for the next reconnect
+                        await Assert.ThatAsync(
+                            () => manager.ReconnectAsync(
+                                lease,
+                                new RetryBudget(TimeSpan.Zero, TimeProvider.System),
+                                CancellationToken.None).AsTask(),
+                            Throws.InstanceOf<ServiceResultException>()).ConfigureAwait(false);
+                        Assert.That(lease.State, Is.EqualTo(ChannelState.Faulted));
+                        server.Restart();
+                        await manager.ReconnectAsync(lease, CancellationToken.None).ConfigureAwait(false);
+                        await WriteNodeAsync().ConfigureAwait(false);
+                        break;
+                }
+
+                Assert.That(received, Is.EqualTo(new NodeId("x", server.NamespaceIndex(UriA))));
+                // Tables that are requested before the channel is ready are read twice, because the
+                // first ones can be those of the old connection.
+                Assert.That(
+                    server.Requests.Select(r => r.UrisVersion),
+                    Is.EqualTo(time is ReconnectTime.WhileTheTablesAreRead or ReconnectTime.WhileACallWaits
+                        ? new[] { 0u, 0u, server.Version }
+                        : [0u, server.Version]),
+                    "the tables are read again");
+                server.Requests.Clear();
+                await WriteNodeAsync().ConfigureAwait(false);
+                Assert.That(
+                    server.Requests.Select(r => r.UrisVersion),
+                    Is.EqualTo(new[] { server.Version }),
+                    "the tables are kept as long as the connection is the same");
+            }
+        }
+
+        /// <summary>
         /// The indexes in a body that is not decoded are those of the client as well. The body is
         /// decoded to send them with the version of the server's tables.
         /// </summary>
@@ -2282,6 +2434,37 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         public interface IChannel : ITransportChannel, ISecureChannel;
+
+        /// <summary>
+        /// When a channel gets another connection.
+        /// </summary>
+        public enum ReconnectTime
+        {
+            /// <summary>
+            /// Between two calls.
+            /// </summary>
+            BetweenCalls,
+
+            /// <summary>
+            /// While a call waits for the connection.
+            /// </summary>
+            WhileACallWaits,
+
+            /// <summary>
+            /// After a call was prepared, but before its request is encoded.
+            /// </summary>
+            BeforeTheCallIsEncoded,
+
+            /// <summary>
+            /// Before the response with the tables arrives.
+            /// </summary>
+            WhileTheTablesAreRead,
+
+            /// <summary>
+            /// Between two calls, after the channel manager had given up the first channel.
+            /// </summary>
+            OnAnotherChannel
+        }
 
         /// <summary>
         /// What happens to a request the server refuses.

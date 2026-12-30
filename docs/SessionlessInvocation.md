@@ -399,7 +399,8 @@ using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct
   call before the first request, and again after the connection was lost. A request
   is never sent with a version that was read on an earlier connection. HTTPS has no
   lasting connection: there the client only notices that a server started again if a
-  request failed meanwhile. A server that
+  request failed meanwhile. If you implement `IManagedTransportChannel` yourself, raise
+  `StateChanged` for every reconnect: the client has no other way to notice it. A server that
   [keeps its UrisVersion](#keeping-the-urisversion-across-restarts) never uses a
   version for other tables.
 - When the server answers with `Bad_InvalidArgument`, the version may be outdated.

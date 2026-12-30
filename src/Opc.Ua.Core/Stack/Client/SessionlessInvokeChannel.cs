@@ -58,7 +58,12 @@ namespace Opc.Ua
                 context,
                 servers: new StringTable([string.Empty, .. context.ServerUris.ToArray().Skip(1)]));
 
-            if (channel is IManagedTransportChannel managed)
+            if (channel is ManagedTransportChannelLease lease)
+            {
+                m_lease = lease;
+                m_connection = new SessionlessInvokeConnection(lease.TrackConnection());
+            }
+            else if (channel is IManagedTransportChannel managed)
             {
                 managed.StateChanged += OnStateChanged;
             }
@@ -198,7 +203,7 @@ namespace Opc.Ua
             {
                 return;
             }
-            if (m_channel is IManagedTransportChannel managed)
+            if (m_lease == null && m_channel is IManagedTransportChannel managed)
             {
                 managed.StateChanged -= OnStateChanged;
             }
@@ -242,7 +247,9 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Every change of the state means that the channel had, has or gets another connection.
+        /// Every change of the state means that the channel had, has or gets another connection. Only
+        /// for channels of another channel manager: the event can be missed, so the lease of a
+        /// <see cref="ClientChannelManager"/> is asked for its connection instead.
         /// </summary>
         private void OnStateChanged(IManagedTransportChannel channel, ChannelStateChange change)
         {
@@ -255,7 +262,22 @@ namespace Opc.Ua
         /// </summary>
         private void OnConnectionLost()
         {
-            SessionlessInvokeConnection.Replace(ref m_connection);
+            SessionlessInvokeConnection.Replace(ref m_connection, m_lease?.TrackConnection());
+        }
+
+        /// <summary>
+        /// Returns the token for the connection the channel has now.
+        /// </summary>
+        private SessionlessInvokeConnection GetConnection()
+        {
+            SessionlessInvokeConnection connection = Volatile.Read(ref m_connection);
+            if (!connection.IsLost)
+            {
+                return connection;
+            }
+            // a lease does not tell when it has another connection, so the token is still the old one
+            OnConnectionLost();
+            return Volatile.Read(ref m_connection);
         }
 
         /// <summary>
@@ -595,7 +617,7 @@ namespace Opc.Ua
                         return (tables, null);
                     }
 
-                    SessionlessInvokeConnection connection = Volatile.Read(ref m_connection);
+                    SessionlessInvokeConnection connection = GetConnection();
                     IServiceResponse response;
                     try
                     {
@@ -633,7 +655,7 @@ namespace Opc.Ua
                         return (tables, null);
                     }
                 }
-                return (ServerTables.CreateWithoutVersion(Volatile.Read(ref m_connection)), null);
+                return (ServerTables.CreateWithoutVersion(GetConnection()), null);
             }
             finally
             {
@@ -864,6 +886,9 @@ namespace Opc.Ua
         private const int kMaxAttempts = 3;
 
         private readonly ITransportChannel m_channel;
+        // the inner channel if it is one of a ClientChannelManager, which can tell whether its
+        // connection is still the same
+        private readonly ManagedTransportChannelLease? m_lease;
         private readonly SessionlessInvokeOptions m_options;
         // CA2213: a call can still hold or wait for the lock when the channel is disposed, and
         // would never end or fail to release it. The lock has nothing to free, because its

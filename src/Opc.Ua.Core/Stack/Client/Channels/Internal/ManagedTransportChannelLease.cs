@@ -127,6 +127,22 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Returns a check whether the lease still has the connection it has now. A handler of
+        /// <see cref="StateChanged"/> can miss a reconnect, because the event is best-effort.
+        /// </summary>
+        internal Func<bool> TrackConnection()
+        {
+            ChannelEntry entry = Entry;
+            long generation = entry.ReconnectGeneration;
+            // While the entry connects again, a request can still be sent over the old connection,
+            // although the generation is already that of the new one.
+            bool isReady = entry.State == ChannelState.Ready;
+            return () => isReady &&
+                ReferenceEquals(Entry, entry) &&
+                entry.ReconnectGeneration == generation;
+        }
+
         internal void MarkReleased()
         {
             Interlocked.Exchange(ref m_active, 0);

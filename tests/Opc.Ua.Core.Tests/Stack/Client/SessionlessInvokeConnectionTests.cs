@@ -31,6 +31,25 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A channel that can tell whether it still has the connection is asked each time.
+        /// </summary>
+        [Test]
+        public void AConnectionTheChannelNoLongerHasIsLost()
+        {
+            bool isCurrent = true;
+            var connection = new SessionlessInvokeConnection();
+            SessionlessInvokeConnection.Replace(ref connection, () => isCurrent);
+            Assert.That(connection.IsLost, Is.False);
+
+            isCurrent = false;
+            Assert.That(connection.IsLost, Is.True);
+
+            isCurrent = true;
+            connection.Lose();
+            Assert.That(connection.IsLost, Is.True);
+        }
+
+        /// <summary>
         /// Whoever sees the new connection must not take the old one for valid any more: a request
         /// with the indexes of the old connection could be sent over the new one.
         /// </summary>
