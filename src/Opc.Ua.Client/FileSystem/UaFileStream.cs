@@ -307,6 +307,14 @@ namespace Opc.Ua.Client.FileSystem
                     await m_proxy.CloseAsync(Handle, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
+                catch (Exception ex) when (m_deliveryFailure != null && ex is not OutOfMemoryException)
+                {
+                    // Await-using must not replace the operation outcome with its cleanup failure.
+                    ServiceResult cleanup = ex is ComplexTypeDeliveryException delivery
+                        ? new ServiceResult(delivery.StatusCode, delivery) : new ServiceResult(ex);
+                    m_deliveryFailure.RecordCleanup(cleanup);
+                    m_deliveryFailure = null;
+                }
                 catch (ServiceResultException)
                 {
                     // Server may have already torn down the handle on
@@ -326,13 +334,13 @@ namespace Opc.Ua.Client.FileSystem
         /// different path and wants to prevent further writes through
         /// this stream wrapper.
         /// </summary>
-        internal void MarkDisposedWithoutClosing()
+        internal async ValueTask MarkDisposedWithoutClosingAsync()
         {
             if (m_disposed)
             {
                 return;
             }
-            m_lock.Wait();
+            await m_lock.WaitAsync().ConfigureAwait(false);
             try
             {
                 m_disposed = true;
@@ -363,6 +371,7 @@ namespace Opc.Ua.Client.FileSystem
             try
             {
                 ThrowIfDisposed();
+                m_deliveryFailure = null;
                 await SyncServerPositionAsync(ct).ConfigureAwait(false);
 
                 int total = 0;
@@ -409,9 +418,10 @@ namespace Opc.Ua.Client.FileSystem
                 }
                 return total;
             }
-            catch
+            catch (Exception ex)
             {
                 // The server may have advanced its cursor before the reply was lost.
+                m_deliveryFailure = ex as IReceivedCallFailure;
                 m_serverPosition = -1;
                 throw;
             }
@@ -438,36 +448,39 @@ namespace Opc.Ua.Client.FileSystem
             }
 
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
+            int pendingWrite = 0;
             try
             {
                 ThrowIfDisposed();
+                m_deliveryFailure = null;
                 await SyncServerPositionAsync(ct).ConfigureAwait(false);
 
                 int written = 0;
                 while (written < count)
                 {
-                    int chunkLen = Math.Min(m_chunkSize, count - written);
+                    pendingWrite = Math.Min(m_chunkSize, count - written);
                     // Wrap the caller's slice directly — the encoder
                     // copies it onto the wire during WriteAsync, and we
                     // await before reusing the underlying buffer.
                     var chunk = new ByteString(
-                        buffer.AsMemory(offset + written, chunkLen));
-                    await m_proxy.WriteAsync(
-                        Handle,
-                        chunk,
-                        ct).ConfigureAwait(false);
-                    written += chunkLen;
-                    m_position += chunkLen;
-                    m_serverPosition = m_position;
-                    if (m_position > m_length)
-                    {
-                        m_length = m_position;
-                    }
+                        buffer.AsMemory(offset + written, pendingWrite));
+                    await m_proxy.WriteAsync(Handle, chunk, ct).ConfigureAwait(false);
+                    AdvanceAfterWrite(pendingWrite);
+                    written += pendingWrite;
                 }
             }
-            catch
+            catch (Exception ex) when (pendingWrite != 0 && ex is IReceivedCallFailure failure &&
+                FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result) &&
+                StatusCode.IsGood(result.StatusCode))
+            {
+                m_deliveryFailure = failure;
+                AdvanceAfterWrite(pendingWrite);
+                throw;
+            }
+            catch (Exception ex)
             {
                 // A failed call does not prove that the server left the cursor unchanged.
+                m_deliveryFailure = ex as IReceivedCallFailure;
                 m_serverPosition = -1;
                 throw;
             }
@@ -475,6 +488,13 @@ namespace Opc.Ua.Client.FileSystem
             {
                 m_lock.Release();
             }
+        }
+
+        private void AdvanceAfterWrite(int count)
+        {
+            m_position += count;
+            m_serverPosition = m_position;
+            m_length = Math.Max(m_length, m_position);
         }
 
 #if NET
@@ -579,6 +599,7 @@ namespace Opc.Ua.Client.FileSystem
         private long m_length;
         private long m_position;
         private long m_serverPosition;
+        private IReceivedCallFailure? m_deliveryFailure;
         private bool m_disposed;
     }
 }

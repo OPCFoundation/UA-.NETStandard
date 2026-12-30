@@ -384,6 +384,102 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(message, Has.Length.EqualTo(3 * 8192));
         }
 
+        /// <summary>
+        /// Cancelling between two socket operations aborts the socket, so the next operation
+        /// fails with a <see cref="WebSocketException"/>. The caller must still see its own
+        /// cancellation.
+        /// </summary>
+        [Test]
+        public async Task CancellingBetweenSendAndReceiveThrowsOperationCanceledAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var ws = new AbortedBetweenOperationsWebSocket(cancellation.Cancel);
+            using var channel = new WssJsonTransportChannel(m_telemetry, () => ws);
+            await OpenChannelAsync(channel, operationTimeout: 0).ConfigureAwait(false);
+
+            OperationCanceledException ex = (await Assert.CatchAsync<OperationCanceledException>(
+                async () => await channel
+                    .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                    .ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ws.Receives, Is.EqualTo(1));
+                Assert.That(ex.CancellationToken, Is.EqualTo(cancellation.Token));
+                Assert.That(ex.InnerException, Is.InstanceOf<WebSocketException>());
+            });
+        }
+
+        /// <summary>
+        /// The operation timeout elapsing between two socket operations is reported as a
+        /// timeout, not as the connection loss that the aborted socket reports.
+        /// </summary>
+        [Test]
+        public async Task TimingOutBetweenSendAndReceiveThrowsBadRequestTimeoutAsync()
+        {
+            using var ws = new AbortedBetweenOperationsWebSocket();
+            using var channel = new WssJsonTransportChannel(m_telemetry, () => ws);
+            await OpenChannelAsync(channel, operationTimeout: 3000).ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel
+                    .SendRequestAsync(new ReadRequest(), CancellationToken.None)
+                    .ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ws.Receives, Is.EqualTo(1));
+                Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadRequestTimeout));
+                Assert.That(ex.InnerException, Is.InstanceOf<WebSocketException>());
+            });
+        }
+
+        /// <summary>
+        /// A connection lost without a cancellation or timeout stays BadConnectionClosed.
+        /// </summary>
+        [Test]
+        public async Task LosingTheConnectionThrowsBadConnectionClosedAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var ws = new AbortedBetweenOperationsWebSocket(waitForCancellation: false);
+            using var channel = new WssJsonTransportChannel(m_telemetry, () => ws);
+            await OpenChannelAsync(channel, operationTimeout: 60000).ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel
+                    .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                    .ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ws.Receives, Is.EqualTo(1));
+                Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadConnectionClosed));
+            });
+        }
+
+        /// <summary>
+        /// An exceeded message size keeps its status even when the caller cancels meanwhile.
+        /// </summary>
+        [Test]
+        public async Task CancellingKeepsTheStatusOfAnExceededMessageSizeAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var ws = new StreamingWebSocket(endAfter: int.MaxValue, onCloseOutput: cancellation.Cancel);
+            using var channel = new WssJsonTransportChannel(m_telemetry, () => ws);
+            await OpenChannelAsync(channel, operationTimeout: 0, maxMessageSize: 64 * 1024).ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel
+                    .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                    .ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(cancellation.IsCancellationRequested, Is.True);
+                Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            });
+        }
+
 #if NET5_0_OR_GREATER
         /// <summary>
         /// Cancelling an in-flight exchange invalidates its socket and prevents a later request
@@ -538,22 +634,42 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 #endif
 
-#if NET5_0_OR_GREATER
-        private async Task OpenChannelAsync(
+        private ValueTask OpenChannelAsync(
             WssJsonTransportChannel channel,
+            int operationTimeout,
+            int maxMessageSize = 0)
+        {
+            var url = new Uri("wss://localhost:4843/UA");
+            return channel.OpenAsync(
+                url,
+                CreateSettings(url, operationTimeout, maxMessageSize),
+                CancellationToken.None);
+        }
+
+        private TransportChannelSettings CreateSettings(
             Uri url,
-            int operationTimeout)
+            int operationTimeout,
+            int? maxMessageSize = null)
         {
             var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = operationTimeout;
-            var settings = new TransportChannelSettings
+            configuration.MaxMessageSize = maxMessageSize ?? configuration.MaxMessageSize;
+            return new TransportChannelSettings
             {
                 Description = new EndpointDescription { EndpointUrl = url.ToString() },
                 Configuration = configuration,
                 Factory = ServiceMessageContext.Create(m_telemetry).Factory,
                 NamespaceUris = new NamespaceTable()
             };
+        }
 
+#if NET5_0_OR_GREATER
+        private async Task OpenChannelAsync(
+            WssJsonTransportChannel channel,
+            Uri url,
+            int operationTimeout)
+        {
+            TransportChannelSettings settings = CreateSettings(url, operationTimeout);
             await channel.OpenAsync(url, settings, CancellationToken.None).AsTask()
                 .WaitAsync(s_clientWaitTimeout).ConfigureAwait(false);
         }
@@ -572,10 +688,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             private readonly int m_endAfter;
             private readonly bool m_stallClose;
+            private readonly Action? m_onCloseOutput;
             private bool m_aborted;
 
-            internal StreamingWebSocket(int endAfter, bool stallClose = false)
+            internal StreamingWebSocket(
+                int endAfter,
+                bool stallClose = false,
+                Action? onCloseOutput = null)
             {
+                m_onCloseOutput = onCloseOutput;
                 m_endAfter = endAfter;
                 m_stallClose = stallClose;
             }
@@ -613,6 +734,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 CancellationToken cancellationToken)
             {
                 SentCloseStatus = closeStatus;
+                m_onCloseOutput?.Invoke();
                 return m_stallClose
                     ? Task.Delay(Timeout.Infinite, cancellationToken)
                     : Task.CompletedTask;
@@ -640,6 +762,88 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 CancellationToken cancellationToken)
             {
                 return Task.CompletedTask;
+            }
+        }
+
+        /// <summary>
+        /// WebSocket whose send succeeds, but which is aborted before the receive starts, as
+        /// when the token is cancelled between the two operations.
+        /// </summary>
+        private sealed class AbortedBetweenOperationsWebSocket : WebSocket
+        {
+            private readonly Action? m_cancel;
+            private readonly bool m_waitForCancellation;
+            private WebSocketState m_state = WebSocketState.Open;
+
+            internal AbortedBetweenOperationsWebSocket(
+                Action? cancel = null,
+                bool waitForCancellation = true)
+            {
+                m_cancel = cancel;
+                m_waitForCancellation = waitForCancellation;
+            }
+
+            public int Receives { get; private set; }
+
+            public override WebSocketCloseStatus? CloseStatus => null;
+
+            public override string? CloseStatusDescription => null;
+
+            public override WebSocketState State => m_state;
+
+            public override string? SubProtocol => null;
+
+            public override void Abort()
+            {
+                m_state = WebSocketState.Aborted;
+            }
+
+            public override Task CloseAsync(
+                WebSocketCloseStatus closeStatus,
+                string? statusDescription,
+                CancellationToken cancellationToken)
+            {
+                return Task.CompletedTask;
+            }
+
+            public override Task CloseOutputAsync(
+                WebSocketCloseStatus closeStatus,
+                string? statusDescription,
+                CancellationToken cancellationToken)
+            {
+                return Task.CompletedTask;
+            }
+
+            public override void Dispose()
+            {
+            }
+
+            public override Task<WebSocketReceiveResult> ReceiveAsync(
+                ArraySegment<byte> buffer,
+                CancellationToken cancellationToken)
+            {
+                Receives++;
+                return Task.FromException<WebSocketReceiveResult>(new WebSocketException(
+                    WebSocketError.InvalidState,
+                    $"The WebSocket is in an invalid state ('{m_state}')."));
+            }
+
+            public override async Task SendAsync(
+                ArraySegment<byte> buffer,
+                WebSocketMessageType messageType,
+                bool endOfMessage,
+                CancellationToken cancellationToken)
+            {
+                if (m_waitForCancellation)
+                {
+                    var cancelled = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    using CancellationTokenRegistration registration = cancellationToken.Register(
+                        () => cancelled.TrySetResult(true));
+                    m_cancel?.Invoke();
+                    await cancelled.Task.ConfigureAwait(false);
+                }
+                Abort();
             }
         }
 

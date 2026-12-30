@@ -19,7 +19,8 @@ namespace Opc.Ua
     /// own <c>StandardFields</c> layout. Every helper returns a
     /// safe default when the position is out-of-range or the variant
     /// holds a type that cannot be projected to the requested type —
-    /// the same contract the legacy decoder offered.
+    /// the same contract the legacy decoder offered. Retained structures in Explicit mode
+    /// require resolution rather than being reported as absent.
     /// </remarks>
     public static class EventRecordFieldReaders
     {
@@ -201,6 +202,7 @@ namespace Opc.Ua
             {
                 return value;
             }
+            fields[index].RequireTypedValue();
             return null;
         }
 
@@ -822,6 +824,7 @@ namespace Opc.Ua
             {
                 if (!extensions[i].TryGetValue(out T? value))
                 {
+                    fields[index].RequireTypedValue();
                     return null;
                 }
                 values[i] = value;

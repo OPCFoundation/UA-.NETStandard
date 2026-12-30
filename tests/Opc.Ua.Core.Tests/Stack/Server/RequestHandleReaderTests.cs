@@ -33,6 +33,22 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// A nested JSON response yields its handle only when the configured depth permits reading the header.
+        /// </summary>
+        [Test]
+        public void ResponseHandleHonorsTheConfiguredJsonDepth()
+        {
+            string json = "{\"Results\":" + new string('[', 65) + "0" + new string(']', 65) +
+                ",\"ResponseHeader\":{\"RequestHandle\":4711}}";
+            byte[] message = Encoding.UTF8.GetBytes(json);
+            ServiceMessageContext context = CreateContext(0);
+            context.MaxEncodingNestingLevels = 64;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.Zero);
+            context.MaxEncodingNestingLevels = 200;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.EqualTo(kRequestHandle));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void FromBinaryReadsHandleOfRequestAboveMaxStringLength(bool stringAuthenticationToken)

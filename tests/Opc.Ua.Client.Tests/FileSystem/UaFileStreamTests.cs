@@ -110,6 +110,89 @@ namespace Opc.Ua.Client.Tests.FileSystem
             }
         }
 
+        /// <summary>
+        /// A second delivery failure during disposal adds cleanup information to the original write exception.
+        /// </summary>
+        [Test]
+        public async Task CloseDeliveryFailureDoesNotReplaceCompletedWriteFailureAsync()
+        {
+            var write = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            var close = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_session.OnWrite((_, _) => throw write);
+            m_session.OnClose(_ => throw close);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+                await using (stream.ConfigureAwait(false))
+                {
+                    await stream.WriteAsync([1], 0, 1, CancellationToken.None).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(write));
+            Assert.That(write.CleanupResult!.StatusCode, Is.EqualTo(close.StatusCode));
+        }
+
+        /// <summary>
+        /// Invalid diagnostics do not undo the confirmed byte count, and a later close error remains secondary.
+        /// </summary>
+        [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteInvalidDiagnosticsAsync()
+        {
+            var failure = new MethodOutputException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                new ServiceResultException(StatusCodes.BadUnexpectedError));
+            m_session.OnWrite((_, _) => throw failure);
+            m_session.OnClose(_ => throw new ServiceResultException(StatusCodes.BadNotFound));
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                MethodOutputException? thrown = await Assert.ThrowsAsync<MethodOutputException>(
+                    () => stream.WriteAsync([1, 2, 3], 0, 3, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(3));
+                Assert.That(stream.Length, Is.EqualTo(3));
+            }
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+        }
+
+        /// <summary>
+        /// A subsequent write resumes after the confirmed chunk even if its response header could not be decoded.
+        /// </summary>
+        [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
+        {
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            byte[] stored = new byte[6];
+            int cursor = 0;
+            m_session.OnSetPosition((_, value) => cursor = checked((int)value));
+            m_session.OnWrite((_, bytes) =>
+            {
+                bytes.CopyTo(stored, cursor);
+                cursor += bytes.Length;
+                if (cursor == 4)
+                {
+                    throw failure;
+                }
+            });
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    () => stream.WriteAsync([1, 2, 3, 4, 5], 0, 5, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(4));
+                Assert.That(stream.Length, Is.EqualTo(4));
+                await stream.WriteAsync([5, 6], 0, 2, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(stored, Is.EqualTo(new byte[] { 1, 2, 3, 4, 5, 6 }));
+            }
+        }
+
         [TestCase(1)]
         [TestCase(2)]
         public async Task WriteRetryRestoresServerPositionAfterLostReplyAsync(int failedChunk)

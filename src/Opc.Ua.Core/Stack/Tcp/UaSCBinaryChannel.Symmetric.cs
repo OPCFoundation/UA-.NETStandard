@@ -622,6 +622,16 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// The body bytes that fit in a chunk after framing and the active policy's overhead.
+        /// </summary>
+        private protected int GetSymmetricPayloadSize(int sendBufferSize)
+        {
+            int cipherBlocks = (sendBufferSize - TcpMessageLimits.SymmetricHeaderSize) / EncryptionBlockSize;
+            return (cipherBlocks * EncryptionBlockSize) - SymmetricSignatureSize -
+                TcpMessageLimits.SequenceHeaderSize - GetPaddingCountSize();
+        }
+
+        /// <summary>
         /// Encodes a message into chunks without securing them.
         /// </summary>
         /// <param name="messageType">The message type without the chunk type.</param>
@@ -647,19 +657,9 @@ namespace Opc.Ua.Bindings
                 // SendBufferSize is normalized when the channel is created or negotiated.
                 int sendBufferSize = SendBufferSize;
 
-                // calculate chunk sizes.
-                int maxCipherTextSize = sendBufferSize - TcpMessageLimits.SymmetricHeaderSize;
-                int maxCipherBlocks = maxCipherTextSize / EncryptionBlockSize;
-                int maxPlainTextSize = maxCipherBlocks * EncryptionBlockSize;
-
                 int signatureSize = SymmetricSignatureSize;
                 int paddingCountSize = GetPaddingCountSize();
-
-                int maxPayloadSize =
-                    maxPlainTextSize -
-                    signatureSize -
-                    TcpMessageLimits.SequenceHeaderSize -
-                    paddingCountSize;
+                int maxPayloadSize = GetSymmetricPayloadSize(sendBufferSize);
 
                 const int headerSize = TcpMessageLimits.SymmetricHeaderSize +
                     TcpMessageLimits.SequenceHeaderSize;

@@ -82,6 +82,47 @@ namespace Opc.Ua.Client.Tests.Historian
         }
 
         /// <summary>
+        /// A locally rejected second page replaces the first point even if the server reuses its bytes.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PostReceiptFailureDoesNotReleaseConsumedPointAgainAsync(bool pages)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            var point = ByteString.From("reused"u8);
+            fixture.Handler = (request, _) =>
+            {
+                var history = (HistoryReadRequest)request;
+                if (history.ReleaseContinuationPoints)
+                {
+                    return new ValueTask<IServiceResponse>(new HistoryReadResponse { Results = [new()] });
+                }
+                if (history.NodesToRead[0].ContinuationPoint.IsEmpty)
+                {
+                    return new ValueTask<IServiceResponse>(Page(0, 1, point));
+                }
+                throw new ComplexTypeDeliveryException(Page(0, 1, point), ["Results[0]"],
+                    new ServiceResultException(StatusCodes.BadDecodingError)) { CleanupResult = ServiceResult.Good };
+            };
+            var client = new HistoryClient(fixture.ManagedSession);
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (!pages)
+                {
+                    await CollectAsync(ReadAsync(client, 0)).ConfigureAwait(false);
+                    return;
+                }
+                DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                await foreach (HistoryReadPage<DataValue> page in client.ReadRawPagesAsync(
+                    [new NodeId(20u, 1)], start, start.AddHours(1)).ConfigureAwait(false))
+                {
+                    Assert.That(page.HasMore, Is.True);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(fixture.Requests, Has.Count.EqualTo(2));
+        }
+
+        /// <summary>
         /// Oversized modified arrays are rejected before a destination array or metadata traversal.
         /// </summary>
         [Test]

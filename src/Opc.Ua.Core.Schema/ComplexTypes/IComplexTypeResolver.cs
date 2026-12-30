@@ -9,6 +9,21 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Fetches one dependency frontier in input order without expanding subtypes.
+    /// Resolvers without this capability use individual <see cref="IComplexTypeResolver.FindAsync"/> calls.
+    /// </summary>
+    internal interface IExactTypeResolver
+    {
+        /// <summary>
+        /// Reads the requested nodes directly in the current discovery scope.
+        /// </summary>
+        /// <param name="nodeIds">Local DataType identifiers to look up without browsing subtypes.</param>
+        /// <param name="ct">Cancels the lookup.</param>
+        /// <returns>One node per input identifier, in input order, including duplicate positions.</returns>
+        ValueTask<ArrayOf<INode>> FindDataTypesAsync(ArrayOf<NodeId> nodeIds, CancellationToken ct);
+    }
+
+    /// <summary>
     /// Keeps discovery results available for one load without extending the lifetime of the session cache.
     /// </summary>
     internal interface IComplexTypeLoadScope : IDisposable
@@ -16,6 +31,7 @@ namespace Opc.Ua
         /// <summary>
         /// Gets the current generation of discovery data.
         /// </summary>
+        /// <value>A version that changes when previously discovered metadata becomes invalid.</value>
         long Generation { get; }
     }
 
@@ -27,60 +43,64 @@ namespace Opc.Ua
         /// <summary>
         /// Starts an isolated discovery scope, if the resolver supports one.
         /// </summary>
+        /// <returns>A scope the caller must dispose, or <see langword="null"/> for unscoped discovery.</returns>
         IComplexTypeLoadScope? BeginLoad();
 
         /// <summary>
         /// Reads missing encoding metadata for the structures selected for registration.
         /// </summary>
+        /// <param name="types">The structure DataType nodes selected by the loader.</param>
+        /// <param name="ct">Cancels the metadata reads.</param>
+        /// <returns>A task that completes when the prefetch has finished.</returns>
         ValueTask PrefetchIncompleteEncodingsAsync(List<INode> types, CancellationToken ct);
     }
 
     /// <summary>
-    /// Interface for the complex type builder.
+    /// Resolves DataType nodes, encodings and dictionaries used to build complex types.
     /// </summary>
     public interface IComplexTypeResolver
     {
         /// <summary>
-        /// Gets the table of namespace uris known to the server.
+        /// Gets the namespace table used for discovery.
         /// </summary>
+        /// <value>The mapping between local namespace indexes and namespace URIs.</value>
         NamespaceTable NamespaceUris { get; }
 
         /// <summary>
-        /// Gets the factory used to create encodeable objects that the server
-        /// understands.
+        /// Gets the builder used to register discovered types.
         /// </summary>
+        /// <value>The builder for this resolver's target type factory.</value>
         IEncodeableFactoryBuilder FactoryBuilder { get; }
 
         /// <summary>
-        /// The loaded data type dictionaries
+        /// Gets the data type dictionaries already loaded by this resolver.
         /// </summary>
+        /// <value>The loaded dictionaries keyed by their local dictionary node identifiers.</value>
         NodeIdDictionary<DataDictionary> DataTypeSystem { get; }
 
         /// <summary>
-        /// Loads all dictionaries of the OPC binary or Xml schema type system.
+        /// Loads the dictionaries of the selected OPC Binary Schema or XML Schema type system.
         /// </summary>
-        /// <param name="dataTypeSystem">The type system. Defaults to OPC Binary
-        /// schema.</param>
-        /// <param name="ct">Cancellation token to cancel operation with</param>
+        /// <param name="dataTypeSystem">The type system node, or the null NodeId for OPC Binary Schema.</param>
+        /// <param name="ct">Cancels dictionary discovery and reading.</param>
+        /// <returns>The loaded dictionaries keyed by node identifier, empty if none were loaded.</returns>
         Task<IReadOnlyDictionary<NodeId, DataDictionary>> LoadDataTypeSystem(
             NodeId dataTypeSystem = default,
             CancellationToken ct = default);
 
         /// <summary>
-        /// Browse for the type and encoding id for a dictionary component.
+        /// Resolves a dictionary component to its encoding and owning DataType.
         /// </summary>
+        /// <param name="nodeId">The dictionary component's DataTypeDescription node identifier.</param>
+        /// <param name="ct">Cancels the reference and node lookups.</param>
+        /// <returns>
+        /// The DataType identifier, encoding identifier and DataType node. The identifiers are null IDs
+        /// for an unresolved reference chain, and the node is <see langword="null"/> if unavailable.
+        /// </returns>
         /// <remarks>
-        /// According to Part 5 Annex D, servers shall provide the bi-directional
-        /// references between data types, data type encodings, data type description
-        /// and data type dictionary.
-        /// To find the typeId and encodingId for a dictionary type definition:
-        /// i) inverse browse the description to get the encodingid
-        /// ii) from the description inverse browse for encoding
-        /// to get the subtype typeid
-        /// iii) load the DataType node
+        /// Follow inverse HasDescription to the encoding, then inverse HasEncoding to the DataType
+        /// (OPC UA Part 5, Annex D).
         /// </remarks>
-        /// <returns>type id, encoding id and data type node if successful,
-        /// null otherwise</returns>
         Task<(
             ExpandedNodeId typeId,
             ExpandedNodeId encodingId,
@@ -90,22 +110,27 @@ namespace Opc.Ua
             CancellationToken ct = default);
 
         /// <summary>
-        /// Browse for the encodings of a datatype list.
+        /// Browses encodings for several DataTypes so the resolver can cache the results together.
         /// </summary>
-        /// <remarks>
-        /// Is called to allow for caching of encoding information on the client.
-        /// </remarks>
+        /// <param name="nodeIds">The DataType identifiers to browse.</param>
+        /// <param name="supportedEncodings">The encoding browse names to include.</param>
+        /// <param name="ct">Cancels the browse operation.</param>
+        /// <returns>The combined list of matching local encoding identifiers, not one entry per DataType.</returns>
         Task<ArrayOf<NodeId>> BrowseForEncodingsAsync(
             ArrayOf<ExpandedNodeId> nodeIds,
             string[] supportedEncodings,
             CancellationToken ct = default);
 
         /// <summary>
-        /// Browse for the encodings of a type.
+        /// Browses the encodings of one DataType.
         /// </summary>
-        /// <remarks>
-        /// Browse for binary encoding of a structure datatype.
-        /// </remarks>
+        /// <param name="nodeId">The DataType identifier to browse.</param>
+        /// <param name="supportedEncodings">The encoding browse names to include in the local identifier list.</param>
+        /// <param name="ct">Cancels the browse operation.</param>
+        /// <returns>
+        /// The matching local identifiers and the expanded default binary and XML encoding identifiers.
+        /// A missing default encoding is represented by a null identifier.
+        /// </returns>
         Task<(
             ArrayOf<NodeId> encodings,
             ExpandedNodeId binaryEncodingId,
@@ -116,9 +141,14 @@ namespace Opc.Ua
             CancellationToken ct = default);
 
         /// <summary>
-        /// Load all subTypes and optionally nested subtypes of a type definition.
-        /// Filter for all subtypes or only subtypes outside the default namespace.
+        /// Loads DataTypes beneath a starting node in the type hierarchy.
         /// </summary>
+        /// <param name="dataType">The identifier of the starting DataType.</param>
+        /// <param name="nestedSubTypes">Whether to follow subtypes recursively rather than just one level.</param>
+        /// <param name="addRootNode">Whether to include the starting node in the result.</param>
+        /// <param name="filterUATypes">Whether to omit subtypes in namespace zero.</param>
+        /// <param name="ct">Cancels traversal of the hierarchy.</param>
+        /// <returns>The discovered nodes that match the requested depth and namespace filter.</returns>
         Task<ArrayOf<INode>> LoadDataTypesAsync(
             ExpandedNodeId dataType,
             bool nestedSubTypes = false,
@@ -130,26 +160,20 @@ namespace Opc.Ua
         /// Finds a node in the node set.
         /// </summary>
         /// <param name="nodeId">The node identifier.</param>
-        /// <param name="ct">Cancellation token to cancel operation with</param>
-        /// <returns>Returns null if the node does not exist.</returns>
+        /// <param name="ct">Cancels the lookup.</param>
+        /// <returns>The matching node, or <see langword="null"/> if the node does not exist.</returns>
         Task<INode?> FindAsync(
             ExpandedNodeId nodeId,
             CancellationToken ct = default);
 
         /// <summary>
-        /// Reads the enum type array of a enum type definition node.
+        /// Reads the enumeration values or labels exposed as a property of a DataType.
         /// </summary>
-        /// <remarks>
-        /// The enum array is stored as the Value in the property
-        /// reference of the enum type NodeId
-        /// </remarks>
-        /// <param name="nodeId">The enum type nodeId which has an enum array in
-        /// the property.</param>
-        /// <param name="ct">Cancellation token to cancel operation with</param>
+        /// <param name="nodeId">The identifier of the enumeration or option set DataType.</param>
+        /// <param name="ct">Cancels the property lookup and read.</param>
         /// <returns>
-        /// The value of the nodeId, which can be an array of
-        /// <see cref="ExtensionObject"/> or of <see cref="LocalizedText"/>.
-        /// <c>null</c> if the enum type array does not exist.
+        /// A Variant containing an array of <see cref="ExtensionObject"/> or <see cref="LocalizedText"/>,
+        /// or <see cref="Variant.Null"/> if the property is unavailable.
         /// </returns>
         Task<Variant> GetEnumTypeArrayAsync(
             ExpandedNodeId nodeId,
@@ -159,9 +183,8 @@ namespace Opc.Ua
         /// Returns the immediate supertype for the type.
         /// </summary>
         /// <param name="typeId">The type identifier.</param>
-        /// <param name="ct">Cancellation token to cancel operation with</param>
-        /// <returns>The immediate supertype identifier for
-        /// <paramref name="typeId"/></returns>
+        /// <param name="ct">Cancels the supertype lookup.</param>
+        /// <returns>The immediate supertype identifier, or a null NodeId if there is no supertype.</returns>
         Task<NodeId> FindSuperTypeAsync(
             NodeId typeId,
             CancellationToken ct = default);

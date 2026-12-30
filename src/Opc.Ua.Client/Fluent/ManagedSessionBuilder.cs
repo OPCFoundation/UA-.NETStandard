@@ -785,16 +785,25 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Enables or disables automatic complex-type loading after connect.
-        /// Disabled by default.
+        /// Selects the session's complex type policy. Calling this without arguments enables
+        /// on-demand discovery. Without this call the session inherits the factory's policy.
         /// </summary>
-        public ManagedSessionBuilder WithLoadComplexTypes(
-            bool enabled = true)
+        public ManagedSessionBuilder WithComplexTypes(
+            ComplexTypeMode mode = ComplexTypeMode.OnDemand,
+            Func<ClientComplexTypeOptions, ClientComplexTypeOptions>? configure = null)
         {
-            m_options = m_options with
+            var options = new ClientComplexTypeOptions { Mode = mode };
+            if (configure != null)
             {
-                LoadComplexTypes = enabled
-            };
+                options = configure(options) ??
+                    throw new ArgumentException("Missing complex type settings.", nameof(configure));
+                if (options.Mode != mode)
+                {
+                    throw new ArgumentException("Select the mode with the mode argument.", nameof(configure));
+                }
+            }
+            options.Validate();
+            m_options = m_options with { ComplexTypes = options };
             return this;
         }
 
@@ -868,6 +877,7 @@ namespace Opc.Ua.Client
         public async Task<ManagedSession> ConnectAsync(CancellationToken ct = default)
         {
             ManagedSessionOptions opts = m_options;
+            ClientComplexTypeOptions.Resolve(opts.ComplexTypes, m_sessionFactory);
             if (opts.Endpoint == null && opts.TakeoverFrom?.Session.ConfiguredEndpoint == null)
             {
                 throw new InvalidOperationException(

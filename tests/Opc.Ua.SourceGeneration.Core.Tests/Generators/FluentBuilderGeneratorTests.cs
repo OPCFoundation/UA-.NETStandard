@@ -686,6 +686,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = false
                 },
                 nodeManagerBindings:

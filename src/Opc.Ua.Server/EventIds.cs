@@ -331,6 +331,11 @@ namespace Opc.Ua
         /// Event identifier offset for value monitoring (start/stop notifications of value sources).
         /// </summary>
         public const int ValueMonitoring = 760;
+
+        /// <summary>
+        /// Event identifier offset for notification batch creation.
+        /// </summary>
+        public const int NotificationBatch = 790;
     }
 
     /// <summary>

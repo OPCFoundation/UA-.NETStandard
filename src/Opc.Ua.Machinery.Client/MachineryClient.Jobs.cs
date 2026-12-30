@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 using Opc.Ua.ISA95.Client;
 using JobsBrowseNames = Opc.Ua.Machinery.Jobs.BrowseNames;
 using V2 = Opc.Ua.ISA95.JobControl.V2;
@@ -287,9 +288,11 @@ namespace Opc.Ua.Machinery.Client
                     new ReadValueId { NodeId = list, AttributeId = Attributes.Value }
                 }.ToArrayOf(),
                 ct: cancellationToken).ConfigureAwait(false);
-            return response.Results.Count > 0 && StatusCode.IsGood(response.Results[0].StatusCode)
+            Variant value = response.Results.Count > 0 && StatusCode.IsGood(response.Results[0].StatusCode)
                 ? response.Results[0].WrappedValue
                 : Variant.Null;
+            ExtensionObjectResolution.RequireTypedValue(value);
+            return value;
         }
     }
 }

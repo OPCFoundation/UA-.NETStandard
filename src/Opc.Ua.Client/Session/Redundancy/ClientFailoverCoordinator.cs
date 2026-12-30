@@ -237,7 +237,7 @@ namespace Opc.Ua.Client
                 for (int ii = 0; ii < extensionObjects.Count; ii++)
                 {
                     ExtensionObject extensionObject = extensionObjects[ii];
-                    if (extensionObject.TryGetValue(out SessionDiagnosticsDataType? diagnostics))
+                    if (extensionObject.TryGetOrDecodeRegisteredValue(out SessionDiagnosticsDataType? diagnostics))
                     {
                         yield return diagnostics;
                     }
@@ -253,7 +253,8 @@ namespace Opc.Ua.Client
                 for (int ii = 0; ii < extensionObjects.Count; ii++)
                 {
                     ExtensionObject extensionObject = extensionObjects[ii];
-                    if (extensionObject.TryGetValue(out SubscriptionDiagnosticsDataType? diagnostics))
+                    if (extensionObject.TryGetOrDecodeRegisteredValue(
+                        out SubscriptionDiagnosticsDataType? diagnostics))
                     {
                         yield return diagnostics;
                     }

@@ -124,12 +124,15 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// <summary>
         /// Submits an intent and returns an awaitable operation handle when accepted.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ServiceResultException">
+        /// The session cannot deliver typed snapshots, or the server refused the intent.
+        /// </exception>
         public async ValueTask<IntentOperationHandle> SubmitIntentAsync(
             IntentDataType intent,
             CancellationToken cancellationToken = default)
         {
-            IntentSubmissionResult result = await Transport.SubmitIntentAsync(intent, cancellationToken)
+            IRobotIntentTransport target = await GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
+            IntentSubmissionResult result = await target.SubmitIntentAsync(intent, cancellationToken)
                 .ConfigureAwait(false);
             if (!result.Accepted)
             {
@@ -139,9 +142,8 @@ namespace Opc.Ua.Robotics.Client.Intent
                     result.Failure,
                     result.Message.Text ?? string.Empty);
             }
-            IntentOperationHandle handle = new(this, result.IntentId, result.Operation);
-            await handle.StartAsync(cancellationToken).ConfigureAwait(false);
-            return handle;
+            return await StartOperationAsync(result.IntentId, result.Operation, target, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -157,14 +159,12 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// <summary>
         /// Opens an awaitable operation handle for an existing operation node.
         /// </summary>
-        public async ValueTask<IntentOperationHandle> TrackOperationAsync(
+        public ValueTask<IntentOperationHandle> TrackOperationAsync(
             string intentId,
             NodeId operation,
             CancellationToken cancellationToken = default)
         {
-            IntentOperationHandle handle = new(this, intentId, operation);
-            await handle.StartAsync(cancellationToken).ConfigureAwait(false);
-            return handle;
+            return StartOperationAsync(intentId, operation, null, cancellationToken);
         }
 
         /// <summary>
@@ -292,37 +292,26 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// Submits a mission and records its update id for local stale-update checks.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
-        public async ValueTask<MissionSubmissionResult> SubmitMissionAsync(
+        public ValueTask<MissionSubmissionResult> SubmitMissionAsync(
             MissionDataType mission,
             CancellationToken cancellationToken = default)
         {
-            if (mission is null)
-            {
-                throw new ArgumentNullException(nameof(mission));
-            }
-            MissionSubmissionResult result = await Transport.SubmitMissionAsync(mission, cancellationToken)
-                .ConfigureAwait(false);
-            if (result.Accepted)
-            {
-                string missionId = result.MissionId.Length == 0 ? mission.MissionId ?? string.Empty : result.MissionId;
-                lock (m_missionUpdateLock)
-                {
-                    m_lastMissionUpdateIds[missionId] = mission.MissionUpdateId;
-                }
-            }
-            return result;
+            return SubmitMissionCoreAsync(Transport, mission, cancellationToken);
         }
 
         /// <summary>
         /// Submits a mission and returns an awaitable handle when accepted.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ServiceResultException">
+        /// The session cannot deliver typed snapshots, or the server refused the mission.
+        /// </exception>
         public async ValueTask<MissionHandle> SubmitAndTrackMissionAsync(
             MissionDataType mission,
             CancellationToken cancellationToken = default)
         {
-            MissionSubmissionResult result = await SubmitMissionAsync(mission, cancellationToken)
-                .ConfigureAwait(false);
+            IRobotIntentTransport target = await GetTrackingTransportAsync(cancellationToken).ConfigureAwait(false);
+            MissionSubmissionResult result = await SubmitMissionCoreAsync(
+                target, mission, cancellationToken).ConfigureAwait(false);
             if (!result.Accepted)
             {
                 throw ServiceResultException.Create(
@@ -332,22 +321,18 @@ namespace Opc.Ua.Robotics.Client.Intent
                     result.Message.Text ?? string.Empty);
             }
             string id = result.MissionId.Length == 0 ? mission.MissionId ?? string.Empty : result.MissionId;
-            MissionHandle handle = new(this, id, result.Operation);
-            await handle.StartAsync(cancellationToken).ConfigureAwait(false);
-            return handle;
+            return await StartMissionAsync(id, result.Operation, target, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Opens an awaitable mission handle for an existing mission node.
         /// </summary>
-        public async ValueTask<MissionHandle> TrackMissionAsync(
+        public ValueTask<MissionHandle> TrackMissionAsync(
             string missionId,
             NodeId missionNode,
             CancellationToken cancellationToken = default)
         {
-            MissionHandle handle = new(this, missionId, missionNode);
-            await handle.StartAsync(cancellationToken).ConfigureAwait(false);
-            return handle;
+            return StartMissionAsync(missionId, missionNode, null, cancellationToken);
         }
 
         /// <summary>
@@ -412,6 +397,76 @@ namespace Opc.Ua.Robotics.Client.Intent
             RealTimeChannelLease lease = new(Transport, channelId, requestedLease);
             await lease.OpenAsync(cancellationToken).ConfigureAwait(false);
             return lease;
+        }
+
+        /// <summary>
+        /// Checks the target for one submission or snapshot. Handles retain the controller's original facade.
+        /// </summary>
+        internal ValueTask<IRobotIntentTransport> GetTrackingTransportAsync(CancellationToken ct)
+        {
+            return Transport is UaRobotIntentTransport ua
+                ? ua.ForTrackingAsync(ct)
+                : new ValueTask<IRobotIntentTransport>(Transport);
+        }
+
+        private async ValueTask<MissionSubmissionResult> SubmitMissionCoreAsync(
+            IRobotIntentTransport transport,
+            MissionDataType mission,
+            CancellationToken cancellationToken)
+        {
+            if (mission is null)
+            {
+                throw new ArgumentNullException(nameof(mission));
+            }
+            MissionSubmissionResult result = await transport.SubmitMissionAsync(mission, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.Accepted)
+            {
+                string missionId = result.MissionId.Length == 0 ? mission.MissionId ?? string.Empty : result.MissionId;
+                lock (m_missionUpdateLock)
+                {
+                    m_lastMissionUpdateIds[missionId] = mission.MissionUpdateId;
+                }
+            }
+            return result;
+        }
+
+        private async ValueTask<IntentOperationHandle> StartOperationAsync(
+            string intentId,
+            NodeId operation,
+            IRobotIntentTransport? target,
+            CancellationToken cancellationToken)
+        {
+            IntentOperationHandle handle = new(this, intentId, operation);
+            try
+            {
+                await handle.StartAsync(target, cancellationToken).ConfigureAwait(false);
+                return handle;
+            }
+            catch
+            {
+                await handle.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        private async ValueTask<MissionHandle> StartMissionAsync(
+            string missionId,
+            NodeId missionNode,
+            IRobotIntentTransport? target,
+            CancellationToken cancellationToken)
+        {
+            MissionHandle handle = new(this, missionId, missionNode);
+            try
+            {
+                await handle.StartAsync(target, cancellationToken).ConfigureAwait(false);
+                return handle;
+            }
+            catch
+            {
+                await handle.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
         }
 
         private readonly Lock m_missionUpdateLock = new();

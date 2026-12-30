@@ -88,6 +88,16 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 Logger.SubscriptionRecoveryResendRejected(request.Id, results[0].StatusCode);
             }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse { Results.Count: 1 } resend)
+            {
+                ReportServiceDeliveryFailure(ex);
+                StatusCode status = resend.Results[0].StatusCode;
+                if (StatusCode.IsGood(status))
+                {
+                    return;
+                }
+                Logger.SubscriptionRecoveryResendRejected(request.Id, status);
+            }
             catch (ServiceResultException ex)
             {
                 Logger.SubscriptionRecoveryResendRejected(request.Id, ex.StatusCode);

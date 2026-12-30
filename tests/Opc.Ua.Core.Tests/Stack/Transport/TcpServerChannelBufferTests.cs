@@ -328,6 +328,71 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// The request context follows whichever negotiated send limit is tighter.
+        /// </summary>
+        [Test]
+        public void RequestContextLimitsResponseToNegotiatedChunkPayload()
+        {
+            using TestServerChannel channel = CreateOpenChannel(new TrackingArrayPool(), 8192);
+            channel.SetMaxResponseMessageSizeForTest(16384);
+            SecureChannelContext original = channel.GetRequestContext();
+            Assert.That(original.MaxResponseMessageSize, Is.EqualTo(16384));
+
+            channel.SetMaxResponseChunkCountForTest(1);
+            SecureChannelContext limited = channel.GetRequestContext();
+            Assert.That(limited, Is.Not.SameAs(original));
+            Assert.That(limited.MaxResponseMessageSize, Is.EqualTo(8192 - 16 - 8));
+            Assert.That(channel.GetRequestContext(), Is.SameAs(limited));
+
+            channel.SetMaxResponseChunkCountForTest(int.MaxValue);
+            Assert.That(channel.GetRequestContext().MaxResponseMessageSize, Is.EqualTo(16384));
+            channel.SetMaxResponseChunkCountForTest(0);
+            Assert.That(channel.GetRequestContext().MaxResponseMessageSize, Is.EqualTo(16384));
+        }
+
+        /// <summary>
+        /// Both alternative binary listeners dispatch the same negotiated context as TCP.
+        /// </summary>
+        [TestCase(false)]
+#if HAS_KESTREL_TCP_LISTENER
+        [TestCase(true)]
+#endif
+        public async Task BinaryListenersDispatchNegotiatedResponseLimitAsync(bool kestrel)
+        {
+            var pool = new TrackingArrayPool();
+            using TestServerChannel channel = CreateOpenChannel(pool, 8192);
+            channel.SetMaxResponseChunkCountForTest(1);
+            var transport = new GateByteTransport(expectedSendCount: 1);
+            channel.SetTransport(transport);
+            SecureChannelContext? received = null;
+            var callback = new Mock<ITransportListenerCallback>();
+            callback.Setup(c => c.ProcessRequestAsync(
+                It.IsAny<SecureChannelContext>(), It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns<SecureChannelContext, IServiceRequest, CancellationToken>((context, _, _) =>
+                {
+                    received = context;
+                    return new ValueTask<IServiceResponse>(CreateResponse());
+                });
+
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            await using ITransportListener listener =
+#if HAS_KESTREL_TCP_LISTENER
+                kestrel ? new KestrelTcpTransportListener(telemetry) :
+#endif
+                new HttpsTransportListener(Utils.UriSchemeWss, telemetry);
+            const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            listener.GetType().GetField("m_callback", Flags)!.SetValue(listener, callback.Object);
+            string handler = kestrel ? "OnRequestReceived" : "OnRequestReceivedAsync";
+            listener.GetType().GetMethod(handler, Flags)!.Invoke(listener, [channel, 1u, new ReadRequest()]);
+
+            Assert.That(await CompletesWithinAsync(transport.AllSendsStarted, 30).ConfigureAwait(false), Is.True);
+            transport.Complete();
+            Assert.That(await WaitForOutstandingCountAsync(pool, 0, 30).ConfigureAwait(false), Is.True);
+            Assert.That(received, Is.SameAs(channel.GetRequestContext()));
+            Assert.That(received!.MaxResponseMessageSize, Is.EqualTo(8192 - 16 - 8));
+        }
+
+        /// <summary>
         /// The sender checks the message size limit against the body bytes the
         /// receiver counts, so a body one byte above the limit is aborted rather
         /// than sent as a final chunk the peer then rejects by closing the channel.
@@ -2499,6 +2564,14 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             public void SetMaxResponseMessageSizeForTest(int maxResponseMessageSize)
             {
                 MaxResponseMessageSize = maxResponseMessageSize;
+            }
+
+            /// <summary>
+            /// Sets the chunk limit independently of the encoded message size limit.
+            /// </summary>
+            public void SetMaxResponseChunkCountForTest(int count)
+            {
+                MaxResponseChunkCount = count;
             }
 
             /// <summary>

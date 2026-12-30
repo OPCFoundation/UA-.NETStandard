@@ -871,6 +871,89 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A generation retired at dispatch fails with BadInvalidState before the transport starts a send.
+        /// </summary>
+        [Test]
+        public async Task RetiredGenerationCannotSubmitAWriteAsync()
+        {
+            var transport = new RecordingByteTransport();
+            using var channel = new TestClientChannel(
+                m_buffers, new RecordingByteTransportFactory(transport), m_quotas, null,
+                BuildEndpoint(MessageSecurityMode.None, SecurityPolicies.None), m_telemetry, new FakeTimeProvider());
+            channel.OpenForAbortTest(transport, chunkLimit: false);
+            var factory = new TestResponseContextFactory
+            {
+                OnDispatch = () => throw new ServiceResultException(StatusCodes.BadInvalidState)
+            };
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.SendRequestAsync(new WriteRequest(), 30000, factory, CancellationToken.None)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(transport.FirstSendTask.IsCompleted, Is.False);
+        }
+
+        /// <summary>
+        /// A retired wire id and a later request reusing its operation cannot change
+        /// the decoder selected for another outstanding request.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OutOfOrderRepliesUseOnlyTheMatchedResponseContextAsync(bool split)
+        {
+            var transport = new RecordingByteTransport();
+            using var channel = new TestClientChannel(
+                m_buffers, new RecordingByteTransportFactory(transport), m_quotas, null,
+                BuildEndpoint(MessageSecurityMode.None, SecurityPolicies.None), m_telemetry, new FakeTimeProvider());
+            channel.OpenForAbortTest(transport, chunkLimit: false);
+            channel.ResetResponseLimitsForTest();
+            using var cancellation = new CancellationTokenSource();
+            var retiredFactory = new TestResponseContextFactory();
+            Task<IServiceResponse> retired = channel.SendRequestAsync(
+                new ReadRequest(), 30000, retiredFactory, cancellation.Token).AsTask();
+            await transport.FirstSendTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            uint retiredId = BitConverter.ToUInt32(transport.LastSent, 20);
+            cancellation.Cancel();
+            await Assert.ThatAsync(
+                () => retired.WaitAsync(TimeSpan.FromSeconds(5)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadRequestInterrupted));
+
+            var limitedFactory = new TestResponseContextFactory(maxArrayLength: 1);
+            Task<IServiceResponse> limited = channel.SendRequestAsync(
+                new ReadRequest(), 30000, limitedFactory, CancellationToken.None).AsTask();
+            Task<IServiceResponse> ordinary = channel.SendRequestAsync(new ReadRequest(), 30000, CancellationToken.None)
+                .AsTask();
+            byte[] body = BinaryEncoder.EncodeMessage(
+                new ReadResponse { Results = [new DataValue(new Variant(11)), new DataValue(new Variant(22))] },
+                m_context);
+            await channel.FeedPooledReplyAsync(retiredId, 1, TcpMessageType.Final, body).ConfigureAwait(false);
+            await channel.FeedPooledReplyAsync(retiredId + 2, 2, TcpMessageType.Final, body).ConfigureAwait(false);
+            var normal = (ReadResponse)await ordinary.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(normal.Results[1].WrappedValue, Is.EqualTo(new Variant(22)));
+            Assert.That(limited.IsCompleted, Is.False);
+            Assert.That(retiredFactory.CreateCount, Is.Zero);
+            Assert.That(limitedFactory.CreateCount, Is.Zero);
+
+            uint sequence = 3;
+            if (split)
+            {
+                await channel.FeedPooledReplyAsync(
+                    retiredId + 1, sequence++, TcpMessageType.Intermediate, body.AsSpan(0, 8).ToArray())
+                    .ConfigureAwait(false);
+                body = body.AsSpan(8).ToArray();
+            }
+            await channel.FeedPooledReplyAsync(retiredId + 1, sequence, TcpMessageType.Final, body)
+                .ConfigureAwait(false);
+            await Assert.ThatAsync(
+                () => limited.WaitAsync(TimeSpan.FromSeconds(5)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(limitedFactory.CreateCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// The channel times out pending operations with one timer: each operation
         /// fails with BadRequestTimeout once its own deadline passes, a shorter
         /// timeout first, and not before.
