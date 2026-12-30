@@ -330,7 +330,14 @@ namespace Opc.Ua
         /// <summary>
         /// Creates a new Nonce object for the specified security policy and nonce data.
         /// </summary>
+        /// <remarks>
+        /// For a policy that uses ML-KEM the data is the nonce of the initiator of
+        /// the key agreement (the EphemeralKey). The nonce of the responder (the
+        /// ciphertext) is parsed with
+        /// <see cref="CreateResponderNonce(SecurityPolicyInfo, byte[])"/>.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="securityPolicy"/> is <c>null</c>.</exception>
+        /// <exception cref="ArgumentException">The nonce data is not valid for the policy.</exception>
         public static Nonce CreateNonce(SecurityPolicyInfo securityPolicy, byte[] nonceData)
         {
             if (securityPolicy == null)
@@ -345,14 +352,11 @@ namespace Opc.Ua
 
             if (securityPolicy.UsesKeyEncapsulation)
             {
-                // The EphemeralKey (ek) and the ciphertext (ct) have different
-                // lengths for every parameter set except ML-KEM-1024, so the
-                // role is inferred from the length where that is unambiguous.
-                // Callers that know the role use CreateResponderNonce.
-                bool responder =
-                    securityPolicy.ResponderNonceLength != securityPolicy.SecureChannelNonceLength &&
-                    nonceData.Length == securityPolicy.ResponderNonceLength;
-                return ParseKeyEncapsulationNonce(securityPolicy, nonceData, responder);
+                // The data is the nonce of the initiator: the EphemeralKey (ek).
+                // The role is not inferred from the length, which is the same
+                // for the ciphertext (ct) of ML-KEM-1024. The nonce of the
+                // responder is parsed with CreateResponderNonce.
+                return ParseKeyEncapsulationNonce(securityPolicy, nonceData, responder: false);
             }
 
             if (securityPolicy.EphemeralKeyAlgorithm == CertificateKeyAlgorithm.RSADH)

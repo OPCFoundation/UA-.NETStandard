@@ -7885,10 +7885,23 @@ namespace Opc.Ua.Client
                         // Each activation hands out a new ephemeral key; the
                         // previous one owns an ECDiffieHellman instance and
                         // leaks unless it is disposed here.
+                        Nonce ephemeralKey;
+                        try
+                        {
+                            // the value is the EphemeralKey of the server whatever its length.
+                            ephemeralKey = Nonce.CreateNonce(
+                                m_securityPolicies.GetInfo(m_userTokenSecurityPolicyUri!)!,
+                                key.PublicKey.ToArray());
+                        }
+                        catch (ArgumentException e)
+                        {
+                            throw new ServiceResultException(
+                                StatusCodes.BadDecodingError,
+                                "Server did not provide a valid ECDHKey. User authentication not possible.",
+                                e);
+                        }
                         m_eccServerEphemeralKey?.Dispose();
-                        m_eccServerEphemeralKey = Nonce.CreateNonce(
-                            m_securityPolicies.GetInfo(m_userTokenSecurityPolicyUri!)!,
-                            key.PublicKey.ToArray());
+                        m_eccServerEphemeralKey = ephemeralKey;
 
                         m_logger.UpdatingServerEphemeralKeyKeyBytes(m_eccServerEphemeralKey.Data?.Length ?? 0);
                     }

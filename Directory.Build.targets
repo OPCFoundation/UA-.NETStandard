@@ -166,16 +166,18 @@ SPDX-License-Identifier: MIT
     the stack print secure channel secrets and keys to the console. That is a plugfest
     debugging aid for a locally built Debug stack and must never reach a Release
     assembly or a NuGet package, including the `.Debug` packages.
+    The guards look at the symbol too, which can be defined without the property
+    (-p:DefineConstants or Directory.Build.props.user).
   -->
   <Target Name="_RejectCryptoTraceOutsideDebug" BeforeTargets="BeforeBuild;CoreCompile"
-          Condition="'$(OpcUaCryptoTrace)' == 'true' AND '$(Configuration)' != 'Debug'">
+          Condition="('$(OpcUaCryptoTrace)' == 'true' OR $(DefineConstants.Contains('OPCUA_CRYPTOTRACE'))) AND '$(Configuration)' != 'Debug'">
     <Error Code="OPCUA0002"
-           Text="OpcUaCryptoTrace=true prints secret key material and is only allowed with Configuration=Debug (was '$(Configuration)')." />
+           Text="OPCUA_CRYPTOTRACE (OpcUaCryptoTrace=true) prints secret key material and is only allowed with Configuration=Debug (was '$(Configuration)')." />
   </Target>
   <Target Name="_RejectCryptoTraceInPackage" BeforeTargets="GenerateNuspec"
-          Condition="'$(OpcUaCryptoTrace)' == 'true'">
+          Condition="'$(OpcUaCryptoTrace)' == 'true' OR $(DefineConstants.Contains('OPCUA_CRYPTOTRACE'))">
     <Error Code="OPCUA0002"
-           Text="OpcUaCryptoTrace=true prints secret key material; a build with it must not be packed." />
+           Text="OPCUA_CRYPTOTRACE (OpcUaCryptoTrace=true) prints secret key material; a build with it must not be packed." />
   </Target>
   <!--
     On netstandard target frameworks two [LoggerMessage] source generators can be active at once:

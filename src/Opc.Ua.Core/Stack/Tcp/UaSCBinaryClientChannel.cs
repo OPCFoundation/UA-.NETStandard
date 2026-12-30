@@ -750,8 +750,9 @@ namespace Opc.Ua.Bindings
         {
             m_logger.UaSCClientLog7(ChannelId);
 
-            // check state.
-            if (State != TcpChannelState.Connecting)
+            // check state: a Hello2 message is answered with Acknowledge2. A channel
+            // that needs Hello2 is not opened on a connection negotiated without it.
+            if (State != TcpChannelState.Connecting || m_useHello2)
             {
                 ForceReconnectCore(
                     ServiceResult.Create(

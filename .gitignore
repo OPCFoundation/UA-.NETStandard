@@ -284,3 +284,6 @@ preview-pack.slnx
 /tools/.store/
 /tools/nbgv
 /tools/nbgv.exe
+
+# Local scratch directory for throw-away work.
+/.scratch/

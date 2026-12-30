@@ -85,15 +85,18 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [Test]
-        public void RoleIsInferredFromTheLengthWhenItIsUnambiguous()
+        public void RoleIsNotInferredFromTheLength()
         {
             SecurityPolicyInfo policy = GetPolicyOrIgnore(SecurityPolicies.ECC_ML_KEM_nistP384_ChaChaPoly);
 
             using var clientNonce = Nonce.CreateNonce(policy);
             using var clientNonceAtServer = Nonce.CreateNonce(policy, clientNonce.Data!);
             using var serverNonce = Nonce.CreateResponderNonce(policy, clientNonceAtServer);
-            using var serverNonceAtClient = Nonce.CreateNonce(policy, serverNonce.Data!);
 
+            // the nonce of the responder is only accepted by CreateResponderNonce.
+            Assert.That(() => Nonce.CreateNonce(policy, serverNonce.Data!), Throws.ArgumentException);
+
+            using var serverNonceAtClient = Nonce.CreateResponderNonce(policy, serverNonce.Data!);
             Assert.That(
                 clientNonce.GenerateSecret(serverNonceAtClient, null),
                 Is.EqualTo(serverNonce.GenerateSecret(clientNonceAtServer, null)));

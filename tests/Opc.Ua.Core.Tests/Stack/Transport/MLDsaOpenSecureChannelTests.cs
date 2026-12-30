@@ -299,6 +299,158 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(result.Error, Is.Not.Null, "the channel opened with an ECC client certificate");
         }
 
+        /// <summary>
+        /// A client that sent Hello2 does not open the channel when the server
+        /// answers with a classic Acknowledge: the connection was not negotiated
+        /// with Hello2, which the SecurityPolicy needs.
+        /// </summary>
+        [Test]
+        [CancelAfter(60000)]
+        public async Task ClientRejectsAClassicAcknowledgeAfterHello2Async()
+        {
+            using CertificateSet server = CertificateSet.Create("server", 0);
+            using CertificateSet client = CertificateSet.Create("client", 0);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+
+            var tcpListener = new TcpListener(IPAddress.Loopback, 0);
+            tcpListener.Start();
+            using var stop = new CancellationTokenSource();
+            var received = new List<uint>();
+
+            // answers every Hello2 with a classic Acknowledge and records
+            // what the client sends after it.
+            Task fakeServer = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        using TcpClient connection = await tcpListener
+                            .AcceptTcpClientAsync(stop.Token).ConfigureAwait(false);
+                        NetworkStream stream = connection.GetStream();
+                        try
+                        {
+                            uint messageType = await ReadMessageTypeAsync(stream, stop.Token).ConfigureAwait(false);
+                            lock (received)
+                            {
+                                received.Add(messageType);
+                            }
+
+                            byte[] acknowledge = new byte[28];
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge, TcpMessageType.Acknowledge);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(4), 28);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(8), 0);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(12), 32768);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(16), 32768);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(20), 4 * 64 * 1024);
+                            BinaryPrimitives.WriteUInt32LittleEndian(acknowledge.AsSpan(24), 16);
+                            await stream.WriteAsync(acknowledge, stop.Token).ConfigureAwait(false);
+
+                            messageType = await ReadMessageTypeAsync(stream, stop.Token).ConfigureAwait(false);
+                            lock (received)
+                            {
+                                received.Add(messageType);
+                            }
+                        }
+                        catch (Exception e) when (e is System.IO.IOException or System.IO.EndOfStreamException)
+                        {
+                            // the client closed the connection.
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            });
+
+            try
+            {
+                Uri endpointUrl = new($"opc.tcp://127.0.0.1:{((IPEndPoint)tcpListener.LocalEndpoint).Port}");
+                var endpoint = new EndpointDescription
+                {
+                    EndpointUrl = endpointUrl.ToString(),
+                    SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                    SecurityPolicyUri = kPolicyUri,
+                    TransportProfileUri = Profiles.UaTcpTransport,
+                    ServerCertificate = server.Leaf.RawData.ToByteString()
+                };
+                EndpointConfiguration configuration = EndpointConfiguration.Create();
+                configuration.OperationTimeout = 5000;
+                configuration.MaxMessageSize = 4 * 64 * 1024;
+                configuration.ChannelLifetime = 60000;
+                configuration.SecurityTokenLifetime = 60000;
+                var validator = new Mock<ICertificateValidatorEx>();
+                validator
+                    .Setup(v => v.ValidateAsync(
+                        It.IsAny<Certificate>(),
+                        It.IsAny<TrustListIdentifier?>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(Task.FromResult(CertificateValidationResult.Success));
+                validator
+                    .Setup(v => v.ValidateAsync(
+                        It.IsAny<CertificateCollection>(),
+                        It.IsAny<TrustListIdentifier?>(),
+                        It.IsAny<Opc.Ua.Security.Certificates.CertificateValidationOptions?>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(Task.FromResult(CertificateValidationResult.Success));
+                using var clientChain = new CertificateCollection();
+                clientChain.Add(client.Leaf);
+
+                using var channel = new UaSCUaBinaryTransportChannel(
+                    new TcpByteTransportFactory(telemetry),
+                    telemetry)
+                {
+                    OperationTimeout = 5000
+                };
+
+                Assert.That(
+                    async () => await channel.OpenAsync(
+                        endpointUrl,
+                        new TransportChannelSettings
+                        {
+                            Description = endpoint,
+                            Configuration = configuration,
+                            // the channel disposes the certificates of its settings.
+                            ClientCertificate = client.Leaf.AddRef(),
+                            ClientCertificateChain = clientChain.AddRef(),
+                            ServerCertificate = server.Leaf.AddRef(),
+                            CertificateValidator = validator.Object,
+                            NamespaceUris = new NamespaceTable(),
+                            Factory = EncodeableFactory.Create()
+                        },
+                        CancellationToken.None).ConfigureAwait(false),
+                    Throws.InstanceOf<ServiceResultException>());
+            }
+            finally
+            {
+                stop.Cancel();
+                tcpListener.Stop();
+                await fakeServer.ConfigureAwait(false);
+            }
+
+            lock (received)
+            {
+                Assert.That(received, Does.Contain(TcpMessageType.Hello2));
+                Assert.That(
+                    received.Where(type => (type & TcpMessageType.MessageTypeMask) == TcpMessageType.Open),
+                    Is.Empty,
+                    "the client sent OpenSecureChannel after a classic Acknowledge");
+            }
+        }
+
+        /// <summary>
+        /// Reads one message of the connection protocol and returns its type.
+        /// </summary>
+        private static async Task<uint> ReadMessageTypeAsync(NetworkStream stream, CancellationToken ct)
+        {
+            byte[] header = new byte[8];
+            await stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+            int size = (int)BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4));
+            byte[] body = new byte[size - 8];
+            await stream.ReadExactlyAsync(body, ct).ConfigureAwait(false);
+            return BinaryPrimitives.ReadUInt32LittleEndian(header);
+        }
+
         private static async Task<OpenResult> OpenAsync(
             CertificateSet server,
             CertificateSet client,
