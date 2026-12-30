@@ -25,15 +25,21 @@ class CatalogTests(unittest.TestCase):
             "| XREG-CTT-123 (negative) | reference | trial | error |",
             "| Test case | Requirement | Preconditions | Procedure | Expected result |",
             "| CIT-VIS-RobotIntent-02 | reference | setup | trial | observed |",
+            "| CIT-VIS-Events-01 | reference | setup | trial | observed |",
+            "| CIT-VIS-Images-01 | reference | setup | trial | observed |",
         ]
         rows = list(catalog.table_cases(lines))
         self.assertEqual([r["id"] for r in rows], [
-            "CTT-OU-WoTPubSub-Renderer-01", "XREG-CTT-123", "CIT-VIS-RobotIntent-02"])
+            "CTT-OU-WoTPubSub-Renderer-01", "XREG-CTT-123", "CIT-VIS-RobotIntent-02",
+            "CIT-VIS-Events-01", "CIT-VIS-Images-01"])
         self.assertEqual(rows[0]["rawId"], "CTT-OU-WoTPubSub-*Renderer*-01")
         self.assertTrue(rows[1]["negative"])
         self.assertEqual(rows[2]["columns"], 5)
-        self.assertEqual(rows[2]["units"], [])
-        self.assertEqual(rows[2]["roles"], ["Consumer"])
+        for case in rows[2:]:
+            self.assertEqual(case["units"], [])
+            self.assertEqual(case["roles"], ["Consumer"])
+        with self.assertRaisesRegex(ValueError, "Malformed"):
+            list(catalog.table_cases(lines + ["| CIT-VIS-Events-1 | reference | setup | trial | observed |"]))
         with self.assertRaisesRegex(ValueError, "Malformed"):
             list(catalog.table_cases(lines + ["| CTT-Unexpected-01 | reference | trial | observed |"]))
 

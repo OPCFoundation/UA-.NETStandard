@@ -16,40 +16,40 @@
     "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "9628cc7070241c3f567e6c599121d2352dc804f9"
   },
   "targetModels": {
-    "src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml": "88949ce60db7ccb2c23f77d498551f56a65deed4",
-    "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "b7a977739320dd41812f5f331907b0e758cd83e9",
-    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeSet2.xml": "63ebcedfe495e9745075d05f0ef798ae1a5f9f20",
-    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeIds.csv": "18de9766bcab95f7c651c6d8f81675ceab064e2b",
-    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.xml": "30ad6c186230d128bc2b61ca743394b50d13a9ba",
-    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.csv": "bd54f4420e0ce0959599dbb70cae129bee04015e",
-    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.xml": "259043e99d54342828f72466fd456038cdd0c883",
-    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.csv": "81eaa781f82b58382c63b6b2a741aaadde536788",
+    "src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml": "af9f7bc4928e3d7ec1e3797142654fe4aec1227e",
+    "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "7ae623b6f4426d7d3b4265ed15f80401edc8a9fe",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeSet2.xml": "adb1822fa4b6af11ebf6c97ec534ac997d428692",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeIds.csv": "9775511f2968cbe70abb732e3d262216b7d3ab65",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.xml": "a32fcb59f4268d6a2cc0625a15fd9c0404aa8b3a",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.csv": "6368939598a8ce77c359f8f74f8bbb57d203c7da",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.xml": "605fcc50c6f14329ff1092dd179050136a9ac2a1",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.csv": "d25c759a3b79f7736198b723efa2054bc5584806",
     "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "a94a7eb48c6f33e4c85c3ec4df935eb70015d06e",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "6d87faf73fd64cf223475961bf5f07eb585e9384",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "36c1189e4e35d3610da029469c102a4f5699f952"
   },
   "requiredArtifacts": {
     "ai-model-management": {
-      "model/Opc.Ua.AiModelManagement.NodeIds.csv": "6e96327506e227b82df498273ff2843a9acaec9d",
-      "model/Opc.Ua.AiModelManagement.Types.bsd": "c3f47ffb2353b621a573942b356e1cc464b071fc",
-      "model/Opc.Ua.AiModelManagement.Types.xsd": "129651d952b05f12c81d61b636218874c63b65a7"
+      "model/Opc.Ua.AiModelManagement.NodeIds.csv": "3839f750e427f177974d3eb423d3c348bc1ea21f",
+      "model/Opc.Ua.AiModelManagement.Types.bsd": "18c6ab2160b7416bf7c5ed664017e2c1bf11b4fe",
+      "model/Opc.Ua.AiModelManagement.Types.xsd": "7c4b703f5684a38aa0ea04886f1d1e14a73e7441"
     },
     "robot-intent": {
-      "model/Opc.Ua.RobotIntent.NodeIds.csv": "c7367fe3f9da2ffe0b09e3fad72217198449638d",
-      "model/Opc.Ua.RobotIntent.Types.bsd": "ed3599c8999725b4a30fc8a3db7959878bcee7f3",
-      "model/Opc.Ua.RobotIntent.Types.xsd": "88c0092ffee69b4c696ece039b34f5ff2d6b0e1d"
+      "model/Opc.Ua.RobotIntent.NodeIds.csv": "ed4b95ee05534262591a794d486a6ed3c455b5a0",
+      "model/Opc.Ua.RobotIntent.Types.bsd": "70e227a28804544f811b38aa9f925283d11d3c32",
+      "model/Opc.Ua.RobotIntent.Types.xsd": "f1c28dd6b59de3332e6a2baff0dab2981fa21104"
     },
     "vision": {
-      "model/Opc.Ua.Vision.Types.bsd": "3f9880efa5707dcffd7be003135187330319f7ca",
-      "model/Opc.Ua.Vision.Types.xsd": "b85739677d41dff9e30720b2d2e7b4f28611da79"
+      "model/Opc.Ua.Vision.Types.bsd": "5954605fb2592f85125b62d01882c71166c9807b",
+      "model/Opc.Ua.Vision.Types.xsd": "31b50986bdab55038e30802932a9d01a3aeb4752"
     },
     "openusd-binding": {
-      "model/Opc.Ua.OpenUsd.Types.bsd": "749729d4bb885ad4e903afd419e5124a6adbf100",
-      "model/Opc.Ua.OpenUsd.Types.xsd": "49126487c6f9434b90ccff8d6e18b8d03a7a2152"
+      "model/Opc.Ua.OpenUsd.Types.bsd": "e84ee3eb2952a8dd1309814795b0d74a9b2761f5",
+      "model/Opc.Ua.OpenUsd.Types.xsd": "775f69cccecdcd97bce6983e1d8e50a46f7fcfff"
     },
     "openusd-scene": {
-      "model/Opc.Ua.OpenUsdScene.Types.bsd": "c964c0649e505539cb4edd16139d5f7c4609cc0e",
-      "model/Opc.Ua.OpenUsdScene.Types.xsd": "df842210c72e5263616a775002037d97fac667f6"
+      "model/Opc.Ua.OpenUsdScene.Types.bsd": "e72d38fd767ca9b16b8f3733f031a7ee00124576",
+      "model/Opc.Ua.OpenUsdScene.Types.xsd": "9b0f6269fbe6510f6693edcc479593a84db9c6b0"
     },
     "xregistry": {
       "model/Opc.Ua.XRegistry.NodeIds.csv": "216fafc569fbd83c5e01eced39a882b3f336ca0a",
@@ -71,37 +71,39 @@
     "ai-model-management": {
       "document": "OPC 12001-1",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+      "commit": "c20a51ec2cac97f71e7024294e335587203e193f",
       "path": "source/ai-model-management/ctt-tests.md",
-      "blob": "a81fba2bd76b89fab12a2acb2466846e59e25f89",
-      "sha256": "17798b5ed857c6c72cc6e86163ef456ac6e35fc7e6a702b7bd389b6b5e5e2d9f",
+      "blob": "6cae02e9c94a1d5810d6caed5451b7bb34a3e0eb",
+      "sha256": "71f30ecc2652061fbdb2abf49b276b9a63fa57d706a78e6a5fbf4aee5f327a6b",
       "count": 140,
       "supplements": {
         "CTT-AI-Learning-Promotion-01": [
-          321,
-          322,
-          323
+          370,
+          371,
+          372,
+          373,
+          374
         ],
         "CTT-AI-Invoke-11": [
-          428,
-          429,
-          430,
-          431,
-          432
+          513,
+          514,
+          515,
+          516,
+          517
         ],
         "CTT-AI-InvokeAsync-10": [
-          428,
-          429,
-          430,
-          431,
-          432
+          513,
+          514,
+          515,
+          516,
+          517
         ]
       },
       "controls": [
         {
           "lines": [
-            83,
-            83
+            85,
+            85
           ],
           "cases": [
             "CTT-AI-Transfer-01"
@@ -109,8 +111,8 @@
         },
         {
           "lines": [
-            97,
-            97
+            99,
+            99
           ],
           "cases": [
             "CTT-AI-Federation-15",
@@ -119,8 +121,18 @@
         },
         {
           "lines": [
-            204,
-            204
+            245,
+            245
+          ],
+          "cases": [
+            "CTT-AI-Base-05",
+            "CTT-AI-Base-06"
+          ]
+        },
+        {
+          "lines": [
+            247,
+            247
           ],
           "cases": [
             "CTT-AI-Base-06"
@@ -128,8 +140,18 @@
         },
         {
           "lines": [
-            313,
-            325
+            323,
+            323
+          ],
+          "cases": [
+            "CTT-AI-Learning-Training-01",
+            "CTT-AI-Learning-Training-02"
+          ]
+        },
+        {
+          "lines": [
+            345,
+            345
           ],
           "cases": [
             "CTT-AI-Learning-Promotion-01",
@@ -142,8 +164,22 @@
         },
         {
           "lines": [
-            353,
-            353
+            362,
+            376
+          ],
+          "cases": [
+            "CTT-AI-Learning-Promotion-01",
+            "CTT-AI-Learning-Promotion-02",
+            "CTT-AI-Learning-Promotion-03",
+            "CTT-AI-Learning-Promotion-04",
+            "CTT-AI-Learning-Promotion-05",
+            "CTT-AI-Learning-Promotion-06"
+          ]
+        },
+        {
+          "lines": [
+            404,
+            404
           ],
           "cases": [
             "CTT-AI-Transfer-05",
@@ -152,8 +188,39 @@
         },
         {
           "lines": [
-            363,
-            363
+            406,
+            410
+          ],
+          "cases": [
+            "CTT-AI-Invoke-01",
+            "CTT-AI-Invoke-02",
+            "CTT-AI-Invoke-03",
+            "CTT-AI-Invoke-04",
+            "CTT-AI-Invoke-05",
+            "CTT-AI-Invoke-06",
+            "CTT-AI-Invoke-07",
+            "CTT-AI-Invoke-08",
+            "CTT-AI-Invoke-09",
+            "CTT-AI-Invoke-10",
+            "CTT-AI-Invoke-11",
+            "CTT-AI-Invoke-12",
+            "CTT-AI-InvokeAsync-01",
+            "CTT-AI-InvokeAsync-02",
+            "CTT-AI-InvokeAsync-03",
+            "CTT-AI-InvokeAsync-04",
+            "CTT-AI-InvokeAsync-05",
+            "CTT-AI-InvokeAsync-06",
+            "CTT-AI-InvokeAsync-07",
+            "CTT-AI-InvokeAsync-08",
+            "CTT-AI-InvokeAsync-09",
+            "CTT-AI-InvokeAsync-10",
+            "CTT-AI-InvokeAsync-11"
+          ]
+        },
+        {
+          "lines": [
+            416,
+            416
           ],
           "cases": [
             "CTT-AiModelManagement-12"
@@ -161,8 +228,44 @@
         },
         {
           "lines": [
-            384,
-            384
+            420,
+            436
+          ],
+          "cases": [
+            "CTT-AI-Invoke-04",
+            "CTT-AI-Invoke-05",
+            "CTT-AI-Invoke-07",
+            "CTT-AI-Invoke-11",
+            "CTT-AI-InvokeAsync-02",
+            "CTT-AI-InvokeAsync-10",
+            "CTT-AI-InvokeAsync-11"
+          ]
+        },
+        {
+          "lines": [
+            440,
+            444
+          ],
+          "cases": [
+            "CTT-AI-Invoke-09",
+            "CTT-AI-InvokeAsync-06",
+            "CTT-AI-Transfer-11"
+          ]
+        },
+        {
+          "lines": [
+            446,
+            446
+          ],
+          "cases": [
+            "CTT-AI-Invoke-01",
+            "CTT-AI-Invoke-09"
+          ]
+        },
+        {
+          "lines": [
+            467,
+            467
           ],
           "cases": [
             "CTT-AI-Invoke-07",
@@ -171,8 +274,8 @@
         },
         {
           "lines": [
-            392,
-            392
+            475,
+            475
           ],
           "cases": [
             "CTT-AI-InvokeAsync-01",
@@ -190,8 +293,8 @@
         },
         {
           "lines": [
-            416,
-            432
+            501,
+            517
           ],
           "cases": [
             "CTT-AI-Invoke-11",
@@ -200,8 +303,8 @@
         },
         {
           "lines": [
-            440,
-            440
+            525,
+            525
           ],
           "cases": [
             "CTT-AI-Transfer-02"
@@ -209,8 +312,67 @@
         },
         {
           "lines": [
-            513,
-            515
+            527,
+            531
+          ],
+          "cases": [
+            "CTT-AI-Transfer-02"
+          ]
+        },
+        {
+          "lines": [
+            533,
+            533
+          ],
+          "cases": [
+            "CTT-AI-Transfer-02",
+            "CTT-AI-Transfer-05",
+            "CTT-AI-Transfer-07",
+            "CTT-AI-Transfer-10"
+          ]
+        },
+        {
+          "lines": [
+            555,
+            564
+          ],
+          "cases": [
+            "CTT-AI-Transfer-11"
+          ]
+        },
+        {
+          "lines": [
+            578,
+            583
+          ],
+          "cases": [
+            "CTT-AI-Federation-04",
+            "CTT-AI-Federation-05"
+          ]
+        },
+        {
+          "lines": [
+            585,
+            590
+          ],
+          "cases": [
+            "CTT-AI-Federation-06",
+            "CTT-AI-Federation-10"
+          ]
+        },
+        {
+          "lines": [
+            614,
+            614
+          ],
+          "cases": [
+            "CTT-AI-Federation-15"
+          ]
+        },
+        {
+          "lines": [
+            635,
+            641
           ],
           "cases": [
             "CTT-AI-Residency-06"
@@ -218,8 +380,18 @@
         },
         {
           "lines": [
-            544,
-            554
+            649,
+            653
+          ],
+          "cases": [
+            "CTT-AI-Catalog-03",
+            "CTT-AI-Catalog-04"
+          ]
+        },
+        {
+          "lines": [
+            674,
+            676
           ],
           "cases": [
             "CTT-AI-Import-01",
@@ -238,52 +410,56 @@
             "CTT-AI-Import-14",
             "CTT-AI-Import-15"
           ]
-        }
-      ],
-      "indexSha256": "a8abb6618bffbe80a6a68e9f4b23a4f5d4e70b919f8e41396ee78c723b18b6c6"
-    },
-    "robot-intent": {
-      "document": "OPC 12001-2",
-      "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
-      "path": "source/robot-intent/ctt-tests.md",
-      "blob": "fd396f9458dcfbbfec4740a83d24f191b8f52f41",
-      "sha256": "b3fe34bbc801f2902b3403b878f6f34097fb6ae3d724937d1250c40f040d468a",
-      "count": 325,
-      "controls": [
+        },
         {
           "lines": [
-            113,
-            119
+            678,
+            688
           ],
           "cases": [
-            "CTT-RobotIntent-01",
-            "CTT-RobotIntent-02",
-            "CTT-RobotIntent-03",
-            "CTT-RobotIntent-04",
-            "CTT-RobotIntent-05",
-            "CTT-RobotIntent-06",
-            "CTT-RobotIntent-07",
-            "CTT-RobotIntent-08",
-            "CTT-RobotIntent-DataTypes-01",
-            "CTT-RobotIntent-DataTypes-02",
-            "CTT-RobotIntent-DataTypes-03",
-            "CTT-RobotIntent-DataTypes-04",
-            "CTT-RobotIntent-DataTypes-05",
-            "CTT-RobotIntent-DataTypes-06",
-            "CTT-RobotIntent-Events-01",
-            "CTT-RobotIntent-Events-02",
-            "CTT-RobotIntent-Events-03",
-            "CTT-RobotIntent-Events-04",
-            "CTT-RobotIntent-ReferenceTypes-01",
-            "CTT-RobotIntent-ReferenceTypes-02",
-            "CTT-RobotIntent-ReferenceTypes-03"
+            "CTT-AI-Import-01",
+            "CTT-AI-Import-02",
+            "CTT-AI-Import-03",
+            "CTT-AI-Import-04",
+            "CTT-AI-Import-05",
+            "CTT-AI-Import-06",
+            "CTT-AI-Import-07",
+            "CTT-AI-Import-08",
+            "CTT-AI-Import-09",
+            "CTT-AI-Import-10",
+            "CTT-AI-Import-11",
+            "CTT-AI-Import-12",
+            "CTT-AI-Import-13",
+            "CTT-AI-Import-14",
+            "CTT-AI-Import-15"
           ]
         },
         {
           "lines": [
-            202,
-            202
+            712,
+            712
+          ],
+          "cases": [
+            "CTT-AI-Import-12",
+            "CTT-AI-Import-15"
+          ]
+        }
+      ],
+      "indexSha256": "619e612b4edada408fb9cb0d3723adfce00d3a30f1f8accf7c48fed1ce6b6421"
+    },
+    "robot-intent": {
+      "document": "OPC 12001-2",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "c20a51ec2cac97f71e7024294e335587203e193f",
+      "path": "source/robot-intent/ctt-tests.md",
+      "blob": "96596b2a4d74ffc9bdc8c82de7b5889e7aec6558",
+      "sha256": "e592fd3a4cbe663dd931c01abb91d49517c4bc3fcbd6bb91a3b6898c0e96d71a",
+      "count": 344,
+      "controls": [
+        {
+          "lines": [
+            58,
+            58
           ],
           "cases": [
             "CTT-RI-Base-01",
@@ -347,13 +523,395 @@
             "CTT-RI-Base-59",
             "CTT-RI-Base-60",
             "CTT-RI-Base-61",
-            "CTT-RI-Base-62"
+            "CTT-RI-Base-62",
+            "CTT-RI-Base-63",
+            "CTT-RI-Base-64",
+            "CTT-RI-Base-65",
+            "CTT-RI-Blending-01",
+            "CTT-RI-Blending-02",
+            "CTT-RI-Blending-03",
+            "CTT-RI-Description-01",
+            "CTT-RI-Description-02",
+            "CTT-RI-Description-03",
+            "CTT-RI-Events-01",
+            "CTT-RI-Events-02",
+            "CTT-RI-Events-03",
+            "CTT-RI-Events-04",
+            "CTT-RI-Events-05",
+            "CTT-RI-Events-06",
+            "CTT-RI-Events-07",
+            "CTT-RI-Events-08",
+            "CTT-RI-Events-09",
+            "CTT-RI-Force-01",
+            "CTT-RI-Force-02",
+            "CTT-RI-Force-03",
+            "CTT-RI-Force-04",
+            "CTT-RI-Force-05",
+            "CTT-RI-Force-06",
+            "CTT-RI-Force-07",
+            "CTT-RI-Force-08",
+            "CTT-RI-Force-09",
+            "CTT-RI-Grasp-01",
+            "CTT-RI-Grasp-02",
+            "CTT-RI-Grasp-03",
+            "CTT-RI-Grasp-04",
+            "CTT-RI-Grasp-05",
+            "CTT-RI-Grasp-06",
+            "CTT-RI-Grasp-07",
+            "CTT-RI-Interop-40010-01",
+            "CTT-RI-Interop-40010-02",
+            "CTT-RI-Interop-40010-03",
+            "CTT-RI-Interop-40010-04",
+            "CTT-RI-Interop-40010-05",
+            "CTT-RI-Interop-40010-06",
+            "CTT-RI-Interop-40010-07",
+            "CTT-RI-Interop-Vision-01",
+            "CTT-RI-Interop-Vision-02",
+            "CTT-RI-Interop-Vision-03",
+            "CTT-RI-Interop-Vision-04",
+            "CTT-RI-Interop-Vision-05",
+            "CTT-RI-Interop-Vision-06",
+            "CTT-RI-Interop-Vision-07",
+            "CTT-RI-Interop-Vision-08",
+            "CTT-RI-Mission-01",
+            "CTT-RI-Mission-02",
+            "CTT-RI-Mission-03",
+            "CTT-RI-Mission-04",
+            "CTT-RI-Mission-05",
+            "CTT-RI-Mission-06",
+            "CTT-RI-Mission-07",
+            "CTT-RI-Mission-08",
+            "CTT-RI-Mission-09",
+            "CTT-RI-Mission-10",
+            "CTT-RI-Mission-11",
+            "CTT-RI-Mission-12",
+            "CTT-RI-Mission-13",
+            "CTT-RI-Mission-14",
+            "CTT-RI-Mission-15",
+            "CTT-RI-Mission-16",
+            "CTT-RI-Mission-17",
+            "CTT-RI-Mission-18",
+            "CTT-RI-Mission-19",
+            "CTT-RI-Mission-20",
+            "CTT-RI-Mission-21",
+            "CTT-RI-Mission-22",
+            "CTT-RI-Mission-23",
+            "CTT-RI-Mission-24",
+            "CTT-RI-Mission-25",
+            "CTT-RI-Mission-26",
+            "CTT-RI-Mission-Branching-01",
+            "CTT-RI-Mission-Branching-02",
+            "CTT-RI-Mission-Branching-03",
+            "CTT-RI-Mission-Branching-04",
+            "CTT-RI-Mission-Branching-05",
+            "CTT-RI-Mission-Branching-06",
+            "CTT-RI-Mission-Branching-07",
+            "CTT-RI-Mission-Branching-08",
+            "CTT-RI-Mission-Branching-09",
+            "CTT-RI-Mission-Branching-10",
+            "CTT-RI-Mission-Branching-11",
+            "CTT-RI-Mission-Branching-12",
+            "CTT-RI-Mission-Branching-13",
+            "CTT-RI-Mission-Branching-14",
+            "CTT-RI-Mission-Branching-15",
+            "CTT-RI-Mission-Branching-16",
+            "CTT-RI-Mission-Branching-17",
+            "CTT-RI-Mission-Branching-18",
+            "CTT-RI-Mission-Branching-19",
+            "CTT-RI-Mission-Branching-20",
+            "CTT-RI-Mission-Branching-21",
+            "CTT-RI-Mission-Branching-22",
+            "CTT-RI-Mission-Horizon-01",
+            "CTT-RI-Mission-Horizon-02",
+            "CTT-RI-Mission-Horizon-03",
+            "CTT-RI-Mission-Horizon-04",
+            "CTT-RI-Mission-Horizon-05",
+            "CTT-RI-Mission-Horizon-06",
+            "CTT-RI-Mission-Horizon-07",
+            "CTT-RI-Mission-Horizon-08",
+            "CTT-RI-Mission-Horizon-09",
+            "CTT-RI-Mission-Horizon-10",
+            "CTT-RI-Mission-Horizon-11",
+            "CTT-RI-Mission-Horizon-12",
+            "CTT-RI-Mission-Horizon-13",
+            "CTT-RI-Mission-Horizon-14",
+            "CTT-RI-Mission-Horizon-15",
+            "CTT-RI-Mission-Horizon-16",
+            "CTT-RI-Mission-Horizon-17",
+            "CTT-RI-Mission-Horizon-18",
+            "CTT-RI-Motion-Circular-01",
+            "CTT-RI-Motion-Circular-02",
+            "CTT-RI-Motion-Circular-03",
+            "CTT-RI-Motion-Circular-04",
+            "CTT-RI-Motion-Joint-01",
+            "CTT-RI-Motion-Joint-02",
+            "CTT-RI-Motion-Joint-03",
+            "CTT-RI-Motion-Joint-04",
+            "CTT-RI-Motion-Joint-05",
+            "CTT-RI-Motion-Linear-01",
+            "CTT-RI-Motion-Linear-02",
+            "CTT-RI-Motion-Linear-03",
+            "CTT-RI-Motion-Linear-04",
+            "CTT-RI-Output-01",
+            "CTT-RI-Output-02",
+            "CTT-RI-Output-03",
+            "CTT-RI-Output-04",
+            "CTT-RI-Path-01",
+            "CTT-RI-Path-02",
+            "CTT-RI-Path-03",
+            "CTT-RI-Pause-01",
+            "CTT-RI-Pause-02",
+            "CTT-RI-Pause-03",
+            "CTT-RI-Pause-04",
+            "CTT-RI-Pause-05",
+            "CTT-RI-Pause-06",
+            "CTT-RI-PickPlace-01",
+            "CTT-RI-PickPlace-02",
+            "CTT-RI-PickPlace-03",
+            "CTT-RI-PickPlace-04",
+            "CTT-RI-Process-ArcWeld-01",
+            "CTT-RI-Process-ArcWeld-02",
+            "CTT-RI-Process-ArcWeld-03",
+            "CTT-RI-Process-ArcWeld-04",
+            "CTT-RI-Process-ArcWeld-05",
+            "CTT-RI-Process-ArcWeld-06",
+            "CTT-RI-Process-ArcWeld-07",
+            "CTT-RI-Process-Dispense-01",
+            "CTT-RI-Process-Dispense-02",
+            "CTT-RI-Process-Dispense-03",
+            "CTT-RI-Process-Dispense-04",
+            "CTT-RI-Process-Dispense-05",
+            "CTT-RI-Process-Dispense-06",
+            "CTT-RI-Process-Fasten-01",
+            "CTT-RI-Process-Fasten-02",
+            "CTT-RI-Process-Fasten-03",
+            "CTT-RI-Process-Fasten-04",
+            "CTT-RI-Process-Fasten-05",
+            "CTT-RI-Process-Fasten-06",
+            "CTT-RI-Process-Palletise-01",
+            "CTT-RI-Process-Palletise-02",
+            "CTT-RI-Process-Palletise-03",
+            "CTT-RI-Process-Palletise-04",
+            "CTT-RI-Process-Palletise-05",
+            "CTT-RI-Process-Palletise-06",
+            "CTT-RI-Process-SpotWeld-01",
+            "CTT-RI-Process-SpotWeld-02",
+            "CTT-RI-Process-SpotWeld-03",
+            "CTT-RI-Process-SurfaceFinish-01",
+            "CTT-RI-Process-SurfaceFinish-02",
+            "CTT-RI-Process-SurfaceFinish-03",
+            "CTT-RI-Process-SurfaceFinish-04",
+            "CTT-RI-Process-SurfaceFinish-05",
+            "CTT-RI-Process-SurfaceFinish-06",
+            "CTT-RI-Process-SurfaceFinish-07",
+            "CTT-RI-Program-01",
+            "CTT-RI-Program-02",
+            "CTT-RI-Program-03",
+            "CTT-RI-Queue-01",
+            "CTT-RI-Queue-02",
+            "CTT-RI-Queue-03",
+            "CTT-RI-Queue-04",
+            "CTT-RI-RealTimeChannel-01",
+            "CTT-RI-RealTimeChannel-02",
+            "CTT-RI-RealTimeChannel-03",
+            "CTT-RI-RealTimeChannel-04",
+            "CTT-RI-RealTimeChannel-05",
+            "CTT-RI-RealTimeChannel-06",
+            "CTT-RI-RealTimeChannel-07",
+            "CTT-RI-RealTimeChannel-08",
+            "CTT-RI-RealTimeChannel-09",
+            "CTT-RI-RealTimeChannel-10",
+            "CTT-RI-RealTimeChannel-11",
+            "CTT-RI-RealTimeChannel-12",
+            "CTT-RI-RealTimeChannel-13",
+            "CTT-RI-RealTimeChannel-14",
+            "CTT-RI-RealTimeChannel-15",
+            "CTT-RI-RealTimeChannel-16",
+            "CTT-RI-RealTimeChannel-17",
+            "CTT-RI-RealTimeChannel-18",
+            "CTT-RI-RealTimeChannel-19",
+            "CTT-RI-RealTimeChannel-20",
+            "CTT-RI-RealTimeChannel-21",
+            "CTT-RI-RealTimeChannel-22",
+            "CTT-RI-RealTimeChannel-23",
+            "CTT-RI-RealTimeChannel-24",
+            "CTT-RI-RealTimeChannel-25",
+            "CTT-RI-RealTimeChannel-26",
+            "CTT-RI-Retry-01",
+            "CTT-RI-Retry-02",
+            "CTT-RI-Retry-03",
+            "CTT-RI-Retry-04",
+            "CTT-RI-Retry-05",
+            "CTT-RI-Retry-06",
+            "CTT-RI-Retry-07",
+            "CTT-RI-Retry-08",
+            "CTT-RI-Retry-09",
+            "CTT-RI-Retry-10",
+            "CTT-RI-Retry-11",
+            "CTT-RI-Safety-01",
+            "CTT-RI-Safety-02",
+            "CTT-RI-Safety-03",
+            "CTT-RI-Safety-04",
+            "CTT-RI-Safety-05",
+            "CTT-RI-Safety-06",
+            "CTT-RI-Safety-07",
+            "CTT-RI-Safety-08",
+            "CTT-RI-ToolChange-01",
+            "CTT-RI-ToolChange-02",
+            "CTT-RI-ToolChange-03",
+            "CTT-RI-ToolChange-04",
+            "CTT-RI-Trajectory-01",
+            "CTT-RI-Trajectory-02",
+            "CTT-RI-Trajectory-03",
+            "CTT-RI-Trajectory-04",
+            "CTT-RI-Trajectory-05",
+            "CTT-RI-Trajectory-06",
+            "CTT-RI-Trajectory-07",
+            "CTT-RI-Trajectory-08",
+            "CTT-RI-Trajectory-09",
+            "CTT-RI-Trajectory-10",
+            "CTT-RI-Trajectory-11",
+            "CTT-RI-Trajectory-12",
+            "CTT-RI-Trajectory-13",
+            "CTT-RI-Trajectory-14",
+            "CTT-RI-Trajectory-15",
+            "CTT-RI-Trajectory-16",
+            "CTT-RI-Wait-01",
+            "CTT-RI-Wait-02",
+            "CTT-RI-Wait-03",
+            "CTT-RI-Wait-04",
+            "CTT-RI-Wait-05",
+            "CTT-RI-Wait-06",
+            "CTT-RI-Wait-07",
+            "CTT-RI-Wait-08",
+            "CTT-RI-Wait-09"
           ]
         },
         {
           "lines": [
-            204,
-            209
+            117,
+            123
+          ],
+          "cases": [
+            "CTT-RobotIntent-01",
+            "CTT-RobotIntent-02",
+            "CTT-RobotIntent-03",
+            "CTT-RobotIntent-04",
+            "CTT-RobotIntent-05",
+            "CTT-RobotIntent-06",
+            "CTT-RobotIntent-07",
+            "CTT-RobotIntent-08",
+            "CTT-RobotIntent-DataTypes-01",
+            "CTT-RobotIntent-DataTypes-02",
+            "CTT-RobotIntent-DataTypes-03",
+            "CTT-RobotIntent-DataTypes-04",
+            "CTT-RobotIntent-DataTypes-05",
+            "CTT-RobotIntent-DataTypes-06",
+            "CTT-RobotIntent-Events-01",
+            "CTT-RobotIntent-Events-02",
+            "CTT-RobotIntent-Events-03",
+            "CTT-RobotIntent-Events-04",
+            "CTT-RobotIntent-ReferenceTypes-01",
+            "CTT-RobotIntent-ReferenceTypes-02",
+            "CTT-RobotIntent-ReferenceTypes-03"
+          ]
+        },
+        {
+          "lines": [
+            206,
+            206
+          ],
+          "cases": [
+            "CTT-RI-Base-01",
+            "CTT-RI-Base-02",
+            "CTT-RI-Base-03",
+            "CTT-RI-Base-04",
+            "CTT-RI-Base-05",
+            "CTT-RI-Base-06",
+            "CTT-RI-Base-07",
+            "CTT-RI-Base-08",
+            "CTT-RI-Base-09",
+            "CTT-RI-Base-10",
+            "CTT-RI-Base-11",
+            "CTT-RI-Base-12",
+            "CTT-RI-Base-13",
+            "CTT-RI-Base-14",
+            "CTT-RI-Base-15",
+            "CTT-RI-Base-16",
+            "CTT-RI-Base-17",
+            "CTT-RI-Base-18",
+            "CTT-RI-Base-19",
+            "CTT-RI-Base-20",
+            "CTT-RI-Base-21",
+            "CTT-RI-Base-22",
+            "CTT-RI-Base-23",
+            "CTT-RI-Base-24",
+            "CTT-RI-Base-25",
+            "CTT-RI-Base-26",
+            "CTT-RI-Base-27",
+            "CTT-RI-Base-28",
+            "CTT-RI-Base-29",
+            "CTT-RI-Base-30",
+            "CTT-RI-Base-31",
+            "CTT-RI-Base-32",
+            "CTT-RI-Base-33",
+            "CTT-RI-Base-34",
+            "CTT-RI-Base-35",
+            "CTT-RI-Base-36",
+            "CTT-RI-Base-37",
+            "CTT-RI-Base-38",
+            "CTT-RI-Base-39",
+            "CTT-RI-Base-40",
+            "CTT-RI-Base-41",
+            "CTT-RI-Base-42",
+            "CTT-RI-Base-43",
+            "CTT-RI-Base-44",
+            "CTT-RI-Base-45",
+            "CTT-RI-Base-46",
+            "CTT-RI-Base-47",
+            "CTT-RI-Base-48",
+            "CTT-RI-Base-49",
+            "CTT-RI-Base-50",
+            "CTT-RI-Base-51",
+            "CTT-RI-Base-52",
+            "CTT-RI-Base-53",
+            "CTT-RI-Base-54",
+            "CTT-RI-Base-55",
+            "CTT-RI-Base-56",
+            "CTT-RI-Base-57",
+            "CTT-RI-Base-58",
+            "CTT-RI-Base-59",
+            "CTT-RI-Base-60",
+            "CTT-RI-Base-61",
+            "CTT-RI-Base-62",
+            "CTT-RI-Base-63",
+            "CTT-RI-Base-64",
+            "CTT-RI-Base-65"
+          ]
+        },
+        {
+          "lines": [
+            208,
+            208
+          ],
+          "cases": [
+            "CTT-RI-Base-12"
+          ]
+        },
+        {
+          "lines": [
+            210,
+            210
+          ],
+          "cases": [
+            "CTT-RI-Base-30",
+            "CTT-RI-Mission-05"
+          ]
+        },
+        {
+          "lines": [
+            212,
+            217
           ],
           "cases": [
             "CTT-RI-Base-51"
@@ -361,29 +919,83 @@
         },
         {
           "lines": [
-            814,
-            816
+            845,
+            847
           ],
           "cases": [
             "CTT-RI-Mission-06"
           ]
+        },
+        {
+          "lines": [
+            849,
+            849
+          ],
+          "cases": [
+            "CTT-RI-Mission-26",
+            "CTT-RI-Mission-Branching-21"
+          ]
+        },
+        {
+          "lines": [
+            851,
+            851
+          ],
+          "cases": [
+            "CTT-RI-Mission-21"
+          ]
+        },
+        {
+          "lines": [
+            892,
+            894
+          ],
+          "cases": [
+            "CTT-RI-Mission-Horizon-01",
+            "CTT-RI-Mission-Horizon-02",
+            "CTT-RI-Mission-Horizon-03",
+            "CTT-RI-Mission-Horizon-04",
+            "CTT-RI-Mission-Horizon-05",
+            "CTT-RI-Mission-Horizon-06",
+            "CTT-RI-Mission-Horizon-07",
+            "CTT-RI-Mission-Horizon-08",
+            "CTT-RI-Mission-Horizon-09",
+            "CTT-RI-Mission-Horizon-10",
+            "CTT-RI-Mission-Horizon-11",
+            "CTT-RI-Mission-Horizon-12",
+            "CTT-RI-Mission-Horizon-13",
+            "CTT-RI-Mission-Horizon-14",
+            "CTT-RI-Mission-Horizon-15",
+            "CTT-RI-Mission-Horizon-16",
+            "CTT-RI-Mission-Horizon-17",
+            "CTT-RI-Mission-Horizon-18"
+          ]
+        },
+        {
+          "lines": [
+            931,
+            931
+          ],
+          "cases": [
+            "CTT-RI-Mission-Branching-17"
+          ]
         }
       ],
-      "indexSha256": "cb82d4ef5c8cf0d6c7975563a1f831a5ac197dbe7e0ed1b34ee84a06ac00189c"
+      "indexSha256": "4434170a545640c5c8a4e6757f21de7ea7dfa2d3697766896fc7c833deedf00e"
     },
     "vision": {
       "document": "OPC 12001-3",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+      "commit": "c20a51ec2cac97f71e7024294e335587203e193f",
       "path": "source/vision/ctt-tests.md",
-      "blob": "ae2acc1ba221c07a11056f40c43201d8ee1545f0",
-      "sha256": "175c1133e518c24a573b7f105b572f974a11f752778e3c811cc055cd93e3eaa4",
-      "count": 190,
+      "blob": "7460382175202c7013ccbe52711bd1d46c22df96",
+      "sha256": "6bfd21c636e0aa137a26531d592eb611efe707fbf55d9ce1e60ee7687052402b",
+      "count": 197,
       "controls": [
         {
           "lines": [
-            457,
-            457
+            483,
+            483
           ],
           "cases": [
             "CTT-VIS-Inference-OnServer-04",
@@ -394,8 +1006,30 @@
         },
         {
           "lines": [
-            459,
-            459
+            485,
+            485
+          ],
+          "cases": [
+            "CTT-VIS-Inference-OnServer-01",
+            "CTT-VIS-Inference-OnServer-02",
+            "CTT-VIS-Inference-OnServer-03",
+            "CTT-VIS-Inference-OnServer-04",
+            "CTT-VIS-Inference-OnServer-05",
+            "CTT-VIS-Inference-OnServer-06",
+            "CTT-VIS-Inference-OnServer-07",
+            "CTT-VIS-Inference-OnServer-08",
+            "CTT-VIS-Inference-OnServer-09",
+            "CTT-VIS-Inference-OnServer-10",
+            "CTT-VIS-Inference-OnServer-11",
+            "CTT-VIS-Inference-OnServer-12",
+            "CTT-VIS-Inference-OnServer-13",
+            "CTT-VIS-Inference-OnServer-14"
+          ]
+        },
+        {
+          "lines": [
+            487,
+            487
           ],
           "cases": [
             "CTT-VIS-Inference-OnServer-13",
@@ -404,8 +1038,8 @@
         },
         {
           "lines": [
-            490,
-            490
+            489,
+            491
           ],
           "cases": [
             "CTT-VIS-Inference-OffServer-01",
@@ -432,30 +1066,60 @@
         },
         {
           "lines": [
-            600,
-            624
+            518,
+            518
           ],
           "cases": [
+            "CTT-VIS-Inference-OffServer-01",
+            "CTT-VIS-Inference-OffServer-02",
+            "CTT-VIS-Inference-OffServer-03",
+            "CTT-VIS-Inference-OffServer-04",
+            "CTT-VIS-Inference-OffServer-05",
+            "CTT-VIS-Inference-OffServer-06",
+            "CTT-VIS-Inference-OnServer-01",
+            "CTT-VIS-Inference-OnServer-02",
+            "CTT-VIS-Inference-OnServer-03",
+            "CTT-VIS-Inference-OnServer-04",
+            "CTT-VIS-Inference-OnServer-05",
+            "CTT-VIS-Inference-OnServer-06",
+            "CTT-VIS-Inference-OnServer-07",
+            "CTT-VIS-Inference-OnServer-08",
+            "CTT-VIS-Inference-OnServer-09",
+            "CTT-VIS-Inference-OnServer-10",
+            "CTT-VIS-Inference-OnServer-11",
+            "CTT-VIS-Inference-OnServer-12",
+            "CTT-VIS-Inference-OnServer-13",
+            "CTT-VIS-Inference-OnServer-14"
+          ]
+        },
+        {
+          "lines": [
+            628,
+            654
+          ],
+          "cases": [
+            "CIT-VIS-Events-01",
+            "CIT-VIS-Images-01",
             "CIT-VIS-RobotIntent-01",
             "CIT-VIS-RobotIntent-02"
           ]
         }
       ],
-      "indexSha256": "5de231f2813ffccd8e34f3c41bfd3aa6ee379fa86b3cf35cc9a5c014b89235ad"
+      "indexSha256": "32b172317684b1ab117b3b52e3f2d30fe4c11c8e70af3ffab07e3e01b00b88d4"
     },
     "openusd-binding": {
       "document": "OPC 12000-1",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+      "commit": "c20a51ec2cac97f71e7024294e335587203e193f",
       "path": "source/openusd-binding/ctt-tests.md",
-      "blob": "6917e36b346d1266a300546e5ddad8b0a3637af8",
-      "sha256": "801855e633e551a5d744ab4451e70b8e7a85d636f3722817b661b96a86373d08",
+      "blob": "aeb8869647273594dddd76f9b06fc1174d83f7b7",
+      "sha256": "3ce01764dec9842d89c4a3af0dc9be44ab8dc54ff3d2e1eae9b3ff5cde7112e2",
       "count": 243,
       "controls": [
         {
           "lines": [
-            58,
-            58
+            67,
+            67
           ],
           "cases": [
             "CTT-OU-PubSub-Descriptor-01",
@@ -479,8 +1143,26 @@
         },
         {
           "lines": [
-            246,
-            246
+            69,
+            69
+          ],
+          "cases": [
+            "CTT-OU-PubSub-Descriptor-01"
+          ]
+        },
+        {
+          "lines": [
+            201,
+            205
+          ],
+          "cases": [
+            "CTT-OU-PathInvalidation-02"
+          ]
+        },
+        {
+          "lines": [
+            265,
+            265
           ],
           "cases": [
             "CTT-OU-Conversion-Transform-01",
@@ -508,8 +1190,8 @@
         },
         {
           "lines": [
-            359,
-            359
+            378,
+            378
           ],
           "cases": [
             "CTT-OU-History-01",
@@ -531,8 +1213,42 @@
         },
         {
           "lines": [
-            415,
-            415
+            380,
+            382
+          ],
+          "cases": [
+            "CTT-OU-History-01",
+            "CTT-OU-History-02",
+            "CTT-OU-History-03",
+            "CTT-OU-History-04",
+            "CTT-OU-History-05",
+            "CTT-OU-History-06",
+            "CTT-OU-History-07",
+            "CTT-OU-History-08",
+            "CTT-OU-History-09",
+            "CTT-OU-History-10",
+            "CTT-OU-History-11",
+            "CTT-OU-History-12",
+            "CTT-OU-History-13",
+            "CTT-OU-History-14",
+            "CTT-OU-History-15"
+          ]
+        },
+        {
+          "lines": [
+            408,
+            408
+          ],
+          "cases": [
+            "CTT-OU-Command-06",
+            "CTT-OU-Command-07",
+            "CTT-OU-Command-08"
+          ]
+        },
+        {
+          "lines": [
+            440,
+            440
           ],
           "cases": [
             "CTT-OU-Composition-01",
@@ -555,8 +1271,8 @@
         },
         {
           "lines": [
-            459,
-            459
+            484,
+            484
           ],
           "cases": [
             "CTT-OU-CrossServerComposition-01",
@@ -576,43 +1292,43 @@
           ]
         }
       ],
-      "indexSha256": "872465f49e5d7d871bc8f2b58fbdaa589fd45261810536b64d17f60e918c0abc"
+      "indexSha256": "9dec82526edf7ae00af065edac6b52bbbf03246559b228e457a649abd77197fa"
     },
     "openusd-scene": {
       "document": "OPC 12000-2",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+      "commit": "c20a51ec2cac97f71e7024294e335587203e193f",
       "path": "source/openusd-scene/ctt-tests.md",
-      "blob": "4be3ac6ac572921f930d3cb9b19fe65176d90763",
-      "sha256": "63dab62a413f4152731fd251d37b3a03a92f8ead0afda1a69a07c069de7a44c1",
-      "count": 85,
+      "blob": "ba83a0a7683a6b00b3f9bea4fa03305c9e14e052",
+      "sha256": "7d55a94332b9e38912e7944a1ad7be998540be30a1f85cc737640d2e053d4577",
+      "count": 91,
       "supplements": {
         "CTT-OUS-CompositionProvenance-02": [
-          370
+          466
         ],
         "CTT-OUS-CompositionProvenance-04": [
-          129
+          157
         ],
         "CTT-OUS-LiveAttributes-05": [
-          217
+          271
         ],
         "CTT-OUS-LiveAttributes-08": [
-          229,
-          233,
-          252,
-          254
+          285,
+          289,
+          308,
+          310
         ],
         "CTT-OUS-Conversion-12": [
-          307
+          390
         ],
         "CTT-OUS-Conversion-14": [
-          307
+          390
         ],
         "CTT-OUS-Conversion-15": [
-          307
+          390
         ],
         "CTT-OUS-Authoring-08": [
-          328
+          414
         ]
       },
       "controls": [
@@ -627,8 +1343,52 @@
         },
         {
           "lines": [
-            119,
-            119
+            102,
+            102
+          ],
+          "cases": [
+            "CTT-OUS-SceneStructure-01",
+            "CTT-OUS-SceneStructure-03",
+            "CTT-OUS-SceneStructure-05",
+            "CTT-OUS-SceneStructure-06"
+          ]
+        },
+        {
+          "lines": [
+            106,
+            106
+          ],
+          "cases": [
+            "CTT-OUS-SceneStructure-05",
+            "CTT-OUS-SceneStructure-06",
+            "CTT-OUS-SceneStructure-07"
+          ]
+        },
+        {
+          "lines": [
+            110,
+            112
+          ],
+          "cases": [
+            "CTT-OUS-SceneStructure-05",
+            "CTT-OUS-SceneStructure-06"
+          ]
+        },
+        {
+          "lines": [
+            122,
+            124
+          ],
+          "cases": [
+            "CTT-OUS-Conversion-08",
+            "CTT-OUS-LiveAttributes-01",
+            "CTT-OUS-SceneStructure-19"
+          ]
+        },
+        {
+          "lines": [
+            145,
+            145
           ],
           "cases": [
             "CTT-OUS-CompositionProvenance-01"
@@ -636,8 +1396,17 @@
         },
         {
           "lines": [
-            123,
-            125
+            147,
+            147
+          ],
+          "cases": [
+            "CTT-OUS-CompositionProvenance-01"
+          ]
+        },
+        {
+          "lines": [
+            151,
+            153
           ],
           "cases": [
             "CTT-OUS-CompositionProvenance-07"
@@ -645,8 +1414,65 @@
         },
         {
           "lines": [
-            219,
+            157,
+            159
+          ],
+          "cases": [
+            "CTT-OUS-CompositionProvenance-04"
+          ]
+        },
+        {
+          "lines": [
+            173,
+            177
+          ],
+          "cases": [
+            "CTT-OUS-CompositionProvenance-08"
+          ]
+        },
+        {
+          "lines": [
+            196,
+            198
+          ],
+          "cases": [
+            "CTT-OUS-TypedSchemas-04"
+          ]
+        },
+        {
+          "lines": [
+            221,
             225
+          ],
+          "cases": [
+            "CTT-OUS-AppliedSchemas-01",
+            "CTT-OUS-AppliedSchemas-02"
+          ]
+        },
+        {
+          "lines": [
+            235,
+            235
+          ],
+          "cases": [
+            "CTT-OUS-Georeferencing-02",
+            "CTT-OUS-Georeferencing-03"
+          ]
+        },
+        {
+          "lines": [
+            252,
+            254
+          ],
+          "cases": [
+            "CTT-OUS-LiveAttributes-01",
+            "CTT-OUS-LiveAttributes-02"
+          ]
+        },
+        {
+          "lines": [
+            273,
+            281
           ],
           "cases": [
             "CTT-OUS-LiveAttributes-08",
@@ -656,8 +1482,8 @@
         },
         {
           "lines": [
-            229,
-            248
+            285,
+            304
           ],
           "cases": [
             "CTT-OUS-LiveAttributes-08"
@@ -665,8 +1491,8 @@
         },
         {
           "lines": [
-            252,
-            254
+            308,
+            310
           ],
           "cases": [
             "CTT-OUS-LiveAttributes-08",
@@ -675,8 +1501,46 @@
         },
         {
           "lines": [
-            288,
-            303
+            336,
+            336
+          ],
+          "cases": [
+            "CTT-OUS-Conversion-11"
+          ]
+        },
+        {
+          "lines": [
+            340,
+            342
+          ],
+          "cases": [
+            "CTT-OUS-Conversion-01",
+            "CTT-OUS-Conversion-08"
+          ]
+        },
+        {
+          "lines": [
+            357,
+            363
+          ],
+          "cases": [
+            "CTT-OUS-Conversion-17"
+          ]
+        },
+        {
+          "lines": [
+            367,
+            367
+          ],
+          "cases": [
+            "CTT-OUS-Authoring-09",
+            "CTT-OUS-Conversion-18"
+          ]
+        },
+        {
+          "lines": [
+            371,
+            386
           ],
           "cases": [
             "CTT-OUS-Conversion-08"
@@ -684,8 +1548,17 @@
         },
         {
           "lines": [
-            351,
-            353
+            410,
+            410
+          ],
+          "cases": [
+            "CTT-OUS-Authoring-07"
+          ]
+        },
+        {
+          "lines": [
+            437,
+            441
           ],
           "cases": [
             "CTT-OUS-Part1Interop-02"
@@ -693,15 +1566,24 @@
         },
         {
           "lines": [
-            357,
-            361
+            445,
+            447
+          ],
+          "cases": [
+            "CTT-OUS-Part1Interop-08"
+          ]
+        },
+        {
+          "lines": [
+            451,
+            457
           ],
           "cases": [
             "CTT-OUS-Part1Interop-06"
           ]
         }
       ],
-      "indexSha256": "82861afa4669402da353659e87c0e862ec6f7f9c8c39eb94ae926d133e06b2c0"
+      "indexSha256": "37481b741264f5cce14d2f8c5d787c8caebf094cfd6961b745fa42d59557a84a"
     },
     "xregistry": {
       "document": "OPC 30460-1",
@@ -1126,7 +2008,7 @@
     "WoT-Connectivity": {
       "document": "OPC 10100-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-Connectivity/ctt-tests.md",
       "blob": "d836b582cb4d49525964014015ee1bcdd2756953",
       "sha256": "d0be5a33c99c3242d747f82be68997d211152756de585608d2d1fd83d7add0c0",
@@ -1313,7 +2195,7 @@
     "WoT-PubSub": {
       "document": "OPC 10100-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-PubSub/ctt-tests.md",
       "blob": "5879c47eaf7062ab7e6716f1dde197057a76d3d1",
       "sha256": "88d18ba7694d5e8dde9b4640bd32701bcf7d742cac4f623805a1eb50c82900d5",
@@ -1361,17 +2243,17 @@
     "WoT-Observability": {
       "document": "OPC 10100-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-Observability/ctt-tests.md",
-      "blob": "7762be8a04645fac912223025a6675ffa69e5010",
-      "sha256": "ed9d5cbb21d929d1feff2aecf0d58ca4bb4ed987eeecaee5b8b7ada6aa02b156",
+      "blob": "f885f065f2a31f1f0c8e6a7e0367b70b059404e0",
+      "sha256": "e78bb8dac41679882e6ac960a6c082968c773b493d7a61851ab9bf17972caedf",
       "count": 19,
-      "indexSha256": "74f4cd92202d68c34d40847181f0e080732516004d68b6666c484ecd2004098f"
+      "indexSha256": "9593cac16ec37564004f6dbb3b449c3b61584fdbf84ded22962961d73e606c79"
     },
     "WoT-Binding": {
       "document": "OPC 10101-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-Binding/ctt-tests.md",
       "blob": "c0c48d3bfbd559c895e0b65f47a6bddf1964fa08",
       "sha256": "81e5f22fba9eb2282854a85d713d89aaf75ca242046011f5620738dbcde245ac",
@@ -1446,7 +2328,7 @@
     "WoT-ModelMapping": {
       "document": "OPC 10101-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-ModelMapping/ctt-tests.md",
       "blob": "ea7eb2e1485ebcfc148dae46ab516edaf51d8d97",
       "sha256": "6279432ea9eb54b446f038373e3a9efadb9257bfb475c22348446b0f197e9900",
@@ -1530,7 +2412,7 @@
     "WoT-ModelExchange": {
       "document": "OPC 10101-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-ModelExchange/ctt-tests.md",
       "blob": "e28892c94d6239a568016937a37982789fadf4ec",
       "sha256": "508855bcb7edb102cd90c379dd0e3038c65e40ec8acfc5d581b60d682a9d6179",
@@ -1569,7 +2451,7 @@
     "WoT-PubSubBinding": {
       "document": "OPC 10101-4",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-PubSubBinding/ctt-tests.md",
       "blob": "7538ef7f695ade668ef37483b70270792ff95ecf",
       "sha256": "25d6950b69ef59bf5883e8eb0586b23965afb677a3f772289d2e38a81022a3b4",
@@ -1590,17 +2472,17 @@
     "WoT-ObservabilityBinding": {
       "document": "OPC 10101-5",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-ObservabilityBinding/ctt-tests.md",
-      "blob": "0a9606449a1b0f01f7e7cba50a2ef66c4dc6df07",
-      "sha256": "0c474f6d26a015f1dc00cdc8a6bfa130d5076fa0cd1e2dc2ed2c0a220673fdd4",
+      "blob": "d3ea8164dd73ea8b818a64756ace55686d0f2a05",
+      "sha256": "ed47768dae6513dbc2fddb522c9b69a4b1087502a4971eff52ff41af16ad5fcd",
       "count": 20,
-      "indexSha256": "2c7129149fab5d7c605e1072c55ec77456eb10db541fb03c4e3d271922ba1cc9"
+      "indexSha256": "c2c3da09b92a33c626a6c9e95fb21924bbe21dd73d52ddb5994a97aa6743996c"
     },
     "WoT-ISA95": {
       "document": "OPC 10101-6",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
+      "commit": "aad49105bde9268c4c0ca7aae819c30b9bec8d38",
       "path": "source/WoT-ISA95/ctt-tests.md",
       "blob": "25334664618cb483e8cc6155315928af06898fe1",
       "sha256": "8e56f0a00d1a6a495c66da5d291e9ee2369182f2eeeaf33c6bcf802668b0d336",

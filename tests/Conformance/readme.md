@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 Generated from the [procedure inventory](inventory/) and [test ledger](evidence.json).
 These are SDK regression tests, not certification results. Source links require member access.
 An implementation mapping is not a run result. CI separately checks the exact passing test variants.
-The 1,682 procedures include 1,680 CTT cases and 2 Vision interoperability cases.
+The 1,714 procedures include 1,710 CTT cases and 4 Vision interoperability cases.
 Test origins are relative to the initial coverage audit (`59a80cb1`). Enabled tests were
 previously outside the ordinary test suite. The CI execution artifact records outcomes by case.
 
@@ -50,11 +50,11 @@ Strict acceptance requires the reviewed target bytes.
 
 | Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |
 |---|---:|---:|---:|---:|---:|---:|
-| [OPC 12001-1 (ai-model-management)](inventory/ai-model-management.md) | 140 | 11 | 58 | 62 | 9 | 0 |
-| [OPC 12001-2 (robot-intent)](inventory/robot-intent.md) | 325 | 3 | 221 | 23 | 78 | 0 |
-| [OPC 12001-3 (vision)](inventory/vision.md) | 190 | 1 | 115 | 0 | 74 | 0 |
-| [OPC 12000-1 (openusd-binding)](inventory/openusd-binding.md) | 243 | 15 | 115 | 19 | 94 | 0 |
-| [OPC 12000-2 (openusd-scene)](inventory/openusd-scene.md) | 85 | 0 | 49 | 13 | 23 | 0 |
+| [OPC 12001-1 (ai-model-management)](inventory/ai-model-management.md) | 140 | 5 | 64 | 62 | 9 | 0 |
+| [OPC 12001-2 (robot-intent)](inventory/robot-intent.md) | 344 | 0 | 224 | 23 | 97 | 0 |
+| [OPC 12001-3 (vision)](inventory/vision.md) | 197 | 1 | 115 | 0 | 81 | 0 |
+| [OPC 12000-1 (openusd-binding)](inventory/openusd-binding.md) | 243 | 11 | 119 | 19 | 94 | 0 |
+| [OPC 12000-2 (openusd-scene)](inventory/openusd-scene.md) | 91 | 0 | 49 | 13 | 29 | 0 |
 | [OPC 30460-1 (xregistry)](inventory/xregistry.md) | 223 | 7 | 110 | 93 | 13 | 0 |
 | [OPC 10100-1 (WoT-Connectivity)](inventory/WoT-Connectivity.md) | 89 | 0 | 65 | 2 | 22 | 0 |
 | [OPC 10100-2 (WoT-PubSub)](inventory/WoT-PubSub.md) | 35 | 0 | 4 | 1 | 30 | 0 |
@@ -65,7 +65,7 @@ Strict acceptance requires the reviewed target bytes.
 | [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 3 | 9 | 31 | 0 |
 | [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 20 | 0 | 4 | 0 | 16 | 0 |
 | [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 18 | 1 | 15 | 2 | 0 | 0 |
-| **All** | **1682** | **41** | **916** | **227** | **498** | **0** |
+| **All** | **1714** | **28** | **929** | **227** | **530** | **0** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been
