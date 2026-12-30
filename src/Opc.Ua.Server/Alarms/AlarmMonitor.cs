@@ -154,7 +154,7 @@ namespace Opc.Ua.Server.Alarms
 
             if (remaining > TimeSpan.Zero)
             {
-                // A part of the delay is over if the sample waited for a notification. Timers have a resolution
+                // A part of the delay is over if the sample waited for its evaluation. Timers have a resolution
                 // of 1 ms and a longest time; an early one is started again.
                 TimeSpan due = remaining - TimeProvider.GetElapsedTime(sample.Timestamp);
                 double milliseconds = Math.Min(

@@ -428,7 +428,7 @@ namespace Opc.Ua.Machinery.Tests
 
         [Test]
         [CancelAfter(30000)]
-        public async Task EventFollowsTheValueOfTheMonitoredItemAsync()
+        public async Task WriteDoesNotWaitForAMonitoredItemAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
             List<IFilterTarget> events = CaptureEvents(handle.State);
@@ -449,63 +449,24 @@ namespace Opc.Ua.Machinery.Tests
                 nodeManager.Object, new Mock<IServerInternal>().Object, handle.Signal);
             monitoredNode.Add(item.Object);
 
-            Task write = handle.SetValueAsync(70.0).AsTask();
-            await Task.Delay(100);
-            Assert.That(events, Is.Empty, "the monitored item does not have the reading yet");
-            Assert.That(write.IsCompleted, Is.False);
+            await handle.SetValueAsync(70.0);
 
-            permission.SetResult(ServiceResult.Good);
-            await write;
             Assert.That(events, Has.Count.EqualTo(2));
+            permission.SetResult(ServiceResult.Good);
         }
 
         [Test]
-        public async Task ValueWhosePublicationFailedIsNotEvaluatedAsync()
+        public async Task ValueWhoseHandlerFailedIsEvaluatedAsync()
         {
             IProcessValueHandle handle = await BuildAsync();
             var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
             List<IFilterTarget> events = CaptureEvents(handle.State);
-            bool fails = true;
-            handle.Signal.StateChanged += (_, _, _) =>
-            {
-                if (fails)
-                {
-                    throw new InvalidOperationException("sink");
-                }
-            };
+            handle.Signal.StateChanged += (_, _, _) => throw new InvalidOperationException("sink");
 
             Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
-            await handle.SetSetpointAsync(0.0);
-            Assert.That(events, Is.Empty, "the clients do not have the reading");
 
-            fails = false;
-            await handle.SetValueAsync(45.0);
-
-            Assert.That(events, Has.Count.EqualTo(1), "the deviation from the new setpoint");
-            Assert.That(limit.ActiveState!.Id!.Value, Is.False, "nobody got the high reading");
-        }
-
-        [Test]
-        public async Task SetpointWhosePublicationFailedIsNotEvaluatedAsync()
-        {
-            IProcessValueHandle handle = await BuildAsync();
-            List<IFilterTarget> events = CaptureEvents(handle.State);
-            bool fails = true;
-            handle.State.ProcessValueSetpoint!.StateChanged += (_, _, _) =>
-            {
-                if (fails)
-                {
-                    throw new InvalidOperationException("sink");
-                }
-            };
-
-            Assert.That(async () => await handle.SetSetpointAsync(0.0), Throws.InvalidOperationException);
-            await handle.SetValueAsync(70.0);
-            Assert.That(events, Has.Count.EqualTo(1), "only the limit does not depend on the setpoint");
-
-            fails = false;
-            await handle.SetSetpointAsync(0.0);
-            Assert.That(events, Has.Count.EqualTo(2));
+            Assert.That(events, Has.Count.EqualTo(2), "a failing handler does not suppress the alarms");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.True);
         }
 
         [Test]
@@ -587,15 +548,14 @@ namespace Opc.Ua.Machinery.Tests
             if (fails)
             {
                 Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
-                Assert.That(events, Is.Empty, "the clients got only the normal reading of the handler");
             }
             else
             {
                 await handle.SetValueAsync(70.0);
                 Assert.That(readings, Is.EqualTo(new[] { new Variant(70.0), new Variant(45.0) }));
-                Assert.That(events, Has.Count.EqualTo(4), "each reading causes one event of each alarm");
-                Assert.That(limit.ActiveState!.Id!.Value, Is.False);
             }
+            Assert.That(events, Has.Count.EqualTo(4), "each reading causes one event of each alarm");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.False);
 
             Assert.That(handle.Value, Is.EqualTo(45.0));
             Assert.That(handle.Signal.WrappedValue, Is.EqualTo(new Variant(45.0)));

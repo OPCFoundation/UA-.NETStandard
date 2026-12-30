@@ -97,19 +97,18 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A monitored item and an alarm get the same value of a source that returns another one for each read.
+        /// An alarm gets the value of a source although the clients may not read it.
         /// </summary>
         [TestCase(AccessLevels.CurrentRead)]
         [TestCase(AccessLevels.None)]
-        public async Task ObserverGetsTheValueOfTheMonitoredItemsAsync(byte accessLevel)
+        public async Task ObserverGetsTheValueWithoutTheAccessOfAClientAsync(byte accessLevel)
         {
             BaseDataVariableState node = CreateNode();
             node.UserAccessLevel = accessLevel;
-            int reads = 0;
             node.ValueSource = VariableValueSource.Callback(
                 (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
-                    value = new Variant(++reads);
+                    value = new Variant(1);
                     return ServiceResult.Good;
                 }),
                 null);
@@ -133,7 +132,6 @@ namespace Opc.Ua.Server.Tests
 
             var queued = (DataValue)item.Invocations
                 .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(reads, Is.EqualTo(1));
             Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(1) }));
             if (accessLevel == AccessLevels.CurrentRead)
             {
@@ -146,12 +144,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// An alarm reports its event after the consumer gave the value to the monitored item, not when the value
-        /// is queued.
+        /// An alarm does not wait for a client: it reports its event although the monitored item never gets the value.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task AlarmWaitsUntilTheMonitoredItemHasTheValueAsync(bool reported)
+        public async Task AlarmDoesNotWaitForTheMonitoredItemAsync(bool reported)
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
             manager.Builder.Node(manager.Root.NodeId)
@@ -165,9 +162,6 @@ namespace Opc.Ua.Server.Tests
             Mock<IAsyncNodeManager> nodeManager = CreateNodeManager(new ValueTask<ServiceResult>(permission.Task));
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            int eventsBeforeValue = -1;
-            item.Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
-                .Callback(() => eventsBeforeValue = manager.Events.Count);
             var monitoredNode = new MonitoredNode2(
                 nodeManager.Object, new Mock<IServerInternal>().Object, manager.Input);
             try
@@ -175,88 +169,14 @@ namespace Opc.Ua.Server.Tests
                 monitoredNode.Add(item.Object);
                 await PublishAsync(manager, monitoredNode, reported).ConfigureAwait(false);
 
-                await Task.Delay(100).ConfigureAwait(false);
-                Assert.That(manager.Events, Is.Empty, "the item does not have the value yet");
-                permission.SetResult(ServiceResult.Good);
-
-                Assert.That(() => manager.Events.Count, Is.EqualTo(1).After(10_000, 10));
-                Assert.That(eventsBeforeValue, Is.Zero);
+                Assert.That(manager.Events, Has.Count.EqualTo(1));
             }
             finally
             {
+                permission.SetResult(ServiceResult.Good);
                 await monitoredNode.DisposeAsync().ConfigureAwait(false);
             }
             await manager.DeleteAddressSpaceAsync().ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Values that a disposed monitored node drops do not stop the evaluation.
-        /// </summary>
-        [Test]
-        public async Task DisposedMonitoredNodeReleasesTheValuesAsync()
-        {
-            BaseDataVariableState node = CreateNode();
-            var observer = new Observer();
-            node.AddValueObserver(observer);
-            var never = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var monitoredNode = new MonitoredNode2(
-                CreateNodeManager(new ValueTask<ServiceResult>(never.Task)).Object,
-                new Mock<IServerInternal>().Object,
-                node);
-            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
-            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            monitoredNode.Add(item.Object);
-            for (int i = 1; i <= 3; i++)
-            {
-                node.Value = i;
-                await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
-            }
-            Assert.That(observer.Published, Is.Zero);
-
-            monitoredNode.Dispose();
-            never.SetResult(ServiceResult.Good);
-
-            Assert.That(() => observer.Published, Is.EqualTo(3).After(10_000, 10));
-        }
-
-        /// <summary>
-        /// The read middleware runs once for the alarm and the monitored items when a source reports a value; the
-        /// access of the subscriber is checked.
-        /// </summary>
-        [TestCase(AccessLevels.CurrentRead)]
-        [TestCase(AccessLevels.None)]
-        public async Task MiddlewareRunsOnceForAReportedValueAsync(byte accessLevel)
-        {
-            BaseDataVariableState node = CreateNode();
-            node.UserAccessLevel = accessLevel;
-            node.UseMiddleware(new CountingMiddleware());
-            var observer = new Observer();
-            node.AddValueObserver(observer);
-            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
-            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
-            try
-            {
-                monitoredNode.Add(item.Object);
-                await ReportAsync(monitoredNode, node, new Variant(100), observer.Context).ConfigureAwait(false);
-                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            finally
-            {
-                await monitoredNode.DisposeAsync().ConfigureAwait(false);
-            }
-
-            var queued = (DataValue)item.Invocations
-                .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(101) }));
-            if (accessLevel == AccessLevels.CurrentRead)
-            {
-                Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(101)));
-            }
-            else
-            {
-                Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
-            }
         }
 
         private static async Task PublishAsync(AlarmTestManager manager, MonitoredNode2 monitoredNode, bool reported)
@@ -286,61 +206,6 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A client that may read the variable gets the value of the alarm if the publishing context may not read
-        /// it: the source is not read again.
-        /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task AuthorizedClientGetsTheObservedValueAsync(bool authorized)
-        {
-            BaseDataVariableState node = CreateNode();
-            int reads = 0;
-            node.ValueSource = VariableValueSource.Callback(
-                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
-                {
-                    value = new Variant(++reads);
-                    return ServiceResult.Good;
-                }),
-                null);
-            var observer = new Observer();
-            node.OnReadUserAccessLevel = (ISystemContext context, NodeState _, ref byte value) =>
-            {
-                value = authorized && !ReferenceEquals(context, observer.Context)
-                    ? AccessLevels.CurrentRead
-                    : AccessLevels.None;
-                return ServiceResult.Good;
-            };
-            node.AddValueObserver(observer);
-            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
-            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
-            try
-            {
-                monitoredNode.Add(item.Object);
-                node.Value = 7;
-                await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
-                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-            }
-            finally
-            {
-                await monitoredNode.DisposeAsync().ConfigureAwait(false);
-            }
-
-            var queued = (DataValue)item.Invocations
-                .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(reads, Is.EqualTo(1));
-            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(1) }));
-            if (authorized)
-            {
-                Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(1)));
-            }
-            else
-            {
-                Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
-            }
-        }
-
-        /// <summary>
         /// The middleware decides for the subscriber itself if the publishing context may not read the variable, not
         /// the result it returned for the alarm.
         /// </summary>
@@ -351,11 +216,9 @@ namespace Opc.Ua.Server.Tests
         public async Task MiddlewareDecidesForTheSubscriberAsync(bool reported, bool denies)
         {
             BaseDataVariableState node = CreateNode();
-            int reads = 0;
             node.ValueSource = VariableValueSource.Callback(
                 (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
                 {
-                    reads++;
                     value = new Variant(7);
                     return ServiceResult.Good;
                 }),
@@ -392,7 +255,6 @@ namespace Opc.Ua.Server.Tests
 
             var queued = (DataValue)item.Invocations
                 .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
-            Assert.That(reads, Is.EqualTo(reported ? 0 : 1), "the source is read once for both");
             Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(7) }));
             if (denies)
             {
@@ -410,7 +272,7 @@ namespace Opc.Ua.Server.Tests
         /// the alarm for all others.
         /// </summary>
         [Test]
-        public async Task FailingItemDoesNotFailThePublicationAsync()
+        public async Task FailingItemDoesNotKeepTheValueFromTheObserverAsync()
         {
             BaseDataVariableState node = CreateNode();
             var observer = new Observer();
@@ -430,7 +292,7 @@ namespace Opc.Ua.Server.Tests
                 node.Value = 7;
                 await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
                 await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
-                Assert.That(() => observer.Published, Is.EqualTo(1).After(5000, 10));
+                Assert.That(observer.Published, Is.EqualTo(1));
             }
             finally
             {
@@ -438,7 +300,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             Assert.That(thrown, Is.EqualTo(1));
-            Assert.That(observer.Failed, Is.Zero, "the value is evaluated");
+            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(7) }));
             foreach (Mock<ISampledDataChangeMonitoredItem> item in new[] { failing, other })
             {
                 Assert.That(
@@ -471,49 +333,25 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        /// <summary>
-        /// Adds the number of its calls to the value.
-        /// </summary>
-        private sealed class CountingMiddleware : AttributeMiddleware
-        {
-            public override void OnRead(in AttributeAccess access, ref DataValue value, ref ServiceResult result)
-            {
-                if (value.WrappedValue.TryGetValue(out int stored))
-                {
-                    value = new DataValue(new Variant(stored + ++m_calls), value.StatusCode, value.SourceTimestamp);
-                }
-            }
-
-            private int m_calls;
-        }
-
         private sealed class Observer : IPublishedValueObserver
         {
             public ISystemContext Context { get; } = new Mock<ISystemContext>().Object;
 
             public List<Variant> Values { get; } = [];
 
-            public object? OnValuePublishing(BaseVariableState variable, DataValue value, long order)
+            public void OnValuePublishing(BaseVariableState variable, DataValue value, long order)
             {
                 Values.Add(value.WrappedValue);
-                return this;
             }
 
-            public void OnValuePublished(object publication, bool failed)
+            public void OnValuePublished()
             {
-                if (failed)
-                {
-                    Interlocked.Increment(ref m_failed);
-                }
                 Interlocked.Increment(ref m_published);
             }
 
             public int Published => Volatile.Read(ref m_published);
 
-            public int Failed => Volatile.Read(ref m_failed);
-
             private int m_published;
-            private int m_failed;
         }
 
         private static bool HasConsumer(MonitoredNode2 monitoredNode)

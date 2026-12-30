@@ -141,7 +141,7 @@ namespace Opc.Ua.Server.Tests
 
         [Test]
         [CancelAfter(30000)]
-        public async Task ConditionReportsAValueAfterItsNotificationAsync()
+        public async Task ConditionReportsEachValueInTheOrderOfThePublicationsAsync()
         {
             var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             using var manager = new AlarmNodeManager(
@@ -168,7 +168,7 @@ namespace Opc.Ua.Server.Tests
             source.OnStateChangedAsync = null;
             await PublishAsync(manager, source, AlarmDefines.NORMAL_START_VALUE);
 
-            Assert.That(severities, Is.Empty, "the clients do not have the high value yet");
+            Assert.That(severities, Has.Count.EqualTo(2), "a slow handler does not hide the high value");
             release.SetResult(true);
             await high;
             Assert.That(severities, Has.Count.EqualTo(2));

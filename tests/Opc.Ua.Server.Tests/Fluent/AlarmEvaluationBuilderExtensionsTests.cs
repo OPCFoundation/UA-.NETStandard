@@ -683,7 +683,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public async Task FailedNotificationDoesNotStopTheEvaluationAsync()
+        public async Task ValueOfAFailedNotificationIsEvaluatedAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
             CreateLimitAlarm(manager).EvaluateLimits();
@@ -692,11 +692,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             manager.Input.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("rejected");
             Assert.That(
                 () => manager.Write(manager.Input, new Variant(75.0)), Throws.InvalidOperationException);
+            Assert.That(manager.Events, Has.Count.EqualTo(1), "a failing handler does not suppress the alarm");
             manager.Input.OnStateChangedAsync = null;
 
-            manager.Write(manager.Input, new Variant(50.0));
-            Assert.That(manager.Events, Is.Empty, "the clients never got the high value");
-            manager.Write(manager.Input, new Variant(75.0));
             manager.Write(manager.Input, new Variant(50.0));
 
             Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
@@ -704,7 +702,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public async Task LaterPublicationWaitsForTheNotificationOfTheEarlierOneAsync()
+        public async Task LaterPublicationIsEvaluatedAfterTheEarlierOneAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
             CreateLimitAlarm(manager).EvaluateLimits();
@@ -713,11 +711,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
 
             manager.Write(manager.Input, new Variant(50.0));
-            Assert.That(manager.Events, Is.Empty, "the first value is not notified yet");
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
             release.SetResult(true);
             await write;
 
-            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            Assert.That(manager.Events, Has.Count.EqualTo(2), "nothing is evaluated twice");
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -734,31 +732,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             release.SetException(new InvalidOperationException("rejected"));
             await Assert.ThrowsAsync<InvalidOperationException>(async () => await write);
 
-            Assert.That(manager.Events, Has.Count.EqualTo(1), "only the value the clients got is evaluated");
-            Assert.That(manager.Events[0].Severity, Is.EqualTo(manager.Events.Max(e => e.Severity)));
-            await manager.DeleteAddressSpaceAsync();
-        }
-
-        [Test]
-        public async Task FailedReferenceDoesNotHideALaterInputAsync()
-        {
-            using var manager = new AlarmTestManager(new FakeTimeProvider());
-            manager.Write(manager.Input, new Variant(50.0));
-            manager.Write(manager.Reference, new Variant(50.0));
-            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
-            await manager.StartAsync();
-            manager.Reference.OnStateChangedAsync =
-                (_, _, _, _) => throw new InvalidOperationException("rejected");
-            Assert.That(
-                () => manager.Write(manager.Reference, new Variant(-50.0)), Throws.InvalidOperationException);
-            manager.Reference.OnStateChangedAsync = null;
-
-            manager.Write(manager.Input, new Variant(125.0));
-            Assert.That(manager.Events, Is.Empty, "the clients do not have the reference");
-            manager.Write(manager.Reference, new Variant(50.0));
-
-            Assert.That(manager.Events, Has.Count.EqualTo(1));
-            Assert.That(manager.Events[0].Active, Is.True);
+            Assert.That(manager.Events, Has.Count.EqualTo(2), "High and HighHigh");
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -814,7 +788,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public async Task SampledRateWaitsForTheNotificationOfItsValueAsync()
+        public async Task SampledRateDoesNotWaitForTheNotificationOfItsValueAsync()
         {
             var clock = new FakeTimeProvider();
             using var manager = new AlarmTestManager(clock);
@@ -823,7 +797,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 80.0);
 
             clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.That(manager.Events, Is.Empty, "the clients do not have the value yet");
+            Assert.That(manager.Events, Has.Count.EqualTo(1), "the value is published");
             release.SetResult(true);
             await write;
 
@@ -950,12 +924,10 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         /// <summary>
-        /// A value that is published while the reference is read at the start is evaluated once its notification
-        /// ended, and not at all if that failed.
+        /// A value that is published while the reference is read at the start is evaluated once that was read.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ValuePublishedDuringTheStartWaitsForItsNotificationAsync(bool fails)
+        [Test]
+        public async Task ValuePublishedDuringTheStartWaitsForTheReferenceAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
             var read = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -976,26 +948,11 @@ namespace Opc.Ua.Server.Tests.Fluent
                 async (_, _, _, _) => await notified.Task.ConfigureAwait(false);
             manager.Input.WrappedValue = new Variant(1.0);
             Task write = manager.Input.ClearChangeMasksAsync(manager.SystemContext, false).AsTask();
+            notified.SetResult(true);
+            await write;
+            Assert.That(manager.Events, Is.Empty, "the reference is not read yet");
 
             read.SetResult(true);
-            await Task.Delay(100);
-            Assert.That(manager.Events, Is.Empty, "the monitored items do not have the value yet");
-
-            if (fails)
-            {
-                notified.SetException(new InvalidOperationException("rejected"));
-                Assert.That(async () => await write, Throws.InvalidOperationException);
-                await Task.Delay(100);
-                Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
-
-                manager.Input.OnStateChangedAsync = null;
-                manager.Write(manager.Input, new Variant(2.0));
-            }
-            else
-            {
-                notified.SetResult(true);
-                await write;
-            }
             Assert.That(() => manager.Events.Count, Is.EqualTo(1).After(10_000, 10));
             Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
             await manager.DeleteAddressSpaceAsync();
@@ -1182,31 +1139,6 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
-        public async Task FullQueueDoesNotReleaseTheSamplesOfAFailedValueAsync()
-        {
-            using var manager = new AlarmTestManager(new FakeTimeProvider());
-            manager.Write(manager.Input, new Variant(50.0));
-            manager.Write(manager.Reference, new Variant(50.0));
-            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference);
-            await manager.StartAsync();
-            manager.Input.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("rejected");
-            Assert.That(
-                () => manager.Write(manager.Input, new Variant(150.0)), Throws.InvalidOperationException);
-            manager.Input.OnStateChangedAsync = null;
-            for (int i = 0; i < 150; i++)
-            {
-                manager.Write(manager.Reference, new Variant(50.0 - (i % 2)));
-            }
-
-            manager.Write(manager.Input, new Variant(50.0));
-
-            Assert.That(manager.Events, Is.Empty, "the clients never got the high input");
-            manager.Write(manager.Input, new Variant(150.0));
-            Assert.That(manager.Events, Has.Count.EqualTo(1));
-            await manager.DeleteAddressSpaceAsync();
-        }
-
-        [Test]
         public async Task EventHasTheTimeOfTheVariableThatCausedItAsync()
         {
             var clock = new FakeTimeProvider();
@@ -1225,48 +1157,6 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(manager.Events, Has.Count.EqualTo(1));
             Assert.That(manager.Events[0].Time, Is.EqualTo(manager.Input.Timestamp));
             Assert.That(manager.Events[0].Time, Is.LessThan(ahead));
-            await manager.DeleteAddressSpaceAsync();
-        }
-
-        [Test]
-        public async Task ManySamplesDoNotOvertakeAPublishedValueAsync()
-        {
-            var clock = new FakeTimeProvider();
-            using var manager = new AlarmTestManager(clock);
-            CreateLimitAlarm(manager).EvaluateRateOfChange(TimeSpan.FromSeconds(1));
-            await manager.StartAsync();
-            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 80.0);
-
-            for (int i = 0; i < 250; i++)
-            {
-                clock.Advance(TimeSpan.FromSeconds(1));
-            }
-            Assert.That(manager.Events, Is.Empty, "the clients do not have the value yet");
-            release.SetResult(true);
-            await write;
-
-            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
-            await manager.DeleteAddressSpaceAsync();
-        }
-
-        [Test]
-        public async Task ManyPublicationsKeepAnEarlierActivationAsync()
-        {
-            using var manager = new AlarmTestManager(new FakeTimeProvider());
-            CreateLimitAlarm(manager).EvaluateLimits();
-            await manager.StartAsync();
-            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 60.0);
-
-            manager.Write(manager.Input, new Variant(75.0));
-            for (int i = 0; i < 250; i++)
-            {
-                manager.Write(manager.Input, new Variant(i % 50.0));
-            }
-            Assert.That(manager.Events, Is.Empty, "the first value is not notified yet");
-            release.SetResult(true);
-            await write;
-
-            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
             await manager.DeleteAddressSpaceAsync();
         }
 
@@ -1431,33 +1321,36 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(manager.Events[^1].EventId, Is.EqualTo(alarm.EventId!.Value), "the last state is reported");
         }
 
+        /// <summary>
+        /// Values that are published while a function of the application evaluates one wait for it, but not more
+        /// than 100 of them.
+        /// </summary>
         [Test]
-        public async Task FailedPublicationWaitsForTheSameVariableAsync()
+        public async Task SlowEvaluationGetsALimitedNumberOfValuesAsync()
         {
-            var clock = new FakeTimeProvider();
-            using var manager = new AlarmTestManager(clock);
-            manager.Write(manager.Input, new Variant(50.0));
-            manager.Write(manager.Reference, new Variant(50.0));
-            CreateLimitAlarm(manager).EvaluateDeviation(manager.Reference, o => o.OnDelay = TimeSpan.FromSeconds(1));
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            var evaluated = new List<double>();
+            manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscreteAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateState((value, _) =>
+                {
+                    double input = value.WrappedValue.GetDouble();
+                    evaluated.Add(input);
+                    for (int i = 1; input == -1 && i <= 500; i++)
+                    {
+                        manager.Write(manager.Input, new Variant((double)i));
+                    }
+                    return LimitAlarmStates.Inactive;
+                });
             await manager.StartAsync();
-            manager.Write(manager.Input, new Variant(125.0));
-            manager.Input.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("rejected");
-            Assert.That(
-                () => manager.Write(manager.Input, new Variant(150.0)), Throws.InvalidOperationException);
-            manager.Input.OnStateChangedAsync = null;
+            evaluated.Clear();
 
-            // More than wait at a time, and the end of the delay.
-            for (int i = 0; i < 150; i++)
-            {
-                manager.Write(manager.Reference, new Variant(50.0 - (i % 2)));
-            }
-            clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.That(manager.Events, Is.Empty, "the clients do not have the input");
+            manager.Write(manager.Input, new Variant(-1.0));
 
-            manager.Write(manager.Input, new Variant(150.0));
-
-            Assert.That(manager.Events, Has.Count.EqualTo(1));
-            Assert.That(manager.Events[0].Active, Is.True);
+            Assert.That(evaluated, Is.Ordered);
+            Assert.That(evaluated, Has.Count.EqualTo(101));
+            Assert.That(evaluated[^1], Is.EqualTo(500), "the last value is always evaluated");
             await manager.DeleteAddressSpaceAsync();
         }
 

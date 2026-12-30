@@ -234,16 +234,17 @@ the message and whether a state must be acknowledged:
   `ClearChangeMasks` after you set the variable, or let its value source report the
   value with `MonitoredValue.ReportAsync`. An evaluation does not ask a source to
   report: one that only does it for monitored items has to do it for the alarm, too.
-- The alarm evaluates the value the monitored items get, after the value source and the
-  read middleware of the variable. The variable is read once for both, with the context
-  that publishes the value: a client whose access level allows it gets this value, even
-  if the source would return another one for its user. If the publishing context itself
-  may not read the variable, the middleware runs for each client. Access levels do
+- The alarm evaluates what a client reads: the value after the value source and the read
+  middleware of the variable, read with the context that publishes it. Access levels do
   not apply to the evaluation. `ClearChangeMasks` waits for a slow value source;
   `ClearChangeMasksAsync` does not block the thread.
-- If clients monitor the variable, the alarm is evaluated after their monitored items
-  have the value, on another thread: `ClearChangeMasks` and `ReportAsync` can return
-  before that.
+- The evaluation does not depend on the clients. The server reads the value again for
+  the monitored items, with the access of each client: if the source returns another
+  value for each read, the alarm and the clients see different ones. Use
+  `MonitoredValue.ReportAsync` for such a source.
+- The value is queued for the monitored items before the alarm is evaluated, but a
+  client can get the event before the value. The event has the source timestamp of the
+  value that caused it.
 - If your code changes the state of the alarm directly, the next evaluation continues
   from it, for example with the deadband of the limit that is active now.
 - An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
@@ -252,15 +253,12 @@ the message and whether a state must be acknowledged:
   normal at the start is not reported. An alarm of the address space that is active
   or waits for its acknowledgement keeps its state, and the evaluation continues
   from it.
-- Each published value of the input is evaluated, after the monitored items got it. A
-  delay or sampling interval that ends in the meantime waits for them, too. If a sink
-  of the variable fails, the value is not evaluated, because the clients may not have
-  it. The evaluation continues when the variable is published again. If only the
-  delivery to a single monitored item fails, for example in a permission callback for
-  its user, the server logs an error and evaluates the value: one client cannot
-  suppress an alarm for the others. If a synchronous
-  change handler replaces the value, the monitored items and the alarm only get the
-  new one.
+- Each published value of the input is evaluated in the order of the publications, once
+  the change handlers of the variable returned. The value is also evaluated if an
+  asynchronous handler or the delivery to a client fails: neither can suppress an alarm.
+  If a synchronous change handler (`OnStateChanged`, `StateChanged`) throws, the value is
+  not published and not evaluated until you publish it again. If such a handler replaces
+  the value, only the new one is evaluated.
   The alarm does not wait for the event sinks: its state always follows the input. If a
   sink is much slower than the input, up to 100 events wait for it. Then a new one
   replaces the newest of them: the last state is always reported, but not each change

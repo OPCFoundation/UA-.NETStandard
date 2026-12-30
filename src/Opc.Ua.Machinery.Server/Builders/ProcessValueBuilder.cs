@@ -935,14 +935,13 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
-        /// Changes values, notifies their handlers and evaluates the alarms with them once the monitored items have
-        /// them. Another write waits until
+        /// Changes values, notifies their handlers and evaluates the alarms with them. Another write waits until
         /// the handlers and the evaluation ran, so clients get every value. A handler can write too: the values it
         /// sets are notified at once, but the alarms are evaluated with them after the handlers of this write ran.
-        /// So the clients have a value before its event, and the events have the order of the writes. Only a write
+        /// So the events have the order of the writes. Only a write
         /// of the variable whose handlers run waits until all of them got its value. The handler that writes it does
         /// not wait for that, and the caller of the first write gets the exceptions of its handlers. The alarms are
-        /// not evaluated with a value whose handlers failed: the clients may not have it.
+        /// evaluated with a value whose handlers failed, too.
         /// </summary>
         /// <remarks>
         /// The values are published, so nothing cancels their evaluation: the token only ends the wait for the
@@ -990,7 +989,7 @@ namespace Opc.Ua.Machinery.Server.Builders
 
                 failure = await PublishAsync(change, changed, outer).ConfigureAwait(false);
 
-                // The write whose handler wrote this value evaluates it: its own value has not reached the clients.
+                // The write whose handler wrote this value evaluates it, after its own value.
                 delivery = outer == null ? StartEvaluations() : Task.CompletedTask;
             }
             finally
@@ -1025,11 +1024,6 @@ namespace Opc.Ua.Machinery.Server.Builders
             while (changes.Count > 0)
             {
                 changes.Dequeue()();
-                if (changed != null)
-                {
-                    m_unpublished.Remove(changed);
-                }
-                int first = m_evaluations.Count;
                 if (CaptureEvaluation(
                     limit: changed == null || !ReferenceEquals(changed, State.ProcessValueSetpoint)) is { } evaluation)
                 {
@@ -1042,8 +1036,6 @@ namespace Opc.Ua.Machinery.Server.Builders
 
                 var publication = new Publication(outer, changed, changes);
                 m_publication.Value = publication;
-                var delivery = new ValueDelivery(m_scope.Context);
-                changed.AddValueObserver(delivery);
                 try
                 {
                     await changed.ClearChangeMasksAsync(
@@ -1054,23 +1046,12 @@ namespace Opc.Ua.Machinery.Server.Builders
                 {
                     // A handler can already have written the next value and relies on it.
                     failure ??= ExceptionDispatchInfo.Capture(ex);
-                    m_unpublished.Add(changed);
                 }
-                finally
-                {
-                    changed.RemoveValueObserver(delivery);
-                }
-                await delivery.WaitAsync().ConfigureAwait(false);
 
                 // Waits for a write of a handler that did not wait for it.
                 await publication.Gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                 publication.IsEnded = true;
                 publication.Gate.Release();
-                if (m_unpublished.Contains(changed))
-                {
-                    // Also those of the values the handlers wrote: they contain this one.
-                    m_evaluations.RemoveRange(first, m_evaluations.Count - first);
-                }
             }
             return failure;
         }
@@ -1108,19 +1089,19 @@ namespace Opc.Ua.Machinery.Server.Builders
         }
 
         /// <summary>
-        /// Captures what the alarms compare with their limits. They keep their state while the reading is not usable
-        /// or its publication failed.
+        /// Captures what the alarms compare with their limits. They keep their state while the reading is not
+        /// usable.
         /// </summary>
         /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
         private Evaluation? CaptureEvaluation(bool limit)
         {
-            if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode) || m_unpublished.Contains(Signal))
+            if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
                 return null;
             }
             double reported = Reported;
             BaseVariableState? setpoint = State.ProcessValueSetpoint;
-            double? deviation = setpoint != null && m_unpublished.Contains(setpoint) ? null : reported - m_setpoint;
+            double? deviation = reported - m_setpoint;
 
             // A value that is not a number is not comparable: the alarms keep their state.
             return new Evaluation(
@@ -1296,11 +1277,6 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// The readings and deviations the alarms are evaluated with after the handlers of the write ran.
         /// </summary>
         private readonly List<Evaluation> m_evaluations = [];
-
-        /// <summary>
-        /// The variables whose last value did not reach all handlers. Used while the write gate is held.
-        /// </summary>
-        private readonly HashSet<BaseVariableState> m_unpublished = [];
 
         /// <summary>
         /// What the alarms compare with their limits.

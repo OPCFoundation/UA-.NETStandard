@@ -13,15 +13,11 @@ namespace Opc.Ua.Server.Alarms
     /// Evaluates the published values of a variable for a condition.
     /// </summary>
     /// <remarks>
-    /// Each published value of a variable is captured before its monitored items get it, and evaluated after they
-    /// have it: a client never gets an event before the value that caused it, and a later write does not hide
-    /// the captured one. It is the same value, also if the variable has a value source or read middleware. A value
-    /// that a synchronous change handler replaces before that is not evaluated, because no
-    /// client gets it. Later publications and expired timers wait for the notification of the earlier
-    /// publications, so the samples are evaluated in their order. A timer
-    /// evaluates the last published values, not one that a writer set but did not publish yet. A value whose
-    /// publication failed is not evaluated, because the clients may not have it: it and the later samples that
-    /// contain it are discarded once the variable was published again. One thread at a time evaluates.
+    /// Each published value of a variable is captured in the order of the publications, so a later write does not
+    /// hide it, and evaluated when the notification of the monitored items returns, whether it failed or not. The
+    /// evaluation does not wait until a client has the value. A value that a synchronous change handler replaces
+    /// is not evaluated. A timer evaluates the last published values, not one that a writer set but did not
+    /// publish yet. One thread at a time evaluates.
     /// </remarks>
     internal abstract class SampleMonitor : IAsyncDisposable, IPublishedValueObserver
     {
@@ -90,12 +86,6 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         public virtual void Start()
         {
-            lock (SyncRoot)
-            {
-                // Values that are published during the read of the current ones wait for it.
-                m_start = new Sample(default, default, TimeProvider.GetTimestamp());
-                m_captured.AddLast(m_start);
-            }
             if (m_samplingInterval is { } interval)
             {
                 m_samplingTimer = TimeProvider.CreateTimer(
@@ -122,7 +112,6 @@ namespace Opc.Ua.Server.Alarms
             lock (SyncRoot)
             {
                 IsDisposed = true;
-                m_captured.Clear();
                 m_samples.Clear();
                 OnDisposing();
                 if (m_evaluating || IsReporting)
@@ -161,27 +150,22 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Evaluates the published values, for example because a timer expired. Values that are published at the
-        /// moment are notified first.
+        /// Evaluates the last published values, for example because a timer expired.
         /// </summary>
         protected void Post(SampleKind kind)
         {
-            Sample? sample;
-            bool dropped;
+            bool full;
             lock (SyncRoot)
             {
-                if (m_start != null)
+                if (!m_started)
                 {
                     // The values are evaluated once they are read.
                     return;
                 }
-                sample = Capture(kind, null, out dropped);
+                full = Capture(kind);
             }
-            WarnIf(dropped);
-            if (sample != null)
-            {
-                SetState(sample, SampleState.Completed);
-            }
+            WarnIf(full);
+            Process();
         }
 
         /// <summary>
@@ -204,17 +188,16 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <inheritdoc/>
-        object? IPublishedValueObserver.OnValuePublishing(BaseVariableState variable, DataValue value, long order)
+        void IPublishedValueObserver.OnValuePublishing(BaseVariableState variable, DataValue value, long order)
         {
-            Sample? sample;
-            bool dropped;
+            bool full = false;
             lock (SyncRoot)
             {
                 bool isInput = ReferenceEquals(variable, m_input);
                 if (order < (isInput ? m_inputOrder : m_referenceOrder))
                 {
-                    // The value of a publication that began later is evaluated already.
-                    return null;
+                    // The value of a publication that began later is captured already.
+                    return;
                 }
                 if (isInput)
                 {
@@ -224,26 +207,27 @@ namespace Opc.Ua.Server.Alarms
                 {
                     (m_publishedReference, m_referenceOrder) = (value, order);
                 }
-                sample = Capture(
-                    !isInput ? SampleKind.Reference
-                    : m_samplingTimer != null ? SampleKind.Publication
-                    : SampleKind.Input,
-                    variable,
-                    out dropped);
+                if (!isInput)
+                {
+                    full = Capture(SampleKind.Reference);
+                }
+                else if (m_samplingTimer == null)
+                {
+                    full = Capture(SampleKind.Input);
+                }
             }
-            WarnIf(dropped);
-            return sample;
+            WarnIf(full);
         }
 
         /// <inheritdoc/>
-        void IPublishedValueObserver.OnValuePublished(object publication, bool failed)
+        void IPublishedValueObserver.OnValuePublished()
         {
-            SetState((Sample)publication, failed ? SampleState.Failed : SampleState.Completed);
+            Process();
         }
 
         /// <summary>
         /// Reads the values at the start and evaluates them. A value that is published in the meantime replaces
-        /// the one that was read; it is evaluated once the monitored items have it, like any other.
+        /// the one that was read and is evaluated after it.
         /// </summary>
         private async Task ReadCurrentValuesAsync()
         {
@@ -265,28 +249,18 @@ namespace Opc.Ua.Server.Alarms
                 Logger.AlarmEvaluationFailed(ex, m_condition.NodeId);
             }
 
-            Sample start;
             lock (SyncRoot)
             {
                 m_publishedInput ??= input;
                 m_publishedReference ??= reference;
-                foreach (Sample sample in m_captured)
+                foreach (Sample sample in m_samples)
                 {
                     sample.CapturedInput ??= input;
                     sample.CapturedReference ??= reference;
                 }
-                start = m_start!;
-                m_start = null;
+                m_started = true;
             }
-            try
-            {
-                SetState(start, SampleState.Completed);
-                Post(SampleKind.Input);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                Logger.AlarmEvaluationFailed(ex, m_condition.NodeId);
-            }
+            Post(SampleKind.Input);
 
             async ValueTask<DataValue> ReadAsync(BaseVariableState variable)
             {
@@ -322,138 +296,31 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Captures the published values. The sample is evaluated once it and all earlier ones are completed. The
-        /// caller holds the lock.
+        /// Captures the published values. Too many samples replace the newest waiting one: the older changes and
+        /// the last values are always evaluated. The evaluation does not wait for event sinks, so this only
+        /// happens when a function of the application or a value notification hangs. The caller holds the lock.
         /// </summary>
         /// <param name="kind">What causes the evaluation.</param>
-        /// <param name="published">The variable that publishes its value now, or null.</param>
-        /// <param name="dropped">Whether another sample was replaced.</param>
-        /// <returns>The sample, or null if the monitor is disposed.</returns>
-        private Sample? Capture(SampleKind kind, BaseVariableState? published, out bool dropped)
+        /// <returns>Whether another sample was replaced.</returns>
+        private bool Capture(SampleKind kind)
         {
-            dropped = false;
             if (IsDisposed)
-            {
-                return null;
-            }
-            var sample = new Sample(m_publishedInput, m_publishedReference, TimeProvider.GetTimestamp())
-            {
-                Kind = kind,
-                Published = published
-            };
-            dropped = Add(m_captured, sample, waits: true);
-            return sample;
-        }
-
-        /// <summary>
-        /// Ends the notification of a sample and evaluates the samples that do not wait for another one.
-        /// </summary>
-        private void SetState(Sample sample, SampleState state)
-        {
-            bool dropped = false;
-            int ready = 0;
-            lock (SyncRoot)
-            {
-                sample.State = state;
-
-                // The samples before the first that still notifies and before a failed one whose variable was not
-                // published again: the monitored items do not have its value, which the later samples have too.
-                int count = 0;
-                bool inputFailed = false;
-                bool referenceFailed = false;
-                SampleKind discarded = SampleKind.Publication;
-                foreach (Sample captured in m_captured)
-                {
-                    if (captured.State == SampleState.Notifying)
-                    {
-                        break;
-                    }
-                    count++;
-                    if (captured.Published != null)
-                    {
-                        bool failed = captured.State == SampleState.Failed;
-                        if (ReferenceEquals(captured.Published, m_input))
-                        {
-                            inputFailed = failed;
-                        }
-                        else
-                        {
-                            referenceFailed = failed;
-                        }
-                    }
-                    captured.IsDiscarded |= inputFailed || referenceFailed;
-                    if (captured.IsDiscarded)
-                    {
-                        discarded = captured.Kind > discarded ? captured.Kind : discarded;
-                        continue;
-                    }
-                    ready = count;
-                    if (captured.Kind != SampleKind.Publication && captured.Kind < discarded)
-                    {
-                        // The rule has not seen the last values of the discarded samples or the end of its delay.
-                        captured.Kind = discarded;
-                    }
-                }
-                for (int i = 0; i < ready; i++)
-                {
-                    Sample next = m_captured.First!.Value;
-                    m_captured.RemoveFirst();
-                    if (next.Kind != SampleKind.Publication && !next.IsDiscarded)
-                    {
-                        dropped |= Add(m_samples, next, waits: false);
-                    }
-                }
-            }
-            WarnIf(dropped);
-            if (ready > 0)
-            {
-                Process();
-            }
-        }
-
-        /// <summary>
-        /// Adds a sample. It replaces the newest waiting one if there are too many: the older changes and the last
-        /// values are always evaluated. The evaluation does not wait for event sinks, so this only happens when a
-        /// function of the application or a value notification hangs or fails.
-        /// </summary>
-        /// <param name="samples">The samples to add it to.</param>
-        /// <param name="sample">The new sample.</param>
-        /// <param name="waits">
-        /// Whether the samples wait for notifications. Then one that is being published stays, and only a later
-        /// publication of the same variable replaces an earlier one: it decides whether the later samples wait.
-        /// </param>
-        /// <returns>Whether a sample was replaced.</returns>
-        private static bool Add(LinkedList<Sample> samples, Sample sample, bool waits)
-        {
-            LinkedListNode<Sample>? newest = samples.Count < kMaxPending ? null : samples.Last;
-            while (waits && newest is { Value: var waiting } &&
-                (waiting.State == SampleState.Notifying ||
-                    (waiting.Published != null && !ReferenceEquals(waiting.Published, sample.Published))))
-            {
-                newest = newest.Previous;
-            }
-            samples.AddLast(sample);
-            if (newest == null)
             {
                 return false;
             }
-            if (sample.Kind < newest.Value.Kind)
+            bool full = m_samples.Count >= kMaxPending;
+            if (full)
             {
                 // The rule has not seen the values of the replaced sample or the end of its delay.
-                sample.Kind = newest.Value.Kind;
+                SampleKind replaced = m_samples.Last!.Value.Kind;
+                kind = replaced > kind ? replaced : kind;
+                m_samples.RemoveLast();
             }
-            if (newest.Value.State == SampleState.Failed)
+            m_samples.AddLast(new Sample(m_publishedInput, m_publishedReference, TimeProvider.GetTimestamp())
             {
-                // The samples that contain its value stay behind the failure.
-                for (LinkedListNode<Sample>? dependent = newest.Next;
-                    dependent != null && !ReferenceEquals(dependent.Value.Published, newest.Value.Published);
-                    dependent = dependent.Next)
-                {
-                    dependent.Value.IsDiscarded = true;
-                }
-            }
-            samples.Remove(newest);
-            return true;
+                Kind = kind
+            });
+            return full;
         }
 
         /// <summary>
@@ -464,7 +331,7 @@ namespace Opc.Ua.Server.Alarms
             bool evaluate;
             lock (SyncRoot)
             {
-                evaluate = !m_evaluating && m_samples.Count > 0;
+                evaluate = m_started && !m_evaluating && m_samples.Count > 0;
                 m_evaluating |= evaluate;
             }
             if (evaluate)
@@ -506,11 +373,6 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         protected enum SampleKind
         {
-            /// <summary>
-            /// The input changed but is sampled by a timer. The sample only makes the timer wait for the notification.
-            /// </summary>
-            Publication,
-
             /// <summary>A delay ended.</summary>
             Delay,
 
@@ -519,23 +381,6 @@ namespace Opc.Ua.Server.Alarms
 
             /// <summary>The input changed or was sampled.</summary>
             Input
-        }
-
-        /// <summary>
-        /// How far the notification of a sample is.
-        /// </summary>
-        protected enum SampleState
-        {
-            /// <summary>The value is being published.</summary>
-            Notifying,
-
-            /// <summary>The monitored items have the value, or it is the sample of a timer.</summary>
-            Completed,
-
-            /// <summary>
-            /// A sink failed. The later samples wait until the variable is published again, which discards them.
-            /// </summary>
-            Failed
         }
 
         /// <summary>
@@ -561,24 +406,12 @@ namespace Opc.Ua.Server.Alarms
             /// <summary>Is set before the sample is evaluated. Protected by the lock of the monitor.</summary>
             public DataValue? CapturedReference { get; set; } = reference;
 
-            /// <summary>What caused the evaluation. Protected by the lock of the monitor while the sample waits.</summary>
-            public SampleKind Kind { get; set; }
-
-            /// <summary>The variable that published its value, or null for the sample of a timer.</summary>
-            public NodeState? Published { get; init; }
-
-            /// <summary>Protected by the lock of the monitor.</summary>
-            public SampleState State { get; set; }
-
-            /// <summary>
-            /// Whether it has a value whose publication failed. Protected by the lock of the monitor.
-            /// </summary>
-            public bool IsDiscarded { get; set; }
+            /// <summary>What caused the evaluation.</summary>
+            public SampleKind Kind { get; init; }
         }
 
         /// <summary>
-        /// The largest number of captured samples, apart from the values being published, of samples to evaluate
-        /// and of transitions to report.
+        /// The largest number of samples to evaluate and of transitions to report.
         /// </summary>
         protected const int kMaxPending = 100;
 
@@ -597,11 +430,8 @@ namespace Opc.Ua.Server.Alarms
         private long m_inputOrder;
         private long m_referenceOrder;
 
-        /// <summary>The samples that wait for the end of a notification.</summary>
-        private readonly LinkedList<Sample> m_captured = new();
-
-        /// <summary>The first captured sample while the values are read at the start; it is not evaluated.</summary>
-        private Sample? m_start;
+        /// <summary>Whether the values at the start were read. Nothing is evaluated before.</summary>
+        private bool m_started;
 
         /// <summary>The samples to evaluate.</summary>
         private readonly LinkedList<Sample> m_samples = new();

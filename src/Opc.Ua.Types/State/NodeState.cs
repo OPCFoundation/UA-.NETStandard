@@ -3320,25 +3320,27 @@ namespace Opc.Ua
         {
             if (changeMasks != NodeStateChangeMasks.None)
             {
-                ValuePublication? publication = null;
+                IPublishedValueObserver[]? observers = null;
                 try
                 {
                     OnStateChanged?.Invoke(context, this, changeMasks);
                     StateChanged?.Invoke(context, this, changeMasks);
                     if ((changeMasks & NodeStateChangeMasks.Value) != 0 && HasValueObservers)
                     {
-                        publication = BeginValuePublication(context);
+                        observers = CaptureValue(context);
                     }
-                    RaiseAsynchronousSinks(context, changeMasks, publication);
+                    RaiseAsynchronousSinks(context, changeMasks);
                 }
                 catch
                 {
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
-                    publication?.End(failed: true);
                     throw;
                 }
-                publication?.End(failed: false);
+                finally
+                {
+                    ReportCapturedValue(observers);
+                }
             }
         }
 
@@ -3383,56 +3385,49 @@ namespace Opc.Ua
         private protected virtual bool HasValueObservers => false;
 
         /// <summary>
-        /// Reads the value for the observers and the monitored items before the asynchronous sinks run.
+        /// Reads the value and gives it to the observers before the asynchronous sinks run.
         /// </summary>
         /// <param name="context">The context of the publication.</param>
         /// <param name="cancellationToken">Cancels the read.</param>
-        /// <returns>The publication the caller ends after the sinks, or null without observers.</returns>
-        private protected virtual ValueTask<ValuePublication?> BeginValuePublicationAsync(
+        /// <returns>
+        /// The observers for <see cref="ReportCapturedValue"/>, or null if there are none.
+        /// </returns>
+        private protected virtual ValueTask<IPublishedValueObserver[]?> CaptureValueAsync(
             ISystemContext context, CancellationToken cancellationToken)
         {
             return default;
         }
 
         /// <summary>
+        /// Lets the observers evaluate the value they got, whether the asynchronous sinks succeeded or not.
+        /// </summary>
+        private protected static void ReportCapturedValue(IPublishedValueObserver[]? observers)
+        {
+            foreach (IPublishedValueObserver observer in observers ?? [])
+            {
+                observer.OnValuePublished();
+            }
+        }
+
+        /// <summary>
         /// Reads the value for <see cref="ClearChangeMasks"/>, which waits for an asynchronous value source.
         /// </summary>
-        private ValuePublication? BeginValuePublication(ISystemContext context)
+        private IPublishedValueObserver[]? CaptureValue(ISystemContext context)
         {
             if (SynchronizationContext.Current != null)
             {
-                return Task.Run(() => BeginValuePublicationAsync(context, CancellationToken.None).AsTask())
+                return Task.Run(() => CaptureValueAsync(context, CancellationToken.None).AsTask())
                     .GetAwaiter().GetResult();
             }
-            ValueTask<ValuePublication?> publication = BeginValuePublicationAsync(context, CancellationToken.None);
-            return publication.IsCompletedSuccessfully
-                ? publication.Result
-                : publication.AsTask().GetAwaiter().GetResult();
+            ValueTask<IPublishedValueObserver[]?> observers = CaptureValueAsync(context, CancellationToken.None);
+            return observers.IsCompletedSuccessfully
+                ? observers.Result
+                : observers.AsTask().GetAwaiter().GetResult();
         }
 
         /// <summary>
         /// Invokes the asynchronous state-changed sinks for <see cref="ClearChangeMasks"/>.
         /// </summary>
-        private void RaiseAsynchronousSinks(
-            ISystemContext context, NodeStateChangeMasks changeMasks, ValuePublication? publication)
-        {
-            if (publication == null)
-            {
-                RaiseAsynchronousSinks(context, changeMasks);
-                return;
-            }
-            ValuePublication? outer = ValuePublication.Current;
-            ValuePublication.Current = publication;
-            try
-            {
-                RaiseAsynchronousSinks(context, changeMasks);
-            }
-            finally
-            {
-                ValuePublication.Current = outer;
-            }
-        }
-
         private void RaiseAsynchronousSinks(ISystemContext context, NodeStateChangeMasks changeMasks)
         {
             // Drive any asynchronous sinks too, so a node whose only state-changed sink is
@@ -3627,18 +3622,14 @@ namespace Opc.Ua
 
             if (changeMasks != NodeStateChangeMasks.None)
             {
-                ValuePublication? publication = null;
+                IPublishedValueObserver[]? observers = null;
                 try
                 {
                     OnStateChanged?.Invoke(context, this, changeMasks);
                     StateChanged?.Invoke(context, this, changeMasks);
                     if ((changeMasks & NodeStateChangeMasks.Value) != 0 && HasValueObservers)
                     {
-                        publication = await BeginValuePublicationAsync(context, cancellationToken)
-                            .ConfigureAwait(false);
-
-                        // Is restored when this method returns.
-                        ValuePublication.Current = publication;
+                        observers = await CaptureValueAsync(context, cancellationToken).ConfigureAwait(false);
                     }
                     await RaiseStateChangedAsync(context, changeMasks, cancellationToken)
                         .ConfigureAwait(false);
@@ -3647,10 +3638,12 @@ namespace Opc.Ua
                 {
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
-                    publication?.End(failed: true);
                     throw;
                 }
-                publication?.End(failed: false);
+                finally
+                {
+                    ReportCapturedValue(observers);
+                }
             }
         }
 
