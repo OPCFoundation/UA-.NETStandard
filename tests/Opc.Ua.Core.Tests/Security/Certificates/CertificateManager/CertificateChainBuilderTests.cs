@@ -130,7 +130,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 {
                     // disposed before it was read
                 }
-                await dispose.ConfigureAwait(false);
+                finally
+                {
+                    await dispose.ConfigureAwait(false);
+                }
             }
         }
 #endif

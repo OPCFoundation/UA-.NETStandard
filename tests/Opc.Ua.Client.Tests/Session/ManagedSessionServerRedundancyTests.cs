@@ -1245,14 +1245,15 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
-        /// A recreate without a channel manager is cancelled while the Server of the previous
-        /// session does not answer the request that closes it: the cancelled recreate, which a
-        /// failover waits for, does not wait until that request times out.
+        /// Cancelling a recreate without a channel manager during Open or while closing the
+        /// previous session does not wait for the previous Server to answer the close request.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task CancelledRecreateDoesNotWaitForCloseOfPreviousSessionAsync(bool duringOpen)
         {
+            using var cancel = new CancellationTokenSource();
+            using var answer = new ManualResetEventSlim();
             // Starting the first servers of the process can take most of a minute on a busy machine.
             using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
             await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
@@ -1266,10 +1267,6 @@ namespace Opc.Ua.Client.Tests
             // Both limit the close request, which must not end by its timeout here.
             inner.KeepAliveInterval = 600_000;
             inner.TransportChannel.OperationTimeout = 600_000;
-            using var cancel = new CancellationTokenSource();
-            using var answer = new ManualResetEventSlim();
-            using var answerCreate = new ManualResetEventSlim();
-            var creating = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             set.Primary.OnSessionClosing(() =>
             {
@@ -1278,11 +1275,8 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() =>
-                {
-                    creating.TrySetResult(true);
-                    answerCreate.Wait(TimeSpan.FromMinutes(2));
-                });
+                // SessionCreated runs before the CreateSession response. A timer can fire after Open completes.
+                set.Backup.OnSessionCreated(cancel.Cancel);
             }
             try
             {
@@ -1293,17 +1287,10 @@ namespace Opc.Ua.Client.Tests
                     cancel.Token,
                     retirePreviousSession: true,
                     expectedPeerUri: set.Backup.ApplicationUri);
-                if (duringOpen)
-                {
-                    // Finish cancellation before the backup can answer CreateSession.
-                    await creating.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                    await cancel.CancelAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
-                    answerCreate.Set();
-                }
-
-                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                // Cancellation during Open can prevent the close request from reaching the old Server.
                 if (!duringOpen)
                 {
+                    await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     await cancel.CancelAsync().ConfigureAwait(false);
                 }
 
@@ -1312,12 +1299,12 @@ namespace Opc.Ua.Client.Tests
 
                 Assert.That(completed, Is.SameAs(recreate));
                 Assert.That(answer.IsSet, Is.False);
+                Assert.That(cancel.IsCancellationRequested, Is.True);
                 Assert.That(recreate.Status == TaskStatus.RanToCompletion, Is.EqualTo(!duringOpen));
                 _ = recreate.Exception;
             }
             finally
             {
-                answerCreate.Set();
                 answer.Set();
             }
         }
