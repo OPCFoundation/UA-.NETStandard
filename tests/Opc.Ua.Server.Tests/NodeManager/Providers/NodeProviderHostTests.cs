@@ -494,10 +494,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_context.SetupGet(c => c.DefaultAuditContext).Returns(systemContext);
             m_context.Setup(c => c.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
                 .Callback((ISystemContext _, AuditEventState e) => events.Add((AuditUpdateMethodEventState)e));
-            var session = new Mock<ISession>();
-            session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
-            using var context = new OperationContext(
-                new RequestHeader(), null!, RequestType.Call, RequestLifetime.None, session.Object);
+            using var context = OperationContext.CreateServerInitiated();
             var received = new List<NodeId>();
             var provider = new Mock<ICallableNodeProvider>();
             provider.Setup(p => p.CallAsync(

@@ -436,6 +436,34 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether the status code was assigned although it is the one a new variable has by itself, so a
+        /// saved variable has to say it.
+        /// </summary>
+        private bool IsInitialStatusCodeAssigned
+        {
+            get
+            {
+                lock (m_attributeLock)
+                {
+                    return m_statusAssigned && m_statusCode == StatusCodes.BadWaitingForInitialData;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes over the status code of a saved variable. One that a new variable has by itself counts as
+        /// assigned only when the saved variable says so.
+        /// </summary>
+        private void LoadStatusCode(StatusCode statusCode, bool isAssigned)
+        {
+            lock (m_attributeLock)
+            {
+                StatusCode = statusCode;
+                m_statusAssigned = isAssigned || statusCode != StatusCodes.BadWaitingForInitialData;
+            }
+        }
+
+        /// <summary>
         /// The behavior to use when reading or writing all or part of the object.
         /// </summary>
         /// <value>The copy policy that specifies the policies to use when handling reads and write to value.</value>
@@ -776,6 +804,10 @@ namespace Opc.Ua
             if (!StatusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
             {
                 encoder.WriteStatusCode("StatusCode", StatusCode);
+                if (IsInitialStatusCodeAssigned)
+                {
+                    encoder.WriteBoolean("StatusCodeAssigned", true);
+                }
             }
 
             if (!DataType.IsNull)
@@ -839,7 +871,10 @@ namespace Opc.Ua
 
             if (decoder.Peek("StatusCode"))
             {
-                StatusCode = decoder.ReadStatusCode("StatusCode");
+                StatusCode statusCode = decoder.ReadStatusCode("StatusCode");
+                LoadStatusCode(
+                    statusCode,
+                    decoder.Peek("StatusCodeAssigned") && decoder.ReadBoolean("StatusCodeAssigned"));
             }
             else
             {
@@ -903,6 +938,10 @@ namespace Opc.Ua
             if (!m_statusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
             {
                 attributesToSave |= AttributesToSave.StatusCode;
+                if (IsInitialStatusCodeAssigned)
+                {
+                    attributesToSave |= AttributesToSave.StatusCodeAssigned;
+                }
             }
 
             if (!m_dataType.IsNull)
@@ -1022,8 +1061,9 @@ namespace Opc.Ua
 
             if ((attributesToLoad & AttributesToSave.StatusCode) != 0)
             {
-                m_statusCode = decoder.ReadStatusCode(null);
-                Interlocked.Increment(ref m_valueVersion);
+                LoadStatusCode(
+                    decoder.ReadStatusCode(null),
+                    (attributesToLoad & AttributesToSave.StatusCodeAssigned) != 0);
             }
 
             if ((attributesToLoad & AttributesToSave.DataType) != 0)

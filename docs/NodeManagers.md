@@ -596,8 +596,10 @@ time.
   when only the user is denied. A `User` attribute that is not set does not limit the
   user any further, so leave them out when the provider does not distinguish users. The
   context is null when the server asks for itself. The host asks once more right
-  before it calls the provider: that answer counts for the access, the permissions
-  and the access restrictions.
+  before it calls the provider to read, to write or to run a method, or gets the
+  references for a Browse or a path translation, and for a call about the object and
+  the method: that answer counts for the access, the permissions and the access
+  restrictions.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting

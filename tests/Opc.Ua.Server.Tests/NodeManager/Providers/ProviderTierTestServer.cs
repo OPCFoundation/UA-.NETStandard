@@ -322,6 +322,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
         public INodeProviderContext Context { get; private set; } = null!;
 
+        /// <summary>A node the provider puts into the handles of its own id, or nothing.</summary>
+        public NodeState? HandleNode { get; set; }
+
         /// <summary>The namespace index of the provider.</summary>
         public ushort NamespaceIndex { get; private set; }
 
@@ -427,7 +430,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             bool exists = m_nodes.ContainsKey(path);
             // the form of the id says that it is a node of this provider, not that it exists.
             return new ValueTask<NodeHandle?>(exists || path.StartsWith("Remote.", StringComparison.Ordinal)
-                ? new NodeHandle { NodeId = nodeId, Validated = exists }
+                ? new NodeHandle
+                {
+                    NodeId = nodeId,
+                    Validated = exists,
+                    Node = HandleNode?.NodeId == nodeId ? HandleNode! : null!
+                }
                 : null);
         }
 

@@ -175,15 +175,29 @@ namespace Opc.Ua.Server
             HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
                 .ConfigureAwait(false);
             ServerObjectState? serverObject = null;
+            ExceptionDispatchInfo? failure = null;
             try
             {
                 serverObject = await RefreshServerEventNotifierAsync(cancellationToken).ConfigureAwait(false);
             }
-            finally
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            try
             {
                 // also when the historian of the Server object fails: the capabilities have changed.
                 await ReportChangesAsync(capabilities, serverObject, cancellationToken).ConfigureAwait(false);
             }
+            catch (Exception exception) when (failure != null && exception is not OutOfMemoryException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new AggregateException(
+                    "The EventNotifier of the Server object was not updated, and changes were not reported.",
+                    failure.SourceException,
+                    exception);
+            }
+            failure?.Throw();
         }
 
         /// <summary>
