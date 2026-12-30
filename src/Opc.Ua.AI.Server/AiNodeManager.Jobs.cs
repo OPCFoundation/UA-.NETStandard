@@ -71,20 +71,18 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            if (!TryNormalizeParameters(parameters, out Dictionary<string, string>? normalized))
-            {
-                return new InvokeAsyncMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadInvalidArgument,
-                    Job = NodeId.Null
-                };
-            }
-
             ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
             if (!ServiceResult.IsGood(access))
             {
                 return new InvokeAsyncMethodStateResult { ServiceResult = access, Job = NodeId.Null };
+            }
+
+            StatusCode validation = ValidateRequest(context, BindingFor(deployment), payload, parameters,
+                out Dictionary<string, string> normalized);
+            if (StatusCode.IsBad(validation))
+            {
+                return new InvokeAsyncMethodStateResult { ServiceResult = validation, Job = NodeId.Null };
             }
 
             InferenceOwner? owner = CaptureOwner(context, sessionBound: false);

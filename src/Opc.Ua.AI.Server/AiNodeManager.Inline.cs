@@ -56,8 +56,8 @@ namespace Opc.Ua.AI.Server
             }
 
             uint limit = binding.Options.MaxInlinePayloadSize;
-            if (limit == 0 || payload.Length > limit || !double.IsFinite(timeout) || timeout < 0 ||
-                !HasUniqueInlineParameterNames(parameters))
+            if (ExceedsInlineLimit(binding, payload) || !double.IsFinite(timeout) || timeout < 0 ||
+                !HasUniqueParameterKeys(context.NamespaceUris, parameters))
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
             }
@@ -237,12 +237,14 @@ namespace Opc.Ua.AI.Server
                 : string.Equals(target.DeploymentId, deploymentId, StringComparison.Ordinal);
         }
 
-        private static bool HasUniqueInlineParameterNames(ArrayOf<KeyValuePair> parameters)
+        private static bool HasUniqueParameterKeys(NamespaceTable namespaces, ArrayOf<KeyValuePair> parameters)
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<(string Uri, string Name)>? names = parameters.Count > 1 ? [] : null;
             foreach (KeyValuePair parameter in parameters)
             {
-                if (parameter?.Key.Name is not { Length: > 0 } name || !names.Add(name))
+                if (parameter?.Key.Name is not { Length: > 0 } name ||
+                    namespaces.GetString(parameter.Key.NamespaceIndex) is not { } uri ||
+                    (names != null && !names.Add((uri, name))))
                 {
                     return false;
                 }

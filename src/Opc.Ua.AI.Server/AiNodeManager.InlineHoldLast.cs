@@ -298,7 +298,8 @@ namespace Opc.Ua.AI.Server
                             return default;
                         }
 
-                        encoder.WriteUInt16(null, parameter.Key.NamespaceIndex);
+                        WriteStrictInlineString(encoder, messageContext.NamespaceUris.GetString(
+                            parameter.Key.NamespaceIndex));
                         WriteStrictInlineString(encoder, parameter.Key.Name);
                         encoder.WriteInt32(null, type.ValueRank);
                         encoder.WriteVariant(null, value);

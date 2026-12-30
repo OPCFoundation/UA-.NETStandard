@@ -115,7 +115,7 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(inline.ModelUsed.IsNull, Is.True);
                 Assert.That(inline.Transfer.IsNull, Is.True);
                 Assert.That(oversize.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-                Assert.That(oversize.TransferRequired, Is.True);
+                Assert.That(oversize.TransferRequired, Is.False);
                 Assert.That(oversize.Transfer.IsNull, Is.True);
                 Assert.That(transfer.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(transfer.Accepted, Is.False);
@@ -406,9 +406,7 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
             Upload(owner, transfer.Request!, RequestPayload);
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            NodeState restricted = revokeMethod
-                ? oversizeInvoke ? deployment.Invoke! : deployment.BeginTransfer!
-                : deployment;
+            NodeState restricted = revokeMethod ? deployment.BeginTransfer! : deployment;
             ArrayOf<RolePermissionType> original = restricted.RolePermissions;
             restricted.RolePermissions =
             [
@@ -806,27 +804,22 @@ namespace Opc.Ua.AI.Tests
             bool oversizeInvoke)
         {
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            NodeId transferId;
             if (oversizeInvoke)
             {
                 InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
                     new NodeCallbackContext(caller.Context, CancellationToken.None),
                     deployment.Invoke, deployment.NodeId, ByteString.From(new byte[InlineLimit + 1]),
                     string.Empty, "application/json", [], 5000).ConfigureAwait(false);
-                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(result.TransferRequired, Is.True);
-                transferId = result.Transfer;
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(result.TransferRequired, Is.False);
+                Assert.That(result.Transfer.IsNull, Is.True);
             }
-            else
-            {
-                BeginTransferMethodStateResult result = await deployment.BeginTransfer!.OnCall!(
-                    new NodeCallbackContext(caller.Context, CancellationToken.None),
-                    deployment.BeginTransfer, deployment.NodeId, "application/json", 1024).ConfigureAwait(false);
-                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(result.Accepted, Is.True);
-                transferId = result.Transfer;
-            }
-            return nm.FindPredefinedNode<InferenceTransferState>(transferId);
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(caller.Context, CancellationToken.None),
+                deployment.BeginTransfer, deployment.NodeId, "application/json", 1024).ConfigureAwait(false);
+            Assert.That(begun.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(begun.Accepted, Is.True);
+            return nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
         }
 
         private static ValueTask<InvokeAsyncMethodStateResult> InvokeJobAsync(AINodeManager nm, Caller caller)

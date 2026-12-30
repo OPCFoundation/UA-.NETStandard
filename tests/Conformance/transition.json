@@ -1748,6 +1748,13 @@
     "CTT-AI-Transfer-06": {
       "Opc.Ua.AI.Tests.TransferTests.ATransferAbortedMidInferenceDoesNotWriteIntoDisposedBuffersAsync": "Opc.Ua.AI.Tests.TransferTests.NonCancellableTransferFinishesAfterAbortIsRefusedAsync",
       "Opc.Ua.AI.Tests.AiTransferLiveTests.SignedAbortAcceptsAndRemovesActiveTransferAsync": "Opc.Ua.AI.Tests.AiTransferLiveTests.SignedAbortRetainsCancelledTransferAsync"
+    },
+    "CTT-AI-Invoke-11": {
+      "Opc.Ua.AI.Tests.TransferTests.AnOversizePayloadIsRefusedInlineAndNamesTheTransferAsync": "Opc.Ua.AI.Tests.TransferTests.AnOversizePayloadIsRefusedWithoutOpeningATransferAsync",
+      "Opc.Ua.AI.Tests.TransferTests.AnOversizeInvokePreservesParametersForTransferExecutionAsync": "Opc.Ua.AI.Tests.TransferTests.AnExplicitTransferDoesNotInheritRejectedInvokeParametersAsync"
+    },
+    "CTT-AI-Transfer-04": {
+      "Opc.Ua.AI.Tests.TransferTests.ATransferLargerThanTheServerAcceptsIsRefusedBeforeAnyBytesArriveAsync": "Opc.Ua.AI.Tests.TransferTests.TransferSizeIsAnEstimateAndOnlyWrittenBytesCountAsync"
     }
   },
   "variantReplacements": {
@@ -3051,7 +3058,16 @@
         "CTT-WOTC-ASSET-002",
         "CTT-WOTC-ASSET-003",
         "CTT-WOTC-ASSET-004"
-      ]
+      ],
+      "replacements": {
+        "CTT-AI-Invoke-11": {
+          "Opc.Ua.AI.Tests.TransferTests.AnOversizePayloadIsRefusedInlineAndNamesTheTransferAsync": "Opc.Ua.AI.Tests.TransferTests.AnOversizePayloadIsRefusedWithoutOpeningATransferAsync",
+          "Opc.Ua.AI.Tests.TransferTests.AnOversizeInvokePreservesParametersForTransferExecutionAsync": "Opc.Ua.AI.Tests.TransferTests.AnExplicitTransferDoesNotInheritRejectedInvokeParametersAsync"
+        },
+        "CTT-AI-Transfer-04": {
+          "Opc.Ua.AI.Tests.TransferTests.ATransferLargerThanTheServerAcceptsIsRefusedBeforeAnyBytesArriveAsync": "Opc.Ua.AI.Tests.TransferTests.TransferSizeIsAnEstimateAndOnlyWrittenBytesCountAsync"
+        }
+      }
     }
   }
 }
