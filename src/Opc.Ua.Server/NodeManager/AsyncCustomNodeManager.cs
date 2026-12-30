@@ -3082,8 +3082,7 @@ namespace Opc.Ua.Server
                 MonitoredItemSourceRelease source = monitoredItems[ii];
                 try
                 {
-                    if (MonitoredItemBinding.Get(source.Item).SourceRevision != source.Revision ||
-                        source.Item.IsRemoved)
+                    if (MonitoredItemBinding.Get(source.Item).SourceRevision != source.Revision)
                     {
                         continue;
                     }
