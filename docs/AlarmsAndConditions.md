@@ -255,7 +255,10 @@ the message and whether a state must be acknowledged:
 - Each published value of the input is evaluated, after the monitored items got it. A
   delay or sampling interval that ends in the meantime waits for them, too. If a sink
   of the variable fails, the value is not evaluated, because the clients may not have
-  it. The evaluation continues when the variable is published again. If a synchronous
+  it. The evaluation continues when the variable is published again. If only the
+  delivery to a single monitored item fails, for example in a permission callback for
+  its user, the server logs an error and evaluates the value: one client cannot
+  suppress an alarm for the others. If a synchronous
   change handler replaces the value, the monitored items and the alarm only get the
   new one.
   The alarm does not wait for the event sinks: its state always follows the input. If a

@@ -406,6 +406,48 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A monitored item that fails does not keep an alarm from evaluating the value: one client could suppress
+        /// the alarm for all others.
+        /// </summary>
+        [Test]
+        public async Task FailingItemDoesNotFailThePublicationAsync()
+        {
+            BaseDataVariableState node = CreateNode();
+            var observer = new Observer();
+            node.AddValueObserver(observer);
+            int thrown = 0;
+            Mock<ISampledDataChangeMonitoredItem> failing = CreateItem(1);
+            failing
+                .Setup(m => m.QueueValue(It.Ref<DataValue>.IsAny, It.IsAny<ServiceResult>()))
+                .Callback(() => thrown++)
+                .Throws(new InvalidOperationException("item"));
+            Mock<ISampledDataChangeMonitoredItem> other = CreateItem(2);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            try
+            {
+                monitoredNode.Add(failing.Object);
+                monitoredNode.Add(other.Object);
+                node.Value = 7;
+                await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
+                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+                Assert.That(() => observer.Published, Is.EqualTo(1).After(5000, 10));
+            }
+            finally
+            {
+                await monitoredNode.DisposeAsync().ConfigureAwait(false);
+            }
+
+            Assert.That(thrown, Is.EqualTo(1));
+            Assert.That(observer.Failed, Is.Zero, "the value is evaluated");
+            foreach (Mock<ISampledDataChangeMonitoredItem> item in new[] { failing, other })
+            {
+                Assert.That(
+                    item.Invocations.Count(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)),
+                    Is.EqualTo(1));
+            }
+        }
+
+        /// <summary>
         /// Denies the value to every context but the one of the server, or negates it.
         /// </summary>
         private sealed class SubscriberMiddleware(ISystemContext server, bool denies) : AttributeMiddleware
@@ -459,12 +501,19 @@ namespace Opc.Ua.Server.Tests
 
             public void OnValuePublished(object publication, bool failed)
             {
+                if (failed)
+                {
+                    Interlocked.Increment(ref m_failed);
+                }
                 Interlocked.Increment(ref m_published);
             }
 
             public int Published => Volatile.Read(ref m_published);
 
+            public int Failed => Volatile.Read(ref m_failed);
+
             private int m_published;
+            private int m_failed;
         }
 
         private static bool HasConsumer(MonitoredNode2 monitoredNode)
