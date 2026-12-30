@@ -251,34 +251,70 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public void CapabilityIsCheckedBeforeParameters()
         {
-            IntentAdmission admission = m_host.SubmitIntent(m_context, null, new WaitIntentDataType { Duration = 0 });
+            var options = new IntentControllerHostOptions();
+            options.Accept(RiDataTypeIds.JointMoveIntentDataType);
+            using IntentControllerHost host = NewHost(options);
+            var session = new NodeId("command", 1);
+            Assert.That(host.RequestControl(m_context, session, out _), Is.True);
 
-            Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.CapabilityNotSupported));
+            LinearMoveIntentDataType probe = Move("probe", BufferModeEnum.Buffered);
+            probe.Target!.Orientation = [0.0, 0.0, 0.0, 2.0];
+            NodeId typeId = ExpandedNodeId.ToNodeId(probe.TypeId, m_context.NamespaceUris);
+            Assert.That(host.Controller.Capabilities!.SupportedIntents!.Value.ToList().Select(c => c.IntentType),
+                Does.Not.Contain(typeId));
+
+            AssertRefused(host.SubmitIntent(m_context, session, probe), IntentFailureEnum.CapabilityNotSupported);
+            AssertRefused(host.SubmitIntent(m_context, session, new WaitIntentDataType { Duration = 0 }),
+                IntentFailureEnum.CapabilityNotSupported);
+            Assert.That(ReadHeldIntentIds(host), Is.Empty);
+            Assert.That(m_executor.Started, Is.Empty);
         }
 
         [Test]
         public async Task ParametersAreCheckedBeforeQueueCapacity()
         {
             m_executor.Gate = new SemaphoreSlim(0);
-            IntentControllerHostOptions options = Options();
+            IntentControllerHostOptions options = Options(requireAuthority: true);
             options.MaxQueueDepth = 1;
             using IntentControllerHost host = NewHost(options);
+            var session = new NodeId("command", 1);
+            Assert.That(host.RequestControl(m_context, session, out _), Is.True);
+            LinearMoveIntentDataType probe = Move("probe", BufferModeEnum.Buffered);
+            NodeId typeId = ExpandedNodeId.ToNodeId(probe.TypeId, m_context.NamespaceUris);
+            IntentCapabilityDataType capability = host.Controller.Capabilities!.SupportedIntents!.Value
+                .ToList().Single(c => c.IntentType == typeId);
+            Assert.That(capability.SupportedBufferModes.ToList(), Does.Contain(probe.BufferMode));
 
-            host.SubmitIntent(m_context, null, Move("running"));
-            host.SubmitIntent(m_context, null, Move("queued", BufferModeEnum.Buffered));
-            await WaitAsync(() => m_executor.Started.Contains("running")).ConfigureAwait(false);
+            try
+            {
+                Assert.That(host.SubmitIntent(m_context, session, Move("running")).Accepted, Is.True);
+                await WaitAsync(() => m_executor.Started.Contains("running")).ConfigureAwait(false);
+                IntentAdmission queued = host.SubmitIntent(m_context, session, Move("queued", BufferModeEnum.Buffered));
+                Assert.That(queued.Accepted, Is.True);
+                IntentOperationState operation = FindOperationByNodeId<IntentOperationState>(queued.Operation)!;
 
-            IntentAdmission admission = host.SubmitIntent(
-                m_context,
-                null,
-                new LinearMoveIntentDataType
+                AssertFullQueue();
+                AssertRefused(host.SubmitIntent(m_context, session, probe), IntentFailureEnum.QueueFull);
+                AssertFullQueue();
+                probe.Target!.Orientation = [0.0, 0.0, 0.0, 2.0];
+                AssertRefused(host.SubmitIntent(m_context, session, probe), IntentFailureEnum.ParameterInvalid);
+                AssertFullQueue();
+
+                void AssertFullQueue()
                 {
-                    IntentId = "bad",
-                    BufferMode = BufferModeEnum.Buffered
-                });
+                    Assert.That(operation.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Queued));
+                    Assert.That(operation.QueuePosition!.Value, Is.EqualTo(host.Controller.MaxQueueDepth!.Value));
+                    Assert.That(ReadHeldIntentIds(host), Is.EquivalentTo(["running", "queued"]));
+                    Assert.That(m_executor.Started, Is.EqualTo(["running"]));
+                }
+            }
+            finally
+            {
+                m_executor.Gate.Release(2);
+            }
 
-            Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
-            m_executor.Gate.Release(2);
+            await WaitForTerminalAsync("queued").ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["running", "queued"]));
         }
 
         [Test]
@@ -341,6 +377,42 @@ namespace Opc.Ua.Robotics.Tests
             IntentAdmission second = m_host.SubmitIntent(m_context, null, Move("same"));
 
             Assert.That(second.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+        }
+
+        /// <summary>
+        /// Assignments must skip even consecutive client-supplied IDs in the generator's sequence.
+        /// </summary>
+        [Test]
+        public async Task GeneratedIntentIdsSkipRetainedExplicitIds()
+        {
+            using IntentControllerHost host = NewHost(Options(requireAuthority: true));
+            var session = new NodeId("command", 1);
+            Assert.That(host.RequestControl(m_context, session, out _), Is.True);
+            string[] supplied = ["intent-1", "intent-2"];
+            foreach (string id in supplied)
+            {
+                IntentAdmission seed = host.SubmitIntent(m_context, session, Move(id));
+                Assert.That(seed.Accepted, Is.True);
+                await WaitForTerminalAsync(id).ConfigureAwait(false);
+            }
+
+            string[] held = ReadHeldIntentIds(host);
+            Assert.That(held, Is.EquivalentTo(supplied));
+            var seen = new HashSet<string>(held, StringComparer.Ordinal);
+            for (int i = 0; i < 3; i++)
+            {
+                IntentAdmission admission = host.SubmitIntent(m_context, session, Move());
+                Assert.That(admission.Accepted, Is.True);
+                Assert.That(admission.IntentId, Is.Not.Empty);
+                Assert.That(seen.Add(admission.IntentId), Is.True, $"Reused held IntentId '{admission.IntentId}'.");
+                IntentOperationState? operation = FindOperationByNodeId<IntentOperationState>(admission.Operation);
+                Assert.That(operation, Is.Not.Null);
+                Assert.That(operation!.IntentId!.Value, Is.EqualTo(admission.IntentId));
+                await WaitAsync(() => operation.ExecutionState!.Value == ExecutionStateEnum.Succeeded)
+                    .ConfigureAwait(false);
+                Assert.That(operation.Result!.Value!.IntentId, Is.EqualTo(admission.IntentId));
+                Assert.That(ReadHeldIntentIds(host), Is.EquivalentTo(seen));
+            }
         }
 
         [Test]
@@ -1283,35 +1355,36 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Failed));
         }
 
+        /// <summary>
+        /// A host without a removal callback cannot release IDs just by exceeding the retention count.
+        /// </summary>
         [Test]
-        public async Task ReusingTerminalMissionIdCreatesDistinctMissionNode()
+        public async Task MissingRemovalCallbackKeepsTerminalMissionIdReserved()
         {
-            var firstMission = new MissionDataType
+            IntentControllerHostOptions options = Options();
+            options.RetainedTerminalMissions = 1;
+            using IntentControllerHost host = NewHost(options);
+            foreach (string id in new[] { "m1", "m2" })
+            {
+                MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+                {
+                    MissionId = id,
+                    Steps = [Step(id, 1, released: true)]
+                });
+                Assert.That(admission.Accepted, Is.True);
+                MissionObjectState node = FindOperationByNodeId<MissionObjectState>(admission.Operation)!;
+                await WaitAsync(() => node.ExecutionState!.Value == ExecutionStateEnum.Succeeded).ConfigureAwait(false);
+            }
+
+            MissionAdmission duplicate = host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
-                Steps = new[] { Step("s1", 1, released: true) }
-            };
-            firstMission.Steps[0].Intent!.IntentId = "m1-first";
-            MissionAdmission first = m_host.SubmitMission(m_context, null, firstMission);
-            await WaitAsync(() =>
-            {
-                MissionObjectState mission = FindOperationByNodeId<MissionObjectState>(first.Operation)!;
-                return mission.ExecutionState?.Value == ExecutionStateEnum.Succeeded;
-            }).ConfigureAwait(false);
-
-            var secondMission = new MissionDataType
-            {
-                MissionId = "m1",
-                Steps = new[] { Step("s1", 1, released: true) }
-            };
-            secondMission.Steps[0].Intent!.IntentId = "m1-second";
-            MissionAdmission second = m_host.SubmitMission(m_context, null, secondMission);
-
-            Assert.Multiple(() =>
-            {
-                Assert.That(second.Accepted, Is.True);
-                Assert.That(second.Operation, Is.Not.EqualTo(first.Operation));
+                Steps = [Step("fresh", 1, released: true)]
             });
+
+            Assert.That(duplicate.Accepted, Is.False);
+            Assert.That(duplicate.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+            Assert.That(FindOperation("fresh"), Is.Null);
         }
 
         [Test]
@@ -1428,6 +1501,30 @@ namespace Opc.Ua.Robotics.Tests
 
             Assert.That(admission.Accepted, Is.False,
                 "a released step after an unreleased one makes 'the base' meaningless");
+        }
+
+        private static void AssertRefused(IntentAdmission admission, IntentFailureEnum failure)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(failure));
+                Assert.That(admission.Message, Is.Not.Null.And.Not.Empty);
+                Assert.That(admission.IntentId, Is.Empty);
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
+        }
+
+        private string[] ReadHeldIntentIds(IntentControllerHost host)
+        {
+            var references = new List<IReference>();
+            host.Controller.Intents!.GetReferences(m_context, references);
+            return [.. references
+                .Where(reference => !reference.IsInverse)
+                .Select(reference => FindOperationByNodeId<IntentOperationState>(
+                    ExpandedNodeId.ToNodeId(reference.TargetId, m_context.NamespaceUris)))
+                .OfType<IntentOperationState>()
+                .Select(operation => operation.IntentId!.Value)];
         }
 
         private static IntentControllerHostOptions Options(

@@ -904,14 +904,16 @@ namespace Opc.Ua.RobotIntent.Server
                 string id = mission.MissionId ?? string.Empty;
                 if (string.IsNullOrEmpty(id))
                 {
-                    id = FormattableString.Invariant(
-                        $"mission-{Interlocked.Increment(ref m_nextId)}");
+                    do
+                    {
+                        id = FormattableString.Invariant($"mission-{Interlocked.Increment(ref m_nextId)}");
+                    }
+                    while (m_missions.ContainsKey(id));
                 }
-                else if (m_missions.TryGetValue(id, out MissionEntry? existing) &&
-                    !IntentOutcome.IsTerminal(existing.State))
+                else if (m_missions.ContainsKey(id))
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
-                        $"MissionId '{id}' is already outstanding.");
+                        $"MissionId '{id}' is already held by this controller.");
                 }
 
                 Check intentIds = PreflightStepIntentIdsLocked(mission, id);
@@ -931,6 +933,7 @@ namespace Opc.Ua.RobotIntent.Server
                         "The queue is at MaxQueueDepth.");
                 }
 
+                mission.MissionId = id;
                 mission.Transitions = transitions;
                 for (int ii = 0; ii < mission.Steps.Count; ii++)
                 {
@@ -941,9 +944,8 @@ namespace Opc.Ua.RobotIntent.Server
                     NextIndex = firstIndex,
                     Parallel = HasParallelDivergence(transitions) ? new ParallelMission() : null
                 };
-                m_missions[id] = entry;
+                m_missions.Add(id, entry);
                 CreateMissionNode(context, entry);
-                m_missionHistory.Add(entry.Node!.NodeId, entry);
                 SetMissionStateLocked(context, entry, ExecutionStateEnum.Executing);
                 StartNextStepLocked(context, entry, sessionId);
                 return MissionAdmission.Admitted(id, entry.Node!.NodeId);
@@ -1398,8 +1400,11 @@ namespace Opc.Ua.RobotIntent.Server
                 string id = admittedIntentId ?? intent.IntentId ?? string.Empty;
                 if (string.IsNullOrEmpty(id))
                 {
-                    id = FormattableString.Invariant(
-                        $"intent-{Interlocked.Increment(ref m_nextId)}");
+                    do
+                    {
+                        id = FormattableString.Invariant($"intent-{Interlocked.Increment(ref m_nextId)}");
+                    }
+                    while (m_intents.ContainsKey(id));
                 }
                 else if (m_intents.ContainsKey(id))
                 {
@@ -1426,7 +1431,7 @@ namespace Opc.Ua.RobotIntent.Server
                     InvocationCreationTime = DateTime.UtcNow,
                     ParallelResources = parallelResources
                 };
-                m_intents[id] = entry;
+                m_intents.Add(id, entry);
                 CreateOperationNode(context, entry);
                 InitializeProgramDiagnostic(context, entry, "SubmitIntent", sessionId);
                 m_logger?.IntentAdmitted(id, intent.GetType().Name);
@@ -3110,27 +3115,42 @@ namespace Opc.Ua.RobotIntent.Server
         private void PruneTerminalMissionsLocked()
         {
             uint keep = m_options.RetainedTerminalMissions;
-            if (keep == 0)
+            if (keep == 0 || m_removeNode == null || m_missions.Count <= keep)
             {
                 return;
             }
-            var terminal = m_missionHistory
-                .Where(kv => IntentOutcome.IsTerminal(kv.Value.State))
-                .OrderBy(kv => kv.Value.AdmissionSequence)
+            var terminal = m_missions.Values
+                .Where(entry => !entry.RemovalPending && IntentOutcome.IsTerminal(entry.State))
+                .OrderBy(entry => entry.AdmissionSequence)
                 .ToList();
             for (int i = 0; i < terminal.Count - (int)keep; i++)
             {
-                KeyValuePair<NodeId, MissionEntry> victim = terminal[i];
-                if (m_removeNode != null && victim.Value.Node is { } stale)
+                MissionEntry victim = terminal[i];
+                victim.RemovalPending = true;
+                _ = RetireMissionAsync(victim);
+            }
+        }
+
+        private async Task RetireMissionAsync(MissionEntry entry)
+        {
+            // Scheduling removal does not release the ID: clients may still see the old instance.
+            MissionObjectState node = entry.Node!;
+            try
+            {
+                await m_removeNode!(node, CancellationToken.None).ConfigureAwait(false);
+                lock (m_lock)
                 {
-                    RemoveNode(stale);
+                    m_missionsFolder!.RemoveReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, false, node.NodeId);
+                    m_missions.Remove(entry.MissionId);
                 }
-                m_missionHistory.Remove(victim.Key);
-                if (m_missions.TryGetValue(victim.Value.MissionId, out MissionEntry? current) &&
-                    ReferenceEquals(current, victim.Value))
+            }
+            catch (Exception ex)
+            {
+                lock (m_lock)
                 {
-                    m_missions.Remove(victim.Value.MissionId);
+                    entry.RemovalPending = false;
                 }
+                NodeRemoveFailed?.Invoke(this, new IntentNodeAddFailure(node, ex));
             }
         }
 
@@ -4065,7 +4085,6 @@ namespace Opc.Ua.RobotIntent.Server
         private readonly Func<NodeState, CancellationToken, ValueTask>? m_removeNode;
         private readonly Dictionary<string, IntentEntry> m_intents = [];
         private readonly Dictionary<string, MissionEntry> m_missions = [];
-        private readonly Dictionary<NodeId, MissionEntry> m_missionHistory = [];
         private readonly LinkedList<IntentEntry> m_queue = new();
         private readonly HashSet<IntentEntry> m_active = [];
         private readonly Dictionary<NodeId, IntentCapabilityDataType> m_capabilities = [];
@@ -4259,6 +4278,7 @@ namespace Opc.Ua.RobotIntent.Server
             public ParallelMission? Parallel { get; init; }
             public long AdmissionSequence { get; } = sequence;
             public MissionObjectState? Node { get; set; }
+            public bool RemovalPending { get; set; }
             public ExecutionStateEnum State { get; set; } = ExecutionStateEnum.Accepted;
             public IntentFailureEnum Failure { get; set; }
             public string FailureMessage { get; set; } = string.Empty;

@@ -1347,8 +1347,13 @@ A mission builder emits the same `IntentDataType` structures used for single sub
 steps form the base; unreleased steps form the horizon. A horizon update replaces the unreleased
 suffix while preserving the released prefix.
 
+Leave `MissionId` empty to let the controller choose an unused identifier. Use the returned
+`MissionId` on that controller for updates and cancellation. A supplied ID that the controller
+still holds returns `ParameterInvalid`, even after the mission finishes. Reuse it only after
+the old mission has been removed. Another controller can hold the same ID independently.
+
 ```csharp
-MissionDataType mission = RobotIntentBuilder.Mission("tray-42")
+MissionDataType mission = RobotIntentBuilder.Mission()
     .WithMissionUpdateId(1)
     .ReleasedStep("approach", RobotIntentBuilder
         .LinearMove(RobotIntentBuilder.Pose(0.40, -0.20, 0.90, 0, 0, 0, 1, "world"), 0.2)
@@ -1382,7 +1387,7 @@ ArrayOf<MissionStepDataType> revisedHorizon = new[]
 }.ToArrayOf();
 
 MissionUpdateOutcome update =
-    await controller.UpdateMissionAsync("tray-42", 2, revisedHorizon, ct);
+    await controller.UpdateMissionAsync(submitted.MissionId, 2, revisedHorizon, ct);
 switch (update.Result)
 {
     case MissionUpdateResultEnum.Accepted:
@@ -1394,7 +1399,7 @@ switch (update.Result)
         Console.WriteLine("The update changed a released step; rebuild from the current base.");
         break;
     case MissionUpdateResultEnum.UnknownMission:
-        Console.WriteLine("The mission has already ended or was never admitted.");
+        Console.WriteLine("This controller does not hold that mission.");
         break;
     case MissionUpdateResultEnum.Rejected:
         Console.WriteLine(update.Message.Text);

@@ -160,8 +160,9 @@ namespace Opc.Ua.RobotIntent.Server
 
         /// <summary>
         /// How many terminal missions to keep browsable per controller, or zero to keep
-        /// every one of them. Mirrors <see cref="RetainedTerminalOperations"/> for
-        /// mission nodes. The default keeps the latest 32 terminal missions.
+        /// every one of them. The default keeps the latest 32 terminal missions.
+        /// Older missions reserve their identifiers until the node removal callback
+        /// succeeds. Without a removal callback, all missions remain held.
         /// </summary>
         public uint RetainedTerminalMissions { get; set; } = 32;
 

@@ -6,9 +6,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.RobotIntent;
 using Opc.Ua.RobotIntent.Server;
+using Opc.Ua.Server;
 using Opc.Ua.Tests;
 using RiNamespaces = Opc.Ua.RobotIntent.Namespaces;
 
@@ -33,14 +35,7 @@ namespace Opc.Ua.Robotics.Tests
                 EncodeableFactory = m_messageContext.Factory
             };
 
-            m_controller = new IntentControllerState(null);
-            m_controller.Create(
-                m_context,
-                new NodeId("Controller", 1),
-                new QualifiedName("Controller", 1),
-                new LocalizedText("Controller"),
-                true);
-
+            m_controller = CreateController("Controller");
             m_executor = new ScriptedExecutor();
             m_added.Clear();
         }
@@ -89,36 +84,152 @@ namespace Opc.Ua.Robotics.Tests
                 await WaitForCompletion(a.Operation).ConfigureAwait(false);
             }
 
-            MissionObjectState? oldest = FindMissionNode(admissions[0].Operation);
-            MissionObjectState? secondOldest = FindMissionNode(admissions[1].Operation);
+            await WaitForRemoval(admissions[0].Operation).ConfigureAwait(false);
+            await WaitForRemoval(admissions[1].Operation).ConfigureAwait(false);
+            MissionObjectState? previous = FindMissionNode(admissions[2].Operation);
             MissionObjectState? newest = FindMissionNode(admissions[3].Operation);
 
             Assert.Multiple(() =>
             {
-                Assert.That(oldest, Is.Null, "oldest terminal mission should be pruned");
-                Assert.That(secondOldest, Is.Null, "second-oldest terminal mission should be pruned");
+                Assert.That(previous, Is.Not.Null, "the retention bound includes the previous terminal mission");
                 Assert.That(newest, Is.Not.Null, "newest terminal mission should be retained");
             });
         }
 
+        /// <summary>
+        /// A generated mission ID must avoid both retained client IDs and earlier assignments.
+        /// </summary>
         [Test]
-        public void DuplicateActiveMissionIdIsRefused()
+        public async Task GeneratedMissionIdsSkipHeldExplicitIds()
         {
-            m_executor.Gate = new SemaphoreSlim(0);
-            m_host = NewHost(Options());
-
-            MissionAdmission first = m_host.SubmitMission(m_context, null, SimpleMission("dup"));
-            Assert.That(first.Accepted, Is.True);
-
-            MissionAdmission second = m_host.SubmitMission(m_context, null, SimpleMission("dup"));
-
-            Assert.Multiple(() =>
+            m_host = NewHost(Options(requireAuthority: true));
+            string[] supplied = ["mission-3", "mission-4"];
+            foreach (string id in supplied)
             {
-                Assert.That(second.Accepted, Is.False, "duplicate active mission should be refused");
-                Assert.That(second.Message, Does.Contain("dup"));
-            });
+                SubmitMissionMethodStateResult seed = await SubmitAsync(m_host, SimpleMission(id))
+                    .ConfigureAwait(false);
+                Assert.That(seed.Accepted, Is.True);
+                await WaitForCompletion(seed.Operation).ConfigureAwait(false);
+            }
 
+            string[] held = [.. Held<MissionObjectState>().Select(node => node.MissionId!.Value)];
+            Assert.That(held, Is.EquivalentTo(supplied));
+            var seen = new HashSet<string>(held, StringComparer.Ordinal);
+            for (int i = 0; i < 2; i++)
+            {
+                SubmitMissionMethodStateResult result = await SubmitAsync(m_host, SimpleMission(string.Empty))
+                    .ConfigureAwait(false);
+                Assert.That(result.Accepted, Is.True);
+                Assert.That(result.MissionId, Is.Not.Null.And.Not.Empty);
+                Assert.That(seen.Add(result.MissionId), Is.True, $"Reused held MissionId '{result.MissionId}'.");
+                MissionObjectState node = FindMissionNode(result.Operation)!;
+                Assert.That(node.MissionId!.Value, Is.EqualTo(result.MissionId));
+                Assert.That(node.Mission!.Value!.MissionId, Is.EqualTo(result.MissionId));
+                await WaitForCompletion(result.Operation).ConfigureAwait(false);
+                Assert.That(node.Result!.Value!.MissionId, Is.EqualTo(result.MissionId));
+                Assert.That(Held<MissionObjectState>().Select(n => n.MissionId!.Value), Is.EquivalentTo(seen));
+            }
+        }
+
+        /// <summary>
+        /// Only a conflicting ID prevents admission; the refusal must preserve executing and queued work.
+        /// </summary>
+        [Test]
+        public async Task DuplicateActiveMissionIdIsRefused()
+        {
+            Task<string> started = GateExecution(m_executor);
+            m_host = NewHost(Options(requireAuthority: true));
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("dup", "running"))
+                .ConfigureAwait(false);
+            Assert.That(first.Accepted, Is.True);
+            Assert.That(first.MissionId, Is.EqualTo("dup"));
+            Assert.That(await started.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo("running"));
+            MissionObjectState node = FindMissionNode(first.Operation)!;
+            Assert.That(node.MissionId!.Value, Is.EqualTo(first.MissionId));
+            var definition = (MissionDataType)node.Mission!.Value!.Clone();
+            LinearMoveIntentDataType buffered = MoveWithId("queued");
+            buffered.BufferMode = BufferModeEnum.Buffered;
+            IntentAdmission queued = m_host.SubmitIntent(m_context, m_session.Id, buffered);
+            Assert.That(queued.Accepted, Is.True);
+            MissionDataType candidate = SimpleMission("dup", "candidate");
+            candidate.Steps[0].Intent!.BufferMode = BufferModeEnum.Buffered;
+
+            AssertOriginalWork();
+            AssertCollision(await SubmitAsync(m_host, candidate).ConfigureAwait(false), "dup");
+            AssertOriginalWork();
+
+            candidate.MissionId = "fresh";
+            SubmitMissionMethodStateResult control = await SubmitAsync(m_host, candidate).ConfigureAwait(false);
+            Assert.That(control.Accepted, Is.True);
+            Assert.That(control.MissionId, Is.EqualTo("fresh"));
+            m_executor.Gate!.Release(3);
+            await WaitForCompletion(control.Operation).ConfigureAwait(false);
+
+            void AssertOriginalWork()
+            {
+                Assert.That(Held<MissionObjectState>(), Is.EqualTo([node]));
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(node.Mission!.Value!.IsEqual(definition), Is.True);
+                Assert.That(m_controller.ActiveIntent!.Value, Is.EqualTo(definition.Steps[0].Operation));
+                IntentOperationState[] operations = Held<IntentOperationState>();
+                Assert.That(operations, Has.Length.EqualTo(2));
+                Assert.That(operations[0].NodeId, Is.EqualTo(definition.Steps[0].Operation));
+                Assert.That(operations[0].ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(operations[1].NodeId, Is.EqualTo(queued.Operation));
+                Assert.That(operations[1].ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Queued));
+                Assert.That(operations[1].QueuePosition!.Value, Is.EqualTo(1u));
+            }
+        }
+
+        /// <summary>
+        /// Hold two method calls at the safety read so both are outstanding before either can commit.
+        /// </summary>
+        [Test]
+        public async Task ConcurrentMissionIdCollisionAdmitsOnlyTheWinner()
+        {
+            string[] candidates = ["left", "right"];
+            foreach (string candidate in candidates)
+            {
+                using var control = new IntentControllerHost(
+                    CreateController(candidate),
+                    new ScriptedExecutor(),
+                    (_, _) => default,
+                    Options(requireAuthority: true));
+                control.Start(m_context);
+                Assert.That(control.RequestControl(m_context, m_session.Id, out _), Is.True);
+                SubmitMissionMethodStateResult valid = await SubmitAsync(control, SimpleMission("race", candidate))
+                    .ConfigureAwait(false);
+                Assert.That(valid.Accepted, Is.True);
+            }
+
+            Task<string> started = GateExecution(m_executor);
+            var release = new TaskCompletionSource<SafetyStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+            IntentControllerHostOptions options = Options(requireAuthority: true);
+            options.SafetyStatusReader = _ => new ValueTask<SafetyStatus>(release.Task);
+            m_host = NewHost(options);
+            Assert.That(Held<MissionObjectState>(), Is.Empty);
+            Assert.That(Held<IntentOperationState>(), Is.Empty);
+            Task<SubmitMissionMethodStateResult> left = SubmitAsync(m_host, SimpleMission("race", candidates[0]));
+            Task<SubmitMissionMethodStateResult> right = SubmitAsync(m_host, SimpleMission("race", candidates[1]));
+            Assert.That(left.IsCompleted, Is.False);
+            Assert.That(right.IsCompleted, Is.False);
+            release.SetResult(new SafetyStatus());
+            SubmitMissionMethodStateResult[] replies = await Task.WhenAll(left, right).ConfigureAwait(false);
+
+            Assert.That(replies.Count(reply => reply.Accepted), Is.EqualTo(1));
+            int winner = replies[0].Accepted ? 0 : 1;
+            AssertCollision(replies[1 - winner], "race");
+            Assert.That(replies[winner].MissionId, Is.EqualTo("race"));
+            Assert.That(await started.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
+                Is.EqualTo(candidates[winner]));
+            MissionObjectState mission = Held<MissionObjectState>().Single();
+            IntentOperationState step = Held<IntentOperationState>().Single();
+            Assert.That(mission.NodeId, Is.EqualTo(replies[winner].Operation));
+            Assert.That(mission.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+            Assert.That(mission.Mission!.Value!.Steps[0].Operation, Is.EqualTo(step.NodeId));
+            Assert.That(step.IntentId!.Value, Is.EqualTo(candidates[winner]));
             m_executor.Gate!.Release();
+            await WaitForCompletion(mission.NodeId).ConfigureAwait(false);
         }
 
         [Test]
@@ -948,90 +1059,125 @@ namespace Opc.Ua.Robotics.Tests
             }
         }
 
+        /// <summary>
+        /// Terminal state does not release a mission ID or permit replacing the original result.
+        /// </summary>
         [Test]
-        public async Task ReusedMissionIdRetainsPriorInvocationUntilPruning()
+        public async Task RetainedTerminalMissionIdIsRefusedWithoutChangingResult()
         {
-            IntentControllerHostOptions options = Options();
-            options.RetainedTerminalMissions = 32;
-            m_host = NewHost(options);
-
-            MissionAdmission first = m_host.SubmitMission(
-                m_context, null, SimpleMission("reuse-id", "reuse-id-first"));
+            m_host = NewHost(Options(requireAuthority: true));
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("held", "first"))
+                .ConfigureAwait(false);
             Assert.That(first.Accepted, Is.True);
             await WaitForCompletion(first.Operation).ConfigureAwait(false);
-            NodeId firstNode = first.Operation;
+            MissionObjectState original = FindMissionNode(first.Operation)!;
+            var result = (MissionResultDataType)original.Result!.Value!.Clone();
+            Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Succeeded));
+            Assert.That(result.MissionId, Is.EqualTo("held"));
+            NodeId step = original.Mission!.Value!.Steps[0].Operation;
 
-            MissionAdmission second = m_host.SubmitMission(
-                m_context, null, SimpleMission("reuse-id", "reuse-id-second"));
-            Assert.That(second.Accepted, Is.True);
-            await WaitForCompletion(second.Operation).ConfigureAwait(false);
-            NodeId secondNode = second.Operation;
+            SubmitMissionMethodStateResult duplicate = await SubmitAsync(m_host, SimpleMission("held", "fresh"))
+                .ConfigureAwait(false);
 
-            Assert.That(secondNode, Is.Not.EqualTo(firstNode),
-                "Reused MissionId should create a new node");
-
-            MissionObjectState? oldNode = FindMissionNode(firstNode);
-            Assert.That(oldNode, Is.Not.Null,
-                "A reused MissionId must not overwrite the prior retained invocation.");
-
-            MissionObjectState? newNode = FindMissionNode(secondNode);
-            Assert.That(newNode, Is.Not.Null,
-                "New mission node should still be browseable");
+            AssertCollision(duplicate, "held");
+            Assert.That(Held<MissionObjectState>().Single(), Is.SameAs(original));
+            Assert.That(original.NodeId, Is.EqualTo(first.Operation));
+            Assert.That(original.Result!.Value!.IsEqual(result), Is.True);
+            Assert.That(Held<IntentOperationState>().Single().NodeId, Is.EqualTo(step));
         }
 
+        /// <summary>
+        /// Removing the old mission releases its ID without releasing the independently retained step.
+        /// </summary>
         [Test]
-        public async Task ReusedMissionIdWithOmittedIntentIdGeneratesANewRunIdentity()
+        public async Task RetiredMissionIdCanBeReusedWithoutReusingRetainedStepId()
         {
-            m_host = NewHost(Options());
-            MissionDataType firstMission = SimpleMission("reuse-generated");
-            MissionDataType secondMission = SimpleMission("reuse-generated");
-
-            MissionAdmission first = m_host.SubmitMission(m_context, null, firstMission);
+            IntentControllerHostOptions options = Options(requireAuthority: true);
+            options.RetainedTerminalMissions = 1;
+            m_host = NewHost(options);
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("reuse-generated"))
+                .ConfigureAwait(false);
             Assert.That(first.Accepted, Is.True);
             await WaitForCompletion(first.Operation).ConfigureAwait(false);
+            MissionDataType candidate = SimpleMission("reuse-generated");
+            AssertCollision(await SubmitAsync(m_host, candidate).ConfigureAwait(false), "reuse-generated");
+            Assert.That(candidate.Steps[0].Intent!.IntentId, Is.Empty);
+            Assert.That(candidate.Steps[0].Operation.IsNull, Is.True);
 
-            MissionAdmission second = m_host.SubmitMission(m_context, null, secondMission);
+            SubmitMissionMethodStateResult other = await SubmitAsync(m_host, SimpleMission("other"))
+                .ConfigureAwait(false);
+            Assert.That(other.Accepted, Is.True);
+            await WaitForCompletion(other.Operation).ConfigureAwait(false);
+            await WaitForRemoval(first.Operation).ConfigureAwait(false);
+            Assert.That(Held<IntentOperationState>().Select(step => step.IntentId!.Value),
+                Does.Contain("reuse-generated/s1"));
+
+            SubmitMissionMethodStateResult second = await SubmitAsync(m_host, candidate).ConfigureAwait(false);
             Assert.That(second.Accepted, Is.True);
+            Assert.That(second.MissionId, Is.EqualTo(first.MissionId));
+            Assert.That(second.Operation, Is.Not.EqualTo(first.Operation));
+            Assert.That(FindMissionNode(second.Operation)!.MissionId!.Value, Is.EqualTo(second.MissionId));
             await WaitForCompletion(second.Operation).ConfigureAwait(false);
+            Assert.That(candidate.Steps[0].Intent!.IntentId, Is.EqualTo("reuse-generated/s1#run-2"));
+        }
 
-            Assert.Multiple(() =>
+        /// <summary>
+        /// A delayed or failed removal is not evidence that the old mission is gone.
+        /// </summary>
+        [Test]
+        public async Task MissionIdRemainsReservedDuringPendingAndFailedRemoval()
+        {
+            var pending = new TaskCompletionSource<NodeId>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var failed = new TaskCompletionSource<NodeId>(TaskCreationOptions.RunContinuationsAsynchronously);
+            IntentControllerHostOptions options = Options(requireAuthority: true);
+            options.RetainedTerminalMissions = 1;
+            m_host = NewHost(options, beforeRemoval: async node =>
             {
-                Assert.That(
-                    firstMission.Steps[0].Intent!.IntentId,
-                    Is.EqualTo("reuse-generated/s1"));
-                Assert.That(
-                    secondMission.Steps[0].Intent!.IntentId,
-                    Is.EqualTo("reuse-generated/s1#run-2"));
-                Assert.That(second.Operation, Is.Not.EqualTo(first.Operation));
+                pending.TrySetResult(node.NodeId);
+                await release.Task.ConfigureAwait(false);
+                throw new InvalidOperationException("Removal failed.");
             });
-        }
-
-        [Test]
-        public async Task ReusedMissionIdsPruneOldestTerminalInvocationsAtRetentionBound()
-        {
-            IntentControllerHostOptions options = Options();
-            options.RetainedTerminalMissions = 2;
-            m_host = NewHost(options);
-
-            var admissions = new List<MissionAdmission>();
-            for (int ii = 0; ii < 4; ii++)
+            m_host.NodeRemoveFailed += (_, failure) => failed.TrySetResult(failure.Node.NodeId);
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("pending"))
+                .ConfigureAwait(false);
+            Assert.That(first.Accepted, Is.True);
+            await WaitForCompletion(first.Operation).ConfigureAwait(false);
+            SubmitMissionMethodStateResult other = await SubmitAsync(m_host, SimpleMission("other"))
+                .ConfigureAwait(false);
+            Assert.That(other.Accepted, Is.True);
+            Assert.That(await pending.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
+                Is.EqualTo(first.Operation));
+            try
             {
-                MissionAdmission admission = m_host.SubmitMission(
-                    m_context,
-                    null,
-                    SimpleMission("reused-retention", $"reused-retention-{ii}"));
-                Assert.That(admission.Accepted, Is.True);
-                admissions.Add(admission);
-                await WaitForCompletion(admission.Operation).ConfigureAwait(false);
+                AssertCollision(await SubmitAsync(m_host, SimpleMission("pending")).ConfigureAwait(false), "pending");
             }
-
-            Assert.Multiple(() =>
+            finally
             {
-                Assert.That(FindMissionNode(admissions[0].Operation), Is.Null);
-                Assert.That(FindMissionNode(admissions[1].Operation), Is.Null);
-                Assert.That(FindMissionNode(admissions[2].Operation), Is.Not.Null);
-                Assert.That(FindMissionNode(admissions[3].Operation), Is.Not.Null);
-            });
+                release.TrySetResult(true);
+            }
+            Assert.That(await failed.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
+                Is.EqualTo(first.Operation));
+            Assert.That(FindMissionNode(first.Operation), Is.Not.Null);
+            AssertCollision(await SubmitAsync(m_host, SimpleMission("pending")).ConfigureAwait(false), "pending");
+        }
+
+        /// <summary>
+        /// Updating a mission on the second controller never resolves the first controller's ID.
+        /// </summary>
+        [Test]
+        public Task MissionUpdateIsLocalToTheAddressedController()
+        {
+            return CheckControllerLocalMissionAsync(cancel: false);
+        }
+
+        /// <summary>
+        /// Cancelling a mission on the second controller leaves the first controller executing.
+        /// </summary>
+        [Test]
+        public Task MissionCancellationIsLocalToTheAddressedController()
+        {
+            return CheckControllerLocalMissionAsync(cancel: true);
         }
 
         [Test]
@@ -1231,11 +1377,148 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        private IntentControllerHostOptions Options(bool retrySupported = false)
+        private async Task CheckControllerLocalMissionAsync(bool cancel)
+        {
+            Task<string> startedA = GateExecution(m_executor);
+            var executorB = new ScriptedExecutor();
+            Task<string> startedB = GateExecution(executorB);
+            m_host = NewHost(Options(requireAuthority: true));
+            using IntentControllerHost peer = NewHost(
+                Options(requireAuthority: true), CreateController("B"), executorB);
+            Assert.That(peer.Controller.Capabilities!.MissionHorizonSupported!.Value, Is.True);
+            SubmitMissionMethodStateResult first = await SubmitAsync(m_host, SimpleMission("shared", "step-a"))
+                .ConfigureAwait(false);
+            Assert.That(first.Accepted, Is.True);
+            Assert.That(await startedA.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo("step-a"));
+            MissionObjectState nodeA = FindMissionNode(first.Operation)!;
+            var original = (MissionDataType)nodeA.Mission!.Value!.Clone();
+            Assert.That(Held<MissionObjectState>().Single(), Is.SameAs(nodeA));
+            AssertFirstUnchanged();
+
+            if (cancel)
+            {
+                Assert.That(peer.CancelMission(m_context, m_session.Id, "shared"), Is.False);
+            }
+            else
+            {
+                Assert.That(UpdatePeer().Result, Is.EqualTo(MissionUpdateResultEnum.UnknownMission));
+            }
+            AssertFirstUnchanged();
+
+            SubmitMissionMethodStateResult second = await SubmitAsync(peer, SimpleMission("shared", "step-b"))
+                .ConfigureAwait(false);
+            Assert.That(second.Accepted, Is.True);
+            Assert.That(second.Operation, Is.Not.EqualTo(first.Operation));
+            Assert.That(await startedB.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo("step-b"));
+            MissionObjectState nodeB = FindMissionNode(second.Operation)!;
+            Assert.That(nodeB.MissionId!.Value, Is.EqualTo("shared"));
+            Assert.That(nodeB.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+            Assert.That(nodeB.Mission!.Value!.Steps, Has.Count.EqualTo(1));
+            AssertFirstUnchanged();
+            if (cancel)
+            {
+                Assert.That(peer.CancelMission(m_context, m_session.Id, "shared"), Is.True);
+                await WaitForCompletion(second.Operation).ConfigureAwait(false);
+                Assert.That(nodeB.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Cancelled));
+            }
+            else
+            {
+                Assert.That(UpdatePeer().Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
+                Assert.That(nodeB.MissionUpdateId!.Value, Is.EqualTo(1u));
+                Assert.That(nodeB.Mission!.Value!.Steps[1].StepId, Is.EqualTo("horizon"));
+                Assert.That(nodeB.Mission.Value.Steps[1].Released, Is.False);
+                Assert.That(nodeB.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+            }
+            AssertFirstUnchanged();
+            m_executor.Gate!.Release();
+            await WaitForCompletion(first.Operation).ConfigureAwait(false);
+            Assert.That(nodeA.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Succeeded));
+
+            MissionUpdateOutcome UpdatePeer()
+            {
+                return peer.UpdateMission(m_context, m_session.Id, "shared", 1,
+                [
+                    SimpleMission("shared", "step-b").Steps[0],
+                    new MissionStepDataType { StepId = "horizon", SequenceId = 2, Released = false, Intent = Move() }
+                ]);
+            }
+
+            void AssertFirstUnchanged()
+            {
+                Assert.That(nodeA.MissionId!.Value, Is.EqualTo("shared"));
+                Assert.That(nodeA.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(nodeA.Mission!.Value!.IsEqual(original), Is.True);
+                Assert.That(m_controller.ActiveIntent!.Value, Is.EqualTo(original.Steps[0].Operation));
+            }
+        }
+
+        private static Task<string> GateExecution(ScriptedExecutor executor)
+        {
+            var started = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            executor.Gate = new SemaphoreSlim(0);
+            executor.OnExecute = execution => started.TrySetResult(execution.IntentId);
+            return started.Task;
+        }
+
+        private static ISession CreateSession()
+        {
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.Id).Returns(new NodeId("command", 1));
+            return session.Object;
+        }
+
+        private async Task<SubmitMissionMethodStateResult> SubmitAsync(
+            IntentControllerHost host,
+            MissionDataType mission)
+        {
+            using var operation = new OperationContext(m_session, DiagnosticsMasks.None);
+            var context = new SessionSystemContext(operation, m_context.Telemetry);
+            IntentControllerState controller = host.Controller;
+            SubmitMissionMethodStateResult result = await controller.SubmitMission!.OnCall!(
+                new NodeCallbackContext(context), controller.SubmitMission, controller.NodeId, mission)
+                .ConfigureAwait(false);
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            return result;
+        }
+
+        private static void AssertCollision(SubmitMissionMethodStateResult result, string id)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.Accepted, Is.False);
+                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(result.Message.Text, Does.Contain(id));
+                Assert.That(result.MissionId, Is.Empty);
+                Assert.That(result.Operation.IsNull, Is.True);
+            });
+        }
+
+        private T[] Held<T>() where T : NodeState
+        {
+            lock (m_addedLock)
+            {
+                return [.. m_added.OfType<T>()];
+            }
+        }
+
+        private IntentControllerState CreateController(string name)
+        {
+            var controller = new IntentControllerState(null);
+            controller.Create(
+                m_context,
+                new NodeId(name, 1),
+                new QualifiedName(name, 1),
+                new LocalizedText(name),
+                true);
+            controller.AddSubmitMission(m_context).AddUpdateMission(m_context).AddCancelMission(m_context);
+            return controller;
+        }
+
+        private IntentControllerHostOptions Options(bool retrySupported = false, bool requireAuthority = false)
         {
             var options = new IntentControllerHostOptions
             {
-                RequireControlAuthority = false,
+                RequireControlAuthority = requireAuthority,
                 MissionsSupported = true,
                 RetainedTerminalMissions = 32
             };
@@ -1244,11 +1527,15 @@ namespace Opc.Ua.Robotics.Tests
             return options;
         }
 
-        private IntentControllerHost NewHost(IntentControllerHostOptions options)
+        private IntentControllerHost NewHost(
+            IntentControllerHostOptions options,
+            IntentControllerState? controller = null,
+            ScriptedExecutor? executor = null,
+            Func<NodeState, ValueTask>? beforeRemoval = null)
         {
             var host = new IntentControllerHost(
-                m_controller,
-                m_executor,
+                controller ?? m_controller,
+                executor ?? m_executor,
                 (node, ct) =>
                 {
                     lock (m_addedLock)
@@ -1258,15 +1545,23 @@ namespace Opc.Ua.Robotics.Tests
                     return default;
                 },
                 options,
-                (node, ct) =>
+                async (node, ct) =>
                 {
+                    if (beforeRemoval != null)
+                    {
+                        await beforeRemoval(node).ConfigureAwait(false);
+                    }
                     lock (m_addedLock)
                     {
                         m_added.Remove(node);
                     }
-                    return default;
                 });
             host.Start(m_context);
+            if (options.RequireControlAuthority)
+            {
+                Assert.That(host.RequestControl(m_context, m_session.Id, out _), Is.True);
+                Assert.That(host.Controller.Capabilities!.MissionsSupported!.Value, Is.True);
+            }
             return host;
         }
 
@@ -1318,6 +1613,15 @@ namespace Opc.Ua.Robotics.Tests
                 return m_added.OfType<MissionObjectState>()
                     .FirstOrDefault(n => n.NodeId == nodeId);
             }
+        }
+
+        private async Task WaitForRemoval(NodeId operation)
+        {
+            for (int i = 0; i < 200 && FindMissionNode(operation) != null; i++)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+            Assert.That(FindMissionNode(operation), Is.Null);
         }
 
         private async Task WaitForIntentCompletion(NodeId operationNodeId)
@@ -1374,6 +1678,7 @@ namespace Opc.Ua.Robotics.Tests
         private IntentControllerState m_controller = null!;
         private ScriptedExecutor m_executor = null!;
         private IntentControllerHost? m_host;
+        private readonly ISession m_session = CreateSession();
         private readonly Lock m_addedLock = new();
         private readonly List<NodeState> m_added = [];
 
