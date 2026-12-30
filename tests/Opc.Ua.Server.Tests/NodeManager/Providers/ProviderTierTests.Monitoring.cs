@@ -1150,7 +1150,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             return new StoredMonitoredItem
             {
-                Id = id,
+                // the server that has stored it does not give the id to a new item; this one starts with 1.
+                Id = 1_000_000 + id,
                 SubscriptionId = 1,
                 NodeId = nodeId,
                 AttributeId = Attributes.Value,

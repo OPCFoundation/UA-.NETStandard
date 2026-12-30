@@ -705,11 +705,14 @@ the methods of the condition find the branch by the EventId.
   one. A deadband in percent also needs an `EURange` property that the provider returns with
   `HasProperty`. The host reads it like a Read of the user: another node manager can own
   or replace the property, and a user who may not read it gets
-  `Bad_DeadbandFilterInvalid`. A range with a bad status is no range.
+  `Bad_DeadbandFilterInvalid`. A range with a bad status is no range. The host reads it again when another
+  session takes over the item, or when the rights or the secure channel of the subscriber change. An item
+  whose subscriber may not read it any more reports `Bad_DeadbandFilterInvalid`, and no values.
 - Nothing tells the host that a provider changed a permission, so the host asks for the
   metadata of a sampled node after every read, the first one included, and checks the
   permissions and the `AccessLevel` before it reports a sample. The last answer of
-  `GetMetadataAsync` counts, so an access that ends during the read hides the value. The host
+  `GetMetadataAsync` counts, so an access that ends during the read hides the value, and an attribute
+  of the user, such as the `UserAccessLevel`, does not exceed that answer. The host
   checks the permissions before a sample too, and does not read a value its subscriber may
   not see.
 - When `ReadAsync` throws for a sample, the items it has not answered yet report the failure and are
@@ -730,7 +733,7 @@ the methods of the condition find the branch by the EventId.
   When the client changes the filter meanwhile, another session takes over the subscription or the
   rights of the subscriber change, the host asks the replacement again. It does not read the value
   before the replacement serves the nodes, so that this read counts as the first sample. When the read
-  fails, the item reports that and is sampled again.
+  fails before the replacement has answered, the item reports that and is sampled again.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in

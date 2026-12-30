@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Threading;
 using Microsoft.Extensions.Logging;
@@ -736,12 +737,10 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 double previousRange = m_range;
+                RangeSubscriber? previousSubscriber = m_rangeSubscriber;
                 if (m_isDisposed || TryAdmitLocked(context))
                 {
-                    if (range != null)
-                    {
-                        m_range = range.High - range.Low;
-                    }
+                    SetRangeLocked(context, range);
                     m_sourceSamplingInterval = ToPolledSourceInterval(minimumInterval);
                     SetDeclaredMinimumInterval(minimumInterval);
                     SetSamplingInterval(samplingInterval);
@@ -752,9 +751,53 @@ namespace Opc.Ua.Server
                     }
                 }
                 m_range = previousRange;
+                m_rangeSubscriber = previousSubscriber;
                 m_sourceSamplingInterval = 0;
                 SetDeclaredMinimumInterval(0);
                 return false;
+            }
+        }
+
+        /// <summary>
+        /// Whether the filter of the item needs no EURange, or has the one that was read for the subscriber of
+        /// the context. Another session, user or secure channel may not be allowed to read it.
+        /// </summary>
+        /// <param name="context">The context of the subscriber.</param>
+        /// <param name="filter">The filter that needs the EURange, when the item does not have it.</param>
+        internal bool HasRangeFor(OperationContext context, [NotNullWhen(false)] out DataChangeFilter? filter)
+        {
+            lock (m_lock)
+            {
+                filter = FilterToUse as DataChangeFilter;
+                return filter is not { DeadbandType: (uint)DeadbandType.Percent } ||
+                    m_rangeSubscriber?.IsSubscriberOf(context) == true;
+            }
+        }
+
+        /// <summary>
+        /// Takes over the EURange that was read for the subscriber of a context, unless another source serves
+        /// the item by now.
+        /// </summary>
+        /// <param name="context">The context the EURange was read with.</param>
+        /// <param name="range">The EURange, or null when the filter does not need it.</param>
+        /// <param name="sourceRevision">The source the EURange was read from.</param>
+        internal void SetRange(OperationContext context, Range? range, long sourceRevision)
+        {
+            lock (m_lock)
+            {
+                if (m_sourceRevision == sourceRevision)
+                {
+                    SetRangeLocked(context, range);
+                }
+            }
+        }
+
+        private void SetRangeLocked(OperationContext context, Range? range)
+        {
+            if (range != null)
+            {
+                m_range = range.High - range.Low;
+                m_rangeSubscriber = new RangeSubscriber(context);
             }
         }
 
@@ -1555,6 +1598,7 @@ namespace Opc.Ua.Server
         private string? m_indexRange;
         private NumericRange m_parsedIndexRange;
         private double m_range;
+        private RangeSubscriber? m_rangeSubscriber;
         private double m_declaredMinimumInterval;
         private long m_lastSourceRead;
         private long m_lastSampleTime;
@@ -1567,5 +1611,28 @@ namespace Opc.Ua.Server
         private readonly IDataChangeMonitoredItemQueue? m_restoredDataChangeQueue;
         private bool m_semanticsChanged;
         private bool m_structureChanged;
+
+        /// <summary>
+        /// The subscriber a source was asked for: its session as long as the grants stay the same, and its secure
+        /// channel, or the owner of an item that belongs to no session.
+        /// </summary>
+        private sealed class RangeSubscriber(OperationContext context)
+        {
+            public bool IsSubscriberOf(OperationContext other)
+            {
+                return ReferenceEquals(m_authorization, other.NotificationAuthorization) &&
+                    (m_authorization != null || ReferenceEquals(m_identity, other.UserIdentity)) &&
+                    m_secureChannelId == GetSecureChannelId(other);
+            }
+
+            private static string GetSecureChannelId(OperationContext context)
+            {
+                return context.ChannelContext?.SecureChannelId ?? string.Empty;
+            }
+
+            private readonly NotificationAuthorization? m_authorization = context.NotificationAuthorization;
+            private readonly IUserIdentity? m_identity = context.UserIdentity;
+            private readonly string m_secureChannelId = GetSecureChannelId(context);
+        }
     }
 }

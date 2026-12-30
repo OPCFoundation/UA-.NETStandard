@@ -205,7 +205,7 @@ namespace Opc.Ua.Server
             m_server = server;
             SetNodeManager(nodeManager, sourceGeneration);
             ManagerHandle = managerHandle;
-            SourceMetadata = CaptureSourceMetadata(server, managerHandle);
+            SourceMetadata = CaptureSourceMetadata(server, nodeManager, managerHandle);
             SubscriptionId = subscriptionId;
             Id = id;
             NodeId = itemToMonitor.NodeId;
@@ -1036,7 +1036,7 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? sourceGeneration = null,
             MonitoredItemAdoption? adoption = null)
         {
-            SourceMetadataSnapshot? metadata = CaptureSourceMetadata(m_server, managerHandle);
+            SourceMetadataSnapshot? metadata = CaptureSourceMetadata(m_server, nodeManager, managerHandle);
             lock (m_lock)
             {
                 boundRevision = m_sourceRevision;
@@ -1655,13 +1655,18 @@ namespace Opc.Ua.Server
         /// Captures the source node metadata needed to revise and validate item modifications.
         /// </summary>
         /// <param name="server">The server providing the type tree and system context.</param>
+        /// <param name="nodeManager">The node manager of the monitored source node.</param>
         /// <param name="managerHandle">The node manager handle of the monitored source node.</param>
-        /// <returns>The metadata snapshot, or null when the handle does not carry a node.</returns>
+        /// <returns>
+        /// The metadata snapshot, or null when the handle does not carry a node, or one that a raw provider
+        /// keeps for itself.
+        /// </returns>
         private protected static SourceMetadataSnapshot? CaptureSourceMetadata(
             IServerInternal server,
+            IAsyncNodeManager? nodeManager,
             NodeHandle managerHandle)
         {
-            if (managerHandle is not { Node: { } source })
+            if (nodeManager is NodeProviderNodeManager || managerHandle is not { Node: { } source })
             {
                 return null;
             }

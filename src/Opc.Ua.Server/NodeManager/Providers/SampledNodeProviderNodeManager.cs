@@ -238,7 +238,7 @@ namespace Opc.Ua.Server
                     (MonitoredItemCreateOperation operation, NodeHandle handle,
                         AsyncCustomNodeManager.ValidateMonitoringFilterResult filter) = accepted[ii];
                     MonitoringParameters parameters = operation.Request.RequestedParameters;
-                    created.Add((operation, m_items.CreateUnsampledItem(
+                    ISampledDataChangeMonitoredItem item = m_items.CreateUnsampledItem(
                         context,
                         handle,
                         subscriptionId,
@@ -251,7 +251,12 @@ namespace Opc.Ua.Server
                             parameters.SamplingInterval, publishingInterval, minimumIntervals[ii]),
                         minimumIntervals[ii],
                         createDurable,
-                        monitoredItemIdFactory)));
+                        monitoredItemIdFactory);
+                    created.Add((operation, item));
+                    if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                    {
+                        native.SetRange(context, filter.Range, MonitoredItemBinding.Get(item).SourceRevision);
+                    }
                 }
                 // the provider can have changed the access since the check above. It does not read a
                 // value the subscriber may not see: the item reports the denial. As for a sample, a provider
@@ -458,12 +463,12 @@ namespace Opc.Ua.Server
                         : item.SamplingInterval;
                     // a replacement can have taken the item over since the provider was asked. The item has
                     // the interval of that one then, and the modification is refused.
-                    if (IsRegistered(item) &&
-                        MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                    DataChangeMonitoredItem? native = null;
+                    if (IsRegistered(item) && MonitoredItemFastPath.TryGetNative(item, out native))
                     {
                         native.SetMinimumSamplingInterval(minimumIntervals[ii]);
                     }
-                    operation.SetError(m_items.ModifyMonitoredItem(
+                    ServiceResult? error = m_items.ModifyMonitoredItem(
                         systemContext,
                         context.DiagnosticsMask,
                         timestampsToReturn,
@@ -473,7 +478,12 @@ namespace Opc.Ua.Server
                             parameters.SamplingInterval, publishingInterval, minimumIntervals[ii]),
                         ReviseQueueSize(monitoredItem.IsDurable, parameters.QueueSize),
                         item,
-                        operation.Request));
+                        operation.Request);
+                    if (!ServiceResult.IsBad(error))
+                    {
+                        native?.SetRange(context, filter.Range, MonitoredItemBinding.Get(item).SourceRevision);
+                    }
+                    operation.SetError(error);
                 }
             }
             finally
@@ -1146,7 +1156,8 @@ namespace Opc.Ua.Server
         /// <param name="monitoredItem">The item.</param>
         /// <param name="context">The context of the subscriber.</param>
         /// <param name="reportsFailure">
-        /// Whether the item continues with the failure of a provider that throws while it reads the value.
+        /// Whether the item continues with the failure of a provider that throws while it reads the value, unless
+        /// the provider had answered before.
         /// </param>
         /// <param name="cancellationToken">Cancels the reads.</param>
         /// <returns>The source is <c>null</c> when the item cannot be taken over.</returns>
@@ -1179,35 +1190,26 @@ namespace Opc.Ua.Server
             {
                 return Deny();
             }
-            DataValue value = default;
-            ServiceResult readError;
-            try
-            {
-                (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
-                    context,
-                    [item.GetReadValueId()],
-                    [handle],
-                    [item.IndexRange],
-                    reportsFailures: false,
-                    cancellationToken).ConfigureAwait(false);
-                (value, readError) = (values[0], errors[0]);
-            }
-            catch (Exception exception) when (reportsFailure && IsProviderFailure(exception, cancellationToken))
-            {
-                // an item that nothing else serves any more must not end because of one failed read.
-                readTime = Clock.GetTimestamp();
-                readError = ToError(exception);
-                value = CreateDenial(readError);
-            }
+            // an item that nothing else serves any more must not end because of one failed read, nor lose what
+            // the provider had answered before it failed.
+            (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
+                context,
+                [item.GetReadValueId()],
+                [handle],
+                [item.IndexRange],
+                reportsFailures: reportsFailure,
+                cancellationToken).ConfigureAwait(false);
+            (DataValue value, ServiceResult readError) = (values[0], errors[0]);
             if (IsRefused(readError, value, out ServiceResult? refusal))
             {
                 return (refusal, null);
             }
-
-            value = ServiceResult.IsBad(readError)
-                ? value.WithWrappedValue(default).WithStatus(readError.StatusCode)
-                : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this, context, handle.NodeId, item.AttributeId, value, cancellationToken).ConfigureAwait(false);
+            if (ServiceResult.IsBad(readError))
+            {
+                value = value.IsNull
+                    ? CreateDenial(readError)
+                    : value.WithWrappedValue(default).WithStatus(readError.StatusCode);
+            }
 
             // the provider can change the access to a node while it reads the value.
             (error, metadata) = await GetMonitoredNodeAsync(
@@ -1216,13 +1218,8 @@ namespace Opc.Ua.Server
             {
                 return (error, null);
             }
-            access = await ValidateAccessAsync(context, monitoredItem, handle, cancellationToken)
-                .ConfigureAwait(false);
-            if (!ServiceResult.IsBad(access))
-            {
-                access = await ValidateReadAccessAsync(context, handle, item.AttributeId, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            (access, value) = await CheckReadAsync(
+                context, handle, item.AttributeId, value, readError, cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(access))
             {
                 return Deny();

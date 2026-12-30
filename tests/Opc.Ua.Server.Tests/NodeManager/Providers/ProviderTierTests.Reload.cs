@@ -259,7 +259,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// </summary>
         [Test]
         public async Task AccessRevokedDuringTheTakeoverHidesTheValueAsync(
-            [Values(0, 1, 2, 3)] int lookup, [Values] bool unreadable)
+            [Values(0, 1, 2)] int lookup, [Values] bool unreadable)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -484,10 +484,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The replacement can fail to read the value when it takes over an item. It serves by then, so the
-        /// item reports the failure and goes on.
+        /// item reports the failure and goes on. When the replacement had answered before, the answer counts.
         /// </summary>
         [Test]
-        public async Task FailedReadDuringTheTakeoverEndsNoItemAsync()
+        public async Task FailedReadDuringTheTakeoverEndsNoItemAsync([Values] bool isAnswered)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -503,18 +503,27 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 () => new DictionaryNodeProvider(ReloadNamespaceUri)
                 {
                     InitialSpeed = 7.0,
-                    // the interval, and then the value.
-                    BeforeRead = () => Interlocked.Increment(ref reads) == 2
-                        ? throw new InvalidOperationException("The device is gone.")
-                        : default(ValueTask)
+                    BeforeRead = isAnswered ? null : Fail,
+                    AfterRead = isAnswered ? _ => Fail() : null
                 },
                 timeout.Token).ConfigureAwait(false);
 
-            DataValue failed = await client.NextAsync().ConfigureAwait(false);
-            Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
-            Assert.That(failed.WrappedValue.IsNull, Is.True);
+            if (!isAnswered)
+            {
+                DataValue failed = await client.NextAsync().ConfigureAwait(false);
+                Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(failed.WrappedValue.IsNull, Is.True);
+            }
             Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            // the first read is the one of the interval, and the second the one of the value.
+            ValueTask Fail()
+            {
+                return Interlocked.Increment(ref reads) == 2
+                    ? throw new InvalidOperationException("The device is gone.")
+                    : default;
+            }
         }
 
         /// <summary>

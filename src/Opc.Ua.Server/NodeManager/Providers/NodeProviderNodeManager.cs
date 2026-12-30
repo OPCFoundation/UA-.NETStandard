@@ -438,8 +438,9 @@ namespace Opc.Ua.Server
                             AccessLevels.CurrentRead,
                             writeDetails: 0,
                             cancellationToken).ConfigureAwait(false)
-                        : await ValidateReadAccessAsync(
-                            context, operation.Handle, Attributes.Value, cancellationToken).ConfigureAwait(false);
+                        : (await CheckReadAsync(
+                            context, operation.Handle, Attributes.Value, default, null, cancellationToken)
+                            .ConfigureAwait(false)).Access;
                 }
                 catch (Exception exception) when (reportsFailures && IsProviderFailure(exception, cancellationToken))
                 {
@@ -504,7 +505,8 @@ namespace Opc.Ua.Server
                 return;
             }
             // the defaults of the namespace limit the permissions of the user too.
-            (ServiceResult? error, NodeMetadata? metadata) = attributeId == Attributes.UserRolePermissions
+            (ServiceResult? error, NodeMetadata? metadata) =
+                attributeId is Attributes.UserRolePermissions or Attributes.UserWriteMask
                 ? await GetEffectiveMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false)
                 : await GetProviderMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
@@ -527,15 +529,35 @@ namespace Opc.Ua.Server
             }
             if (ofUser)
             {
-                result = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this,
-                    context,
-                    metadata.NodeId,
-                    attributeId,
-                    result.WithWrappedValue(LimitToMetadata(context, metadata, attributeId, result.WrappedValue)),
-                    cancellationToken).ConfigureAwait(false);
+                result = await LimitToUserAsync(context, metadata, attributeId, result).ConfigureAwait(false);
             }
             operation.SetResult(result, error);
+        }
+
+        /// <summary>
+        /// Limits the value of an attribute of the user to what the metadata allows the node and the user, and a
+        /// UserWriteMask also to the permissions of the user. The provider is not asked again.
+        /// </summary>
+        /// <param name="context">The context of the user.</param>
+        /// <param name="metadata">The metadata with the default permissions of the namespace.</param>
+        /// <param name="attributeId">The attribute.</param>
+        /// <param name="value">The value.</param>
+        private async ValueTask<DataValue> LimitToUserAsync(
+            OperationContext context,
+            NodeMetadata metadata,
+            uint attributeId,
+            DataValue value)
+        {
+            Variant limited = LimitToMetadata(context, metadata, attributeId, value.WrappedValue);
+            if (attributeId == Attributes.UserWriteMask && limited.TryGetValue(out uint mask))
+            {
+                limited = Variant.From(await UserWriteMaskPermissions
+                    .RestrictAsync(
+                        mask,
+                        permission => new ValueTask<ServiceResult>(ValidatePermissions(context, metadata, permission)))
+                    .ConfigureAwait(false));
+            }
+            return value.WithWrappedValue(limited);
         }
 
         /// <summary>
@@ -1447,8 +1469,9 @@ namespace Opc.Ua.Server
             if (attributeId == Attributes.Value)
             {
                 // one answer of the provider tells the permissions and the AccessLevel.
-                return new DeliveryAccess(await ValidateReadAccessAsync(
-                    context, handle, attributeId, cancellationToken).ConfigureAwait(false));
+                (ServiceResult access, _) = await CheckReadAsync(
+                    context, handle, attributeId, default, null, cancellationToken).ConfigureAwait(false);
+                return new DeliveryAccess(access);
             }
             PermissionType permission = MonitoredReadAuthorization.PermissionFor(attributeId);
             ServiceResult result = await ValidateRolePermissionsAsync(
@@ -1463,16 +1486,10 @@ namespace Opc.Ua.Server
             ServiceResult[] errors = [new ServiceResult(StatusCodes.BadNodeIdUnknown)];
             var batch = new OperationBatch<ReadValueId, DataValue>([itemToMonitor], [handle], null, values, errors);
             await ReadAsync(context, 0, new[] { new ReadOperation(batch, 0) }, cancellationToken).ConfigureAwait(false);
-            DataValue value = values[0];
-            if (!ServiceResult.IsBad(errors[0]))
-            {
-                value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this, context, handle.NodeId, attributeId, value, cancellationToken).ConfigureAwait(false);
-            }
 
             // the provider can change the access to the node while it reads the attribute.
-            (result, _) = await GetPermittedMetadataAsync(
-                context, handle, attributeId, permission, cancellationToken).ConfigureAwait(false);
+            (result, DataValue value) = await CheckReadAsync(
+                context, handle, attributeId, values[0], errors[0], cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(result))
             {
                 return new DeliveryAccess(result);
@@ -2470,24 +2487,28 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the user may still read the Value the provider has just read. The caller checked the
-        /// permissions before, but the provider can change the access while it is asked for the
-        /// AccessLevel, so its last answer decides about both. For any other attribute the permissions
-        /// alone count.
+        /// Whether the user may see what a monitored item reports, and what of it. The provider can change the
+        /// access while it reads the attribute, so its last answer decides about the permissions, the
+        /// AccessLevel of a Value, and the limits of an attribute of the user, all at once.
         /// </summary>
-        internal async ValueTask<ServiceResult> ValidateReadAccessAsync(
+        /// <param name="context">The context of the user.</param>
+        /// <param name="handle">The handle of the node.</param>
+        /// <param name="attributeId">The attribute.</param>
+        /// <param name="value">What the provider has read, if it was asked already.</param>
+        /// <param name="error">The error that belongs to the value, if any.</param>
+        /// <param name="cancellationToken">Cancels the check.</param>
+        /// <returns>The denial or a good status, and the value as the user may see it.</returns>
+        internal async ValueTask<(ServiceResult Access, DataValue Value)> CheckReadAsync(
             OperationContext context,
             NodeHandle? handle,
             uint attributeId,
+            DataValue value,
+            ServiceResult? error,
             CancellationToken cancellationToken)
         {
-            if (attributeId != Attributes.Value)
-            {
-                return ServiceResult.Good;
-            }
             if (handle == null)
             {
-                return StatusCodes.BadNodeIdUnknown;
+                return (StatusCodes.BadNodeIdUnknown, value);
             }
             (ServiceResult result, NodeMetadata? node) = await GetPermittedMetadataAsync(
                 context,
@@ -2495,7 +2516,63 @@ namespace Opc.Ua.Server
                 attributeId,
                 MonitoredReadAuthorization.PermissionFor(attributeId),
                 cancellationToken).ConfigureAwait(false);
-            return node == null ? result : ValidateAccess(node, attributeId, AccessLevels.CurrentRead);
+            if (node == null)
+            {
+                return (result, value);
+            }
+            if (attributeId == Attributes.Value)
+            {
+                return (ValidateAccess(node, attributeId, AccessLevels.CurrentRead), value);
+            }
+            if (MonitoredReadAuthorization.DependsOnUser(attributeId) &&
+                !ServiceResult.IsBad(error) &&
+                !StatusCode.IsBad(value.StatusCode))
+            {
+                value = await LimitToUserAsync(context, node, attributeId, value).ConfigureAwait(false);
+            }
+            return (result, value);
+        }
+
+        /// <summary>
+        /// Reads the EURange that the filter of a sampled item refers to again when the item has another
+        /// subscriber since it was read, or the rights or the secure channel of its subscriber have changed.
+        /// </summary>
+        /// <returns>
+        /// A bad status when the subscriber may not use the filter: the samples would reveal the EURange to
+        /// it, so the item is not sampled.
+        /// </returns>
+        internal async ValueTask<ServiceResult> UpdateRangeAsync(
+            ISampledDataChangeMonitoredItem item,
+            OperationContext context,
+            CancellationToken cancellationToken)
+        {
+            long sourceRevision = MonitoredItemBinding.Get(item).SourceRevision;
+            if (item.ManagerHandle is not { } handle ||
+                !MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native) ||
+                native.HasRangeFor(context, out DataChangeFilter? filter))
+            {
+                return ServiceResult.Good;
+            }
+            (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
+                context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return error;
+            }
+            AsyncCustomNodeManager.ValidateMonitoringFilterResult validation = await ValidateFilterAsync(
+                context,
+                handle,
+                metadata,
+                item.AttributeId,
+                new ExtensionObject(filter),
+                isRouted: false,
+                cancellationToken).ConfigureAwait(false);
+            if (StatusCode.IsBad(validation.StatusCode))
+            {
+                return validation.StatusCode;
+            }
+            native.SetRange(context, validation.Range, sourceRevision);
+            return ServiceResult.Good;
         }
 
         private static ServiceResult ValidateAccess(NodeMetadata node, uint attributeId, byte access)
@@ -2751,7 +2828,11 @@ namespace Opc.Ua.Server
                     (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await Server.NodeManager
                         .ResolveNodeAsync(context, targetId, cancellationToken)
                         .ConfigureAwait(false);
-                    node ??= handle?.Node;
+                    if (owner is not NodeProviderNodeManager)
+                    {
+                        // a node that a raw provider keeps in its handle is its own business.
+                        node ??= handle?.Node;
+                    }
                     NodeMetadata? metadata = node != null || handle == null || owner == null
                         ? null
                         : await owner

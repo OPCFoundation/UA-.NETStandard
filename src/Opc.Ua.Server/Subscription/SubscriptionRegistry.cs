@@ -458,6 +458,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The time in which a transfer tells its observers, in the flow that calls them.
         /// </summary>
+        /// <remarks>
+        /// Work that an observer leaves behind keeps this object for as long as it runs, but not the
+        /// registry with all of its subscriptions.
+        /// </remarks>
         internal sealed class Notification(
             SubscriptionRegistry registry,
             Transfer transfer,
@@ -476,8 +480,13 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public void Dispose()
             {
-                registry.m_notification.Value = Outer;
+                if (Interlocked.Exchange(ref m_registry, null) is { } registry)
+                {
+                    registry.m_notification.Value = Outer;
+                }
             }
+
+            private SubscriptionRegistry? m_registry = registry;
         }
 
         private readonly SemaphoreSlim m_gate = new(1, 1);

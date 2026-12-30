@@ -286,6 +286,51 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The same for the EURange that a deadband refers to: the provider names the property, also when the node
+        /// in its handle has no name.
+        /// </summary>
+        [Test]
+        public async Task NodeInTheHandleOfTheEuRangeDoesNotAnswerForTheProviderAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.HandleNode = new PropertyState(null) { NodeId = raw.Id(LevelRangePath) };
+            try
+            {
+                MonitoredItemCreateResult item = await client
+                    .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                raw.HandleNode = null;
+            }
+        }
+
+        /// <summary>
+        /// The node in the handle does not describe the item either when its provider is gone: nothing tells
+        /// then whether a filter fits.
+        /// </summary>
+        [Test]
+        public async Task NodeInTheHandleDoesNotAnswerForAProviderThatIsGoneAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            provider.HandleNode = CreateReadableNode(provider);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            Assert.That(
+                await client.ModifyAsync(item.MonitoredItemId, Deadband(DeadbandType.Absolute, 10))
+                    .ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadMonitoredItemFilterUnsupported));
+        }
+
+        /// <summary>
         /// A node for the handle of the variable, which everybody may read and which has another value.
         /// </summary>
         private static BaseDataVariableState CreateReadableNode(DictionaryNodeProvider raw)
@@ -725,6 +770,109 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.BeforeRead = null;
                 raw.Overlays.Clear();
+            }
+        }
+
+        /// <summary>
+        /// What an attribute of the user is read for.
+        /// </summary>
+        public enum ReadOfTheUser
+        {
+            /// <summary>The first value of a new item.</summary>
+            FirstValue,
+
+            /// <summary>A sample.</summary>
+            Sample,
+
+            /// <summary>The first value of an item that a replacement takes over.</summary>
+            Takeover
+        }
+
+        /// <summary>
+        /// The provider can restrict the user after it was read for an attribute of the user. The last thing it
+        /// tells limits the value that is reported.
+        /// </summary>
+        [Test]
+        public async Task LastAnswerLimitsAnAttributeOfTheUserAsync(
+            [Values] ReadOfTheUser read,
+            [Values(Attributes.UserAccessLevel, Attributes.UserWriteMask)] uint attributeId)
+        {
+            const AttributeWriteMask names = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = Create(restricts: read == ReadOfTheUser.FirstValue), timeout.Token)
+                .ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath), attributeId: attributeId).ConfigureAwait(false);
+            if (read != ReadOfTheUser.FirstValue)
+            {
+                Assert.That(
+                    (await client.NextAsync().ConfigureAwait(false)).WrappedValue,
+                    Is.EqualTo(ToValue(AccessLevels.None, AttributeWriteMask.None)));
+            }
+            if (read == ReadOfTheUser.Sample)
+            {
+                Restrict(provider);
+            }
+            else if (read == ReadOfTheUser.Takeover)
+            {
+                await ReplaceProviderAsync(slot, () => Create(restricts: true), timeout.Token).ConfigureAwait(false);
+            }
+
+            Assert.That(
+                (await client.NextAsync().ConfigureAwait(false)).WrappedValue,
+                Is.EqualTo(ToValue(AccessLevels.CurrentRead, AttributeWriteMask.DisplayName)));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            DictionaryNodeProvider Create(bool restricts)
+            {
+                var created = new DictionaryNodeProvider(ReloadNamespaceUri);
+                if (restricts)
+                {
+                    Restrict(created);
+                }
+                else
+                {
+                    created.Overlays[SpeedPath] = metadata => Allow(metadata, AccessLevels.None, AttributeWriteMask.None);
+                }
+                return created;
+            }
+
+            // only the first answer after a read allows the user everything.
+            void Restrict(DictionaryNodeProvider restricted)
+            {
+                int answers = 0;
+                restricted.AfterRead = _ =>
+                {
+                    Volatile.Write(ref answers, 0);
+                    return default;
+                };
+                restricted.Overlays[SpeedPath] = metadata =>
+                {
+                    if (Interlocked.Increment(ref answers) == 1)
+                    {
+                        Allow(metadata, AccessLevels.CurrentReadOrWrite, names);
+                    }
+                    else
+                    {
+                        Allow(metadata, AccessLevels.CurrentRead, AttributeWriteMask.DisplayName);
+                    }
+                };
+            }
+
+            void Allow(NodeMetadata metadata, byte access, AttributeWriteMask mask)
+            {
+                AllowWriteAttribute(metadata);
+                metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
+                metadata.UserAccessLevel = access;
+                metadata.WriteMask = names;
+                metadata.UserWriteMask = mask;
+            }
+
+            Variant ToValue(byte access, AttributeWriteMask mask)
+            {
+                return attributeId == Attributes.UserAccessLevel ? Variant.From(access) : Variant.From((uint)mask);
             }
         }
 
@@ -1253,6 +1401,50 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.MinimumSamplingIntervals.Clear();
             }
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A restored item has no secure channel that the restrictions of the EURange could be checked for. That
+        /// happens as soon as it belongs to a session.
+        /// </summary>
+        [Test]
+        public async Task RestrictedEuRangeOfARestoredItemIsCheckedForItsSessionAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var subscription = new Mock<ISubscription>();
+            subscription.SetupGet(value => value.Session).Returns(SubscriptionOf(client)!.Session);
+            var items = new IMonitoredItem[1];
+            raw.Overlays[LevelRangePath] =
+                metadata => metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                Assert.That(StoredStatus(), Is.EqualTo(StatusCodes.Good));
+
+                items[0].SubscriptionCallback = subscription.Object;
+
+                var elapsed = Stopwatch.StartNew();
+                while (StoredStatus() != StatusCodes.BadDeadbandFilterInvalid)
+                {
+                    Assert.That(
+                        elapsed.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "The session may use the EURange.");
+                    await Task.Delay(20).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+
+            StatusCode StoredStatus()
+            {
+                return items[0].DataChangeItem!.ToStorableMonitoredItem().LastError?.StatusCode ?? StatusCodes.Good;
+            }
         }
 
         /// <summary>

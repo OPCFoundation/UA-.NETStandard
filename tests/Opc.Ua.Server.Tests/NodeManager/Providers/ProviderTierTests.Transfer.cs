@@ -366,6 +366,65 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(last.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
         }
 
+        /// <summary>
+        /// A deadband in percent reveals the EURange. The host reads it again for another session that takes over
+        /// an item, or when the rights of the subscriber have changed. The item reports only that the filter does
+        /// not fit as long as the subscriber may not read the EURange.
+        /// </summary>
+        [Test]
+        public async Task EuRangeIsReadAgainForANewSubscriberAsync([Values] bool isTransferred, [Values] bool isDenied)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+            Assert.That(await source.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            try
+            {
+                SetHigh(2000);
+                if (isDenied)
+                {
+                    raw.Overlays[LevelRangePath] = DenyNode;
+                }
+                if (isTransferred)
+                {
+                    await destination.TransferAsync(source).ConfigureAwait(false);
+                }
+                else
+                {
+                    ChangeRoles();
+                }
+                Subscriber owner = isTransferred ? destination : source;
+                if (isDenied)
+                {
+                    DataValue refused = await owner.NextAsync().ConfigureAwait(false);
+                    Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
+                    Assert.That(refused.WrappedValue.IsNull, Is.True);
+                    raw.Overlays.Clear();
+                    Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+                }
+
+                // 10 % are 200 now, and were 20 before.
+                raw.SetValue(LevelPath, Variant.From(150.0));
+                await SampledAsync(raw).ConfigureAwait(false);
+                raw.SetValue(LevelPath, Variant.From(350.0));
+                Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(350.0));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+                raw.SetValue(LevelPath, Variant.From(100.0));
+                SetHigh(200);
+            }
+
+            void SetHigh(double high)
+            {
+                raw.SetValue(LevelRangePath, Variant.FromStructure(new Range { Low = 0, High = high }));
+            }
+        }
+
         private async Task<NodeManagerSlot> AddObservedAsync(
             NodeManagerObserver[] observers,
             CancellationToken cancellationToken)
