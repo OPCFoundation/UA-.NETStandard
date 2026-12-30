@@ -131,6 +131,30 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(context.Response.ContentLength, Is.Zero);
         }
 
+        [Test]
+        public async Task SharedKestrelHostRoutesRootSubPathsWhenSiblingListenerRegisteredAsync()
+        {
+            var factory = new HttpsTransportListenerFactory();
+            await using ITransportListener rootCreated = factory.Create(new TestTelemetryContext());
+            await using ITransportListener subCreated = factory.Create(new TestTelemetryContext());
+            var rootListener = (HttpsTransportListener)rootCreated;
+            var subListener = (HttpsTransportListener)subCreated;
+
+            var sharedHost = new SharedKestrelHost(new SharedHostKey("localhost", 8443), "thumbprint");
+            sharedHost.AddListener("/", rootListener);
+            sharedHost.AddListener("/other", subListener);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(sharedHost.RouteByPath("/"), Is.SameAs(rootListener));
+                Assert.That(sharedHost.RouteByPath("/read"), Is.SameAs(rootListener));
+                Assert.That(sharedHost.RouteByPath("/discovery"), Is.SameAs(rootListener));
+                Assert.That(sharedHost.RouteByPath("/other2"), Is.SameAs(rootListener));
+                Assert.That(sharedHost.RouteByPath("/other"), Is.SameAs(subListener));
+                Assert.That(sharedHost.RouteByPath("/other/read"), Is.SameAs(subListener));
+            });
+        }
+
         private sealed class TestTelemetryContext : TelemetryContextBase
         {
             public TestTelemetryContext()

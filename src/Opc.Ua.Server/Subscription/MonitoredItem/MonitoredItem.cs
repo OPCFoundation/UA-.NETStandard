@@ -2736,6 +2736,15 @@ namespace Opc.Ua.Server
                     return;
                 }
 
+                // check for memory before the fields are allocated.
+                UseEventQueueBudget(filter.SelectClauses.Count);
+                if (!m_eventQueueHandler.TryReserveMemory(filter.SelectClauses.Count, instance))
+                {
+                    // the overflow has to be reported, even when nothing is queued.
+                    SignalEventsAvailable();
+                    return;
+                }
+
                 // fetch the event fields. The trailing filtered retain event reads them
                 // through a wrapper that reports Retain = false to this client only. The
                 // wrapper stays the handle of the queued event, so a later change of the
@@ -2810,11 +2819,33 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
+                UseEventQueueBudget(fields.EventFields.Count);
                 m_eventQueueHandler!.QueueEvent(fields);
-                m_readyToPublish = true;
-                m_readyToTrigger = true;
-                SignalReady();
+                SignalEventsAvailable();
             }
+        }
+
+        /// <summary>
+        /// Charges the queue to the budget of the subscription. This happens when the item is
+        /// assigned to the subscription, or with the first event of a queue created later.
+        /// </summary>
+        /// <param name="fieldCount">The number of fields of an event.</param>
+        private void UseEventQueueBudget(int fieldCount)
+        {
+            if (!m_eventQueueHandler!.HasBudget && m_subscription is Subscription subscription)
+            {
+                m_eventQueueHandler.UseBudget(subscription.EventQueueBudget, fieldCount);
+            }
+        }
+
+        /// <summary>
+        /// Tells the subscription that the item has events, or the loss of events, to report.
+        /// </summary>
+        private void SignalEventsAvailable()
+        {
+            m_readyToPublish = true;
+            m_readyToTrigger = true;
+            SignalReady();
         }
 
         /// <summary>
@@ -3432,6 +3463,13 @@ namespace Opc.Ua.Server
                     // Published for the lock-free Session/EffectiveIdentity reads.
                     Volatile.Write(ref m_subscription, value);
                     EnsureNotificationAuthorizationLocked();
+
+                    // The item receives events before it is assigned to its subscription. They
+                    // are charged here, because no other event may follow.
+                    if (!m_isDisposed && m_eventQueueHandler != null)
+                    {
+                        UseEventQueueBudget(EventFilter?.SelectClauses.Count ?? 0);
+                    }
                 }
             }
         }
@@ -4231,6 +4269,9 @@ namespace Opc.Ua.Server
             {
                 dataChangeQueueHandler = m_dataChangeQueueHandler;
                 eventQueueHandler = m_eventQueueHandler;
+
+                // nothing is queued any more once the item is disposed.
+                eventQueueHandler?.ReleaseBudget();
             }
 
             dataChangeQueueHandler?.Dispose();

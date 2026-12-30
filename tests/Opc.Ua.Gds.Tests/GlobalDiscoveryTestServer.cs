@@ -23,6 +23,17 @@ namespace Opc.Ua.Gds.Tests
         public ApplicationConfiguration Config { get; private set; } = null!;
         public int BasePort { get; private set; }
 
+        /// <summary>
+        /// Whether the GDS approves certificate requests itself (the default).
+        /// </summary>
+        public bool AutoApprove { get; set; } = true;
+
+        /// <summary>
+        /// The certificate request store of the running GDS, to approve or
+        /// reject requests when <see cref="AutoApprove"/> is false.
+        /// </summary>
+        public ICertificateRequest CertificateRequests { get; private set; } = null!;
+
         public GlobalDiscoveryTestServer(bool autoAccept, ITelemetryContext telemetry, int maxTrustListSize)
         {
             s_autoAccept = autoAccept;
@@ -177,12 +188,14 @@ namespace Opc.Ua.Gds.Tests
             RegisterDefaultUsers(userDatabase);
 
             // start the server.
+            CertificateRequests = applicationsDatabase;
             Server = new GlobalDiscoverySampleServer(
                 applicationsDatabase,
                 applicationsDatabase,
                 new CertificateGroup(m_telemetry),
                 userDatabase,
-                m_telemetry);
+                m_telemetry,
+                AutoApprove);
             await Application.StartAsync(Server).ConfigureAwait(false);
 
             ServerState serverState = Server.CurrentState;

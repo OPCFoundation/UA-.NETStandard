@@ -102,6 +102,95 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(target.NamespaceUris.Count, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Verifies that a structure is not translated if the target does not know the namespace of
+        /// its type or of one of its fields, and that the target is not extended with it.
+        /// </summary>
+        [TestCase("TypeByUri")]
+        [TestCase("TypeByIndex")]
+        [TestCase("Field")]
+        public void StructuresWithUnknownNamespacesAreNotTranslated(string use)
+        {
+            ServiceMessageContext source = ServiceMessageContext.Create(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+            ushort index = source.NamespaceUris.GetIndexOrAppend("urn:device");
+            ServiceMessageContext target = ServiceMessageContext.Create(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+            ExtensionObject structure = use switch
+            {
+                "TypeByUri" => new ExtensionObject(new ExpandedNodeId(5u, "urn:device")),
+                "TypeByIndex" => new ExtensionObject(new ExpandedNodeId(5u, index)),
+                _ => new ExtensionObject(new Argument { Name = "Field", DataType = new NodeId(5u, index) })
+            };
+            var value = new Variant(structure);
+
+            bool translated = WotBindingValueMapper.TryTranslate(value, source, target, out Variant mapped);
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => WotBindingValueMapper.Translate(value, source, target));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(translated, Is.False);
+                Assert.That(mapped.IsNull, Is.True);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(target.NamespaceUris.GetIndex("urn:device"), Is.LessThan(0));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the obsolete overload does not extend the target either.
+        /// </summary>
+        [Test]
+        public void ObsoleteTranslateDoesNotExtendTheTarget()
+        {
+            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+            ushort index = source.NamespaceUris.GetIndexOrAppend("urn:device");
+            ServiceMessageContext target = ServiceMessageContext.CreateEmpty(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+
+#pragma warning disable CS0618 // the overload is tested on purpose
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => WotBindingValueMapper.Translate(
+                    new Variant(new NodeId("Node", index)), source, target, allowNamespaceGrowth: true));
+#pragma warning restore CS0618
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+            Assert.That(target.NamespaceUris.Count, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Verifies that both forms of the OPC UA namespace have the same text, but a string with that
+        /// content or an identifier that contains the URI of another namespace does not.
+        /// </summary>
+        [Test]
+        public void PortableTextIsEqualOnlyForEqualValues()
+        {
+            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+            ServiceMessageContext other = ServiceMessageContext.CreateEmpty(
+                TelemetryExtensions.InternalOnly__TelemetryHook());
+            ushort index = other.NamespaceUris.GetIndexOrAppend("urn:device");
+            const string text = "nsu=urn:device;s=Node";
+            var zero = new Variant(new ExpandedNodeId("Zero", Ua.Namespaces.OpcUa));
+            ArrayOf<Variant> values = [zero, new Variant(new NodeId("Node", index))];
+            ArrayOf<Variant> texts = [zero, new Variant(new NodeId(text, 0))];
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(Text(zero, context), Is.EqualTo(Text(new Variant(new ExpandedNodeId("Zero", 0)), other)));
+                Assert.That(
+                    Text(new Variant("nsu=" + Ua.Namespaces.OpcUa + ";s=Zero"), context),
+                    Is.Not.EqualTo(Text(new Variant("s=Zero"), context)));
+                Assert.That(Text(new Variant(values), other), Is.Not.EqualTo(Text(new Variant(texts), context)));
+            }
+
+            static string Text(Variant value, ServiceMessageContext source)
+            {
+                return WotBindingValueMapper.GetPortableText(value, source);
+            }
+        }
+
         private static readonly int[] s_dimensions = [1, 2];
     }
 }

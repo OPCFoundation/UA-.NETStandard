@@ -24,6 +24,18 @@ namespace Opc.Ua.Bindings
         protected override bool AppliesReceiveBackpressure => true;
 
         /// <summary>
+        /// The client sends every handshake message, so a handshake that waits is
+        /// waiting for the peer.
+        /// </summary>
+        private protected override bool ReclaimsStalledHandshake => true;
+
+        /// <summary>
+        /// The optional fields of a request are the AuditEntryId and the
+        /// AdditionalHeader of its RequestHeader.
+        /// </summary>
+        private protected override int MaxAsymmetricOptionalFieldsSize => kMaxRequestOptionalFieldsSize;
+
+        /// <summary>
         /// Attaches the object to an existing socket.
         /// </summary>
         public TcpServerChannel(
@@ -351,6 +363,9 @@ namespace Opc.Ua.Bindings
                     // secured with that token: the writer drops it unnumbered, and
                     // responses produced meanwhile wait for the gate.
                     dropped = DetachTransport();
+
+                    // An Error message still held back for the dropped transport is not sent.
+                    CancelErrorDelay();
 
                     ActivateToken(token);
 
@@ -2108,6 +2123,11 @@ namespace Opc.Ua.Bindings
             }
             return true;
         }
+
+        /// <summary>
+        /// The space allowed for the optional fields of an OpenSecureChannel request.
+        /// </summary>
+        private const int kMaxRequestOptionalFieldsSize = 1024;
 
         private readonly ILogger m_logger;
         private readonly ILogger m_eventLogger;

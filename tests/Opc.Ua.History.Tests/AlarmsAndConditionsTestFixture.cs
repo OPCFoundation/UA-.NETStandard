@@ -447,6 +447,20 @@ namespace Opc.Ua.History.Tests
         }
 
         /// <summary>
+        /// Calls a method of the Alarms folder simulation control and requires success.
+        /// </summary>
+        protected async Task CallAlarmsFolderMethodAsync(string methodName, params Variant[] arguments)
+        {
+            ushort ns = AlarmsFolderId.NamespaceIndex;
+            CallMethodResult result = await CallMethodOnAlarmAsync(
+                AlarmsFolderId,
+                new NodeId(methodName, ns),
+                arguments).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(result.StatusCode), Is.True,
+                $"{methodName} should succeed: {result.StatusCode}");
+        }
+
+        /// <summary>
         /// Reads a state variable as Boolean.
         /// </summary>
         protected async Task<bool> ReadStateBoolAsync(NodeId conditionId, string stateName)

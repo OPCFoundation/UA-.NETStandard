@@ -15,6 +15,7 @@ to integrate with web-based tooling.
 - [Transport profile matrix](#transport-profile-matrix)
   - [Committed session bindings](#committed-session-bindings)
   - [Incomplete-message resource limits](#incomplete-message-resource-limits)
+  - [Delayed answer to an invalid message](#delayed-answer-to-an-invalid-message)
 - [Assembly layout](#assembly-layout)
 - [Server-side configuration](#server-side-configuration)
   - [Security configuration](#security-configuration)
@@ -216,6 +217,50 @@ Pending reverse-connect handoffs retain their existing admission deadline.
 Hello negotiation also updates TCP and WebSocket receive-buffer sizes. The
 Kestrel pipe transport rents for the actual chunk size instead of the listener
 maximum, avoiding unnecessary retained capacity for small chunks.
+
+### Delayed answer to an invalid message
+
+After an invalid message (malformed bytes, a message out of order, or a failed
+security check) the `opc.tcp` listeners wait a random time before they send the
+Error message and close the connection, so that the response time does not tell
+the peer which check failed (OPC 10000-2 §6.3). No thread and no lock is held
+while the listener waits. The raw-socket and the Kestrel listener both do this;
+the WebSocket and reverse-connect listeners do not.
+
+| `ServerConfiguration` | `TransportListenerSettings` | Default |
+| --- | --- | --- |
+| `MinTransportErrorDelay` (ms) | `MinTransportErrorDelay` | 0 |
+| `MaxTransportErrorDelay` (ms) | `MaxTransportErrorDelay` | 500 ms |
+
+`MaxTransportErrorDelay = 0` turns the delay off. The largest value is ten
+seconds, and the minimum must not exceed the maximum; otherwise the listener
+does not open.
+
+The delay does not let a peer hold more sockets than before:
+
+* A waiting connection still counts against `MaxChannelCount` and keeps its
+  connection reservation until its socket is closed. When a new connection needs the slot, the connection
+  that has waited longest is closed at once, without its Error message.
+* At most 100 connections of a listener wait at a time, also when
+  `MaxChannelCount` is 0. Further connections get their Error message and are
+  closed at once.
+* Connections closed for lack of resources (`BadTcpNotEnoughResources`) never
+  wait, and stopping the listener closes the waiting connections.
+
+### Size of an OpenSecureChannel message
+
+With a security policy that encrypts the OpenSecureChannel message with RSA, the
+encrypted part may take only the blocks its content needs: the fixed fields, the
+nonce, the padding, the signature and the optional header fields. A server
+allows 1024 bytes for the optional fields of a request (`AuditEntryId` and
+`AdditionalHeader`), a client 8192 bytes for those of a response (diagnostics).
+
+The limit is enforced in whole RSA blocks, not per field: the allowances above,
+256 bytes for the fixed fields, the nonce, the padding and the signature are
+added up and rounded up to the block size of the receiver key. Optional fields
+somewhat longer than their allowance can therefore still fit. A message with more
+blocks is rejected with `Bad_SecurityChecksFailed` before it is decrypted. The
+certificate chain is not encrypted and does not count.
 
 ## Assembly layout
 
@@ -446,16 +491,17 @@ smallest reference size, also when the client asks for no limit
 (`requestedMaxReferencesPerNode` 0). A Read stops reading further nodes once
 its values pass the limit; node managers derived from `AsyncCustomNodeManager`
 charge each value as they read it, other node managers are charged by the
-dispatcher after they return. A raw HistoryRead returns at most the values that
-fit the rest of the budget and a continuation point for the others, also when
-the client asks for no limit (`NumValuesPerNode` 0 or a huge value). If none of
+dispatcher after they return. A HistoryRead of raw, modified or processed
+values returns at most the values that fit the rest of the budget and a
+continuation point for the others, also when the client asks for no limit (`NumValuesPerNode` 0 or a huge value). If none of
 its values fits what other operations of the request left, it returns no values
 and a continuation point that resumes at the first one; only a value that
 alone exceeds the limit fails the request with `BadResponseTooLarge`. Because a
 history page must be sent, not refused, its values are measured with the binary
 encoder rather than bounded from below, and the HistoryRead budget leaves room
 for the response header and for each result's status, continuation point and
-history data header. The last page of a read has no continuation point and may
+history data header. A modified value is measured with its `ModificationInfo`.
+At-time, annotation and event reads are not limited by the budget. The last page of a read has no continuation point and may
 use that room. When the client asks for operation diagnostics, an empty
 diagnostic info is reserved per result; their content is not. When the reserved
 framing alone exceeds the limit (very many results for a small limit), the

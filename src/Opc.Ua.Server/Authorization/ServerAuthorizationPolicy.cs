@@ -29,6 +29,12 @@ namespace Opc.Ua.Server
     /// <c>Bad_SecurityModeInsufficient</c>; the identity and role are reported as
     /// <c>Bad_UserAccessDenied</c>.
     /// </para>
+    /// <para>
+    /// <see cref="ServerAuthorizationDecision.DiagnosticsRead"/> is also asked while a notification is
+    /// delivered, for example for the ReceiveEvents permission of an event whose SourceNode is a
+    /// session diagnostics object. Such a context has no request channel; the endpoint of the
+    /// subscriber's session is checked instead.
+    /// </para>
     /// </remarks>
     public class ServerAuthorizationPolicy : IServerAuthorizationPolicy
     {
@@ -84,8 +90,14 @@ namespace Opc.Ua.Server
                         new LocalizedText("Method must be invoked through an encrypted channel."));
             }
 
-            MessageSecurityMode securityMode =
-                operationContext.ChannelContext?.EndpointDescription?.SecurityMode ?? MessageSecurityMode.Invalid;
+            EndpointDescription? endpoint = operationContext.ChannelContext?.EndpointDescription;
+            if (endpoint == null && decision == ServerAuthorizationDecision.DiagnosticsRead)
+            {
+                // A notification has no request channel: the endpoint of the subscriber's session
+                // tells how its notifications are secured (as for the access restrictions).
+                endpoint = MonitoredReadAuthorization.GetEndpoint(operationContext.Session);
+            }
+            MessageSecurityMode securityMode = endpoint?.SecurityMode ?? MessageSecurityMode.Invalid;
             if (decision == ServerAuthorizationDecision.CertificatePush)
             {
                 if (securityMode is not (MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt))

@@ -285,6 +285,13 @@ namespace Opc.Ua.Gds.Server
                 .GetResult();
             foreach (X509CRL crl in certificateRevocationLists)
             {
+                if (!X509Utils.CompareDistinguishedName(
+                        crl.IssuerName,
+                        applicationInstanceCertificate.IssuerName))
+                {
+                    continue;
+                }
+
                 if (crl.IsRevoked(applicationInstanceCertificate))
                 {
                     return false;

@@ -108,6 +108,30 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await fixture.StopAsync().ConfigureAwait(false);
         }
 
+        [Test]
+        [CancelAfter(30000)]
+        public async Task ModeRejectedOpenSurfacesServerStatusAsync()
+        {
+            // the server only offers SignAndEncrypt; a Sign channel is rejected
+            // with a ServiceFault that the client must report as it is.
+            using var fixture = new DowngradeFixture(
+                MessageSecurityMode.SignAndEncrypt,
+                MessageSecurityMode.Sign);
+            await fixture.StartAsync().ConfigureAwait(false);
+
+            using UaSCUaBinaryTransportChannel channel = fixture.CreateClient();
+
+            ServiceResultException? sre = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.OpenAsync(
+                    fixture.ProxyUrl, fixture.ClientSettings, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(sre, Is.Not.Null);
+            Assert.That(sre!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeRejected));
+            Assert.That(fixture.Callback.RequestCount, Is.Zero);
+
+            await fixture.StopAsync().ConfigureAwait(false);
+        }
+
         private static async Task SendReadAsync(UaSCUaBinaryTransportChannel channel)
         {
             IServiceResponse response = await channel.SendRequestAsync(
@@ -123,7 +147,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private sealed class DowngradeFixture : IDisposable
         {
             public DowngradeFixture(
-                MessageSecurityMode securityMode = MessageSecurityMode.SignAndEncrypt)
+                MessageSecurityMode securityMode = MessageSecurityMode.SignAndEncrypt,
+                MessageSecurityMode? clientSecurityMode = null)
             {
                 m_telemetry = NUnitTelemetryContext.Create();
                 m_securityMode = securityMode;
@@ -143,6 +168,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     TransportProfileUri = Profiles.UaTcpTransport,
                     ServerCertificate = m_serverCertificate.RawData.ToByteString()
                 };
+                m_clientEndpoint = CoreUtils.Clone(m_endpoint)!;
+                m_clientEndpoint.SecurityMode = clientSecurityMode ?? m_securityMode;
                 m_configuration = EndpointConfiguration.Create();
                 m_configuration.OperationTimeout = 5000;
                 m_configuration.MaxMessageSize = 64 * 1024;
@@ -168,7 +195,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
                 ClientSettings = new TransportChannelSettings
                 {
-                    Description = m_endpoint,
+                    Description = m_clientEndpoint,
                     Configuration = m_configuration,
                     ClientCertificate = m_securityMode == MessageSecurityMode.None ? null : m_clientCertificate,
                     ClientCertificateChain = m_securityMode == MessageSecurityMode.None ? null : m_clientChain,
@@ -258,6 +285,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private readonly CertificateCollection m_clientChain = [];
             private readonly Uri m_serverUrl;
             private readonly EndpointDescription m_endpoint;
+            private readonly EndpointDescription m_clientEndpoint;
             private readonly EndpointConfiguration m_configuration;
             private readonly ICertificateValidatorEx m_validator;
             private TcpTransportListener? m_listener;
@@ -373,8 +401,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     NetworkStream fromClient = client.GetStream();
                     NetworkStream toServer = server.GetStream();
                     await Task.WhenAny(
-                        fromClient.CopyToAsync(toServer, 81920, m_cts.Token),
-                        toServer.CopyToAsync(fromClient, 81920, m_cts.Token)).ConfigureAwait(false);
+                        CopyAsync(fromClient, toServer),
+                        CopyAsync(toServer, fromClient)).ConfigureAwait(false);
                 }
                 catch (Exception)
                 {
@@ -384,6 +412,24 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 {
                     client.Dispose();
                     server.Dispose();
+                }
+            }
+
+            /// <summary>
+            /// Copies one direction of the relay. It handles its own failure:
+            /// the direction that is still running when the relay closes the
+            /// connections fails after nobody awaits it any more, and would
+            /// surface as an unobserved exception in an unrelated test.
+            /// </summary>
+            private async Task CopyAsync(NetworkStream source, NetworkStream destination)
+            {
+                try
+                {
+                    await source.CopyToAsync(destination, 81920, m_cts.Token).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    // a dropped connection ends the copy.
                 }
             }
 

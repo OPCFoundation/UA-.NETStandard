@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -46,5 +47,16 @@ namespace Opc.Ua.Bindings
         /// <param name="services">The web-host service collection.</param>
         /// <param name="listener">The listener whose host is being configured.</param>
         void ConfigureServices(IServiceCollection services, HttpsTransportListener listener);
+    }
+
+    /// <summary>
+    /// A callback run after all listener service contributors have registered their services.
+    /// </summary>
+    internal sealed class HttpsListenerServiceFinalizer(Action<IServiceCollection> configure)
+    {
+        /// <summary>
+        /// Finalizes the assembled listener service collection.
+        /// </summary>
+        internal void Configure(IServiceCollection services) => configure(services);
     }
 }

@@ -26,7 +26,7 @@ namespace Opc.Ua.Client
             if (profile is not (Profiles.UaTcpTransport or Profiles.UaWssTransport) ||
                 !string.Equals(profile, channelProfile, StringComparison.Ordinal) ||
                 selected.SecurityMode is not (MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt) ||
-                selected.SecurityPolicyUri is null or SecurityPolicies.None ||
+                MessageSecurityRules.IsNonePolicy(selected.SecurityPolicyUri) ||
                 selected.SecurityMode != negotiated.SecurityMode ||
                 !string.Equals(selected.SecurityPolicyUri, negotiated.SecurityPolicyUri, StringComparison.Ordinal) ||
                 channel.ServerChannelCertificate is not { Length: > 0 } peerCertificate)

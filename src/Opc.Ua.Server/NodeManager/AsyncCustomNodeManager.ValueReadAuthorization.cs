@@ -120,7 +120,7 @@ namespace Opc.Ua.Server
             uint attributeId,
             CancellationToken cancellationToken)
         {
-            using NodeManagerOperation operation = BeginNodeManagerOperation();
+            using NodeManagerOperation operation = JoinNodeManagerOperation();
             OperationContext operationContext = context.OperationContext!;
             PermissionType requested = MonitoredReadAuthorization.PermissionFor(attributeId);
             (bool handled, ServiceResult? result) = await TryValidatePermissionsCoreAsync(

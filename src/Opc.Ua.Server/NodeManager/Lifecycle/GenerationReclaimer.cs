@@ -391,7 +391,9 @@ namespace Opc.Ua.Server
                 retired.Generation.CleanupRecoveryGate.Restore();
                 recoveryAdmissionClosed = false;
 
-                InvalidateContinuationPoints(retired.Server, retired.Generation);
+                // the points that requests still in flight saved for their responses are
+                // invalidated after the requests drained.
+                InvalidateContinuationPoints(retired.Server, retired.Generation, keepUndeliveredHistory: true);
                 await LifecycleWaitDiagnostics.WaitAsync(
                     retired.Generation.WaitForQuiescenceAsync(CancellationToken.None).AsTask(),
                     m_timeProvider,
@@ -649,10 +651,16 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The owning server instance.</param>
         /// <param name="generation">The generation whose saved continuations have expired.</param>
+        /// <param name="keepUndeliveredHistory">
+        /// Whether to keep the history points that requests still in flight saved for their responses.
+        /// </param>
         /// <exception cref="AggregateException">
         /// Removing this generation's continuation points fails in more than one session.
         /// </exception>
-        private static void InvalidateContinuationPoints(IServerInternal server, NodeManagerGeneration generation)
+        private static void InvalidateContinuationPoints(
+            IServerInternal server,
+            NodeManagerGeneration generation,
+            bool keepUndeliveredHistory = false)
         {
             // A published initial generation can retire before startup installs the session manager.
             if (server.TryGetSessionManager() is not { } sessions)
@@ -666,7 +674,7 @@ namespace Opc.Ua.Server
                 {
                     if (session.ContinuationPoints is SessionContinuationPoints points)
                     {
-                        points.RemoveForGeneration(generation);
+                        points.RemoveForGeneration(generation, keepUndeliveredHistory);
                     }
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)

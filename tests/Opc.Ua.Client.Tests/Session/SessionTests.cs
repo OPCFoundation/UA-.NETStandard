@@ -1780,6 +1780,54 @@ namespace Opc.Ua.Client.Tests
             sut.Channel.Verify();
         }
 
+        /// <summary>
+        /// Regression test for issue #5357: a recreate that fails after CreateSession closes and
+        /// releases the channel it owned. The next reconnect must open a new connection instead of
+        /// failing with "Channel has been closed." on every attempt.
+        /// </summary>
+        [Test]
+        [CancelAfter(30_000)]
+        public async Task ReconnectAsyncOpensNewChannelAfterFailedRecreateReleasedChannelAsync(
+            CancellationToken ct)
+        {
+            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            listener.Start();
+            try
+            {
+                int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                using var sut = SessionMock.Create(new EndpointDescription
+                {
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None,
+                    EndpointUrl = $"opc.tcp://127.0.0.1:{port}",
+                    UserIdentityTokens = [new UserTokenPolicy()]
+                });
+                sut.SetConnected();
+                await sut.SetFailedRecreateStateAsync().ConfigureAwait(false);
+                Assert.That(sut.NullableTransportChannel, Is.Null);
+
+#pragma warning disable CA2016 // net48 has no AcceptTcpClientAsync(CancellationToken); Stop() ends the accept
+                Task<System.Net.Sockets.TcpClient> accept = listener.AcceptTcpClientAsync();
+#pragma warning restore CA2016
+                Task reconnect = sut.ReconnectAsync(ct);
+
+                // The reconnect must reach the server before it fails; drop the connection.
+                Task first = await Task.WhenAny(accept, reconnect).ConfigureAwait(false);
+                Assert.That(first, Is.SameAs(accept), "Reconnect failed without opening a new connection.");
+                using (System.Net.Sockets.TcpClient accepted = await accept.ConfigureAwait(false))
+                {
+                }
+
+                ServiceResultException sre = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await reconnect.ConfigureAwait(false));
+                Assert.That(sre.Message, Does.Not.Contain("Channel has been closed."));
+            }
+            finally
+            {
+                listener.Stop();
+            }
+        }
+
         [Test]
         public async Task OpenAsyncShouldOpenSessionSuccessfullyAsync()
         {
@@ -2589,6 +2637,42 @@ namespace Opc.Ua.Client.Tests
             sut.Channel.Verify();
         }
 
+        /// <summary>
+        /// Cancelling an open that already closes its session after a failed activation does
+        /// not wait for a Server that no longer answers.
+        /// </summary>
+        [Test]
+        public async Task OpenAsyncCancelledDuringCleanupDoesNotWaitForTheServerAsync()
+        {
+            using var sut = SessionMock.Create();
+            using var cancellation = new CancellationTokenSource();
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ConfigureSuccessfulOpenResponses(
+                sut.Channel, [sut.ConfiguredEndpoint.Description], [1, 2, 3, 4], NodeId.Parse("s=auth"));
+            sut.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<ActivateSessionRequest>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new ServiceResultException(StatusCodes.BadUserAccessDenied));
+            sut.Channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<CloseSessionRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest _, CancellationToken ct) => NeverAnswerAsync(ct));
+
+            Task open = sut.OpenAsync("test", new UserIdentity(), cancellation.Token);
+            await closing.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(open.IsCompleted, Is.False);
+            await cancellation.CancelAsync().ConfigureAwait(false);
+
+            ServiceResultException sre = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await open.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false)))!;
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            async ValueTask<IServiceResponse> NeverAnswerAsync(CancellationToken ct)
+            {
+                closing.TrySetResult(true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                throw new ServiceResultException(StatusCodes.BadUnexpectedError);
+            }
+        }
+
         [Test]
         public async Task OpenAsyncShouldHandleInvalidServerResponse()
         {
@@ -2721,6 +2805,7 @@ namespace Opc.Ua.Client.Tests
             Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
                 .As<IManagedTransportChannel>();
             lease.SetupGet(c => c.ClientChannelCertificate).Returns([1]);
+            sut.BindManagedChannel(Mock.Of<IClientChannelManager>(), lease.Object);
             Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
             recovery.SetupGet(c => c.ClientChannelCertificate).Returns([2]);
             NodeId newToken = NodeId.Parse("s=new-auth");
@@ -2737,6 +2822,75 @@ namespace Opc.Ua.Client.Tests
             recovery.Verify(c => c.SendRequestAsync(
                 It.Is<ActivateSessionRequest>(request => request.RequestHeader.AuthenticationToken != newToken),
                 It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A callback for a lease the session left for a channel without a channel manager
+        /// does not move the session back.
+        /// </summary>
+        [Test]
+        public async Task ChannelRecoveryOfFormerLeaseIsIgnoredOnUnmanagedChannelAsync()
+        {
+            using var sut = SessionMock.Create();
+            sut.SetConnected();
+            SetServerNonce(sut, [1, 2, 3, 4]);
+            EndpointDescription endpoint = sut.ConfiguredEndpoint.Description;
+            Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
+                .As<IManagedTransportChannel>();
+            Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
+            ITransportChannel current = sut.TransportChannel;
+            Assert.That(sut.ManagedChannel, Is.Null);
+            IChannelRecoveryParticipant participant = sut;
+
+            ParticipantReconnectResult result = await participant
+                .OnReconnectAsync(lease.Object, recovery.Object, 0, default).ConfigureAwait(false);
+            await participant.RecreateAsync(lease.Object, recovery.Object, default).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(ParticipantReconnectResult.Reactivated));
+            Assert.That(sut.TransportChannel, Is.SameAs(current));
+            recovery.Verify(c => c.SendRequestAsync(
+                It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A recreation by the channel manager that still completes while a switch to another
+        /// Server abandons it leaves further callbacks shut out until the switch ends.
+        /// </summary>
+        [Test]
+        public async Task RecreationCompletingWhileAbandonedKeepsCallbacksOutAsync()
+        {
+            using var sut = SessionMock.Create();
+            sut.SetConnected();
+            SetServerNonce(sut, [1, 2, 3, 4]);
+            EndpointDescription endpoint = sut.ConfiguredEndpoint.Description;
+            Mock<IManagedTransportChannel> lease = CreateReconnectChannelMock(sut, endpoint)
+                .As<IManagedTransportChannel>();
+            sut.BindManagedChannel(Mock.Of<IClientChannelManager>(), lease.Object);
+            Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
+            ConfigureSuccessfulOpenResponses(recovery, [endpoint], [5, 6, 7, 8], NodeId.Parse("s=new-auth"));
+            Mock<ITransportChannel> late = CreateReconnectChannelMock(sut, endpoint);
+            IChannelRecoveryParticipant participant = sut;
+
+            // Raised after the last request of the recreation, so cancelling no longer stops it.
+            Task<IDisposable>? abandoning = null;
+            sut.SessionConfigurationChanged += (_, _) => abandoning ??= (Task<IDisposable>)typeof(Session)
+                .GetMethod("AbandonChannelRecoveryAsync", PrivateInstance)!
+                .Invoke(sut, [lease.Object, CancellationToken.None])!;
+
+            await participant.RecreateAsync(lease.Object, recovery.Object, default).ConfigureAwait(false);
+            Assert.That(abandoning, Is.Not.Null);
+            NodeId sessionId = sut.SessionId;
+            Assert.That(sessionId.IsNull, Is.False, "The recreation completed.");
+            using (await abandoning!.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false))
+            {
+                ParticipantReconnectResult result = await participant
+                    .OnReconnectAsync(lease.Object, late.Object, 0, default).ConfigureAwait(false);
+
+                Assert.That(result, Is.EqualTo(ParticipantReconnectResult.Reactivated));
+                Assert.That(sut.ChannelReactivationSkipped, Is.True);
+                late.Verify(c => c.SendRequestAsync(
+                    It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
         }
 
         [Test]

@@ -1573,6 +1573,23 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Returns the same defaults for the generation they were found unchanged in.
+        /// </summary>
+        public NamespaceDefaultPermissions WithGeneration(long generation)
+        {
+            return new NamespaceDefaultPermissions(
+                NamespaceIndex,
+                DefaultAccessRestrictions,
+                DefaultRolePermissions,
+                DefaultUserRolePermissions,
+                generation,
+                Status,
+                HasDefaultAccessRestrictions,
+                HasDefaultRolePermissions,
+                HasDefaultUserRolePermissions);
+        }
+
+        /// <summary>
         /// The namespace index.
         /// </summary>
         public ushort NamespaceIndex { get; }

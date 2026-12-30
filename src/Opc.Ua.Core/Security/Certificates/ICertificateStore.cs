@@ -128,8 +128,15 @@ namespace Opc.Ua
             CancellationToken ct = default);
 
         /// <summary>
-        /// Checks if issuer has revoked the certificate.
+        /// Checks whether <paramref name="issuer"/> has revoked <paramref name="certificate"/>.
         /// </summary>
+        /// <param name="issuer">The issuer's certificate.</param>
+        /// <param name="certificate">The certificate to check.</param>
+        /// <param name="ct">The cancellation token.</param>
+        /// <exception cref="System.Security.Cryptography.CryptographicException">
+        /// The store checks a CRL for <paramref name="issuer"/> whose issuer name
+        /// differs from the issuer name of <paramref name="certificate"/>.
+        /// </exception>
         Task<StatusCode> IsRevokedAsync(
             Certificate issuer,
             Certificate certificate,

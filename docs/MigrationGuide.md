@@ -19,6 +19,7 @@ covers cross-cutting changes.
 - [Migrating confirmation-enabled ConfigurationFile providers](#migrating-confirmation-enabled-configurationfile-providers)
 - [Program state numbers and managed execution](#program-state-numbers-and-managed-execution)
 - [Empty LocalizedText fields in 2.0](#empty-localizedtext-fields-in-20)
+- [Behaviour changes in 2.0.5](#behaviour-changes-in-205)
 - [Per-version migration index](#per-version-migration-index)
 - [Migrating code that used the exposed diagnostics locks](#migrating-code-that-used-the-exposed-diagnostics-locks)
   - [Why there is no `[Obsolete]` shim](#why-there-is-no-obsolete-shim)
@@ -283,6 +284,85 @@ empty selected translation remains absent text rather than selecting fallback
 text; its `Text` property returns `null`. Translation-backed values retain
 their metadata and are not necessarily `IsNull`, even when both exposed fields
 are null.
+
+## Behaviour changes in 2.0.5
+
+These security and bug fixes can affect existing 2.0 applications:
+
+- **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
+  use `X509Utils.CompareDistinguishedName` to filter CRLs by
+  `crl.IssuerName` and `certificate.IssuerName`. A mismatch now raises
+  `CryptographicException`, and a null certificate raises
+  `ArgumentNullException`. Pass the certificate's actual issuer to
+  `ICertificateStore.IsRevokedAsync(issuer, certificate)`. A store that
+  checks a CRL for the wrong issuer can propagate `CryptographicException`.
+- **Revoked serial numbers.** `CrlBuilder.AddRevokedSerialNumbers` now
+  treats each entry as an unsigned, big-endian hexadecimal number. Use a
+  non-empty string with an even number of ASCII hex digits in either case,
+  without prefixes or separators. A null entry raises `ArgumentException`
+  and malformed input raises `FormatException`. The builder validates the
+  whole array before adding any entries. It converts hex digits to uppercase
+  and removes redundant leading zero bytes (`0000` becomes `00`). If the
+  high bit is set, it prefixes `00`. For example, `8102` previously encoded
+  a negative serial and now encodes positive `008102`. To preserve a legacy
+  negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
+- **Event queue memory.** The events queued for monitored items are limited to
+  64 MB per subscription and 512 MB for the server
+  (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
+  `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
+  and reported as an event queue overflow, even when a queue holds fewer events
+  than its revised queue size. Durable subscriptions are not limited. See
+  [Server scalability](ServerScalability.md#configuration).
+- **WoT values with unknown namespaces.** A value, action output or event that a
+  WoT Connectivity server receives from a device no longer adds namespace or
+  server URIs to the tables of the server. A read or observed value that needs an
+  unknown URI is `BadNodeIdInvalid`, an action fails with that status, and a field
+  of a re-emitted event has it. A forwarded event (`TransparentForwarding`) is
+  rejected. The namespaces that the forms of a Thing Description name are known.
+  Declare all others that a device uses in the Thing Description,
+  see [namespaces of device values](WotBindings.md#property-observation-and-contextual-values).
+  `WotBindingValueMapper.Translate` ignores `allowNamespaceGrowth`; the overload
+  that has it is obsolete.
+- **Event identities of projected events.** Projected WoT events no longer use
+  `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
+  `MaxProjectedEventIdentities` (default 65,536), which the event declarations
+  share equally.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
+- **WSS OpenAPI bearer offers.** Custom authentication handlers must
+  implement `IWssBearerTokenHandler` and report the validated token's
+  expiry. A saved `access_token` alone no longer qualifies.
+  Built-in JWT bearer handlers need no changes. If the listener uses a
+  custom `IHttpContextAccessor`, implement or register `IWssRequestContextIsolation`
+  so callbacks can see the isolated request. Otherwise the listener refuses
+  bearer upgrades. To pass trusted items to validation, call
+  `CaptureWssPreAuthenticationItem` before authentication; request items
+  are not imported automatically. Custom handlers using the default
+  identity mapper must supply a consistent, non-local `Claim.Issuer`
+  for identity and permission claims, even without an `iss` claim. Supply
+  a stable subject or name, or configure `SubjectClaim` to identify the user.
+  The listener returns HTTP 403 if the mapper returns no identity or an
+  anonymous one. Claims transformations must preserve a stable subject
+  and the actual issuer of identity and permission claims. Do not assign
+  the token issuer to locally created grants.
+  In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
+  the obsolete algorithm and strength properties throw `NotSupportedException`.
+  See [Web API](WebApi.md).
+- **WSS OpenAPI protocol selection.** The client now fails with
+  `BadNotConnected` if the server selects no subprotocol or one the client
+  did not offer. Configure the server to select an offered protocol.
+  If an existing client offers both `opcua+openapi` and a bearer companion,
+  selecting OpenAPI now requires validation of that companion regardless
+  of offer order. Plain OpenAPI is not an unauthenticated fallback. Use
+  TLS (`wss://`), enable a bearer validation scheme on the listener and
+  supply a valid token. Clients that intend to use header authentication
+  alone must omit the companion. Use
+  `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
+  validate the token when selecting plain `opcua+openapi`.
 
 ## Per-version migration index
 

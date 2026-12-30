@@ -1598,8 +1598,9 @@ namespace Opc.Ua.Bindings
         /// against the application's auth scheme (JwtBearer) before
         /// accepting the upgrade. The callback receives the
         /// <see cref="HttpContext"/> and the raw access token; it must
-        /// return <c>true</c> if the token authenticates, <c>false</c>
-        /// otherwise. When no validator is registered the listener
+        /// return <c>true</c> if the token authenticates and is authorized,
+        /// <c>false</c> otherwise. It may complete the response on authorization failure.
+        /// When no validator is registered the listener
         /// fail-closed rejects every bearer-prefix sub-protocol upgrade
         /// (so unconfigured deployments cannot silently accept tokens).
         /// </summary>
@@ -1716,6 +1717,15 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static Task RunHttpRequestAsync(HttpContext context, Func<Task> next)
         {
+#if NET8_0_OR_GREATER
+            WebApi.WssValidationResponses.EnterListener(context);
+            if (context.WebSockets.IsWebSocketRequest &&
+                IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context)))
+            {
+                // Items of unknown origin may already include grants from a startup filter.
+                WssRequestItemsSnapshot.GetOrCreate(context);
+            }
+#endif
             CompleteHttpHandshake(context);
             HttpConnectionActivity? activity = context.Features.Get<IHttpsTransportAdmissionFeature>()?.Activity;
             if (activity == null)
@@ -2309,6 +2319,14 @@ namespace Opc.Ua.Bindings
                     serviceContributor.ConfigureServices(services, this);
                 }
             }
+            foreach (HttpsListenerServiceFinalizer finalizer in services
+                .Where(static descriptor => !descriptor.IsKeyedService)
+                .Select(static descriptor => descriptor.ImplementationInstance)
+                .OfType<HttpsListenerServiceFinalizer>()
+                .ToArray())
+            {
+                finalizer.Configure(services);
+            }
         }
 
         /// <summary>
@@ -2366,6 +2384,10 @@ namespace Opc.Ua.Bindings
             {
                 m_activeUpgrades.TryRemove(lease, out _);
                 ReleaseUpgradeLease(context, lease);
+#if NET8_0_OR_GREATER
+                // The verified state belongs to the socket, not to middleware resuming after it closes.
+                context.Features.Get<WebApi.ValidatedWssBearerToken>()?.RestoreRequest?.Invoke();
+#endif
             }
         }
 
@@ -2459,21 +2481,15 @@ namespace Opc.Ua.Bindings
                         return;
                     }
                 }
-                await AcceptWebSocketOpenApiAsync(context, lease, accessToken: null).ConfigureAwait(false);
+                await AcceptWebSocketOpenApiAsync(context, lease, selected).ConfigureAwait(false);
                 return;
             }
-            if (selected.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal))
+            if (IsOpenApiBearerProtocol(selected))
             {
                 // Refuse to accept a bearer access token in the WSS
-                // sub-protocol name over plain HTTP — the WebSocket spec
-                // requires the server to echo the selected sub-protocol
-                // back in the 101 handshake, which would broadcast the
-                // credential through every TCP intermediary (proxies,
-                // WAFs, packet capture). HTTPS hides the credential from
-                // the network at least; the credential still appears in
-                // server access logs unless operators redact it, which
-                // is why short-lived tokens (≤ 60s TTL) are recommended
-                // even on the TLS path.
+                // sub-protocol offer over plain HTTP. When the client also
+                // offers the base OpenAPI protocol, negotiate it so the
+                // credential is not reflected in the response.
                 if (!context.Request.IsHttps)
                 {
                     m_logger.OpenApiTokenRejectedPlainHttp();
@@ -2511,13 +2527,21 @@ namespace Opc.Ua.Bindings
                 }
                 if (!validated)
                 {
-                    await WriteResponseAsync(
-                        context.Response,
-                        "HTTPSLISTENER - bearer access token validation failed.",
-                        HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    if (!context.Response.HasStarted)
+                    {
+                        await WriteResponseAsync(
+                            context.Response,
+                            "HTTPSLISTENER - bearer access token validation failed.",
+                            HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    }
                     return;
                 }
-                await AcceptWebSocketOpenApiAsync(context, lease, accessToken).ConfigureAwait(false);
+                string responseProtocol = context.WebSockets.WebSocketRequestedProtocols
+                    .Contains(Profiles.OpcUaWsSubProtocolOpenApi, StringComparer.Ordinal)
+                    ? Profiles.OpcUaWsSubProtocolOpenApi
+                    : selected;
+                await AcceptWebSocketOpenApiAsync(context, lease, responseProtocol, requiresIdentity: true)
+                    .ConfigureAwait(false);
                 return;
             }
 
@@ -2621,7 +2645,10 @@ namespace Opc.Ua.Bindings
                 return;
             }
             TimeSpan period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Not linked to ct: closed already completes on it. A cancelled delay could continue
+            // this loop inside ct's Cancel(), before the callback that completes closed. Every
+            // further delay would then complete at once and the loop would spin on that thread.
+            using var stop = new CancellationTokenSource();
             try
             {
                 while (!closed.IsCompleted)
@@ -2975,13 +3002,58 @@ namespace Opc.Ua.Bindings
             return address == null ? null : new IPEndPoint(address, port);
         }
 
+#if NET8_0_OR_GREATER
         /// <summary>
-        /// Selects a supported subprotocol while deferring bearer-token variants behind non-bearer alternatives.
+        /// Identifies a potential bearer upgrade at request creation, before UseWebSockets
+        /// installs the handshake feature. The middleware makes the final upgrade decision.
+        /// </summary>
+        internal static bool IsWssBearerUpgrade(HttpContext context)
+        {
+            if (context.Request.Headers.SecWebSocketProtocol.Count == 0)
+            {
+                return false;
+            }
+            bool upgrade = context.WebSockets.IsWebSocketRequest ||
+                (context.Features.Get<IHttpUpgradeFeature>()?.IsUpgradableRequest == true &&
+                    HttpMethods.IsGet(context.Request.Method) &&
+                    context.Request.Headers.GetCommaSeparatedValues("Upgrade")
+                        .Contains("websocket", StringComparer.OrdinalIgnoreCase)) ||
+                (context.Features.Get<IHttpExtendedConnectFeature>() is { IsExtendedConnect: true } connect &&
+                    string.Equals(connect.Protocol, "websocket", StringComparison.OrdinalIgnoreCase));
+            return upgrade && IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context));
+        }
+#endif
+
+        /// <summary>
+        /// Checks a single WebSocket protocol token, including an empty bearer offer.
+        /// </summary>
+        private static bool IsOpenApiBearerProtocol(string? protocol)
+        {
+            return protocol?.StartsWith(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true;
+        }
+
+        /// <summary>
+        /// Selects a supported subprotocol, using the companion bearer token when OpenAPI is selected.
         /// </summary>
         private static string? SelectWebSocketSubProtocol(HttpContext context)
         {
+            IList<string> requestedProtocols = context.WebSockets.WebSocketRequestedProtocols;
+            // An empty companion must take the validation path, not fall back to a plain offer.
             string? openApiBearer = null;
-            foreach (string requested in context.WebSockets.WebSocketRequestedProtocols)
+            foreach (string requested in requestedProtocols)
+            {
+                if (IsOpenApiBearerProtocol(requested))
+                {
+                    openApiBearer ??= requested;
+                    if (requested.Length == Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length)
+                    {
+                        openApiBearer = requested;
+                        break;
+                    }
+                }
+            }
+            foreach (string requested in requestedProtocols)
             {
                 if (string.Equals(requested, Profiles.OpcUaWsSubProtocolUacp, StringComparison.Ordinal))
                 {
@@ -2993,18 +3065,7 @@ namespace Opc.Ua.Bindings
                 }
                 if (string.Equals(requested, Profiles.OpcUaWsSubProtocolOpenApi, StringComparison.Ordinal))
                 {
-                    return Profiles.OpcUaWsSubProtocolOpenApi;
-                }
-                // Bearer-token variant: opcua+openapi+<accesstoken>.
-                // Defer until the loop completes in case the client also
-                // offered the plain opcua+openapi or opcua+uacp; prefer
-                // the more-secure binary / non-bearer options first.
-                if (openApiBearer == null &&
-                    requested != null &&
-                    requested.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) &&
-                    requested.Length > Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length)
-                {
-                    openApiBearer = requested;
+                    return openApiBearer ?? Profiles.OpcUaWsSubProtocolOpenApi;
                 }
             }
             return openApiBearer;
@@ -3182,6 +3243,8 @@ namespace Opc.Ua.Bindings
 
                     // encoded: the response is no longer read (releases pooled and leased payloads).
                     (responseToSend as IPooledEncodeable)?.Reuse();
+                    // From here on the peer decides how long the request stays pending.
+                    using WebSocketActivity.SendActivity sending = activity.TrackSend();
 #if NET5_0_OR_GREATER
                     await ws.SendAsync(
                         new ReadOnlyMemory<byte>(responseBytes, 0, responseBytes.Length),
@@ -3244,19 +3307,14 @@ namespace Opc.Ua.Bindings
         /// </summary>
         /// <param name="context">The HTTP context carrying the WebSocket upgrade.</param>
         /// <param name="lease">The admission lease owned by the physical upgraded connection.</param>
-        /// <param name="accessToken">The bearer token extracted from the
-        /// <c>opcua+openapi+&lt;accesstoken&gt;</c> sub-protocol name, or
-        /// <c>null</c> for the plain <c>opcua+openapi</c> variant. Browser
-        /// WebSocket APIs cannot send an <c>Authorization</c> header, so
-        /// the bearer credential rides in the sub-protocol name (Part 6
-        /// §7.5.2). The token is validated by the registered WSS bearer
-        /// validator before this method is reached; the validated
-        /// principal is published on <c>HttpContext.User</c> and flows
-        /// through the standard <c>ISessionlessIdentityProvider</c> hook.</param>
+        /// <param name="selectedSubProtocol">The offered OpenAPI protocol to negotiate.
+        /// Any companion token has already been validated before this method is reached.</param>
+        /// <param name="requiresIdentity">Whether the companion token must supply the default OPC UA identity.</param>
         private async Task AcceptWebSocketOpenApiAsync(
             HttpContext context,
             UaScConnectionAdmission.Lease lease,
-            string? accessToken)
+            string selectedSubProtocol,
+            bool requiresIdentity = false)
         {
             // The socket holds its receive buffer for its life; each message is charged
             // to the request queue stages when it is admitted.
@@ -3266,22 +3324,30 @@ namespace Opc.Ua.Bindings
                 await WriteAdmissionRejectedAsync(context).ConfigureAwait(false);
                 return;
             }
-            string selectedSubProtocol = accessToken == null
-                ? Profiles.OpcUaWsSubProtocolOpenApi
-                : Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + accessToken;
-
             // A scheme may skip lifetime validation or allow clock skew;
             // the channel outlives the upgrade, so a credential that has
             // already expired is refused and the channel closes when it
             // expires.
             DateTimeOffset? credentialExpiry = GetCredentialExpiry(context.User);
-            if (credentialExpiry is DateTimeOffset expiry && expiry <= TimeProvider.GetUtcNow())
+#if NET8_0_OR_GREATER
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.ExpiresAt is { } validatedExpiry &&
+                (credentialExpiry == null || validatedExpiry < credentialExpiry.Value))
             {
-                m_logger.OpenApiCredentialExpired(expiry);
-                await WriteResponseAsync(
+                credentialExpiry = validatedExpiry;
+            }
+#endif
+            bool IsCurrent() => credentialExpiry == null || credentialExpiry.Value > TimeProvider.GetUtcNow();
+            Task RejectExpiredAsync()
+            {
+                m_logger.OpenApiCredentialExpired(credentialExpiry!.Value);
+                return WriteResponseAsync(
                     context.Response,
                     "HTTPSLISTENER - the credential of the opcua+openapi upgrade has expired.",
-                    HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    HttpStatusCode.Unauthorized);
+            }
+            if (!IsCurrent())
+            {
+                await RejectExpiredAsync().ConfigureAwait(false);
                 return;
             }
 
@@ -3304,9 +3370,75 @@ namespace Opc.Ua.Bindings
                 }
             }
 
+            if (requiresIdentity && (upstreamIdentity == null || upstreamIdentity.TokenType == UserTokenType.Anonymous))
+            {
+                await WriteResponseAsync(
+                    context.Response,
+                    "HTTPSLISTENER - the bearer token did not map to an OPC UA user identity.",
+                    HttpStatusCode.Forbidden).ConfigureAwait(false);
+                return;
+            }
+
+#if NET8_0_OR_GREATER
+            bool expiredAtCommit = false;
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>() is { TryPublishHeadersAsync: { } publishHeaders }
+                validation)
+            {
+                if (credentialExpiry is { } deadline)
+                {
+                    HeaderDictionary original = WebApi.WebApiHttpsStartupContributor.CopyHeaders(
+                        context.Response.Headers);
+                    validation.BeforeCommit = () =>
+                    {
+                        validation.BeforeCommit = null;
+                        if (IsCurrent())
+                        {
+                            return;
+                        }
+                        expiredAtCommit = true;
+                        m_logger.OpenApiCredentialExpired(deadline);
+                        context.Response.Headers.Clear();
+                        foreach (var header in original)
+                        {
+                            context.Response.Headers[header.Key] = header.Value;
+                        }
+                        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                        context.Features.GetRequiredFeature<IHttpResponseFeature>().ReasonPhrase = null;
+                        context.Response.ContentLength = 0;
+                        validation.RestoreRequest?.Invoke();
+                    };
+                }
+                bool published;
+                try
+                {
+                    published = await publishHeaders(IsCurrent).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    m_logger.OpenApiTokenValidatorThrew(ex);
+                    await WriteResponseAsync(
+                        context.Response,
+                        "HTTPSLISTENER - could not prepare the OpenAPI upgrade response.",
+                        HttpStatusCode.InternalServerError).ConfigureAwait(false);
+                    return;
+                }
+                if (!published)
+                {
+                    await RejectExpiredAsync().ConfigureAwait(false);
+                    return;
+                }
+            }
+#endif
             WebSocket ws = await context.WebSockets
                 .AcceptWebSocketAsync(selectedSubProtocol)
                 .ConfigureAwait(false);
+#if NET8_0_OR_GREATER
+            if (expiredAtCommit)
+            {
+                ws.Dispose();
+                return;
+            }
+#endif
             lease.SetAbortAction(ws.Abort);
             lease.CompleteHandshake();
             using var activity = new WebSocketActivity(this, lease);
@@ -3350,7 +3482,8 @@ namespace Opc.Ua.Bindings
             {
                 // Publish the principal authenticated on the upgrade like
                 // the REST routes do for each request.
-                UpstreamIdentity = upstreamIdentity
+                UpstreamIdentity = upstreamIdentity,
+                WssBearerIdentity = requiresIdentity ? upstreamIdentity : null
             };
 
             var expiryWatch = new CancellationTokenSource();
@@ -3387,34 +3520,38 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Returns the expiry (<c>exp</c> claim, RFC 7519 NumericDate) of
+        /// Returns the earliest expiry (<c>exp</c> claims, RFC 7519 NumericDate) of
         /// the credential the request authenticated with, or <c>null</c>
         /// when the principal carries none (Basic, mutual TLS).
         /// </summary>
         internal static DateTimeOffset? GetCredentialExpiry(ClaimsPrincipal? user)
         {
-            if (user?.Identity?.IsAuthenticated != true)
+            if (user == null)
             {
                 return null;
             }
-            Claim? exp = user.FindFirst("exp");
-            if (exp == null ||
-                !double.TryParse(exp.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
-                double.IsNaN(seconds))
+            DateTimeOffset? earliest = null;
+            foreach (Claim exp in user.Identities
+                .Where(static identity => identity.IsAuthenticated)
+                .SelectMany(static identity => identity.FindAll("exp")))
             {
-                return null;
+                if (!double.TryParse(exp.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
+                    double.IsNaN(seconds))
+                {
+                    continue;
+                }
+                // Clamp out-of-range values without overlooking an earlier expiry from another identity.
+                DateTimeOffset expiry = seconds <= DateTimeOffset.MinValue.ToUnixTimeSeconds()
+                    ? DateTimeOffset.MinValue
+                    : seconds >= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+                        ? DateTimeOffset.MaxValue
+                        : DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000));
+                if (earliest == null || expiry < earliest.Value)
+                {
+                    earliest = expiry;
+                }
             }
-            // Out-of-range values clamp, so a garbage exp fails closed
-            // (minimum) or never fires (maximum).
-            if (seconds <= DateTimeOffset.MinValue.ToUnixTimeSeconds())
-            {
-                return DateTimeOffset.MinValue;
-            }
-            if (seconds >= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
-            {
-                return DateTimeOffset.MaxValue;
-            }
-            return DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000));
+            return earliest;
         }
 
         /// <summary>
@@ -3575,7 +3712,8 @@ namespace Opc.Ua.Bindings
                         requestActivity = trackedActivity;
                     }
                     Task request = admission.RunAsync(async () => await ProcessAdmittedOpenApiWebSocketRequestAsync(
-                            ws, sendGate, channelContext, messageBytes, requestCancellation).ConfigureAwait(false),
+                            ws, sendGate, activity, channelContext, messageBytes, requestCancellation)
+                            .ConfigureAwait(false),
                         requestActivity);
                     requests.Add(request);
                 }
@@ -3749,13 +3887,38 @@ namespace Opc.Ua.Bindings
             public bool UsesSharedCapacity => m_lease.UsesSharedConnectionCapacity;
 
             /// <summary>
+            /// Marks a pending request as waiting only for the peer to read its response.
+            /// </summary>
+            public SendActivity TrackSend()
+            {
+                lock (m_lock)
+                {
+                    if (m_pendingSends++ == 0)
+                    {
+                        m_sendWaitStarted = m_owner.TimeProvider.GetTimestamp();
+                    }
+                }
+                return new SendActivity(this);
+            }
+
+            /// <summary>
             /// Closes a connection with no committed session, partial message or pending request.
             /// </summary>
+            /// <remarks>
+            /// A response still being written protects the connection only for
+            /// <see cref="TcpListenerChannel.SessionlessWriteGrace"/>, as on an opc.tcp
+            /// channel. The peer decides how fast it reads, so it could otherwise keep
+            /// one response outstanding on every socket by reading slowly, and hold every
+            /// connection slot without a credential. Once that grace is over, a further
+            /// message the peer has begun does not protect the connection either.
+            /// </remarks>
             public bool TryReclaim()
             {
                 lock (m_lock)
                 {
-                    if (m_closed || m_pendingRequests != 0 || m_partialMessage ||
+                    if (m_closed ||
+                        ((m_partialMessage || m_pendingRequests != 0) &&
+                            !IsWaitingForPeerToRead(TcpListenerChannel.SessionlessWriteGrace)) ||
                         m_owner.m_quotas.SessionBindingProvider?.HasSession(ChannelId) == true)
                     {
                         return false;
@@ -3764,6 +3927,30 @@ namespace Opc.Ua.Bindings
                 }
                 m_lease.Close();
                 return true;
+            }
+
+            /// <summary>
+            /// Whether every pending request has its response ready and the peer has
+            /// accepted none of them for longer than <paramref name="grace"/>. A request
+            /// that is still being processed is never such a wait. Evaluated under the lock.
+            /// </summary>
+            private bool IsWaitingForPeerToRead(TimeSpan grace)
+            {
+                return m_pendingSends != 0 &&
+                    m_pendingSends == m_pendingRequests &&
+                    m_owner.TimeProvider.GetElapsedTime(m_sendWaitStarted) > grace;
+            }
+
+            /// <summary>
+            /// Ends the wait of one response; the next one starts a fresh interval.
+            /// </summary>
+            private void CompleteSend()
+            {
+                lock (m_lock)
+                {
+                    m_pendingSends--;
+                    m_sendWaitStarted = m_owner.TimeProvider.GetTimestamp();
+                }
             }
 
             /// <summary>
@@ -3779,7 +3966,9 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
-            /// Closes silent peers even if they send only fragments or WebSocket control frames.
+            /// Closes silent peers even if they send only fragments or WebSocket control
+            /// frames, and peers that have not read a response for the channel lifetime.
+            /// A request that is still being processed keeps the connection.
             /// </summary>
             private void CheckInactive(object? state)
             {
@@ -3787,7 +3976,11 @@ namespace Opc.Ua.Bindings
                 {
                     lock (m_lock)
                     {
-                        if (m_closed || m_pendingRequests != 0 || Elapsed <= m_owner.m_quotas.ChannelLifetime)
+                        TimeSpan lifetime = TimeSpan.FromMilliseconds(m_owner.m_quotas.ChannelLifetime);
+                        if (m_closed ||
+                            (m_pendingRequests != 0
+                                ? !IsWaitingForPeerToRead(lifetime)
+                                : Elapsed <= m_owner.m_quotas.ChannelLifetime))
                         {
                             return;
                         }
@@ -3827,6 +4020,18 @@ namespace Opc.Ua.Bindings
             }
 
             /// <summary>
+            /// Marks one response as being written until disposed. The default value tracks nothing.
+            /// </summary>
+            public readonly struct SendActivity(WebSocketActivity? owner) : IDisposable
+            {
+                /// <inheritdoc/>
+                public void Dispose()
+                {
+                    owner?.CompleteSend();
+                }
+            }
+
+            /// <summary>
             /// Listener providing quotas, logging and the monotonic clock.
             /// </summary>
             private readonly HttpsTransportListener m_owner;
@@ -3846,6 +4051,12 @@ namespace Opc.Ua.Bindings
             /// <summary>Requests still processing or sending a response.</summary>
             private int m_pendingRequests;
 
+            /// <summary>Pending requests whose response is ready and waits for the peer to read.</summary>
+            private int m_pendingSends;
+
+            /// <summary>When the oldest response still being written started to wait.</summary>
+            private long m_sendWaitStarted;
+
             /// <summary>Whether a fragmented message is being assembled.</summary>
             private bool m_partialMessage;
 
@@ -3860,6 +4071,7 @@ namespace Opc.Ua.Bindings
         private async Task ProcessAdmittedOpenApiWebSocketRequestAsync(
             WebSocket socket,
             SemaphoreSlim sendGate,
+            WebSocketActivity? activity,
             SecureChannelContext channelContext,
             byte[] messageBytes,
             CancellationToken ct)
@@ -3868,7 +4080,7 @@ namespace Opc.Ua.Bindings
             {
                 ct.ThrowIfCancellationRequested();
                 await ProcessOpenApiWebSocketRequestAsync(
-                    socket, sendGate, channelContext, messageBytes, ct).ConfigureAwait(false);
+                    socket, sendGate, activity, channelContext, messageBytes, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -3941,6 +4153,7 @@ namespace Opc.Ua.Bindings
         private async ValueTask ProcessOpenApiWebSocketRequestAsync(
             WebSocket socket,
             SemaphoreSlim sendGate,
+            WebSocketActivity? activity,
             SecureChannelContext channelContext,
             byte[] messageBytes,
             CancellationToken ct)
@@ -3986,6 +4199,10 @@ namespace Opc.Ua.Bindings
 
             // encoded: the response is no longer read (releases pooled and leased payloads).
             (response as IPooledEncodeable)?.Reuse();
+
+            // From here on the peer decides how long the request stays pending: the
+            // responses of one socket are written one after the other.
+            using WebSocketActivity.SendActivity sending = activity?.TrackSend() ?? default;
             await sendGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {

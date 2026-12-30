@@ -77,6 +77,80 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A response the peer does not read protects a JSON WebSocket without a session
+        /// only for a short grace: the peer decides how fast it reads, so it could
+        /// otherwise hold every connection slot without a credential. A request that is
+        /// still being processed keeps its connection, and a further message the peer
+        /// has begun does not extend the grace.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ResponseThePeerDoesNotReadProtectsJsonWebSocketOnlyForAGraceAsync(bool beginsNextMessage)
+        {
+            var clock = new FakeTimeProvider();
+            await using HttpsTransportListener listener = CreateListener(clock: clock, channelLifetime: 600_000);
+            var admission = new UaScConnectionAdmission(1, null);
+            Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? lease), Is.True);
+            using (lease)
+            using (var activity = new ActivityProbe(listener, lease!))
+            using (activity.TrackRequest())
+            {
+                clock.Advance(TimeSpan.FromMinutes(1));
+                Assert.That(activity.TryReclaim(), Is.False, "request still being processed");
+
+                using IDisposable sending = activity.TrackSend();
+                if (beginsNextMessage)
+                {
+                    activity.BeginMessage();
+                }
+                clock.Advance(TcpListenerChannel.SessionlessWriteGrace);
+                Assert.That(activity.TryReclaim(), Is.False, "within the write grace");
+
+                clock.Advance(TimeSpan.FromMilliseconds(1));
+                Assert.That(activity.TryReclaim(), Is.True);
+                Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? replacement), Is.True);
+                replacement!.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A peer that has not read a response for the channel lifetime is closed even
+        /// when it has a session, as a stalled write closes a binary channel. A
+        /// completed send starts a fresh interval for the next response.
+        /// </summary>
+        [Test]
+        public async Task ResponseNotReadForTheChannelLifetimeClosesJsonWebSocketAsync()
+        {
+            var clock = new FakeTimeProvider();
+            var bindings = new Mock<IServerSessionBindingProvider>();
+            bindings.Setup(value => value.HasSession(It.IsAny<string>())).Returns(true);
+            await using HttpsTransportListener listener = CreateListener(
+                clock: clock, channelLifetime: 1000, sessionBindings: bindings.Object);
+            var admission = new UaScConnectionAdmission(1, null);
+            Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? lease), Is.True);
+            using (lease)
+            using (var activity = new ActivityProbe(listener, lease!))
+            using (activity.TrackRequest())
+            using (activity.TrackSend())
+            {
+                IDisposable answered = activity.TrackRequest();
+                IDisposable read = activity.TrackSend();
+                clock.Advance(TimeSpan.FromMilliseconds(900));
+                read.Dispose();
+                answered.Dispose();
+
+                // The first response was read: the second one waits from now on.
+                clock.Advance(TimeSpan.FromMilliseconds(900));
+                Assert.That(admission.TryAcquire(null, out _), Is.False);
+                Assert.That(activity.TryReclaim(), Is.False, "the connection serves a session");
+
+                clock.Advance(TimeSpan.FromMilliseconds(600));
+                Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? replacement), Is.True);
+                replacement!.Dispose();
+            }
+        }
+
+        /// <summary>
         /// Session membership prevents pressure-based JSON eviction, and server keepalives refresh
         /// only that connection's idle deadline.
         /// </summary>
@@ -391,6 +465,60 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await using HttpsTransportListener listener = CreateListener();
             await AssertHealthyUpgradeAsync(listener).ConfigureAwait(false);
             await AssertHealthyUpgradeAsync(listener).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// On .NET Framework the wait for the channel close continued inside the abort and
+        /// kept the aborting thread busy until the channel lifetime ended it.
+        /// </summary>
+        [Test]
+        public async Task RequestAbortReturnsWithoutWaitingForTheChannelLifetimeAsync()
+        {
+            await using HttpsTransportListener listener = CreateListener();
+            using var request = new UpgradeRequest();
+            Task handler = listener.AcceptWebSocketAsync(request.Context);
+            await request.ReceiveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            // Hosts abort on a pool thread. It has no synchronization context,
+            // so continuations of the cancelled token may run inline.
+            Task abort = Task.Run(request.Context.Abort);
+            try
+            {
+                await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Closes the connection, which also ends a wait that is still busy.
+                await listener.StopAsync().ConfigureAwait(false);
+                await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The abort must only end the wait for the channel close. If it also cancelled the
+        /// pending inactivity check, the wait would repeat cancelled checks without a pause
+        /// until the abort has reached the callback that ends it.
+        /// </summary>
+        [Test]
+        public async Task RequestAbortDoesNotCancelThePendingInactivityCheckAsync()
+        {
+            var clock = new InactivityCheckClock(
+                TimeSpan.FromMilliseconds(TcpMessageLimits.DefaultChannelLifetime / 2));
+            await using HttpsTransportListener listener = CreateListener(clock: clock);
+            using var request = new UpgradeRequest();
+            Task handler = listener.AcceptWebSocketAsync(request.Context);
+            Assert.That(clock.StartedChecks, Is.EqualTo(1));
+
+            bool cancelledByAbort = await Task.Run(() =>
+            {
+                request.Context.Abort();
+                return clock.EndedCheckOnCurrentThread;
+            }).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await handler.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+            Assert.That(cancelledByAbort, Is.False);
+            Assert.That(clock.StartedChecks, Is.EqualTo(1));
         }
 
         [Test]
@@ -772,6 +900,100 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// Whether the supplied test frame completes its message.
             /// </summary>
             private readonly bool m_frameCompleted;
+        }
+
+        /// <summary>
+        /// Observes the timers of the periodic inactivity check of a binary WebSocket.
+        /// </summary>
+        private sealed class InactivityCheckClock(TimeSpan checkPeriod) : FakeTimeProvider
+        {
+            public int StartedChecks => Volatile.Read(ref m_startedChecks);
+
+            /// <summary>
+            /// Whether the current thread ended a check. Read it on the observed
+            /// thread before other work can run there.
+            /// </summary>
+            public bool EndedCheckOnCurrentThread =>
+                Volatile.Read(ref m_endingThread) == Environment.CurrentManagedThreadId;
+
+            public override ITimer CreateTimer(
+                TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+                if (dueTime != checkPeriod || period != Timeout.InfiniteTimeSpan)
+                {
+                    return timer;
+                }
+                Interlocked.Increment(ref m_startedChecks);
+                return new CheckTimer(this, timer);
+            }
+
+            private sealed class CheckTimer(InactivityCheckClock clock, ITimer timer) : ITimer
+            {
+                public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(dueTime, period);
+
+                public void Dispose()
+                {
+                    Volatile.Write(ref clock.m_endingThread, Environment.CurrentManagedThreadId);
+                    timer.Dispose();
+                }
+
+                public ValueTask DisposeAsync()
+                {
+                    Dispose();
+                    return default;
+                }
+            }
+
+            private int m_startedChecks;
+            private int m_endingThread;
+        }
+
+        /// <summary>
+        /// Drives the listener's private per-socket activity tracker.
+        /// </summary>
+        private sealed class ActivityProbe : IDisposable
+        {
+            public ActivityProbe(HttpsTransportListener listener, UaScConnectionAdmission.Lease lease)
+            {
+                m_type = typeof(HttpsTransportListener).GetNestedType("WebSocketActivity", BindingFlags.NonPublic)!;
+                m_activity = Activator.CreateInstance(
+                    m_type,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    binder: null,
+                    args: [listener, lease],
+                    culture: null)!;
+            }
+
+            public IDisposable TrackRequest()
+            {
+                object?[] args = [null];
+                Assert.That(m_type.GetMethod("TryTrackRequest")!.Invoke(m_activity, args), Is.True);
+                return (IDisposable)args[0]!;
+            }
+
+            public IDisposable TrackSend()
+            {
+                return (IDisposable)m_type.GetMethod("TrackSend")!.Invoke(m_activity, null)!;
+            }
+
+            public void BeginMessage()
+            {
+                m_type.GetMethod("BeginMessage")!.Invoke(m_activity, null);
+            }
+
+            public bool TryReclaim()
+            {
+                return (bool)m_type.GetMethod("TryReclaim")!.Invoke(m_activity, null)!;
+            }
+
+            public void Dispose()
+            {
+                ((IDisposable)m_activity).Dispose();
+            }
+
+            private readonly Type m_type;
+            private readonly object m_activity;
         }
     }
 }

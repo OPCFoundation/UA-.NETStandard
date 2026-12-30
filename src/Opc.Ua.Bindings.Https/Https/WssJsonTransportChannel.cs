@@ -37,7 +37,18 @@ namespace Opc.Ua.Bindings
         /// Create a new WSS JSON transport channel.
         /// </summary>
         public WssJsonTransportChannel(ITelemetryContext telemetry)
+            : this(telemetry, static () => new ClientWebSocket())
         {
+        }
+
+        /// <summary>
+        /// Create a channel over the sockets of <paramref name="createSocket"/>.
+        /// A socket that is not a <see cref="ClientWebSocket"/> must already be
+        /// open; lets tests control when an operation ends.
+        /// </summary>
+        internal WssJsonTransportChannel(ITelemetryContext telemetry, Func<WebSocket> createSocket)
+        {
+            m_createSocket = createSocket;
             m_telemetry = telemetry;
             m_logger = telemetry.CreateLogger<WssJsonTransportChannel>();
         }
@@ -152,7 +163,7 @@ namespace Opc.Ua.Bindings
             // If an exchange is in flight, disposing the socket interrupts it.
             // Only send a Close frame when no request is using the socket.
             bool idle = false;
-            ClientWebSocket? ws = null;
+            WebSocket? ws = null;
             X509Certificate2? clientCertificate = null;
             try
             {
@@ -198,7 +209,7 @@ namespace Opc.Ua.Bindings
             }
 
             bool entered = false;
-            ClientWebSocket? ws = null;
+            WebSocket? ws = null;
             bool completed = false;
             if (!TryBeginGateOperation())
             {
@@ -233,18 +244,21 @@ namespace Opc.Ua.Bindings
                     wsUrl = m_url;
                     if (m_socket == null)
                     {
-                        ws = m_socket = new ClientWebSocket();
-                        ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
-                        m_tlsClientCertificate = ConfigureClientTls(ws);
+                        ws = m_socket = m_createSocket();
+                        if (ws is ClientWebSocket newSocket)
+                        {
+                            newSocket.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolUaJson);
+                            m_tlsClientCertificate = ConfigureClientTls(newSocket);
+                        }
                     }
                     else
                     {
                         ws = m_socket;
                     }
                 }
-                if (ws.State == WebSocketState.None)
+                if (ws is ClientWebSocket { State: WebSocketState.None } client)
                 {
-                    await ws.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
+                    await client.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
                     if (!string.Equals(
                             ws.SubProtocol,
                             Profiles.OpcUaWsSubProtocolUaJson,
@@ -284,6 +298,25 @@ namespace Opc.Ua.Bindings
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadRequestTimeout,
+                    "WSS+JSON request timed out after {0} ms.",
+                    OperationTimeout);
+            }
+            catch (Exception ex) when (
+                cts.IsCancellationRequested &&
+                ex is not (ServiceResultException or OperationCanceledException))
+            {
+                // Cancelling the token aborts the socket. An operation that starts after
+                // that reports the aborted socket instead of the cancellation.
+                if (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(
+                        "The WSS+JSON request was cancelled.",
+                        ex,
+                        ct);
+                }
+                throw ServiceResultException.Create(
+                    StatusCodes.BadRequestTimeout,
+                    ex,
                     "WSS+JSON request timed out after {0} ms.",
                     OperationTimeout);
             }
@@ -351,12 +384,12 @@ namespace Opc.Ua.Bindings
 
         private void ReleaseSocket()
         {
-            (ClientWebSocket? ws, X509Certificate2? clientCertificate) = DetachSocket();
+            (WebSocket? ws, X509Certificate2? clientCertificate) = DetachSocket();
             ws?.Dispose();
             clientCertificate?.Dispose();
         }
 
-        private (ClientWebSocket?, X509Certificate2?) DetachSocket()
+        private (WebSocket?, X509Certificate2?) DetachSocket()
         {
             lock (m_socketLock)
             {
@@ -577,11 +610,12 @@ namespace Opc.Ua.Bindings
         private const int kMessageTooBigCloseTimeout = 1000;
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
+        private readonly Func<WebSocket> m_createSocket;
         private readonly Lock m_socketLock = new();
         private readonly SemaphoreSlim m_requestGate = new(1, 1);
         /// <summary>Gate holders and waiters, protected by <see cref="m_socketLock"/>.</summary>
         private int m_gateUsers;
-        private ClientWebSocket? m_socket;
+        private WebSocket? m_socket;
         private X509Certificate2? m_tlsClientCertificate;
         private bool m_disposed;
         private Uri? m_url;

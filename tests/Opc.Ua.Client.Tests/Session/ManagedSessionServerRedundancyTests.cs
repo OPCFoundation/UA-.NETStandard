@@ -6,8 +6,11 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
@@ -820,6 +823,208 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// With the Server in use gone, FailoverAsync does not wait for the reconnect
+        /// policy to give up, and subscriptions continue on the target.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverAsyncInterruptsReconnectToLostServerAsync(bool useChannelManager)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using ClientChannelManager? channels = useChannelManager
+                ? new ClientChannelManager(set.Client.Config, set.Telemetry)
+                : null;
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            var recorder = new FailoverNotificationRecorder();
+            ISubscription subscription = session.RequireSubscriptionManager().Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100)
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "CurrentTime",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
+                    SamplingInterval = TimeSpan.FromMilliseconds(100),
+                    QueueSize = 1
+                }),
+                out _), Is.True);
+            await WaitUntilAsync(() => recorder.Count > 0, timeout.Token).ConfigureAwait(false);
+            ConcurrentQueue<ConnectionState> states = RecordStatesAfterConnect(session);
+
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            session.StateMachine.TriggerReconnect();
+            await WaitUntilAsync(
+                () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                .ConfigureAwait(false);
+
+            // The handler names no other Server yet, so the reconnect goes on.
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(ct: timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadNothingToDo)).ConfigureAwait(false);
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+
+            handler.Active = set.Backup;
+            int resolutions = handler.Resolutions;
+            int? resolutionsAtSelection = null;
+            handler.Selecting = () => resolutionsAtSelection ??= handler.Resolutions;
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+            DateTime switchedAt = DateTime.UtcNow;
+
+            Assert.That(
+                resolutionsAtSelection, Is.EqualTo(resolutions), "A known target is taken without resolving members.");
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+            Assert.That(set.Backup.SessionCount, Is.EqualTo(1));
+            Assert.That(states, Has.No.Member(ConnectionState.Disconnected));
+            await WaitUntilAsync(() => recorder.LatestSourceTimestamp > switchedAt, timeout.Token)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// After a failover to an outdated endpoint failed, the next one resolves the member
+        /// again and reaches it at its new address, also when a failover to another address
+        /// failed in between.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverAsyncResolvesMemberAgainAfterFailedFailoverAsync(bool otherTargetFailsToo)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var unused = new TcpListener(IPAddress.Loopback, 0);
+            unused.Start();
+            int unusedPort = ((IPEndPoint)unused.LocalEndpoint).Port;
+            unused.Stop();
+            EndpointDescription outdated = CoreUtils.Clone(set.Backup.Endpoint.Description)!;
+            outdated.EndpointUrl = $"{Utils.UriSchemeOpcTcp}://localhost:{unusedPort}";
+            var endpoints = new ConcurrentDictionary<string, ConfiguredEndpoint>
+            {
+                [set.Primary.ApplicationUri] = set.Primary.Endpoint,
+                [set.Backup.ApplicationUri] = new ConfiguredEndpoint(
+                    null!, outdated, set.Backup.Endpoint.Configuration)
+            };
+            var options = new ServerRedundancyOptions
+            {
+                ProbeMemberServiceLevel = false,
+                ServiceLevelMonitoringInterval = null
+            };
+            await using UaManagedSession session = await set.ConnectAsync(
+                options,
+                timeout.Token,
+                redundancyHandler: new DefaultServerRedundancyHandler(
+                    new MemberEndpointResolver(endpoints), options: options)).ConfigureAwait(false);
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            session.StateMachine.TriggerReconnect();
+            await WaitUntilAsync(
+                () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                .ConfigureAwait(false);
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(ct: timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .Not.EqualTo((StatusCode)StatusCodes.BadNothingToDo)).ConfigureAwait(false);
+            if (otherTargetFailsToo)
+            {
+                EndpointDescription other = CoreUtils.Clone(outdated)!;
+                other.EndpointUrl = $"{Utils.UriSchemeOpcTcp}://127.0.0.1:{unusedPort}";
+                await Assert.ThatAsync(
+                    () => session.FailoverAsync(
+                        new ConfiguredEndpoint(null!, other, set.Backup.Endpoint.Configuration), timeout.Token),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadNotConnected)).ConfigureAwait(false);
+            }
+
+            endpoints[set.Backup.ApplicationUri] = set.Backup.Endpoint;
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.ConfiguredEndpoint.EndpointUrl, Is.EqualTo(set.Backup.Endpoint.EndpointUrl));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+        }
+
+        /// <summary>
+        /// Cancelling FailoverAsync only stops the wait. When the failover then fails, because
+        /// the outdated endpoint never answers, the next one resolves the member again.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncResolvesMemberAgainAfterCancelledFailoverAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            // The connection is accepted into the backlog, but nobody answers on it.
+            var silent = new TcpListener(IPAddress.Loopback, 0);
+            silent.Start();
+            try
+            {
+                EndpointDescription outdated = CoreUtils.Clone(set.Backup.Endpoint.Description)!;
+                outdated.EndpointUrl =
+                    $"{Utils.UriSchemeOpcTcp}://127.0.0.1:{((IPEndPoint)silent.LocalEndpoint).Port}";
+                EndpointConfiguration configuration = CoreUtils.Clone(set.Backup.Endpoint.Configuration)!;
+                configuration.OperationTimeout = 3000;
+                var endpoints = new ConcurrentDictionary<string, ConfiguredEndpoint>
+                {
+                    [set.Primary.ApplicationUri] = set.Primary.Endpoint,
+                    [set.Backup.ApplicationUri] = new ConfiguredEndpoint(null!, outdated, configuration)
+                };
+                var options = new ServerRedundancyOptions
+                {
+                    ProbeMemberServiceLevel = false,
+                    ServiceLevelMonitoringInterval = null
+                };
+                await using UaManagedSession session = await set.ConnectAsync(
+                    options,
+                    timeout.Token,
+                    redundancyHandler: new DefaultServerRedundancyHandler(
+                        new MemberEndpointResolver(endpoints), options: options)).ConfigureAwait(false);
+                await set.Primary.DisposeAsync().ConfigureAwait(false);
+                session.StateMachine.TriggerReconnect();
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                    .ConfigureAwait(false);
+
+                using var impatient = new CancellationTokenSource();
+                Task cancelled = session.FailoverAsync(ct: impatient.Token);
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Failover, timeout.Token)
+                    .ConfigureAwait(false);
+                await impatient.CancelAsync().ConfigureAwait(false);
+                await Assert.ThatAsync(() => cancelled, Throws.InstanceOf<OperationCanceledException>())
+                    .ConfigureAwait(false);
+                Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Failover));
+                await WaitUntilAsync(
+                    () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                    .ConfigureAwait(false);
+
+                endpoints[set.Backup.ApplicationUri] = set.Backup.Endpoint;
+                await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+                Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+                Assert.That(session.ConfiguredEndpoint.EndpointUrl, Is.EqualTo(set.Backup.Endpoint.EndpointUrl));
+            }
+            finally
+            {
+                silent.Stop();
+            }
+        }
+
+        /// <summary>
         /// FailoverAsync requires a redundancy handler.
         /// </summary>
         [Test]
@@ -838,6 +1043,651 @@ namespace Opc.Ua.Client.Tests
 
             Assert.That(session.RedundancyInfo, Is.Null);
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
+        }
+
+        /// <summary>
+        /// A channel recovery that still activates or recreates the session on a silent
+        /// Server neither refuses nor delays the switch.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverAsyncAbandonsChannelRecoveryInProgressAsync(bool recreating)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel lease = inner.ManagedChannel!;
+            using var silent = new SilentChannel(lease);
+            IChannelRecoveryParticipant participant = inner;
+            Task recovery = recreating
+                ? participant.RecreateAsync(lease, silent, timeout.Token).AsTask()
+                : participant.OnReconnectAsync(lease, silent, 0, timeout.Token).AsTask();
+            await silent.RequestReceived.WaitAsync(timeout.Token).ConfigureAwait(false);
+            int resolutions = handler.Resolutions;
+            int? resolutionsAtSelection = null;
+            handler.Selecting = () => resolutionsAtSelection ??= handler.Resolutions;
+
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+            Assert.That(set.Backup.SessionCount, Is.EqualTo(1));
+            await recovery.WaitAsync(timeout.Token).ConfigureAwait(false);
+            if (recovery is Task<ParticipantReconnectResult> reactivation)
+            {
+                Assert.That(
+                    resolutionsAtSelection,
+                    Is.EqualTo(resolutions),
+                    "A known target is taken without resolving members.");
+                Assert.That(
+                    set.Primary.SessionCount,
+                    Is.EqualTo(1),
+                    "The session is not closed on a Server whose channel is being recovered.");
+                Assert.That(
+                    await reactivation.ConfigureAwait(false),
+                    Is.EqualTo(ParticipantReconnectResult.Reactivated),
+                    "Other sessions on the channel must not reconnect again.");
+            }
+        }
+
+        /// <summary>
+        /// The Server being left is lost after the switch decided to close the session there:
+        /// the switch does not wait for that request on a channel that is being recovered.
+        /// </summary>
+        [Test]
+        public async Task SwitchDoesNotWaitForCloseOnRecoveringChannelAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            // Also limits the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            using var stopRecovery = new CancellationTokenSource();
+            Task recovery = channels.ReconnectAsync(inner.ManagedChannel!, stopRecovery.Token).AsTask();
+            Assert.That(inner.ChannelRecoveryInProgress, Is.True);
+
+            await inner.RecreateInPlaceAsync(
+                set.Backup.Endpoint,
+                new RetryBudget(TimeSpan.FromSeconds(30)),
+                connection: null,
+                timeout.Token,
+                retirePreviousSession: true,
+                expectedPeerUri: set.Backup.ApplicationUri).WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(inner.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(inner.Connected, Is.True);
+            await stopRecovery.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAny(recovery).WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The channel to the Server being left is recovered while the request that closes the
+        /// session there is under way: the failover completes without the response.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncStopsWaitingForCloseWhenChannelRecoveryStartsAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            // Keeps the recovery waiting, as for a Server that is not reachable. An attempt that
+            // reaches the Server would end the request on the previous transport.
+            var recoveryDelay = new Mock<IChannelReconnectPolicy> { CallBase = true };
+            recoveryDelay.Setup(p => p.GetDelay(It.IsAny<int>())).Returns(TimeSpan.FromMinutes(10));
+            await using var channels = new ClientChannelManager(
+                set.Client.Config, set.Telemetry, reconnectPolicy: recoveryDelay.Object);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup })
+                .ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel previousChannel = inner.ManagedChannel!;
+            // Both limit the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            previousChannel.OperationTimeout = 600_000;
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var answer = new ManualResetEventSlim();
+            using var stopRecovery = new CancellationTokenSource();
+            Task? recovery = null;
+            set.Primary.OnSessionClosing(() =>
+            {
+                closing.TrySetResult(true);
+                answer.Wait(TimeSpan.FromMinutes(2));
+            });
+            try
+            {
+                Task failover = session.FailoverAsync(ct: timeout.Token);
+                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(failover.IsCompleted, Is.False);
+                recovery = channels.ReconnectAsync(previousChannel, stopRecovery.Token).AsTask();
+
+                // Without a response the request ends when the recovery gives up, after about
+                // half a minute.
+                await failover.WaitAsync(TimeSpan.FromSeconds(15), timeout.Token).ConfigureAwait(false);
+
+                Assert.That(answer.IsSet, Is.False);
+                Assert.That(inner.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+                Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+            }
+            finally
+            {
+                answer.Set();
+                await stopRecovery.CancelAsync().ConfigureAwait(false);
+                if (recovery != null)
+                {
+                    await Task.WhenAny(recovery).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The target is reached but refuses the session: the session keeps reconnecting to the
+        /// target until that accepts it or the application fails over to the previous Server.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncRefusedByTargetStaysOnTargetAsync(
+            [Values] bool useChannelManager,
+            [Values] bool returnToPrevious)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using ClientChannelManager? channels = useChannelManager
+                ? new ClientChannelManager(set.Client.Config, set.Telemetry)
+                : null;
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            set.Backup.RefuseSessions = true;
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(set.Backup.Endpoint, timeout.Token),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
+
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+            Assert.That(session.InnerSession.RedundantPeerUri, Is.EqualTo(set.Backup.ApplicationUri));
+            RedundantMember expected = returnToPrevious ? set.Primary : set.Backup;
+            if (returnToPrevious)
+            {
+                await session.FailoverAsync(set.Primary.Endpoint, timeout.Token).ConfigureAwait(false);
+            }
+            else
+            {
+                set.Backup.RefuseSessions = false;
+                await session.StateMachine.WaitForConnectedAsync(timeout.Token).ConfigureAwait(false);
+            }
+            Assert.That(ServerUriOf(session), Is.EqualTo(expected.ApplicationUri));
+            DataValue state = await session.ReadValueAsync(
+                VariableIds.Server_ServerStatus_State, timeout.Token).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+        }
+
+        /// <summary>
+        /// A recreate without a channel manager is cancelled while the Server of the previous
+        /// session does not answer the request that closes it: the cancelled recreate, which a
+        /// failover waits for, does not wait until that request times out.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CancelledRecreateDoesNotWaitForCloseOfPreviousSessionAsync(bool duringOpen)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            Assert.That(inner.ManagedChannel, Is.Null);
+            // Both limit the close request, which must not end by its timeout here.
+            inner.KeepAliveInterval = 600_000;
+            inner.TransportChannel.OperationTimeout = 600_000;
+            using var cancel = new CancellationTokenSource();
+            using var answer = new ManualResetEventSlim();
+            var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            set.Primary.OnSessionClosing(() =>
+            {
+                closing.TrySetResult(true);
+                answer.Wait(TimeSpan.FromMinutes(2));
+            });
+            if (duringOpen)
+            {
+                // Cancelled before the Server answers the request, so the recreate cannot complete
+                // first. Not cancelled inline: the callbacks would continue the client on this thread.
+                set.Backup.OnSessionCreated(() =>
+                {
+                    _ = cancel.CancelAsync();
+                    cancel.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+                });
+            }
+            try
+            {
+                Task recreate = inner.RecreateInPlaceAsync(
+                    set.Backup.Endpoint,
+                    new RetryBudget(TimeSpan.FromMinutes(5)),
+                    connection: null,
+                    cancel.Token,
+                    retirePreviousSession: true,
+                    expectedPeerUri: set.Backup.ApplicationUri);
+                await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                await cancel.CancelAsync().ConfigureAwait(false);
+
+                Task completed = await Task.WhenAny(
+                    recreate, Task.Delay(TimeSpan.FromSeconds(15), timeout.Token)).ConfigureAwait(false);
+
+                Assert.That(completed, Is.SameAs(recreate));
+                Assert.That(answer.IsSet, Is.False);
+                Assert.That(recreate.Status == TaskStatus.RanToCompletion, Is.EqualTo(!duringOpen));
+                _ = recreate.Exception;
+            }
+            finally
+            {
+                answer.Set();
+            }
+        }
+
+        /// <summary>
+        /// A reconnect that a failover replaces has already created a new session and left its
+        /// subscriptions to be restored within the time limit of that recovery. The limit does
+        /// not apply to the restoration on the Server the failover connects to.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncIgnoresDeadlineOfReplacedRecoveryAsync()
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            // The clock does not run, so the recovery must not wait before it starts.
+            var noDelay = new Mock<IChannelReconnectPolicy> { CallBase = true };
+            noDelay.Setup(p => p.GetDelay(It.IsAny<int>())).Returns(TimeSpan.Zero);
+            await using var channels = new ClientChannelManager(
+                set.Client.Config, set.Telemetry, reconnectPolicy: noDelay.Object, timeProvider: time);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            NodeId previousSessionId = inner.SessionId;
+            using (inner.DeferSubscriptionRecovery())
+            {
+                // The Server no longer knows the session, so the recovery creates another one.
+                await set.Primary.CloseSessionAsync(previousSessionId, timeout.Token).ConfigureAwait(false);
+                await channels.ReconnectAsync(inner.ManagedChannel!, timeout.Token).AsTask()
+                    .WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(inner.SessionId, Is.Not.EqualTo(previousSessionId));
+            }
+            time.Advance(TimeSpan.FromHours(1));
+
+            await session.FailoverAsync(set.Backup.Endpoint, timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+        }
+
+        /// <summary>
+        /// Sessions that share one channel fail over while the channel manager recovers it:
+        /// all at once from a lost Server, or one of them from a Server that still runs, which
+        /// leaves the other sessions where they are.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailoverAsyncOfSessionsSharingAChannelAsync(bool serverLost)
+        {
+            // Starting the first servers of the process can take most of a minute on a busy machine.
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await using RedundantSet set = await RedundantSet.StartAsync(startup.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var options = new ServerRedundancyOptions
+            {
+                ProbeMemberServiceLevel = false,
+                ServiceLevelMonitoringInterval = null
+            };
+            var sessions = new List<UaManagedSession>();
+            try
+            {
+                for (int ii = 0; ii < 3; ii++)
+                {
+                    sessions.Add(await set.ConnectAsync(
+                        options,
+                        timeout.Token,
+                        channelManager: channels,
+                        redundancyHandler: new ApplicationRedundancyHandler(set.Primary, set.Backup)
+                        {
+                            Active = set.Backup
+                        }).ConfigureAwait(false));
+                }
+                Assert.That(ShareOneChannel(), Is.True, "The sessions share one channel.");
+
+                // Several rounds with the running Server vary how far the recovery is.
+                List<UaManagedSession> leaving = serverLost ? sessions : sessions.GetRange(0, 1);
+                List<UaManagedSession> staying = serverLost ? [] : sessions.GetRange(1, 2);
+                if (serverLost)
+                {
+                    await set.Primary.DisposeAsync().ConfigureAwait(false);
+                }
+                int rounds = serverLost ? 1 : 10;
+                for (int round = 0; round < rounds; round++)
+                {
+                    IManagedTransportChannel shared = sessions[^1].InnerSession.ManagedChannel!;
+                    Task recovery = channels.ReconnectAsync(shared, timeout.Token).AsTask();
+                    await Task.Delay(round * 3, timeout.Token).ConfigureAwait(false);
+                    await Task.WhenAll(leaving.Select(session => Task.Run(
+                        () => session.FailoverAsync(set.Backup.Endpoint, timeout.Token), timeout.Token)))
+                        .ConfigureAwait(false);
+                    if (!serverLost)
+                    {
+                        await recovery.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    }
+                    await AssertSessionsOnAsync(leaving, set.Backup, timeout.Token).ConfigureAwait(false);
+                    await AssertSessionsOnAsync(staying, set.Primary, timeout.Token).ConfigureAwait(false);
+                    if (!serverLost)
+                    {
+                        await leaving[0].FailoverAsync(set.Primary.Endpoint, timeout.Token).ConfigureAwait(false);
+                        await AssertSessionsOnAsync(sessions, set.Primary, timeout.Token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        _ = recovery.ContinueWith(
+                            static task => _ = task.Exception,
+                            CancellationToken.None,
+                            TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                    }
+                }
+                await WaitUntilAsync(ShareOneChannel, timeout.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (UaManagedSession session in sessions)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+
+            bool ShareOneChannel()
+            {
+                IReadOnlyList<ManagedChannelDiagnostic> open = channels.GetChannelDiagnostics();
+                return open.Count == 1 && open[0].ParticipantCount == sessions.Count;
+            }
+
+            static async Task AssertSessionsOnAsync(
+                List<UaManagedSession> sessions,
+                RedundantMember member,
+                CancellationToken ct)
+            {
+                foreach (UaManagedSession session in sessions)
+                {
+                    await session.StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+                    DataValue state = await session.ReadValueAsync(
+                        VariableIds.Server_ServerStatus_State, ct).ConfigureAwait(false);
+                    Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+                    Assert.That(ServerUriOf(session), Is.EqualTo(member.ApplicationUri));
+                }
+            }
+        }
+
+        /// <summary>
+        /// A recovery callback of the channel the session left that starts only after the
+        /// switch leaves the session on the target alone.
+        /// </summary>
+        [Test]
+        public async Task ChannelRecoveryStartingAfterFailoverIsIgnoredAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel left = inner.ManagedChannel!;
+            using var silent = new SilentChannel(left);
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+            IManagedTransportChannel current = inner.ManagedChannel!;
+            NodeId sessionId = inner.SessionId;
+            IChannelRecoveryParticipant participant = inner;
+
+            ParticipantReconnectResult result = await participant
+                .OnReconnectAsync(left, silent, 0, timeout.Token).ConfigureAwait(false);
+            await participant.RecreateAsync(left, silent, timeout.Token).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(ParticipantReconnectResult.Reactivated));
+            Assert.That(silent.RequestReceived.IsCompleted, Is.False);
+            Assert.That(current, Is.Not.SameAs(left));
+            Assert.That(inner.ManagedChannel, Is.SameAs(current));
+            Assert.That(inner.SessionId, Is.EqualTo(sessionId));
+            Assert.That(inner.ChannelReactivationSkipped, Is.False);
+            DataValue state = await session.ReadValueAsync(
+                VariableIds.Server_ServerStatus_State, timeout.Token).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+        }
+
+        /// <summary>
+        /// A subscription restoration still running for the Server being left ends before
+        /// the switch, which then restores the subscriptions on the target.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncAbandonsSubscriptionRestorationInProgressAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            var recorder = new FailoverNotificationRecorder();
+            ISubscription subscription = session.RequireSubscriptionManager().Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100)
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "CurrentTime",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
+                    SamplingInterval = TimeSpan.FromMilliseconds(100),
+                    QueueSize = 1
+                }),
+                out _), Is.True);
+            await WaitUntilAsync(() => recorder.Count > 0, timeout.Token).ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel lease = inner.ManagedChannel!;
+            IChannelRecoveryParticipant participant = inner;
+            await participant.RecreateAsync(lease, lease, timeout.Token).ConfigureAwait(false);
+
+            // Holds the restoration of the subscriptions of the recreated session.
+            var gate = (SemaphoreSlim)typeof(Session).GetField(
+                "m_subscriptionRecoveryGate",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(inner)!;
+            await gate.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Task failover;
+            try
+            {
+                Task restoration = participant.CompleteRecoveryAsync(timeout.Token).AsTask();
+                Assert.That(restoration.IsCompleted, Is.False);
+
+                failover = session.FailoverAsync(ct: timeout.Token);
+                await restoration.WaitAsync(timeout.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await failover.ConfigureAwait(false);
+            DateTime switchedAt = DateTime.UtcNow;
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            await WaitUntilAsync(() => recorder.LatestSourceTimestamp > switchedAt, timeout.Token)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// When the switch that abandoned a channel recovery fails, the session is
+        /// reactivated on the Server it was using.
+        /// </summary>
+        [Test]
+        public async Task FailedFailoverAfterAbandonedChannelRecoveryReconnectsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using var channels = new ClientChannelManager(set.Client.Config, set.Telemetry);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            await set.Backup.DisposeAsync().ConfigureAwait(false);
+            Session inner = session.InnerSession;
+            IManagedTransportChannel lease = inner.ManagedChannel!;
+            using var silent = new SilentChannel(lease);
+            Task<ParticipantReconnectResult> recovery = ((IChannelRecoveryParticipant)inner)
+                .OnReconnectAsync(lease, silent, 0, timeout.Token).AsTask();
+            await silent.RequestReceived.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(ct: timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .Not.EqualTo((StatusCode)StatusCodes.BadInvalidState)).ConfigureAwait(false);
+            await recovery.WaitAsync(timeout.Token).ConfigureAwait(false);
+            await session.StateMachine.WaitForConnectedAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
+            Assert.That(inner.ChannelReactivationSkipped, Is.False);
+            DataValue state = await session.ReadValueAsync(
+                VariableIds.Server_ServerStatus_State, timeout.Token).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(state.StatusCode), Is.True);
+        }
+
+        /// <summary>
+        /// A reconnect on a channel the caller supplied does not report success when
+        /// a failover to another Server replaced it.
+        /// </summary>
+        [Test]
+        public async Task ReconnectAsyncReplacedByFailoverThrowsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: handler).ConfigureAwait(false);
+            using var silent = new SilentChannel(session.InnerSession.TransportChannel);
+            Task reconnect = session.ReconnectAsync(null, silent, timeout.Token);
+            await silent.RequestReceived.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+
+            await Assert.ThatAsync(
+                () => reconnect,
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadRequestCancelledByClient)).ConfigureAwait(false);
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+        }
+
+        /// <summary>
+        /// A replaced reconnect fails at once, also when the failover fails and no Server
+        /// can be reached any more.
+        /// </summary>
+        [Test]
+        public async Task ReconnectAsyncReplacedByFailedFailoverThrowsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup) { Active = set.Backup };
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: handler).ConfigureAwait(false);
+            using var silent = new SilentChannel(session.InnerSession.TransportChannel);
+            Task reconnect = session.ReconnectAsync(null, silent, timeout.Token);
+            await silent.RequestReceived.WaitAsync(timeout.Token).ConfigureAwait(false);
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            await set.Backup.DisposeAsync().ConfigureAwait(false);
+
+            Task failover = session.FailoverAsync(ct: timeout.Token);
+
+            await Assert.ThatAsync(
+                () => reconnect,
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadRequestCancelledByClient)).ConfigureAwait(false);
+            await Assert.ThatAsync(() => failover, Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
+            Assert.That(session.StateMachine.IsConnected, Is.False);
+        }
+
+        /// <summary>
+        /// FailoverAsync is refused when the session closes while the target is
+        /// selected, and afterwards.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncOnClosingSessionThrowsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: handler).ConfigureAwait(false);
+            handler.Active = set.Backup;
+            int selections = 0;
+            handler.Selecting = () =>
+            {
+                selections++;
+                session.StateMachine.RequestClose();
+            };
+
+            for (int call = 0; call < 2; call++)
+            {
+                await Assert.ThatAsync(
+                    () => session.FailoverAsync(ct: timeout.Token),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadInvalidState)).ConfigureAwait(false);
+            }
+
+            Assert.That(selections, Is.EqualTo(1), "A closing session selects no target.");
+            Assert.That(set.Backup.SessionCount, Is.Zero);
         }
 
         private static string? ServerUriOf(UaManagedSession session)
@@ -930,6 +1780,144 @@ namespace Opc.Ua.Client.Tests
                 }
                 await Task.Delay(50, ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Selects the Server the application names as active, regardless of ServiceLevel.
+        /// </summary>
+        private sealed class ApplicationRedundancyHandler(RedundantMember first, RedundantMember second)
+            : IServerRedundancyHandler, IServerRedundancyEndpointCache
+        {
+            /// <summary>
+            /// How often the session asked to resolve the members.
+            /// </summary>
+            public int Resolutions => Volatile.Read(ref m_resolutions);
+
+            public ValueTask<ServerRedundancyInfo> ReadRedundancyInfoAsync(ISession session, CancellationToken ct)
+            {
+                return FetchRedundancyInfoAsync(session, ct);
+            }
+
+            public ValueTask<ServerRedundancyInfo> ResolveCachedEndpointsAsync(
+                ServerRedundancyInfo snapshot,
+                ConfiguredEndpoint currentEndpoint,
+                CancellationToken ct,
+                ConfiguredEndpoint? initialEndpoint = null)
+            {
+                Interlocked.Increment(ref m_resolutions);
+                return new ValueTask<ServerRedundancyInfo>(snapshot);
+            }
+
+            public void InvalidateEndpoint(ConfiguredEndpoint endpoint)
+            {
+            }
+
+            public RedundantMember? Active
+            {
+                get => Volatile.Read(ref m_active);
+                set => Volatile.Write(ref m_active, value);
+            }
+
+            /// <summary>
+            /// Called before a target is selected.
+            /// </summary>
+            public Action? Selecting { get; set; }
+
+            public ValueTask<ServerRedundancyInfo> FetchRedundancyInfoAsync(
+                ISession session,
+                CancellationToken ct = default)
+            {
+                return new ValueTask<ServerRedundancyInfo>(new ServerRedundancyInfo
+                {
+                    Mode = RedundancySupport.Hot,
+                    RedundantServers = new[] { ToServer(first), ToServer(second) }
+                });
+            }
+
+            public ConfiguredEndpoint? SelectFailoverTarget(
+                ServerRedundancyInfo redundancyInfo,
+                ConfiguredEndpoint currentEndpoint)
+            {
+                Selecting?.Invoke();
+                return Active is { } active && active.Endpoint.EndpointUrl != currentEndpoint.EndpointUrl
+                    ? active.Endpoint
+                    : null;
+            }
+
+            private static RedundantServer ToServer(RedundantMember member)
+            {
+                return new RedundantServer
+                {
+                    ServerUri = member.ApplicationUri,
+                    ServerState = ServerState.Running,
+                    Endpoint = member.Endpoint
+                };
+            }
+
+            private RedundantMember? m_active;
+            private int m_resolutions;
+        }
+
+        /// <summary>
+        /// A channel to a Server that accepts session requests but never answers them.
+        /// </summary>
+        private sealed class SilentChannel(ITransportChannel template) : ITransportChannel
+        {
+            /// <summary>
+            /// Completes with the first request that creates or activates a session.
+            /// </summary>
+            public Task RequestReceived => m_requestReceived.Task;
+
+            public TransportChannelFeatures SupportedFeatures => TransportChannelFeatures.None;
+
+            public EndpointDescription EndpointDescription { get; } = template.EndpointDescription;
+
+            public EndpointConfiguration EndpointConfiguration { get; } = template.EndpointConfiguration;
+
+            public byte[] ChannelThumbprint { get; } = template.ChannelThumbprint;
+
+            public byte[] ClientChannelCertificate { get; } = template.ClientChannelCertificate;
+
+            public byte[] ServerChannelCertificate { get; } = template.ServerChannelCertificate;
+
+            public IServiceMessageContext MessageContext { get; } = template.MessageContext;
+
+            public int OperationTimeout { get; set; } = template.OperationTimeout;
+
+            public ValueTask ReconnectAsync(
+                ITransportWaitingConnection? connection = null,
+                CancellationToken ct = default)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
+            }
+
+            public async ValueTask<IServiceResponse> SendRequestAsync(
+                IServiceRequest request,
+                CancellationToken ct = default)
+            {
+                if (request is GetEndpointsRequest)
+                {
+                    throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
+                }
+                if (request is CreateSessionRequest or ActivateSessionRequest)
+                {
+                    m_requestReceived.TrySetResult(true);
+                }
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+                throw new ServiceResultException(StatusCodes.BadUnexpectedError);
+            }
+
+            public ValueTask CloseAsync(CancellationToken ct = default)
+            {
+                return default;
+            }
+
+            public void Dispose()
+            {
+            }
+
+            private readonly TaskCompletionSource<bool> m_requestReceived =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         /// <summary>
@@ -1050,7 +2038,14 @@ namespace Opc.Ua.Client.Tests
                 Url = $"{Utils.UriSchemeOpcTcp}://localhost:{fixture.Port}";
                 m_setServiceLevel = ((IServerServiceLevelControl)server.CurrentInstance).ClaimServiceLevelControl();
                 server.CurrentInstance.SessionManager.SessionCreated +=
-                    (_, _) => Interlocked.Increment(ref m_createdSessions);
+                    (session, _) =>
+                    {
+                        Interlocked.Increment(ref m_createdSessions);
+                        if (RefuseSessions)
+                        {
+                            CloseBeforeActivation(session.Id);
+                        }
+                    };
                 server.CurrentInstance.SessionManager.SessionActivated +=
                     (session, _) =>
                     {
@@ -1064,6 +2059,11 @@ namespace Opc.Ua.Client.Tests
             public string Url { get; }
 
             public ConfiguredEndpoint Endpoint { get; set; } = null!;
+
+            /// <summary>
+            /// Whether the server closes every new session before it is activated.
+            /// </summary>
+            public volatile bool RefuseSessions;
 
             /// <summary>
             /// The sessions currently allocated on the server.
@@ -1099,6 +2099,38 @@ namespace Opc.Ua.Client.Tests
             public void SetServiceLevel(byte level)
             {
                 m_setServiceLevel(level);
+            }
+
+            private void CloseBeforeActivation(NodeId sessionId)
+            {
+                _ = Task.Run(() => CloseSessionAsync(sessionId, CancellationToken.None).AsTask());
+                SpinWait.SpinUntil(
+                    () => !m_server.CurrentInstance.SessionManager.GetSessions().Any(s => s.Id == sessionId),
+                    TimeSpan.FromSeconds(10));
+            }
+
+            /// <summary>
+            /// Closes a session without the client asking for it.
+            /// </summary>
+            public ValueTask CloseSessionAsync(NodeId sessionId, CancellationToken ct)
+            {
+                return m_server.CurrentInstance.CloseSessionAsync(null!, sessionId, true, ct);
+            }
+
+            /// <summary>
+            /// Runs <paramref name="callback"/> when the server created a session.
+            /// </summary>
+            public void OnSessionCreated(Action callback)
+            {
+                m_server.CurrentInstance.SessionManager.SessionCreated += (_, _) => callback();
+            }
+
+            /// <summary>
+            /// Runs <paramref name="callback"/> before the server closes a session.
+            /// </summary>
+            public void OnSessionClosing(Action callback)
+            {
+                m_server.CurrentInstance.SessionManager.SessionClosing += (_, _) => callback();
             }
 
             public void SetEstimatedReturnTime(DateTime time)
