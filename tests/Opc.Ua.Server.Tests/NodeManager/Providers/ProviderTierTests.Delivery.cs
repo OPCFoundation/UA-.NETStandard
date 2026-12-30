@@ -185,6 +185,41 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The permissions of the node also count for an attribute other than the Value, when the metadata for
+        /// the user still grants them.
+        /// </summary>
+        [Test]
+        public async Task PermissionsOfTheNodeHideAnotherAttributeAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            Assert.That(
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.DisplayName).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.Good));
+            await client.PublishAsync(1).ConfigureAwait(false);
+            provider.BeforeAnswer = (user, metadata) =>
+            {
+                if (user == null)
+                {
+                    metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                }
+                return default;
+            };
+            try
+            {
+                provider.Push(Variant.From(new LocalizedText("Hidden")));
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                provider.BeforeAnswer = null;
+            }
+        }
+
+        /// <summary>
         /// The defaults of the namespace can take time to read, and the provider can change the access
         /// meanwhile. They are read before the provider is asked for the last time.
         /// </summary>

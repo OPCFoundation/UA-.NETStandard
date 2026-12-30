@@ -112,6 +112,85 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The role permissions and the access restrictions of the node count in every service, also when the
+        /// metadata for the user grants the access.
+        /// </summary>
+        [Test]
+        public async Task PermissionsOfTheNodeCountInEveryServiceAsync([Values] bool isRestricted)
+        {
+            string[] paths = ["Plant.Line.Station", "Plant.Line.Station.Speed", "Tools.Echo"];
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId station = raw.Id(paths[0]);
+            NodeId speed = raw.Id(paths[1]);
+            try
+            {
+                foreach (string path in paths)
+                {
+                    raw.UserOverlays[path] = metadata =>
+                    {
+                        metadata.AccessRestrictions = AccessRestrictionType.None;
+                        metadata.RolePermissions =
+                        [
+                            new RolePermissionType
+                            {
+                                RoleId = ObjectIds.WellKnownRole_Anonymous,
+                                Permissions = (uint)(PermissionType.Browse |
+                                    PermissionType.Read |
+                                    PermissionType.Write |
+                                    PermissionType.Call)
+                            }
+                        ];
+                    };
+                }
+                Assert.That(await RequestAsync().ConfigureAwait(false), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(await IsStationVisibleAsync().ConfigureAwait(false), Is.True);
+
+                foreach (string path in paths)
+                {
+                    raw.Overlays[path] = isRestricted
+                        ? metadata => metadata.AccessRestrictions =
+                            AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse
+                        : metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                }
+                raw.ForgetReceived();
+                Assert.That(await RequestAsync().ConfigureAwait(false), Is.All.EqualTo(
+                    isRestricted ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.BadUserAccessDenied));
+                Assert.That(await IsStationVisibleAsync().ConfigureAwait(false), Is.False);
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+
+            async Task<List<StatusCode>> RequestAsync()
+            {
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                BrowseResponse browse = await m_server.BrowseAsync(
+                    m_secureChannelContext,
+                    m_requestHeader,
+                    null,
+                    0,
+                    [Describe(station, BrowseDirection.Forward)],
+                    RequestLifetime.None).ConfigureAwait(false);
+                return
+                [
+                    browse.Results[0].StatusCode,
+                    await ReadStatusAsync(speed).ConfigureAwait(false),
+                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                    (await CallAsync(raw.Id("Tools"), raw.Id(paths[2])).ConfigureAwait(false)).StatusCode
+                ];
+            }
+
+            async Task<bool> IsStationVisibleAsync()
+            {
+                ArrayOf<ReferenceDescription> references = await BrowseAsync(
+                    raw.Id("Plant.Line"), BrowseDirection.Forward).ConfigureAwait(false);
+                return references.ToList().Any(reference => reference.NodeId == station);
+            }
+        }
+
+        /// <summary>
         /// The node can stop allowing the access whenever the provider tells what the user may do, also when
         /// that takes no time. A request is refused then.
         /// </summary>
@@ -308,6 +387,40 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// A method of another node manager can be disabled for everybody while it tells whether the user may
+        /// run it. The provider does not get the call then.
+        /// </summary>
+        [Test]
+        public async Task ForeignMethodDisabledWhileItTellsAboutTheUserIsRefusedAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId add = CallbackId("Add");
+            var method = (MethodState)(await m_server.CurrentInstance.NodeManager
+                .FindNodeInAddressSpaceAsync(add).ConfigureAwait(false))!;
+            raw.Refer("Tools", ReferenceTypeIds.HasComponent, add);
+            raw.ForgetReceived();
+            try
+            {
+                method.OnReadUserExecutable = (ISystemContext _, NodeState _, ref bool _) =>
+                {
+                    method.Executable = false;
+                    return ServiceResult.Good;
+                };
+                CallMethodResult refused = await CallAsync(tools, add).ConfigureAwait(false);
+                Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadNotExecutable));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                method.OnReadUserExecutable = null;
+                method.Executable = true;
+                await raw.RemoveReferenceAsync(tools, ReferenceTypeIds.HasComponent, false, add, default)
+                    .ConfigureAwait(false);
             }
         }
 

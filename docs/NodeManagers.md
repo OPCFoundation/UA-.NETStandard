@@ -630,10 +630,13 @@ the methods of the condition find the branch by the EventId.
   context, return what its user may do (UserAccessLevel, UserWriteMask,
   UserExecutable); with a null context, what the node allows. The host asks for
   both, for the node last, and requires both; it answers `Bad_UserAccessDenied` when
-  only the user is denied. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that `ReadAsync`
-  answers itself is limited to what both allow. `UserRolePermissions` that `ReadAsync`
+  only the user is denied. The same holds for `RolePermissions` and `AccessRestrictions` in
+  every service: a role has a permission only when both answers grant it, and the restrictions of
+  both apply. When neither the node nor its namespace has role permissions for a null context,
+  those for the user count alone. A `UserAccessLevel`, `UserWriteMask` or `UserExecutable` that
+  `ReadAsync` answers itself is limited to what both allow. `UserRolePermissions` that `ReadAsync`
   answers show no role that the user does not have, and no permission that the host
-  denies: it combines the `RolePermissions` and the `UserRolePermissions` that
+  denies: it combines the `RolePermissions` of both and the `UserRolePermissions` that
   `GetMetadataAsync` returns for the user, or else the defaults of the namespace.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a

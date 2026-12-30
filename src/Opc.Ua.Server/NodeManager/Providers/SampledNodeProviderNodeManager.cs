@@ -1143,7 +1143,7 @@ namespace Opc.Ua.Server
             {
                 return (error, null);
             }
-            ServiceResult access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
+            ServiceResult access = await ValidateAccessAsync(context, monitoredItem, handle, cancellationToken)
                 .ConfigureAwait(false);
             long readTime = 0;
             if (ServiceResult.IsBad(access))
@@ -1183,7 +1183,7 @@ namespace Opc.Ua.Server
             {
                 return (error, null);
             }
-            access = await ValidateAccessAsync(context, monitoredItem, metadata, cancellationToken)
+            access = await ValidateAccessAsync(context, monitoredItem, handle, cancellationToken)
                 .ConfigureAwait(false);
             if (!ServiceResult.IsBad(access))
             {
@@ -1221,12 +1221,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether the subscriber of an item may access the node with the given metadata.
+        /// Whether the subscriber of an item may access a node of the provider.
         /// </summary>
         private async ValueTask<ServiceResult> ValidateAccessAsync(
             OperationContext context,
             IMonitoredItem monitoredItem,
-            NodeMetadata metadata,
+            NodeHandle handle,
             CancellationToken cancellationToken)
         {
             // as for a sample: a session that no SessionManager created has no grants.
@@ -1234,9 +1234,9 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadUserAccessDenied;
             }
-            return await ValidatePermissionsAsync(
+            return await ValidateOwnPermissionsAsync(
                 context,
-                metadata,
+                handle,
                 MonitoredReadAuthorization.PermissionFor(monitoredItem.DataChangeItem!.AttributeId),
                 checksRestrictions: true,
                 cancellationToken).ConfigureAwait(false);
