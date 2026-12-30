@@ -28,6 +28,7 @@
     <InternalsVisibleTo Include="Opc.Ua.Scales.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Types.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Core.Encoders.Tests" />
+    <!-- The generator writes the node table whose format NodeStateTable defines. -->
     <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Core" />
     <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Core.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.SourceGeneration.Tests" />

@@ -449,6 +449,25 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void TranslateMulReturnsAllOwnTranslationsOfMulText()
+        {
+            using var resourceManager = new ResourceManager(
+                new ApplicationConfiguration(NUnitTelemetryContext.Create()));
+            const string jsonText = /*lang=json,strict*/
+                "{\"t\":[[\"en-US\",\"Hello\"],[\"de-DE\",\"Hallo\"]]}";
+
+            LocalizedText result = resourceManager.Translate(["mul"], new LocalizedText("mul", jsonText));
+
+            Assert.That(result.Locale, Is.EqualTo("mul"));
+            Assert.That(result.Text, Is.EqualTo(jsonText));
+            Assert.That(result.Translations, Is.EquivalentTo(new Dictionary<string, string>
+            {
+                { "en-US", "Hello" },
+                { "de-DE", "Hallo" }
+            }));
+        }
+
+        [Test]
         public void TranslateMulWithLocalesReturnsOnlyRequestedTranslations()
         {
             using var resourceManager = new ResourceManager(

@@ -40,6 +40,11 @@ namespace Opc.Ua.Bindings
         internal Certificate? ServerCertificate { get; private set; }
 
         /// <summary>
+        /// The registry the channel takes its server certificate from.
+        /// </summary>
+        internal ICertificateRegistry? ServerCertificates => m_serverCertificates;
+
+        /// <summary>
         /// The server certificate chain.
         /// </summary>
         protected CertificateCollection? ServerCertificateChain { get; set; }

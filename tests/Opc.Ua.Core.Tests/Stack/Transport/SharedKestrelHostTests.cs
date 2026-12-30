@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
+using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Core.Tests.Stack.Transport
@@ -276,17 +277,32 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 key, listenerB, "/b", _ => MakeStubHost(), kThumbprint).ConfigureAwait(false);
 
             int rebuilt = 0;
-            bool rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
+            Task<SharedHostRotation> overlapping = Task.FromResult(SharedHostRotation.NotShared);
+            SharedHostRotation rotated = await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
                 key, listenerA,
+                () => kOtherThumbprint,
+                () => kOtherThumbprint,
                 acc =>
                 {
                     rebuilt++;
                     acc.Instance!.OwnCertificate(newCertificate);
+                    // The rotation of the other listener starts during this one.
+                    overlapping = FollowAsync();
                     return MakeStubHost();
-                },
-                kOtherThumbprint).ConfigureAwait(false);
+                }).ConfigureAwait(false);
 
-            Assert.That(rotated, Is.True);
+            // It must not close the connections accepted by the new host.
+            Task<SharedHostRotation> FollowAsync()
+            {
+                return SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
+                    key, listenerB,
+                    () => kOtherThumbprint,
+                    () => throw new InvalidOperationException("No connection may be closed."),
+                    _ => throw new InvalidOperationException("No second rebuild.")).AsTask();
+            }
+
+            Assert.That(rotated, Is.EqualTo(SharedHostRotation.Rotated));
+            Assert.That(await overlapping.ConfigureAwait(false), Is.EqualTo(SharedHostRotation.Unchanged));
             Assert.That(rebuilt, Is.EqualTo(1));
             Assert.That(oldCertificate.Disposed, Is.True, "The old host and certificate are released.");
             Assert.That(newCertificate.Disposed, Is.False);
@@ -295,9 +311,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             // the other listener's own rotation is then a no-op on the host, and a
             // restart of it with the new certificate rejoins the same host.
-            Assert.That(await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
-                key, listenerB, _ => throw new InvalidOperationException("No second rebuild."),
-                kOtherThumbprint).ConfigureAwait(false), Is.True);
+            Assert.That(
+                await FollowAsync().ConfigureAwait(false),
+                Is.EqualTo(SharedHostRotation.Unchanged));
             await leaseB.DisposeAsync().ConfigureAwait(false);
             await using SharedHostLease rejoined = await SharedKestrelHostRegistry.Instance.AcquireAsync(
                 key, listenerB, "/b", _ => throw new InvalidOperationException("Host must be reused."),
@@ -316,8 +332,15 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using var listenerA = new HttpsTransportListener(Utils.UriSchemeHttps, telemetry);
             await using var listenerB = new HttpsTransportListener(Utils.UriSchemeHttps, telemetry);
+            using Certificate served = CertificateBuilder.Create("CN=SharedHostServed").CreateForRSA();
             await using SharedHostLease leaseA = await SharedKestrelHostRegistry.Instance.AcquireAsync(
-                key, listenerA, "/a", _ => MakeStubHost(), kThumbprint).ConfigureAwait(false);
+                key, listenerA, "/a",
+                acc =>
+                {
+                    acc.Instance!.OwnCertificate(new DisposeTracker(), served);
+                    return MakeStubHost();
+                },
+                kThumbprint).ConfigureAwait(false);
             await using SharedHostLease leaseB = await SharedKestrelHostRegistry.Instance.AcquireAsync(
                 key, listenerB, "/b", _ => MakeStubHost(), kThumbprint).ConfigureAwait(false);
 
@@ -326,11 +349,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             InvalidOperationException ex = (await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await SharedKestrelHostRegistry.Instance.RotateCertificateAsync(
                     key, listenerA,
+                    () => kOtherThumbprint,
+                    () => kOtherThumbprint,
                     _ => throw new InvalidOperationException("new host failed"),
-                    kOtherThumbprint,
-                    acc =>
+                    (acc, certificate) =>
                     {
                         restored++;
+                        Assert.That(certificate.Thumbprint, Is.EqualTo(served.Thumbprint));
                         acc.Instance!.OwnCertificate(restoredCertificate);
                         return MakeStubHost();
                     }).ConfigureAwait(false)))!;
