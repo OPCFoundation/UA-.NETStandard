@@ -214,7 +214,7 @@ namespace Opc.Ua.Wot.Exporter
                     }
                     writer.WriteEndArray();
                 }
-                else if (property.Name is "tm:ref" or "$ref" or "uav:resolvedFrom" &&
+                else if (property.Name is "tm:ref" or "wot:ref" or "$ref" or "wot:resolvedFrom" &&
                     property.Value.ValueKind == JsonValueKind.String)
                 {
                     string reference = property.Value.GetString()!;

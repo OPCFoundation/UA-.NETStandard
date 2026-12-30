@@ -41,7 +41,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string sourceName, string schemeName, string encodedSource, string encodedScheme)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest(sourceName, "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest(sourceName, "urn:source"));
             projection["securityDefinitions"] = new JsonObject
             {
                 [schemeName] = new JsonObject { ["scheme"] = "basic" }
@@ -79,8 +79,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject projection = Projection();
             JsonObject manifest = Manifest("source", "urn:source");
-            manifest["uav:selectAll"] = false;
-            projection["uav:projects"] = new JsonArray(manifest);
+            manifest["wot:selectAll"] = false;
+            projection["wot:projects"] = new JsonArray(manifest);
             projection["securityDefinitions"] = new JsonObject
             {
                 ["auth"] = new JsonObject { ["scheme"] = "basic" }
@@ -144,7 +144,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             Assert.That(view.SecurityDefinitions["q:p:auth"].GetProperty("scheme").GetString(),
                 Is.EqualTo("basic"));
-            Assert.That(selected.TryGetProperty("uav:resolvedFrom", out _), Is.False);
+            Assert.That(selected.TryGetProperty("wot:resolvedFrom", out _), Is.False);
         }
 
         /// <summary>
@@ -160,7 +160,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject projection = Projection();
             JsonObject manifest = Manifest("source", "urn:source");
-            projection["uav:projects"] = new JsonArray(manifest);
+            projection["wot:projects"] = new JsonArray(manifest);
             JsonObject source = Source("value", "auth", "basic");
             var affordance = (JsonObject)source["properties"]!["value"]!.DeepClone();
             source.Remove("properties");
@@ -174,10 +174,10 @@ namespace Opc.Ua.Types.Tests.Wot
             };
             if (enumerated)
             {
-                manifest.Remove("uav:selectAll");
+                manifest.Remove("wot:selectAll");
                 projection[map] = new JsonObject
                 {
-                    ["selected"] = new JsonObject { ["tm:ref"] = "urn:source#/" + map + "/value" }
+                    ["selected"] = new JsonObject { ["wot:ref"] = "urn:source#/" + map + "/value" }
                 };
             }
 
@@ -207,7 +207,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject projection = Projection();
             JsonObject victim = Manifest("source", "urn:victim");
             JsonObject other = Manifest("a_b", "urn:other");
-            projection["uav:projects"] = reversed ? new JsonArray(other, victim) : new JsonArray(victim, other);
+            projection["wot:projects"] = reversed ? new JsonArray(other, victim) : new JsonArray(victim, other);
             JsonObject source = Source("victim", raw, "basic");
             source["properties"]!["victim"]!["security"] = raw;
 
@@ -233,10 +233,10 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task ReviewedModelAffordanceSecurityCarriesItsClosureWithoutForms()
         {
             JsonObject projection = Projection();
-            projection["@type"] = new JsonArray("tm:ThingModel", "uav:projection");
+            projection["@type"] = new JsonArray("tm:ThingModel", "wot:projection");
             JsonObject manifest = Manifest("source", "urn:source");
             manifest["type"] = "application/tm+json";
-            projection["uav:projects"] = new JsonArray(manifest);
+            projection["wot:projects"] = new JsonArray(manifest);
             JsonObject source = Source("value", "auth", "basic");
             source["@type"] = "tm:ThingModel";
             source.Remove("security");
@@ -268,7 +268,7 @@ namespace Opc.Ua.Types.Tests.Wot
             bool host, bool equivalent)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("source", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("source", "urn:source"));
             JsonObject source = Source("value", "auth", "basic");
             if (host)
             {
@@ -324,7 +324,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject projection = Projection();
             JsonObject left = Manifest("a_b", "urn:source:left");
             JsonObject right = Manifest("a", "urn:source:right");
-            projection["uav:projects"] = reversed ? new JsonArray(right, left) : new JsonArray(left, right);
+            projection["wot:projects"] = reversed ? new JsonArray(right, left) : new JsonArray(left, right);
             var sources = new Dictionary<string, JsonObject>
             {
                 ["urn:source:left"] = Source("left", "c", "nosec"),
@@ -354,9 +354,9 @@ namespace Opc.Ua.Types.Tests.Wot
             const string authored = "q:s:a_b:c";
             JsonObject projection = Projection();
             JsonObject host = Manifest("host", "urn:source:host");
-            host.Remove("uav:selectAll");
-            host["uav:routing"] = "projection";
-            projection["uav:projects"] = new JsonArray(Manifest("a_b", "urn:source:left"), host);
+            host.Remove("wot:selectAll");
+            host["wot:routing"] = "projection";
+            projection["wot:projects"] = new JsonArray(Manifest("a_b", "urn:source:left"), host);
             projection["securityDefinitions"] = new JsonObject
             {
                 [authored] = new JsonObject { ["scheme"] = "basic" }
@@ -366,7 +366,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 ["host"] = new JsonObject
                 {
-                    ["tm:ref"] = "urn:source:host#/properties/host",
+                    ["wot:ref"] = "urn:source:host#/properties/host",
                     ["security"] = authored,
                     ["forms"] = new JsonArray(new JsonObject
                     {
@@ -411,7 +411,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task DuplicateSecurityNamesCannotDiscardContradictoryFacts(bool projectionOwned, bool consistent)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject sourceDocument = Source("value", "c", "nosec");
             if (projectionOwned)
             {
@@ -465,7 +465,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task ReferencedSecurityClosuresMustBeComplete(bool projectionOwned, string failure)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject source = Source("value", "c", "nosec");
             JsonObject owner = projectionOwned ? projection : source;
             owner["security"] = "c";
@@ -499,7 +499,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task ComboClosuresRetainScopedReferencesAndUnrelatedMetadata(bool projectionOwned)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject source = Source("value", "c", "nosec");
             JsonObject owner = projectionOwned ? projection : source;
             owner["security"] = "c";
@@ -546,7 +546,7 @@ namespace Opc.Ua.Types.Tests.Wot
             int depth, bool reversed, bool accepted)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject source = Source("value", "a", "nosec");
             var definitions = new JsonObject();
             foreach (string name in (string[])(reversed ? ["c", "b", "a"] : ["a", "b", "c"]))
@@ -587,7 +587,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task NonComboSecurityMetadataIsNotRewrittenAsAReference()
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject source = Source("value", "c", "basic");
             source["securityDefinitions"]!["c"]!["allOf"] = new JsonArray("literal-metadata");
             var sources = new Dictionary<string, JsonObject> { ["urn:source"] = source };
@@ -610,7 +610,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task MalformedComboRequirementsCannotSurviveQualification(string requirement)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"] = new JsonArray(Manifest("a", "urn:source"));
+            projection["wot:projects"] = new JsonArray(Manifest("a", "urn:source"));
             JsonObject source = Source("value", "c", "nosec");
             source["securityDefinitions"] = new JsonObject
             {
@@ -636,9 +636,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return new JsonObject
             {
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["title"] = "Security origins",
-                ["uav:scenario"] = "urn:scenario:security"
+                ["wot:scenario"] = "urn:scenario:security"
             };
         }
 
@@ -646,10 +646,10 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return new JsonObject
             {
-                ["uav:sourceName"] = name,
+                ["wot:sourceName"] = name,
                 ["href"] = href,
                 ["type"] = "application/td+json",
-                ["uav:selectAll"] = true
+                ["wot:selectAll"] = true
             };
         }
 

@@ -760,6 +760,79 @@
     },
     "XREG-CTT-103": {
       "Opc.Ua.XRegistry.Tests.XRegistryRegistrationEventTests.ByteIdenticalCloseLeavesVersionFieldsAndEventsUnchangedAsync": "Opc.Ua.XRegistry.Tests.XRegistryRegistrationEventTests.ByteIdenticalCloseAdvancesVersionAndReportsBothUpdatesAsync"
+    },
+    "CTT-WOTB-PROTOCOL-024": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindSemanticIdAndAllTypes": "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes"
+    },
+    "CTT-WOTB-VALIDATION-015": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindSemanticIdAndAllTypes": "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes"
+    },
+    "CTT-WOTP-SELECTION-001": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionResolverTests.AnnotationOverridesSourceMembersAndDiscardsTmRef": "Opc.Ua.Types.Tests.Wot.WotProjectionResolverTests.AnnotationOverridesSourceMembersAndConsumesSelector"
+    },
+    "CTT-WOTP-SELECTION-003": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindSemanticIdAndAllTypes": "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes"
     }
+  },
+  "variantReplacements": {
+    "CTT-WOTB-PROTOCOL-024": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes": {
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(False)": "PredicateFiltersComposeKindAndAllTypes(False)",
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(True)": "PredicateFiltersComposeKindAndAllTypes(True)"
+      }
+    },
+    "CTT-WOTB-VALIDATION-015": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes": {
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(False)": "PredicateFiltersComposeKindAndAllTypes(False)",
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(True)": "PredicateFiltersComposeKindAndAllTypes(True)"
+      }
+    },
+    "CTT-WOTB-VALIDATION-PART3-002": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionPlanFormatTests.ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync": {
+        "ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync(\"[\\\"uav:projection\\\",\\\"Thing\\\",\\\"tm:ThingModel\\\"]\")": "ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync(\"[\\\"wot:projection\\\",\\\"Thing\\\",\\\"tm:ThingModel\\\"]\")",
+        "ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync(\"[\\\"uav:projection\\\",\\\"Thing\\\",\\\"uav:object\\\"]\")": "ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync(\"[\\\"wot:projection\\\",\\\"Thing\\\",\\\"uav:object\\\"]\")"
+      }
+    },
+    "CTT-WOTP-ENVELOPE-001": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionPlanFormatTests.APlanRequiresExactlyOneOrdinaryRootRole": {
+        "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"uav:projection\\\",\\\"Thing\\\",42]\")": "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"wot:projection\\\",\\\"Thing\\\",42]\")",
+        "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"uav:projection\\\",\\\"Thing\\\",\\\"tm:ThingModel\\\"]\")": "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"wot:projection\\\",\\\"Thing\\\",\\\"tm:ThingModel\\\"]\")",
+        "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"uav:projection\\\",null]\")": "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"wot:projection\\\",null]\")",
+        "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"uav:projection\\\"]\")": "APlanRequiresExactlyOneOrdinaryRootRole(\"[\\\"wot:projection\\\"]\")"
+      },
+      "Opc.Ua.WotCon.Tests.WotAssetFileManagerTests.CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate": {
+        "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"[\\\"Thing\\\",\\\"uav:projection\\\"]\")": "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"[\\\"Thing\\\",\\\"wot:projection\\\"]\")",
+        "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"[\\\"tm:ThingModel\\\",\\\"uav:projection\\\"]\")": "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"[\\\"tm:ThingModel\\\",\\\"wot:projection\\\"]\")",
+        "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"\\\"uav:projection\\\"\")": "CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(\"\\\"wot:projection\\\"\")"
+      }
+    },
+    "CTT-WOTP-SELECTION-003": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateSelectionComparesOwnerSemanticIdentities": {
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"@type\",True)": "PredicateSelectionComparesOwnerSemanticIdentities(True)",
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"@type\",False)": "PredicateSelectionComparesOwnerSemanticIdentities(False)"
+      },
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes": {
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(False)": "PredicateFiltersComposeKindAndAllTypes(False)",
+        "PredicateFiltersComposeKindSemanticIdAndAllTypes(True)": "PredicateFiltersComposeKindAndAllTypes(True)"
+      }
+    },
+    "CTT-WOTP-CONTEXT-001": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateSelectionRetainsFilterAndAffordanceScopes": {
+        "PredicateSelectionRetainsFilterAndAffordanceScopes(\"@type\",True)": "PredicateSelectionRetainsFilterAndAffordanceScopes(True)",
+        "PredicateSelectionRetainsFilterAndAffordanceScopes(\"@type\",False)": "PredicateSelectionRetainsFilterAndAffordanceScopes(False)",
+        "PredicateSelectionRetainsFilterAndAffordanceScopes(\"uav:semanticId\",True)": null,
+        "PredicateSelectionRetainsFilterAndAffordanceScopes(\"uav:semanticId\",False)": null
+      },
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateSelectionComparesOwnerSemanticIdentities": {
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"@type\",False)": "PredicateSelectionComparesOwnerSemanticIdentities(False)",
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"@type\",True)": "PredicateSelectionComparesOwnerSemanticIdentities(True)",
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"uav:semanticId\",False)": null,
+        "PredicateSelectionComparesOwnerSemanticIdentities(\"uav:semanticId\",True)": null
+      }
+    }
+  },
+  "retirementReasons": {
+    "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateSelectionRetainsFilterAndAffordanceScopes": "OPC 10101-2 no longer admits the semanticId predicate. Keep the type trials and check rejection before acquisition.",
+    "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateSelectionComparesOwnerSemanticIdentities": "OPC 10101-2 no longer admits the semanticId predicate. Keep the type trials and check rejection before acquisition."
   }
 }

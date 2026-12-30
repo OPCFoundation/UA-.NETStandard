@@ -23,8 +23,7 @@ namespace Opc.Ua.Types.Tests.Wot
         /// </summary>
         [Test]
         public async Task UnresolvedHostAnnotationsCannotAcquireSourceMeaning(
-            [Values("none", "urn", "tag", "null-base", "null-prefix", "unknown-context")] string scope,
-            [Values("@type", "uav:semanticId")] string annotation)
+            [Values("none", "urn", "tag", "null-base", "null-prefix", "unknown-context")] string scope)
         {
             JsonObject plan = Plan();
             JsonObject source = ContextReviewSource();
@@ -54,11 +53,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 context.Add("https://host.test/unacquired.context.jsonld");
                 value = "g:HostRole";
             }
-            if (annotation == "@type")
-            {
-                context.Add(PropertyVocabulary(null));
-            }
-            plan["properties"]!["reading"]![annotation] = value;
+            context.Add(PropertyVocabulary(null));
+            plan["properties"]!["reading"]!["@type"] = value;
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, source).ConfigureAwait(false);
             using WotDocument? view = result.Value;
@@ -74,38 +70,25 @@ namespace Opc.Ua.Types.Tests.Wot
         /// </summary>
         /// <param name="explicitBase">The explicit-base flag for this test case.</param>
         [Test]
-        public async Task LocatedHostAnnotationsKeepTheirOwnBase(
-            [Values] bool explicitBase, [Values("@type", "uav:semanticId")] string annotation)
+        public async Task LocatedHostAnnotationsKeepTheirOwnBase([Values] bool explicitBase)
         {
             JsonObject plan = Plan();
             plan["id"] = explicitBase ? "urn:host:opaque" : "https://host.test/views/view.json";
+            var context = new JsonArray("https://www.w3.org/2022/wot/td/v1.1");
             if (explicitBase)
             {
-                plan["@context"] = new JsonArray("https://www.w3.org/2022/wot/td/v1.1",
-                    new JsonObject { ["@base"] = "https://host.test/views/" });
+                context.Add(new JsonObject { ["@base"] = "https://host.test/views/" });
             }
-            if (annotation == "@type")
-            {
-                JsonArray context = plan["@context"] is JsonArray entries
-                    ? entries
-                    : new JsonArray(plan["@context"]!.DeepClone());
-                if (plan["@context"] is not JsonArray)
-                {
-                    plan["@context"] = context;
-                }
-                context.Add(PropertyVocabulary(null));
-            }
-            plan["properties"]!["reading"]![annotation] = "Role";
+            context.Add(PropertyVocabulary(null));
+            plan["@context"] = context;
+            plan["properties"]!["reading"]!["@type"] = "Role";
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, ContextReviewSource())
                 .ConfigureAwait(false);
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            JsonElement actual = view.Properties["reading"].GetProperty(annotation);
-            Assert.That(annotation == "@type"
-                ? actual.EnumerateArray().Any(item => item.GetString() == "https://host.test/views/Role")
-                : actual.GetString() == "https://host.test/views/Role", Is.True);
+            AssertDefinitionTimeAnnotation(view, "https://host.test/views/Role");
         }
 
         /// <summary>

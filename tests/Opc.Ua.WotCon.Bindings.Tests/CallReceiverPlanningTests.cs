@@ -72,7 +72,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string source = SourceThing(
                 actionFormMembers: "\"uav:callObjectId\":\"" + ExplicitObjectId + "\",")
                 .Replace("\"run\": {",
-                    "\"run\": {\"uav:resolvedFrom\":\"urn:original-source#/actions/run\",",
+                    "\"run\": {\"wot:resolvedFrom\":\"urn:original-source#/actions/run\",",
                     System.StringComparison.Ordinal);
 
             WotBindingPlan plan = Prepare(source);
@@ -1257,16 +1257,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     "https://www.w3.org/2022/wot/td/v1.1",
                     { "uav": "http://opcfoundation.org/UA/WoT-Binding/" }
                   ],
-                  "@type": ["Thing", "uav:projection"],
+                  "@type": ["Thing", "wot:projection"],
                   "uav:id": "nsu=urn:projection;s=View",
                   "title": "Receiver projection",
-                  "uav:scenario": "urn:scenario:Receiver",
-                  "uav:projects": [{
-                    "uav:sourceName": "source",
+                  "wot:scenario": "urn:scenario:Receiver",
+                  "wot:projects": [{
+                    "wot:sourceName": "source",
                     "href": "urn:receiver-source",
                     "type": "application/td+json",
-                    "uav:routing": "source",
-                    "uav:select": [{ "uav:affordanceKind": "action" }]
+                    "wot:routing": "source",
+                    "wot:select": [{ "wot:affordanceKind": "action" }]
                   }]
                 }
                 """));

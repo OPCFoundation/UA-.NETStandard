@@ -116,7 +116,7 @@ namespace Opc.Ua.Wot.Exporter
         {
             foreach ((string member, JsonNode? value) in node.ToArray())
             {
-                if (member is "tm:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "uav:resolvedFrom" &&
+                if (member is "tm:ref" or "wot:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "wot:resolvedFrom" &&
                     String(node, member) is { } reference)
                 {
                     if (member == "uav:actsOn" && !reference.AsSpan().StartsWith("/", StringComparison.Ordinal))

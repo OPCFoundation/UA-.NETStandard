@@ -228,7 +228,7 @@ namespace AggregationClient
                         foreach (JsonProperty property in value.EnumerateObject())
                         {
                             writer.WritePropertyName(property.Name);
-                            if ((property.Name == "tm:ref" || link && property.Name == "href") &&
+                            if ((property.Name is "tm:ref" or "wot:ref" || link && property.Name == "href") &&
                                 property.Value.ValueKind == JsonValueKind.String)
                             {
                                 string reference = property.Value.GetString()!;
@@ -238,7 +238,7 @@ namespace AggregationClient
                                     ? identity + (fragment < 0 ? string.Empty : reference[fragment..])
                                     : reference);
                             }
-                            else if (property.Name is "links" or "uav:projects")
+                            else if (property.Name is "links" or "wot:projects")
                             {
                                 WriteValue(property.Value, link: true);
                             }

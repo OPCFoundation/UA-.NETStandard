@@ -328,11 +328,11 @@ namespace Opc.Ua.Types.Tests.Wot
                     sources.Append(',');
                 }
                 sources
-                    .Append("{\"uav:sourceName\":\"s")
+                    .Append("{\"wot:sourceName\":\"s")
                     .Append(ii.ToString(CultureInfo.InvariantCulture))
                     .Append("\",\"href\":\"")
                     .Append(hrefs[ii])
-                    .Append("\",\"type\":\"application/td+json\",\"uav:selectAll\":true}");
+                    .Append("\",\"type\":\"application/td+json\",\"wot:selectAll\":true}");
             }
             string links = organizes is null
                 ? string.Empty
@@ -340,12 +340,12 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"}]," +
-                "\"@type\":[\"Thing\",\"uav:projection\"]," +
+                "\"@type\":[\"Thing\",\"wot:projection\"]," +
                 "\"title\":\"View\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
-                "\"uav:scenario\":\"http://example.com/scenario/Limits\"," +
-                "\"uav:projects\":[" +
+                "\"wot:scenario\":\"http://example.com/scenario/Limits\"," +
+                "\"wot:projects\":[" +
                 sources +
                 "]" +
                 links +

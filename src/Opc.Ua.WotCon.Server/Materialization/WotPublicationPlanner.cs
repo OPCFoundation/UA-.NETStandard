@@ -94,7 +94,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             foreach (WotDependency edge in edges)
             {
-                if (edge.RefType == "uav:projects" && edge.TargetXid is { } target)
+                if (edge.RefType == "wot:projects" && edge.TargetXid is { } target)
                 {
                     partition.Join([edge.SourceXid, target]);
                 }

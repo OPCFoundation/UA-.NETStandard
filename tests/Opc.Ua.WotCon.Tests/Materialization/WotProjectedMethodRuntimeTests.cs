@@ -433,7 +433,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "actions": {
                     "run": {
                       "uav:id": "nsu=urn:local;s=GeneratedRun",
-                      "uav:resolvedFrom": "urn:source:td#/actions/run",
+                      "wot:resolvedFrom": "urn:source:td#/actions/run",
                       "forms": [{
                         "href": "opc.tcp://source.example:4840",
                         "op": "invokeaction",

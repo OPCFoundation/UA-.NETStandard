@@ -70,8 +70,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             WriteNonOrganizingLinks(writer, property.Value);
                             break;
                         case "uav:id":
-                        case "uav:projects":
-                        case "uav:scenario":
+                        case "wot:projects":
+                        case "wot:scenario":
                             break;
                         default:
                             property.WriteTo(writer);
@@ -109,8 +109,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 bool wroteType = false;
                 foreach (JsonElement type in types.EnumerateArray())
                 {
-                    if (type.ValueKind == JsonValueKind.String &&
-                        string.Equals(type.GetString(), "uav:projection", StringComparison.Ordinal))
+                    if (WotProjection.IsProjectionType(type))
                     {
                         continue;
                     }
@@ -128,8 +127,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 return;
             }
-            if (types.ValueKind != JsonValueKind.String ||
-                !string.Equals(types.GetString(), "uav:projection", StringComparison.Ordinal))
+            if (!WotProjection.IsProjectionType(types))
             {
                 writer.WritePropertyName("@type");
                 types.WriteTo(writer);

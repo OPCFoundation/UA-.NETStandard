@@ -4,100 +4,101 @@
     {
       "tm": "https://www.w3.org/2019/wot/tm#",
       "ua": "http://opcfoundation.org/UA/",
-      "uav": "http://opcfoundation.org/UA/WoT-Binding/"
+      "uav": "http://opcfoundation.org/UA/WoT-Binding/",
+      "wot": "http://opcfoundation.org/UA/WoT#"
     }
   ],
   "@type": [
     "Thing",
-    "uav:projection"
+    "wot:projection"
   ],
   "actions": {
     "CavitationAcknowledge": {
-      "tm:ref": "sample-pump-pump-2#/actions/CavitationAcknowledge"
+      "wot:ref": "sample-pump-pump-2#/actions/CavitationAcknowledge"
     },
     "CavitationConfirm": {
-      "tm:ref": "sample-pump-pump-2#/actions/CavitationConfirm"
+      "wot:ref": "sample-pump-pump-2#/actions/CavitationConfirm"
     },
     "MotorOverheatAcknowledge": {
-      "tm:ref": "sample-pump-pump-2#/actions/MotorOverheatAcknowledge"
+      "wot:ref": "sample-pump-pump-2#/actions/MotorOverheatAcknowledge"
     },
     "MotorOverheatConfirm": {
-      "tm:ref": "sample-pump-pump-2#/actions/MotorOverheatConfirm"
+      "wot:ref": "sample-pump-pump-2#/actions/MotorOverheatConfirm"
     },
     "SourceAReset": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceAReset"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceAReset"
     },
     "SourceAStart": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceAStart"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceAStart"
     },
     "SourceAStop": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceAStop"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceAStop"
     },
     "SourceBReset": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceBReset"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceBReset"
     },
     "SourceBStart": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceBStart"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceBStart"
     },
     "SourceBStop": {
-      "tm:ref": "sample-pump-pump-2#/actions/SourceBStop"
+      "wot:ref": "sample-pump-pump-2#/actions/SourceBStop"
     }
   },
   "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "events": {
     "CavitationAlarm": {
-      "tm:ref": "sample-pump-pump-2#/events/CavitationAlarm"
+      "wot:ref": "sample-pump-pump-2#/events/CavitationAlarm"
     },
     "MotorOverheatAlarm": {
-      "tm:ref": "sample-pump-pump-2#/events/MotorOverheatAlarm"
+      "wot:ref": "sample-pump-pump-2#/events/MotorOverheatAlarm"
     }
   },
   "id": "urn:opcfoundation.org:UA:WotAggregation:Asset:Pump2:Members",
   "properties": {
     "BearingTemperature": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/BearingTemperature"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/BearingTemperature"
     },
     "Cavitation": {
-      "tm:ref": "sample-pump-pump-2-events-supervisionprocessfluid#/properties/Cavitation"
+      "wot:ref": "sample-pump-pump-2-events-supervisionprocessfluid#/properties/Cavitation"
     },
     "DifferentialPressure": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/DifferentialPressure"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/DifferentialPressure"
     },
     "FluidTemperature": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/FluidTemperature"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/FluidTemperature"
     },
     "Level": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/Level"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/Level"
     },
     "Manufacturer": {
-      "tm:ref": "sample-pump-pump-2-identification#/properties/Manufacturer"
+      "wot:ref": "sample-pump-pump-2-identification#/properties/Manufacturer"
     },
     "MassFlow": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/MassFlow"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/MassFlow"
     },
     "MotorOverheat": {
-      "tm:ref": "sample-pump-pump-2-events-supervisionpumpoperation#/properties/MotorOverheat"
+      "wot:ref": "sample-pump-pump-2-events-supervisionpumpoperation#/properties/MotorOverheat"
     },
     "NumberOfStarts": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/NumberOfStarts"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/NumberOfStarts"
     },
     "ProductInstanceUri": {
-      "tm:ref": "sample-pump-pump-2-identification#/properties/ProductInstanceUri"
+      "wot:ref": "sample-pump-pump-2-identification#/properties/ProductInstanceUri"
     },
     "PumpEfficiency": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/PumpEfficiency"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/PumpEfficiency"
     },
     "PumpPowerInput": {
-      "tm:ref": "sample-pump-pump-2-operational-measurements#/properties/PumpPowerInput"
+      "wot:ref": "sample-pump-pump-2-operational-measurements#/properties/PumpPowerInput"
     },
     "SerialNumber": {
-      "tm:ref": "sample-pump-pump-2-identification#/properties/SerialNumber"
+      "wot:ref": "sample-pump-pump-2-identification#/properties/SerialNumber"
     },
     "SourceARunning": {
-      "tm:ref": "sample-pump-pump-2#/properties/SourceARunning"
+      "wot:ref": "sample-pump-pump-2#/properties/SourceARunning"
     },
     "SourceBRunning": {
-      "tm:ref": "sample-pump-pump-2#/properties/SourceBRunning"
+      "wot:ref": "sample-pump-pump-2#/properties/SourceBRunning"
     }
   },
   "security": "nosec_sc",
@@ -107,37 +108,37 @@
     }
   },
   "title": "Pump2 Members",
-  "uav:projects": [
+  "wot:projects": [
     {
       "href": "sample-pump-pump-2",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "sample-pump-pump-2"
+      "wot:routing": "source",
+      "wot:sourceName": "sample-pump-pump-2"
     },
     {
       "href": "sample-pump-pump-2-events-supervisionprocessfluid",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "sample-pump-pump-2-events-supervisionprocessfluid"
+      "wot:routing": "source",
+      "wot:sourceName": "sample-pump-pump-2-events-supervisionprocessfluid"
     },
     {
       "href": "sample-pump-pump-2-events-supervisionpumpoperation",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "sample-pump-pump-2-events-supervisionpumpoperation"
+      "wot:routing": "source",
+      "wot:sourceName": "sample-pump-pump-2-events-supervisionpumpoperation"
     },
     {
       "href": "sample-pump-pump-2-identification",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "sample-pump-pump-2-identification"
+      "wot:routing": "source",
+      "wot:sourceName": "sample-pump-pump-2-identification"
     },
     {
       "href": "sample-pump-pump-2-operational-measurements",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "sample-pump-pump-2-operational-measurements"
+      "wot:routing": "source",
+      "wot:sourceName": "sample-pump-pump-2-operational-measurements"
     }
   ],
-  "uav:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
+  "wot:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
 }

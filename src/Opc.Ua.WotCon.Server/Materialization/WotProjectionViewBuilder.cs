@@ -132,7 +132,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ValidationError,
                     "The document is not a projection document; it carries no " +
-                    "uav:projection marker and materializes no View."));
+                    "wot:projection marker and materializes no View."));
                 return new WotViewProjectionResult(null, diagnostics);
             }
 

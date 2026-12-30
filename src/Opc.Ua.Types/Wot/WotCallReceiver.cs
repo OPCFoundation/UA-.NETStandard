@@ -47,10 +47,10 @@ namespace Opc.Ua.Wot
             }
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object ||
-                root.TryGetProperty("uav:scenario", out _) ||
+                root.TryGetProperty("wot:scenario", out _) ||
                 WotProjection.IsProjection(document) ||
                 affordance.ValueKind != JsonValueKind.Object ||
-                affordance.TryGetProperty("uav:resolvedFrom", out _) ||
+                affordance.TryGetProperty("wot:resolvedFrom", out _) ||
                 document.Kind == WotDocumentKind.ThingModel)
             {
                 return false;
@@ -149,7 +149,7 @@ namespace Opc.Ua.Wot
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 document.Kind == WotDocumentKind.ThingModel ||
                 affordance.ValueKind != JsonValueKind.Object ||
-                affordance.TryGetProperty("uav:resolvedFrom", out _) ||
+                affordance.TryGetProperty("wot:resolvedFrom", out _) ||
                 !affordance.TryGetProperty("uav:componentOf", out JsonElement componentOf))
             {
                 json = string.Empty;

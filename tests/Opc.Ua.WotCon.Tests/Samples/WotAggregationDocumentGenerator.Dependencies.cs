@@ -107,7 +107,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
                         {
                             continue;
                         }
-                        if (property.Name is "href" or "tm:ref" or "uav:componentOf" or "uav:propertyOf")
+                        if (property.Name is "href" or "tm:ref" or "wot:ref" or "uav:componentOf" or "uav:propertyOf")
                         {
                             bool requireNode = property.Name != "href" ||
                                 relation is "uav:componentOf" or "ua:ComponentOf" or "tm:extends" or

@@ -100,7 +100,7 @@ evidence until the discrepancy is reconciled.
 | WoT Connectivity [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] expected 3-5, 7, 10 and 13 (admission only); [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] expected 4-5 (exact source and diagnostics only) | `CapturedSourceUsesExactPin` checks the supplied identity, profile, line, floor and original bytes against the frozen capture. `RawReplayDoesNotWaiveCapturedCompatibility` and `RawReplayRejectsAReplacementAndChangedBytes` check exact replay, rejection of a same-digest replacement and the separate compatibility gate. These checks do not acquire a snapshot, query providers, or run `Refresh`. |
 | WoT ModelMapping [`CTT-WOTB-CORRESPONDENCE-001`][wot-c8-declaration] expected 1 (direct affordance only) | `AdmittedSourceVerifiesOnlyItsAuthorizedDeclaration` verifies the original occurrence and parent pins and resolves the encoded pointer to the authorized declaration. A same-typed sibling assignment does not verify. |
 | WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
-| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 1-3 (resolver observations) | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` checks that the imported reference keeps the original URI and pointer, using the containing source rather than the Projection location, and that the local property has no invented upstream origin. This does not publish the resolved view. |
+| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] (partial resolver observations) | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` uses a current plan against the frozen source. The source's retired provenance is not interpreted as `wot:resolvedFrom`: the import identifies the captured property and the local property has no upstream origin. `WotProjectionOriginTests` exercises the current provenance vocabulary. |
 | Managed source schema, no CTT credit | `SourceSchemaUsesItsOwnTypedAnnotations` observes the scalar `UInt16` and source-context BrowseName; a detached schema is rejected. It does not verify declaration correspondence or author native annotations. |
 
 The remaining vectors do not by themselves prove live selection, native
@@ -161,7 +161,8 @@ results 7, 10 and 13 as applicable) and
 [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] (expected result 4), not live
 retrieval, Refresh, or service authorization.
 
-`WotProjectionResolver.ResolveCapturedCompositionAsync` takes caller-authorized
+`WotProjectionResolver.ResolveCapturedCompositionAsync` binds `wot:sourceName`
+and `wot:sourceProperty` against `wot:projects`. It takes caller-authorized
 captured TDs with original document locations, authenticated publication facts,
 and exact bytes. It checks each manifest pin and the matching Incremental or
 SemVer requirements before resolving direct read-only HTTP(S) scalar member
@@ -172,7 +173,7 @@ The resolver verifies all of that plan's selections and declared pins before
 binding the outer members, and retains the contributing nested plan's links
 even when the outer plan does not bind every selected property.
 
-A contributing scalar TD may carry simple `uav:resolvedSource` links. Relative
+A contributing scalar TD may carry simple `wot:resolvedSource` links. Relative
 links use the containing document's acquired location, not its runtime `base`.
 An independent exact retained revision and `AuthorizeRetainedPinVerification`
 are required to verify each inherited link. The bounded path does not admit
@@ -530,7 +531,7 @@ compact-received-form size. This implementation keeps those operations separate.
 
 * **Retained-byte digests.** Residue digests hash the decoded bytes without
   canonicalization or reformatting. The `sha256` of a `uav:nodeSet` envelope
-  and `uav:sourceDigest` of a projection source also hash retained bytes.
+  and `wot:sourceDigest` of a projection source also hash retained bytes.
   A mismatch is an integrity error.
 * **JSON-value equality.** `WotDocument.ToCanonicalUtf8` writes the RFC 8785
   (JCS) form used by the Section 9.4 residue-conflict comparison. Object
@@ -1216,7 +1217,7 @@ Two neighbouring subjects are documented elsewhere so they are stated once:
 
 - A **projection document** combines source selections with complete local
   affordance definitions; OPC 10101-2 closes the set of members it may annotate
-  beside a source-selection `tm:ref`. See
+  beside a source-selection `wot:ref`. See
   [Projection documents and the View NodeClass](WotCon.md#124-projection-documents-and-the-view-nodeclass).
 - The **OPC 10100-1 v1.02 asset surface** (`CreateAsset`, `WoTFile` upload, the
   `AssetRegistry` POCO reader) is a separate code path governed by that

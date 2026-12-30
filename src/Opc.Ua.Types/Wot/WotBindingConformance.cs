@@ -552,7 +552,7 @@ namespace Opc.Ua.Wot
         /// <c>uav:</c> member is carried unchanged as residue, which is what
         /// Sections 9.4 and 10.2 require.
         /// </remarks>
-        /// <param name="term">The member name, including the <c>uav:</c> prefix.</param>
+        /// <param name="term">The member name, including its <c>uav:</c> or <c>wot:</c> prefix.</param>
         /// <returns><c>true</c> when this revision defines the term.</returns>
         public static bool IsKnownTerm(string? term)
         {
@@ -582,7 +582,7 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Every <c>uav:</c> IRI the implementation recognizes, including
+        /// Every <c>uav:</c> or <c>wot:</c> IRI the implementation recognizes, including
         /// supported Call terms and the IRIs a scoped context mints under a
         /// short member name (WoT Binding Section 7).
         /// </summary>
@@ -698,7 +698,7 @@ namespace Opc.Ua.Wot
         }
 
         /// <summary>
-        /// Every <c>uav:</c> term this revision defines, taken from the
+        /// The <c>uav:</c> and <c>wot:</c> terms recognized by this revision, taken from the
         /// per-term domain and range table of WoT Binding Section 7 together
         /// with the class terms Section 6.11 and Sections 10.1 / 12 define.
         /// </summary>
@@ -809,18 +809,24 @@ namespace Opc.Ua.Wot
                 "uav:NodeModel",
                 "uav:nodes",
                 "uav:nodeSet",
-                "uav:sourceDigest",
                 // OPC 10101-2 - projection-plan vocabulary.
-                "uav:projection",
-                "uav:scenario",
-                "uav:projects",
-                "uav:sourceName",
-                "uav:routing",
-                "uav:namePrefix",
-                "uav:selectAll",
-                "uav:select",
-                "uav:affordanceKind",
-                "uav:resolvedFrom",
+                "wot:projection",
+                "wot:scenario",
+                "wot:projects",
+                "wot:ref",
+                "wot:sourceName",
+                "wot:sourceProperty",
+                "wot:repeatByDeclaration",
+                "wot:sourceDigest",
+                "wot:compatibilityLine",
+                "wot:minVersion",
+                "wot:routing",
+                "wot:namePrefix",
+                "wot:selectAll",
+                "wot:select",
+                "wot:affordanceKind",
+                "wot:resolvedFrom",
+                "wot:resolvedSource",
                 // Section 13 - Alarms and Conditions.
                 "uav:conditionType",
                 "uav:conditionTypeId",

@@ -203,6 +203,27 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected specification issue"):
             ledger.check_gap("A", entry)
 
+    def test_variant_crosswalk_requires_an_explicit_disposition_for_every_old_trial(self):
+        previous = catalog.json.dumps({"cases": self.entries}).encode()
+        old, new = b"old manifest", b"new manifest"
+        mapping = {"Read(True)": "Read(1)"}
+        transition = {"fromSources": catalog.digest(old), "toSources": catalog.digest(new),
+                      "fromEvidence": catalog.digest(previous), "revised": ["A"], "introduced": [],
+                      "variantReplacements": {"A": {"Example.Fixture.Read": mapping}}, "retirementReasons": {}}
+        changed = copy.deepcopy(self.entries)
+        changed["A"]["source"] = "new"
+        changed["A"]["tests"][0]["variants"] = ["Read(1)"]
+        with self.assertRaisesRegex(ValueError, "incomplete variant"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+        mapping["Read(False)"] = None
+        with self.assertRaisesRegex(ValueError, "retirement reason"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+        transition["retirementReasons"]["Example.Fixture.Read"] = "This edition defines only positive indexes."
+        ledger.compare_editions(previous, old, new, changed, transition)
+        mapping["Read(False)"] = "Read(2)"
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+
     def test_fixture_parameters_are_part_of_each_required_execution(self):
         test = self.entries["A"]["tests"][0]
         test["fixtures"] = ["Example.Fixture(True)", "Example.Fixture(False)"]

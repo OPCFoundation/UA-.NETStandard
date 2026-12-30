@@ -36,7 +36,7 @@ namespace Opc.Ua.Types.Tests.Wot
             const string originalPointer = "/properties/line~1unit~0#%";
             const string relativeOrigin = "../../archive/./equipment/origin.td.json?edition=2"
                 + "#/properties/line~1unit~0%23%25";
-            const string provenance = "uav:resolvedFrom";
+            const string provenance = "wot:resolvedFrom";
 
             JsonObject source = Source("https://runtime.invalid/live/");
             JsonNode sourceProperty = source["properties"]!["value"]!;
@@ -46,10 +46,10 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject projection = Projection("../../../catalog/snapshots/line/device.td.json");
             projection["id"] = planLocation;
             projection["base"] = planLocation;
-            projection["uav:projects"]![0]!.AsObject().Remove("uav:selectAll");
+            projection["wot:projects"]![0]!.AsObject().Remove("wot:selectAll");
             projection["properties"] = new JsonObject
             {
-                ["imported"] = new JsonObject { ["tm:ref"] = sourceLocation + "#/properties/value" },
+                ["imported"] = new JsonObject { ["wot:ref"] = sourceLocation + "#/properties/value" },
                 ["local"] = new JsonObject { ["type"] = "string", ["const"] = "local" }
             };
             byte[] sourceBytes = Encoding.UTF8.GetBytes(source.ToJsonString());
@@ -84,7 +84,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.EqualTo(definition.GetProperty("minimum").GetInt32()));
             Assert.That(imported.GetProperty("unit").GetString(),
                 Is.EqualTo(definition.GetProperty("unit").GetString()));
-            Assert.That(imported.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(imported.TryGetProperty("wot:ref", out _), Is.False);
             JsonElement local = published.Properties["local"];
             Assert.That(local.GetProperty("const").GetString(), Is.EqualTo("local"));
             Assert.That(local.TryGetProperty(provenance, out _), Is.False);
@@ -271,7 +271,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             Assert.That(view.Required().Properties["value"].GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo(formUri));
-            Assert.That(view.Properties["value"].GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(view.Properties["value"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(retrievalUri + "#/properties/value"));
             Assert.That(parsed.Required().Sources[0].Href, Is.EqualTo(href));
             Assert.That(sourceDocument.ToJsonString(), Is.EqualTo(Encoding.UTF8.GetString(sourceBytes)));
@@ -286,13 +286,13 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <param name="leafHref">The leaf href used by this test case.</param>
         /// <param name="leafLocation">The leaf location used by this test case.</param>
         [TestCase(null, "../device.json", "https://origin.test/views/device.json")]
-        [TestCase("../../assets/", "device.json", "https://origin.test/assets/device.json")]
+        [TestCase("../../assets/", "device.json", "https://origin.test/views/groups/device.json")]
         public async Task NestedSourcesResolveAgainstTheirOwningDocumentLocation(
             string? nestedBase, string leafHref, string leafLocation)
         {
             JsonObject root = Projection("./groups/view.json");
             root["base"] = "https://origin.test/views/root.json";
-            root["uav:projects"]![0]!["type"] = "application/td+json";
+            root["wot:projects"]![0]!["type"] = "application/td+json";
             JsonObject nested = Projection(leafHref);
             if (nestedBase is not null)
             {
@@ -315,7 +315,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.EqualTo("https://device.test/api/value"));
             sources.Verify(sourceResolver => sourceResolver.ResolveThingAsync(
                 leafLocation, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
-            Assert.That(nested["uav:projects"]![0]!["href"]!.GetValue<string>(), Is.EqualTo(leafHref));
+            Assert.That(nested["wot:projects"]![0]!["href"]!.GetValue<string>(), Is.EqualTo(leafHref));
         }
 
         /// <summary>
@@ -391,15 +391,15 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return new JsonObject
             {
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["title"] = "Origin view",
-                ["uav:scenario"] = "urn:scenario:origin",
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:scenario"] = "urn:scenario:origin",
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "source",
+                    ["wot:sourceName"] = "source",
                     ["href"] = source,
                     ["type"] = "application/td+json",
-                    ["uav:selectAll"] = true
+                    ["wot:selectAll"] = true
                 })
             };
         }

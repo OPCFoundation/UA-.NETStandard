@@ -672,12 +672,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
-                  "id":"urn:stock:{{{id}}}","title":"{{{id}}}","uav:scenario":"urn:stock:scenario",
+                  "@type":["{{{rootType}}}","wot:projection"],
+                  "id":"urn:stock:{{{id}}}","title":"{{{id}}}","wot:scenario":"urn:stock:scenario",
                   "uav:id":"{{{identity}}}",
                   "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                  "uav:projects":[{"uav:sourceName":"source","href":"urn:stock:source","type":"{{{contentType}}}",
-                    "uav:routing":"source","uav:selectAll":{{{(parent ? "false" : "true")}}}}]{{{link}}}{{{locals}}}
+                  "wot:projects":[{"wot:sourceName":"source","href":"urn:stock:source","type":"{{{contentType}}}",
+                    "wot:routing":"source","wot:selectAll":{{{(parent ? "false" : "true")}}}}]{{{link}}}{{{locals}}}
                 }
                 """;
             WotRegistryMutationResult result = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest

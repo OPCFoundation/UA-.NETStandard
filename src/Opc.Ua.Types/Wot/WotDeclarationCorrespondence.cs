@@ -604,7 +604,7 @@ namespace Opc.Ua.Wot
             {
                 if (WotProjectionResolver.TryExpandSemanticIdentity(token, document, document.RootElement,
                         string.Empty, vocabulary: true, out string identity) &&
-                    identity == WotVocabulary.VocabularyNamespace + "projection")
+                    identity == WotVocabulary.CommonNamespace + "projection")
                 {
                     return false;
                 }

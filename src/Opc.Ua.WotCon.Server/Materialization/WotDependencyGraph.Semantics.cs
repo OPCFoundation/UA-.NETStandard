@@ -150,6 +150,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         break;
                     case "tm:extends":
                     case "uav:componentOf":
+                    case "wot:ref":
                         AddSemanticTargets(document, element, property.Value, term, references);
                         break;
                     case "tm:ref":
@@ -193,7 +194,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     case "uav:dataTypeSubtypeOf":
                         AddDataTypeBaseReference(document, element, property.Value, references);
                         break;
-                    case "uav:projects":
+                    case "wot:projects":
                         if (property.Value.ValueKind == JsonValueKind.Array)
                         {
                             foreach (JsonElement entry in property.Value.EnumerateArray())
@@ -362,7 +363,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static bool IsOrderingReference(string relation)
         {
             return relation is "tm:extends" or "tm:submodel" or "type" or
-                "ua:HasSubtype" or "ua:HasTypeDefinition" or "uav:projects" or
+                "ua:HasSubtype" or "ua:HasTypeDefinition" or "wot:projects" or
                 "uav:dataTypeSubtypeOf" or EventTypeRefType or EventSelectClauseRefType;
         }
 
@@ -380,6 +381,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             if (expanded.StartsWith(BindingNamespace, StringComparison.Ordinal))
             {
                 return "uav:" + expanded[BindingNamespace.Length..];
+            }
+            if (expanded.StartsWith(CommonNamespace, StringComparison.Ordinal))
+            {
+                return "wot:" + expanded[CommonNamespace.Length..];
             }
             if (expanded.StartsWith(Ua.Namespaces.OpcUa, StringComparison.Ordinal))
             {
@@ -493,5 +498,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private const string TmNamespace = "https://www.w3.org/2019/wot/tm#";
         private const string TdNamespace = "https://www.w3.org/2019/wot/td#";
         private const string BindingNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+        private const string CommonNamespace = "http://opcfoundation.org/UA/WoT#";
     }
 }

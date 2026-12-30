@@ -980,7 +980,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             string? declaration = form.SourceComponentOf;
             if (declaration is null &&
                 form.AffordanceElement.ValueKind == JsonValueKind.Object &&
-                !form.AffordanceElement.TryGetProperty("uav:resolvedFrom", out _) &&
+                !form.AffordanceElement.TryGetProperty("wot:resolvedFrom", out _) &&
                 form.AffordanceElement.TryGetProperty(componentTerm, out JsonElement authored))
             {
                 declaration = authored.GetRawText();

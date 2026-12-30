@@ -12,7 +12,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -137,6 +137,7 @@ namespace Opc.Ua.Wot
                 {
                     ["ua"] = WotVocabulary.OpcUaNamespace,
                     ["uav"] = WotVocabulary.VocabularyNamespace,
+                    ["wot"] = WotVocabulary.CommonNamespace,
                     ["@base"] = string.IsNullOrEmpty(origin) ? null : JsonValue.Create(origin)
                 }
             };
@@ -526,6 +527,7 @@ namespace Opc.Ua.Wot
             }
             return expanded[..(delimiter + 1)] is not (
                 "https://www.w3.org/2019/wot/td#" or "https://www.w3.org/2019/wot/tm#" or
+                "https://www.w3.org/2022/wot/tm#" or WotVocabulary.CommonNamespace or
                 "https://www.w3.org/2019/wot/json-schema#" or "https://www.w3.org/2019/wot/security#" or
                 "https://www.w3.org/2019/wot/hypermedia#" or
                 WotVocabulary.OpcUaNamespace or WotVocabulary.VocabularyNamespace);

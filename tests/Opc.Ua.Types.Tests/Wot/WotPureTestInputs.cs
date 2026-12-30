@@ -42,20 +42,20 @@ namespace Opc.Ua.Types.Tests.Wot
             return new JsonObject
             {
                 ["@context"] = Context(),
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["id"] = "https://plan.invalid/view.td.json",
                 ["title"] = "Host",
                 ["base"] = "https://host.invalid/views/",
                 ["security"] = "anonymous",
                 ["securityDefinitions"] = Security(),
-                ["uav:scenario"] = "urn:scenario:captured",
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:scenario"] = "urn:scenario:captured",
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "captured",
+                    ["wot:sourceName"] = "captured",
                     ["href"] = SourceLocation,
                     ["type"] = "application/td+json",
-                    ["uav:compatibilityLine"] = Line,
-                    ["uav:minVersion"] = "6"
+                    ["wot:compatibilityLine"] = Line,
+                    ["wot:minVersion"] = "6"
                 }),
                 ["properties"] = new JsonObject
                 {
@@ -64,13 +64,13 @@ namespace Opc.Ua.Types.Tests.Wot
                         ["type"] = "object",
                         ["readOnly"] = true,
                         ["required"] = new JsonArray("state"),
-                        ["uav:sourceName"] = "captured",
+                        ["wot:sourceName"] = "captured",
                         ["properties"] = new JsonObject
                         {
                             ["state"] = new JsonObject
                             {
                                 ["type"] = "string",
-                                ["uav:sourceProperty"] = "/properties/selected~1state"
+                                ["wot:sourceProperty"] = "/properties/selected~1state"
                             }
                         },
                         ["forms"] = new JsonArray(new JsonObject
@@ -91,7 +91,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             var leaf = (JsonObject)source.DeepClone();
             leaf["id"] = "urn:fixture:nested-leaf";
-            leaf["properties"]![SelectedName]!["uav:resolvedFrom"] = "#/properties/original~1state~0%25";
+            leaf["properties"]![SelectedName]!["wot:resolvedFrom"] = "#/properties/original~1state~0%25";
             return leaf;
         }
 
@@ -101,14 +101,14 @@ namespace Opc.Ua.Types.Tests.Wot
         internal static JsonObject CreateNestedCapturedPlan(JsonObject source, string digest)
         {
             var nested = (JsonObject)source.DeepClone();
-            nested["@type"] = new JsonArray("Thing", "uav:projection");
-            nested["uav:scenario"] = "urn:scenario:nested-selection";
-            nested["uav:projects"] = new JsonArray(ManifestEntry("leaf", "../leaf/state.td.json", digest));
+            nested["@type"] = new JsonArray("Thing", "wot:projection");
+            nested["wot:scenario"] = "urn:scenario:nested-selection";
+            nested["wot:projects"] = new JsonArray(ManifestEntry("leaf", "../leaf/state.td.json", digest));
             nested["properties"] = new JsonObject
             {
                 [SelectedName] = new JsonObject
                 {
-                    ["tm:ref"] = "../leaf/./state.td.json#/properties/selected~1state"
+                    ["wot:ref"] = "../leaf/./state.td.json#/properties/selected~1state"
                 }
             };
             return nested;
@@ -121,15 +121,15 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             var entry = new JsonObject
             {
-                ["uav:sourceName"] = alias,
+                ["wot:sourceName"] = alias,
                 ["href"] = location,
                 ["type"] = "application/td+json",
-                ["uav:compatibilityLine"] = Line,
-                ["uav:minVersion"] = "6"
+                ["wot:compatibilityLine"] = Line,
+                ["wot:minVersion"] = "6"
             };
             if (digest is not null)
             {
-                entry["uav:sourceDigest"] = digest;
+                entry["wot:sourceDigest"] = digest;
             }
             return entry;
         }
@@ -145,7 +145,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static JsonArray Context()
         {
             return new JsonArray("https://www.w3.org/2022/wot/td/v1.1",
-                new JsonObject { ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/" });
+                new JsonObject { ["wot"] = "http://opcfoundation.org/UA/WoT#" });
         }
 
         private static JsonObject Security()

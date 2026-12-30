@@ -12,7 +12,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver

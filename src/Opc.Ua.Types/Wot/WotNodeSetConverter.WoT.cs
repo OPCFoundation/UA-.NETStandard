@@ -1589,12 +1589,14 @@ namespace Opc.Ua.Wot
 
         private static bool RejectInvalidOrdinaryDocument(WotDocument document, List<WotDiagnostic> diagnostics)
         {
-            if (WotProjection.IsProjection(document))
+            if (WotProjection.IsProjection(document) || WotProjection.HasRetiredControls(document) ||
+                (document.RootElement.ValueKind == JsonValueKind.Object &&
+                    document.RootElement.TryGetProperty("wot:projects", out _)))
             {
                 diagnostics.Add(new WotDiagnostic(
                     WotDiagnosticSeverity.Error,
                     WotDiagnosticCode.ProjectionManifestInvalid,
-                    "Projection plans must be resolved with WotProjectionResolver before ordinary TD/TM conversion."));
+                    "Ordinary TD/TM conversion does not accept projection plans or retired projection controls."));
                 return true;
             }
             if (document.GetOrdinaryVersionDiagnostic() is { } error)

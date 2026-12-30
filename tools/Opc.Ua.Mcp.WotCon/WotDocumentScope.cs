@@ -582,7 +582,7 @@ namespace Opc.Ua.Mcp
                 foreach (JsonProperty property in element.EnumerateObject())
                 {
                     if (property.Value.ValueKind == JsonValueKind.String &&
-                        (property.Name is "tm:ref" or "uav:externalSchema" or "$ref" or "@context" ||
+                        (property.Name is "tm:ref" or "wot:ref" or "uav:externalSchema" or "$ref" or "@context" ||
                             (links && property.Name == "href")))
                     {
                         string reference = property.Value.GetString()!;
@@ -605,9 +605,9 @@ namespace Opc.Ua.Mcp
                             }
                         }
                     }
-                    if (!property.Name.Contains(':', StringComparison.Ordinal))
+                    if (property.Name == "wot:projects" || !property.Name.Contains(':', StringComparison.Ordinal))
                     {
-                        IndexReferences(property.Value, owner, property.Name == "links");
+                        IndexReferences(property.Value, owner, property.Name is "links" or "wot:projects");
                     }
                 }
             }

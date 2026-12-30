@@ -54,7 +54,7 @@ namespace Opc.Ua.Wot
                 !HasCapturedString(root, "base", out string hostBase) ||
                 !Uri.TryCreate(hostBase, UriKind.Absolute, out Uri? host) ||
                 host.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(host.UserInfo) ||
-                !root.TryGetProperty("uav:projects", out JsonElement manifest) ||
+                !root.TryGetProperty("wot:projects", out JsonElement manifest) ||
                 manifest.ValueKind != JsonValueKind.Array || manifest.GetArrayLength() != projection.Sources.Count)
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema,
@@ -144,10 +144,10 @@ namespace Opc.Ua.Wot
                     return Fail(WotDiagnosticCode.UnsupportedSchema,
                         "A captured binding contains an unsupported or duplicate member.", destination);
                 }
-                JsonElement aliasOwner = binding.TryGetProperty("uav:sourceName", out _) ? binding : schema;
-                if (!HasCapturedString(binding, "uav:sourceProperty", out string pointer) ||
+                JsonElement aliasOwner = binding.TryGetProperty("wot:sourceName", out _) ? binding : schema;
+                if (!HasCapturedString(binding, "wot:sourceProperty", out string pointer) ||
                     !TryReadCapturedPropertyPointer(pointer, out string name) ||
-                    !HasCapturedString(aliasOwner, "uav:sourceName", out string alias) ||
+                    !HasCapturedString(aliasOwner, "wot:sourceName", out string alias) ||
                     !sources.TryGetValue(alias, out CapturedScalarImage source))
                 {
                     return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
@@ -166,9 +166,9 @@ namespace Opc.Ua.Wot
                         "A binding must agree with the captured boolean or string constant.", destination);
                 }
                 var target = (JsonObject)outputFields[field.Name]!;
-                target.Remove("uav:sourceName");
-                target.Remove("uav:sourceProperty");
-                target["uav:resolvedFrom"] = definition.Origin;
+                target.Remove("wot:sourceName");
+                target.Remove("wot:sourceProperty");
+                target["wot:resolvedFrom"] = definition.Origin;
             }
             if (closure.Links.Count == 0 || !CapturedRequiredMembersExist(schema, fields))
             {
@@ -181,15 +181,15 @@ namespace Opc.Ua.Wot
                     "A supplied capture is not in the exact selected or pinned closure.");
             }
             view["@type"] = "Thing";
-            view.Remove("uav:projects");
-            outputOwner.Remove("uav:sourceName");
+            view.Remove("wot:projects");
+            outputOwner.Remove("wot:sourceName");
             outputOwner["forms"]![0]!["href"] = ResolveHref(hostBase, forms[0].GetProperty("href").GetString()!);
             var links = new JsonArray();
             foreach ((string location, string digest) in closure.Links)
             {
                 links.Add(new JsonObject
                 {
-                    ["rel"] = "uav:resolvedSource", ["href"] = location, ["uav:sourceDigest"] = digest
+                    ["rel"] = "wot:resolvedSource", ["href"] = location, ["wot:sourceDigest"] = digest
                 });
             }
             view["links"] = links;
@@ -215,7 +215,7 @@ namespace Opc.Ua.Wot
             List<WotDiagnostic> diagnostics, out CapturedScalarImage image)
         {
             image = default;
-            if (entry.TryGetProperty("uav:minVersion", out JsonElement floorTerm) &&
+            if (entry.TryGetProperty("wot:minVersion", out JsonElement floorTerm) &&
                 floorTerm.ValueKind != JsonValueKind.String)
             {
                 return Fail(WotDiagnosticCode.ProjectionManifestInvalid,
@@ -226,13 +226,13 @@ namespace Opc.Ua.Wot
             try
             {
                 if (capture.Captured.Profile == WotSourceVersionProfile.Incremental &&
-                    HasCapturedString(entry, "uav:compatibilityLine", out string line))
+                    HasCapturedString(entry, "wot:compatibilityLine", out string line))
                 {
                     admitted = WotResolverResult.AdmitCapturedIncrementalThing(
                         capture.Captured, capture.Supplied, capture.Acquired, line, floor);
                 }
                 else if (capture.Captured.Profile == WotSourceVersionProfile.SemVer &&
-                    !entry.TryGetProperty("uav:compatibilityLine", out _))
+                    !entry.TryGetProperty("wot:compatibilityLine", out _))
                 {
                     admitted = WotResolverResult.AdmitCapturedSemVerThing(
                         capture.Captured, capture.Supplied, capture.Acquired, WotDocumentKind.ThingDescription,
@@ -307,8 +307,8 @@ namespace Opc.Ua.Wot
                 {
                     continue;
                 }
-                if (current.Schema.TryGetProperty("uav:sourceProperty", out _) ||
-                    current.Schema.TryGetProperty("uav:repeatByDeclaration", out _))
+                if (current.Schema.TryGetProperty("wot:sourceProperty", out _) ||
+                    current.Schema.TryGetProperty("wot:repeatByDeclaration", out _))
                 {
                     AddError(diagnostics, WotDiagnosticCode.UnsupportedSchema,
                         "A composed member requires verified captured source inputs.", current.Pointer);
@@ -333,10 +333,14 @@ namespace Opc.Ua.Wot
         private static bool HasCapturedContext(JsonElement root)
         {
             return root.TryGetProperty("@context", out JsonElement context) &&
-                context.ValueKind == JsonValueKind.Array && context.GetArrayLength() == 2 &&
-                context[0].ValueKind == JsonValueKind.String && context[0].GetString() == WotVocabulary.WotContext &&
-                HasOnlyCapturedMembers(context[1], s_capturedContextTerms) &&
-                HasCapturedValue(context[1], "uav", WotVocabulary.VocabularyNamespace);
+                ((context.ValueKind == JsonValueKind.String && context.GetString() == WotVocabulary.CommonContext) ||
+                    (context.ValueKind == JsonValueKind.Array && context.GetArrayLength() == 2 &&
+                        context[0].ValueKind == JsonValueKind.String &&
+                        context[0].GetString() == WotVocabulary.WotContext &&
+                        HasOnlyCapturedMembers(context[1], s_capturedContextTerms) &&
+                        HasCapturedValue(context[1], "wot", WotVocabulary.CommonNamespace) &&
+                        (!context[1].TryGetProperty("uav", out _) ||
+                            HasCapturedValue(context[1], "uav", WotVocabulary.VocabularyNamespace))));
         }
 
         private static bool HasCapturedSecurity(JsonElement root)
@@ -458,23 +462,23 @@ namespace Opc.Ua.Wot
 
         private static readonly string[] s_capturedPlanTerms =
             ["@context", "@type", "id", "title", "description", "base", "security", "securityDefinitions", "properties",
-                "uav:projects", "uav:scenario"];
+                "wot:projects", "wot:scenario"];
         private static readonly string[] s_capturedManifestTerms =
-            ["uav:sourceName", "href", "type", "uav:sourceDigest", "uav:compatibilityLine", "uav:minVersion"];
+            ["wot:sourceName", "href", "type", "wot:sourceDigest", "wot:compatibilityLine", "wot:minVersion"];
         private static readonly string[] s_capturedImageTerms =
             ["@context", "@type", "id", "title", "description", "base", "version", "properties",
                 "security", "securityDefinitions", "links"];
         private static readonly string[] s_capturedNestedTerms =
             ["@context", "@type", "id", "title", "description", "base", "version", "properties",
-                "security", "securityDefinitions", "uav:projects", "uav:scenario"];
+                "security", "securityDefinitions", "wot:projects", "wot:scenario"];
         private static readonly string[] s_capturedObjectTerms =
-            ["type", "readOnly", "properties", "required", "forms", "uav:sourceName", "title", "description"];
+            ["type", "readOnly", "properties", "required", "forms", "wot:sourceName", "title", "description"];
         private static readonly string[] s_capturedBindingTerms =
-            ["type", "const", "uav:sourceName", "uav:sourceProperty", "title", "description"];
+            ["type", "const", "wot:sourceName", "wot:sourceProperty", "title", "description"];
         private static readonly string[] s_capturedScalarTerms =
-            ["type", "const", "readOnly", "title", "description", "uav:resolvedFrom"];
+            ["type", "const", "readOnly", "title", "description", "wot:resolvedFrom"];
         private static readonly string[] s_capturedFormTerms = ["href", "op", "contentType"];
-        private static readonly string[] s_capturedContextTerms = ["uav"];
+        private static readonly string[] s_capturedContextTerms = ["wot", "uav"];
         private static readonly string[] s_capturedSchemeTerms = ["scheme"];
         private static readonly string[] s_capturedVersionTerms = ["instance"];
     }

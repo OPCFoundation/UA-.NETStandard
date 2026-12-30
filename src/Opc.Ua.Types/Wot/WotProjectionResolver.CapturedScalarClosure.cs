@@ -68,7 +68,7 @@ namespace Opc.Ua.Wot
             }
             if (nested.ResultKind != WotDocumentKind.ThingDescription ||
                 nested.LocalAffordances.Count != 0 || nested.References.Count == 0 ||
-                !image.Root.TryGetProperty("uav:projects", out JsonElement manifest) ||
+                !image.Root.TryGetProperty("wot:projects", out JsonElement manifest) ||
                 manifest.ValueKind != JsonValueKind.Array || manifest.GetArrayLength() != nested.Sources.Count)
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema,
@@ -84,11 +84,9 @@ namespace Opc.Ua.Wot
             foreach (WotProjectionReference reference in nested.References)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string fragment = SplitPointer(reference.Reference);
                 if (reference.AffordanceKind != WotAffordanceKind.Property ||
                     !HasOnlyCapturedMembers(reference.Annotations, s_capturedNestedSelectorTerms) ||
-                    !IsProvenancePointer(fragment) ||
-                    !TryReadCapturedPropertyPointer(Uri.UnescapeDataString(fragment), out string property))
+                    !TryReadCapturedPropertyPointer(reference.Pointer, out string property))
                 {
                     return Fail(WotDiagnosticCode.UnsupportedSchema,
                         "A nested captured selector must name a direct property without annotations.");
@@ -192,7 +190,7 @@ namespace Opc.Ua.Wot
                 return false;
             }
             string originalName = name;
-            if (definition.TryGetProperty("uav:resolvedFrom", out JsonElement provenance))
+            if (definition.TryGetProperty("wot:resolvedFrom", out JsonElement provenance))
             {
                 string? reference = provenance.ValueKind == JsonValueKind.String ? provenance.GetString() : null;
                 string fragment = reference is null ? string.Empty : SplitPointer(reference);
@@ -232,9 +230,9 @@ namespace Opc.Ua.Wot
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!HasOnlyCapturedMembers(link, s_capturedRetainedLinkTerms) ||
-                    !HasCapturedValue(link, "rel", "uav:resolvedSource") ||
+                    !HasCapturedValue(link, "rel", "wot:resolvedSource") ||
                     !HasCapturedString(link, "href", out string href) ||
-                    !HasCapturedString(link, "uav:sourceDigest", out string digest) ||
+                    !HasCapturedString(link, "wot:sourceDigest", out string digest) ||
                     !WotProjection.IsSha256Digest(digest))
                 {
                     AddError(diagnostics, WotDiagnosticCode.UnsupportedSchema,
@@ -351,8 +349,8 @@ namespace Opc.Ua.Wot
             return root.TryGetProperty("@type", out JsonElement types) && types.ValueKind == JsonValueKind.Array &&
                 types.GetArrayLength() == 2 && types[0].ValueKind == JsonValueKind.String &&
                 types[1].ValueKind == JsonValueKind.String &&
-                (types[0].GetString(), types[1].GetString()) is
-                    ("Thing", "uav:projection") or ("uav:projection", "Thing");
+                ((types[0].GetString() == "Thing" && WotProjection.IsProjectionType(types[1])) ||
+                    (WotProjection.IsProjectionType(types[0]) && types[1].GetString() == "Thing"));
         }
 
         private static bool TryRetainCapturedLink(
@@ -388,7 +386,7 @@ namespace Opc.Ua.Wot
             public SortedDictionary<string, string> Links { get; } = new(WotCodePointComparer.Instance);
         }
 
-        private static readonly string[] s_capturedNestedSelectorTerms = ["tm:ref"];
-        private static readonly string[] s_capturedRetainedLinkTerms = ["rel", "href", "uav:sourceDigest"];
+        private static readonly string[] s_capturedNestedSelectorTerms = ["wot:ref"];
+        private static readonly string[] s_capturedRetainedLinkTerms = ["rel", "href", "wot:sourceDigest"];
     }
 }

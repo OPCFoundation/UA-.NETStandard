@@ -148,16 +148,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/",
                      "tm":"https://www.w3.org/2019/wot/tm#"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
+                  "@type":["{{{rootType}}}","wot:projection"],
                   "id":"urn:projection:local-only","title":"Local only",
-                  "uav:scenario":"urn:scenario:local-only",
+                  "wot:scenario":"urn:scenario:local-only",
                   "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
                   "security":"nosec_sc",
-                  "uav:projects":[{
-                    "uav:sourceName":"unused",
+                  "wot:projects":[{
+                    "wot:sourceName":"unused",
                     "href":"{{{sourceUri}}}",
                     "type":"{{{contentType}}}",
-                    "uav:selectAll":false
+                    "wot:selectAll":false
                   }],
                   "{{{affordanceMap}}}":{
                     "localOnly":{
@@ -220,14 +220,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 await harness.RegisterTdAsync(resource, $$$"""
                     {
-                      "@type":["Thing","uav:projection"],
+                      "@type":["Thing","wot:projection"],
                       "id":"urn:{{{resource}}}","title":"Same title",
-                      "uav:scenario":"urn:scenario:generated-locals",
+                      "wot:scenario":"urn:scenario:generated-locals",
                       "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},"security":"nosec_sc",
-                      "uav:projects":[{
-                        "uav:sourceName":"unused",
+                      "wot:projects":[{
+                        "wot:sourceName":"unused",
                         "href":"urn:wot:thingdescriptions/unused-count-source",
-                        "type":"application/td+json","uav:selectAll":false
+                        "type":"application/td+json","wot:selectAll":false
                       }],
                       "properties":{"local":{"type":"number","forms":[{"href":"https://example.test/local"}]}}
                     }
@@ -341,16 +341,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/",
                      "tm":"https://www.w3.org/2019/wot/tm#"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
+                  "@type":["{{{rootType}}}","wot:projection"],
                   "id":"urn:projection:mixed","title":"Mixed projection",
-                  "uav:scenario":"urn:scenario:mixed",
+                  "wot:scenario":"urn:scenario:mixed",
                   "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
                   "security":"nosec_sc",
-                  "uav:projects":[{
-                    "uav:sourceName":"source",
+                  "wot:projects":[{
+                    "wot:sourceName":"source",
                     "href":"{{{sourceUri}}}",
                     "type":"{{{contentType}}}",
-                    "uav:selectAll":true
+                    "wot:selectAll":true
                   }],
                   "{{{affordanceMap}}}":{
                     "localOnly":{

@@ -4,62 +4,63 @@
     {
       "tm": "https://www.w3.org/2019/wot/tm#",
       "ua": "http://opcfoundation.org/UA/",
-      "uav": "http://opcfoundation.org/UA/WoT-Binding/"
+      "uav": "http://opcfoundation.org/UA/WoT-Binding/",
+      "wot": "http://opcfoundation.org/UA/WoT#"
     }
   ],
   "@type": [
     "Thing",
-    "uav:projection",
+    "wot:projection",
     "managementGroup"
   ],
   "actions": {
     "CavitationAcknowledge": {
-      "tm:ref": "pump2-members#/actions/CavitationAcknowledge"
+      "wot:ref": "pump2-members#/actions/CavitationAcknowledge"
     },
     "CavitationConfirm": {
-      "tm:ref": "pump2-members#/actions/CavitationConfirm"
+      "wot:ref": "pump2-members#/actions/CavitationConfirm"
     },
     "MotorOverheatAcknowledge": {
-      "tm:ref": "pump2-members#/actions/MotorOverheatAcknowledge"
+      "wot:ref": "pump2-members#/actions/MotorOverheatAcknowledge"
     },
     "MotorOverheatConfirm": {
-      "tm:ref": "pump2-members#/actions/MotorOverheatConfirm"
+      "wot:ref": "pump2-members#/actions/MotorOverheatConfirm"
     },
     "SourceAReset": {
-      "tm:ref": "pump2-members#/actions/SourceAReset"
+      "wot:ref": "pump2-members#/actions/SourceAReset"
     },
     "SourceAStart": {
-      "tm:ref": "pump2-members#/actions/SourceAStart"
+      "wot:ref": "pump2-members#/actions/SourceAStart"
     },
     "SourceAStop": {
-      "tm:ref": "pump2-members#/actions/SourceAStop"
+      "wot:ref": "pump2-members#/actions/SourceAStop"
     },
     "SourceBReset": {
-      "tm:ref": "pump2-members#/actions/SourceBReset"
+      "wot:ref": "pump2-members#/actions/SourceBReset"
     },
     "SourceBStart": {
-      "tm:ref": "pump2-members#/actions/SourceBStart"
+      "wot:ref": "pump2-members#/actions/SourceBStart"
     },
     "SourceBStop": {
-      "tm:ref": "pump2-members#/actions/SourceBStop"
+      "wot:ref": "pump2-members#/actions/SourceBStop"
     }
   },
   "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "events": {
     "CavitationAlarm": {
-      "tm:ref": "pump2-members#/events/CavitationAlarm"
+      "wot:ref": "pump2-members#/events/CavitationAlarm"
     },
     "MotorOverheatAlarm": {
-      "tm:ref": "pump2-members#/events/MotorOverheatAlarm"
+      "wot:ref": "pump2-members#/events/MotorOverheatAlarm"
     }
   },
   "id": "urn:opcfoundation.org:UA:WotAggregation:Asset:Pump2:Management",
   "properties": {
     "SourceARunning": {
-      "tm:ref": "pump2-members#/properties/SourceARunning"
+      "wot:ref": "pump2-members#/properties/SourceARunning"
     },
     "SourceBRunning": {
-      "tm:ref": "pump2-members#/properties/SourceBRunning"
+      "wot:ref": "pump2-members#/properties/SourceBRunning"
     }
   },
   "security": "nosec_sc",
@@ -69,13 +70,13 @@
     }
   },
   "title": "Management",
-  "uav:projects": [
+  "wot:projects": [
     {
       "href": "pump2-members",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "pump2-members"
+      "wot:routing": "source",
+      "wot:sourceName": "pump2-members"
     }
   ],
-  "uav:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
+  "wot:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
 }

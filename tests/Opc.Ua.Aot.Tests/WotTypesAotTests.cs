@@ -87,15 +87,15 @@ namespace Opc.Ua.Aot.Tests
 
             await Assert.That(result.Success).IsTrue();
             JsonElement member = view!.Properties["snapshot"].GetProperty("properties").GetProperty("state");
-            await Assert.That(member.GetProperty("uav:resolvedFrom").GetString())
+            await Assert.That(member.GetProperty("wot:resolvedFrom").GetString())
                 .IsEqualTo(SourceLocation + "#/properties/original~1state~0%25");
             await Assert.That(member.GetProperty("type").GetString()).IsEqualTo("string");
             await Assert.That(member.TryGetProperty("const", out _)).IsFalse();
             JsonElement links = view.RootElement.GetProperty("links");
             await Assert.That(links.GetArrayLength()).IsEqualTo(1);
-            await Assert.That(links[0].GetProperty("rel").GetString()).IsEqualTo("uav:resolvedSource");
+            await Assert.That(links[0].GetProperty("rel").GetString()).IsEqualTo("wot:resolvedSource");
             await Assert.That(links[0].GetProperty("href").GetString()).IsEqualTo(SourceLocation);
-            await Assert.That(links[0].GetProperty("uav:sourceDigest").GetString()).IsEqualTo(digest);
+            await Assert.That(links[0].GetProperty("wot:sourceDigest").GetString()).IsEqualTo(digest);
             await Assert.That(plan.Utf8Json.Span.SequenceEqual(planBytes)).IsTrue();
             await Assert.That(providers.Calls).IsEqualTo(0);
         }
@@ -149,19 +149,19 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(result.Success).IsTrue();
             JsonElement snapshot = view!.Properties["snapshot"];
             JsonElement field = snapshot.GetProperty("properties").GetProperty("state");
-            await Assert.That(field.GetProperty("uav:resolvedFrom").GetString())
+            await Assert.That(field.GetProperty("wot:resolvedFrom").GetString())
                 .IsEqualTo(NestedLeafLocation + "#/properties/original~1state~0%25");
-            await Assert.That(field.TryGetProperty("tm:ref", out _)).IsFalse();
-            await Assert.That(field.TryGetProperty("uav:sourceProperty", out _)).IsFalse();
+            await Assert.That(field.TryGetProperty("wot:ref", out _)).IsFalse();
+            await Assert.That(field.TryGetProperty("wot:sourceProperty", out _)).IsFalse();
             await Assert.That(snapshot.GetProperty("forms")[0].GetProperty("href").GetString())
                 .IsEqualTo("https://host.invalid/views/snapshot");
             JsonElement links = view.RootElement.GetProperty("links");
             await Assert.That(links.GetArrayLength()).IsEqualTo(2);
             await Assert.That(links[0].GetProperty("href").GetString()).IsEqualTo(SourceLocation);
-            await Assert.That(links[0].GetProperty("uav:sourceDigest").GetString())
+            await Assert.That(links[0].GetProperty("wot:sourceDigest").GetString())
                 .IsEqualTo(capture.IntermediateDigest);
             await Assert.That(links[1].GetProperty("href").GetString()).IsEqualTo(NestedLeafLocation);
-            await Assert.That(links[1].GetProperty("uav:sourceDigest").GetString()).IsEqualTo(capture.LeafDigest);
+            await Assert.That(links[1].GetProperty("wot:sourceDigest").GetString()).IsEqualTo(capture.LeafDigest);
             await Assert.That(providers.Calls).IsEqualTo(0);
         }
 
@@ -206,7 +206,7 @@ namespace Opc.Ua.Aot.Tests
             WotCapturedProjectionSource intermediate = CreateCapture(
                 CreateNestedCapturedPlan(source, leafDigest), SourceLocation, out string intermediateDigest);
             JsonObject projection = CreateCapturedProjection();
-            projection["uav:projects"]![0]!["uav:sourceDigest"] = intermediateDigest;
+            projection["wot:projects"]![0]!["wot:sourceDigest"] = intermediateDigest;
             return (Encoding.UTF8.GetBytes(projection.ToJsonString()), intermediate, leaf,
                 intermediateDigest, leafDigest);
         }
@@ -226,13 +226,13 @@ namespace Opc.Ua.Aot.Tests
         private static (byte[] Source, byte[] Plan, string Digest, WotCapturedThingPin Pin) CreatePinnedCapture()
         {
             JsonObject source = CreateCapturedThing();
-            source["properties"]![SelectedName]!["uav:resolvedFrom"] =
+            source["properties"]![SelectedName]!["wot:resolvedFrom"] =
                 "./source.td.json#/properties/original~1state~0%25";
             byte[] bytes = CapturedThingBytes(source);
             byte[] hash = SHA256.HashData(bytes);
             string digest = "sha-256:" + Convert.ToHexStringLower(hash);
             JsonObject projection = CreateCapturedProjection();
-            projection["uav:projects"]![0]!["uav:sourceDigest"] = digest;
+            projection["wot:projects"]![0]!["wot:sourceDigest"] = digest;
             var pin = new WotCapturedThingPin(
                 "fixture-authority", SourceThingId, "7", WotSourceVersionProfile.Incremental,
                 Line, ByteString.From(hash.AsSpan()));

@@ -240,7 +240,7 @@ namespace Opc.Ua.Types.Tests.Wot
             plan.Remove("properties");
             plan[collection] = new JsonObject
             {
-                ["reading"] = new JsonObject { ["tm:ref"] = SourceHref + "#/" + collection + "/Value" }
+                ["reading"] = new JsonObject { ["wot:ref"] = SourceHref + "#/" + collection + "/Value" }
             };
             string sourceJson = source.ToJsonString().Replace(
                 "\"literal-placeholder\"", literal, StringComparison.Ordinal);
@@ -252,7 +252,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             JsonElement actual = view.RootElement.GetProperty(collection).GetProperty("reading");
             Assert.That(actual.GetProperty(member).GetRawText(), Is.EqualTo(literal));
-            Assert.That(actual.GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(actual.GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/" + collection + "/Value"));
         }
 
@@ -275,7 +275,7 @@ namespace Opc.Ua.Types.Tests.Wot
             other["uav:dataTypeDefinition"] = new JsonObject { ["@id"] = "urn:dtd:Other" };
             source["properties"]!["Other"] = other;
             JsonObject plan = DataTypePlan();
-            plan["properties"]!["another"] = new JsonObject { ["tm:ref"] = SourceHref + "#/properties/Other" };
+            plan["properties"]!["another"] = new JsonObject { ["wot:ref"] = SourceHref + "#/properties/Other" };
             const string firstLiteral = """{ "https://vendor.test/first": "\u0041" }""";
             const string secondLiteral = """{"https://vendor.test/second": [1.00,2e0]}""";
             string sourceJson = source.ToJsonString()

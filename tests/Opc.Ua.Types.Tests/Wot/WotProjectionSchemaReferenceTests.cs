@@ -141,7 +141,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 ["forms"] = Forms("other")
             };
             JsonObject plan = Plan();
-            plan["properties"]!["renamed"] = new JsonObject { ["tm:ref"] = SourceHref + "#/properties/Other" };
+            plan["properties"]!["renamed"] = new JsonObject { ["wot:ref"] = SourceHref + "#/properties/Other" };
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, source).ConfigureAwait(false);
             using WotDocument view = result.Value.Required();
@@ -211,11 +211,11 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject plan = Plan();
             plan["actions"] = new JsonObject
             {
-                ["calculateReading"] = new JsonObject { ["tm:ref"] = SourceHref + "#/actions/calculate" }
+                ["calculateReading"] = new JsonObject { ["wot:ref"] = SourceHref + "#/actions/calculate" }
             };
             plan["events"] = new JsonObject
             {
-                ["readingChanged"] = new JsonObject { ["tm:ref"] = SourceHref + "#/events/changed" }
+                ["readingChanged"] = new JsonObject { ["wot:ref"] = SourceHref + "#/events/changed" }
             };
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, source).ConfigureAwait(false);
@@ -425,7 +425,7 @@ namespace Opc.Ua.Types.Tests.Wot
             });
             if (hostForms)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = forms;
             }
             else
@@ -488,7 +488,7 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private static async Task<WotConversionResult<WotDocument>> ResolveAsync(
-            string plan, string source, WotNodeSetConverterOptions? options = null)
+            string plan, string source, WotNodeSetConverterOptions? options = null, int expectedSourceCalls = 1)
         {
             var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
             documents.Setup(resolver => resolver.ResolveThingAsync(
@@ -498,7 +498,8 @@ namespace Opc.Ua.Types.Tests.Wot
             var resolver = new WotProjectionResolver(documents.Object, options);
             WotConversionResult<WotDocument> result = await resolver.ResolveAsync(document).ConfigureAwait(false);
             documents.Verify(value => value.ResolveThingAsync(
-                SourceHref, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
+                SourceHref, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedSourceCalls));
             documents.VerifyNoOtherCalls();
             return result;
         }
@@ -508,20 +509,20 @@ namespace Opc.Ua.Types.Tests.Wot
             return new JsonObject
             {
                 ["@context"] = "https://www.w3.org/2022/wot/td/v1.1",
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["title"] = "Projection",
-                ["uav:scenario"] = "urn:scenario:schema",
+                ["wot:scenario"] = "urn:scenario:schema",
                 ["security"] = "none",
                 ["securityDefinitions"] = SecurityDefinitions(),
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "p",
+                    ["wot:sourceName"] = "p",
                     ["href"] = SourceHref,
                     ["type"] = "application/td+json"
                 }),
                 ["properties"] = new JsonObject
                 {
-                    ["reading"] = new JsonObject { ["tm:ref"] = SourceHref + "#/properties/Value" }
+                    ["reading"] = new JsonObject { ["wot:ref"] = SourceHref + "#/properties/Value" }
                 }
             };
         }

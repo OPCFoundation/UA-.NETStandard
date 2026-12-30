@@ -427,7 +427,8 @@ namespace Opc.Ua.Wot
                 return ContextTermState.Defined;
             }
             if ((context.ValueKind == JsonValueKind.String &&
-                    context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.BindingContext)) ||
+                    context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.CommonContext or
+                        WotVocabulary.BindingContext)) ||
                 (context.ValueKind == JsonValueKind.Object && context.TryGetProperty("@import", out _)))
             {
                 return ContextTermState.Unknown;
@@ -510,6 +511,7 @@ namespace Opc.Ua.Wot
             {
                 "ua" => WotVocabulary.OpcUaNamespace,
                 "uav" => WotVocabulary.VocabularyNamespace,
+                "wot" => WotVocabulary.CommonNamespace,
                 _ => string.Empty
             };
         }
@@ -520,7 +522,7 @@ namespace Opc.Ua.Wot
             out JsonElement definition)
         {
             if (context.ValueKind == JsonValueKind.String &&
-                context.GetString() == WotVocabulary.WotContext &&
+                context.GetString() is WotVocabulary.WotContext or WotVocabulary.CommonContext &&
                 s_tdScopedTerms.TryGetProperty(term, out definition))
             {
                 return true;

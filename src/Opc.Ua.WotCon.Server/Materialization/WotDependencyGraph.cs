@@ -885,7 +885,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 using var document = JsonDocument.Parse(content, new JsonDocumentOptions { MaxDepth = maxJsonDepth });
                 JsonElement root = document.RootElement;
-                if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("uav:projects", out _))
+                if (root.ValueKind != JsonValueKind.Object || root.TryGetProperty("wot:projects", out _))
                 {
                     return;
                 }
@@ -971,7 +971,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 adjacency[member.Xid] = [];
                 if (edges.TryGetValue(member.Xid, out List<WotDependency>? outgoing) &&
-                    outgoing.Exists(edge => edge.RefType == "uav:projects"))
+                    outgoing.Exists(edge => edge.RefType == "wot:projects"))
                 {
                     projections.Add(member.Xid);
                 }
@@ -1252,7 +1252,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             int fragment = href.IndexOf('#', StringComparison.Ordinal);
             return fragment >= 0 && fragment + 1 < href.Length &&
-                relation is "tm:ref" or EventTypeRefType or EventSelectClauseRefType &&
+                relation is "tm:ref" or "wot:ref" or EventTypeRefType or EventSelectClauseRefType &&
                 (fragment == 0 || target?.Xid == source.Xid);
         }
 
@@ -1402,10 +1402,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private static void CollectProjects(
             JsonElement root, List<(string, string)> references)
         {
-            // A projection document depends on every document its uav:projects
+            // A projection document depends on every document its wot:projects
             // manifest names, so the closure includes the sources and a cyclic
             // projection graph is rejected during dependency resolution.
-            if (!root.TryGetProperty("uav:projects", out JsonElement projects) ||
+            if (!root.TryGetProperty("wot:projects", out JsonElement projects) ||
                 projects.ValueKind != JsonValueKind.Array)
             {
                 return;
@@ -1416,7 +1416,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     entry.TryGetProperty("href", out JsonElement href) &&
                     href.ValueKind == JsonValueKind.String)
                 {
-                    references.Add((href.GetString() ?? string.Empty, "uav:projects"));
+                    references.Add((href.GetString() ?? string.Empty, "wot:projects"));
                 }
             }
         }

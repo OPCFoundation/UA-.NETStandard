@@ -257,6 +257,18 @@ def compare_editions(previous_data, old_pins, current_pins, entries, transition)
         for method, replacement in changes.items():
             require(method in originals and replacement not in originals, f"{key}: invalid test replacement")
             originals[method]["method"] = replacement
+    for key, changes in transition.get("variantReplacements", {}).items():
+        require(key in revised, f"{key}: unchanged procedure cannot retire variants")
+        originals = {test["method"]: test for test in previous[key]["tests"]}
+        for method, mapping in changes.items():
+            test = originals[method]
+            require(set(test["variants"]) == mapping.keys(), f"{key}: incomplete variant crosswalk")
+            retained = [name for name in mapping.values() if name is not None]
+            require(retained and len(retained) == len(set(retained)), f"{key}: ambiguous variant crosswalk")
+            if len(retained) != len(mapping):
+                require(transition["retirementReasons"].get(method, "").strip(),
+                        f"{key}: missing retirement reason")
+            test["variants"] = retained
     compare(previous, entries, revised=revised, introduced=introduced)
 
 

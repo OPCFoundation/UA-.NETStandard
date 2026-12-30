@@ -55,13 +55,13 @@ namespace Opc.Ua.Wot
     }
 
     /// <summary>
-    /// One predicate filter of a source's <c>uav:select</c> array.
+    /// One predicate filter of a source's <c>wot:select</c> array.
     /// </summary>
     /// <remarks>
     /// See OPC 10101-2. The constraints within one filter are
     /// conjunctive and the filters of a source are disjunctive. The predicate
-    /// set is deliberately closed - only affordance kind, semantic identifier
-    /// and type tokens - so that a filter is decidable by inspection and two
+    /// set is deliberately closed - only affordance kind and type tokens -
+    /// so that a filter is decidable by inspection and two
     /// implementations cannot disagree about what it selects.
     /// </remarks>
     public sealed class WotProjectionFilter
@@ -71,12 +71,6 @@ namespace Opc.Ua.Wot
         /// <see cref="WotAffordanceKind.Any"/> when it does not constrain it.
         /// </summary>
         public WotAffordanceKind AffordanceKind { get; init; } = WotAffordanceKind.Any;
-
-        /// <summary>
-        /// Gets the semantic identifier an affordance must carry, or
-        /// <c>null</c> when the filter does not constrain it.
-        /// </summary>
-        public string? SemanticId { get; init; }
 
         /// <summary>
         /// Gets the type tokens an affordance must carry.
@@ -93,7 +87,7 @@ namespace Opc.Ua.Wot
     }
 
     /// <summary>
-    /// One entry of a projection document's <c>uav:projects</c> manifest.
+    /// One entry of a projection document's <c>wot:projects</c> manifest.
     /// </summary>
     /// <remarks>
     /// See OPC 10101-2. A source names a document the view is
@@ -115,7 +109,7 @@ namespace Opc.Ua.Wot
 
         /// <summary>
         /// Gets the source document URI as authored. Resolution retains this
-        /// spelling while resolving retrieval against the projection's base.
+        /// spelling while resolving retrieval against the plan's document location.
         /// </summary>
         public string Href { get; init; } = string.Empty;
 
@@ -158,7 +152,7 @@ namespace Opc.Ua.Wot
     /// </summary>
     /// <remarks>
     /// See OPC 10101-2. An enumerated selection names exactly one
-    /// affordance through <c>tm:ref</c> and is the only form that can annotate
+    /// affordance through <c>wot:ref</c> and is the only form that can annotate
     /// the definition it selects.
     /// </remarks>
     public sealed class WotProjectionReference
@@ -174,15 +168,20 @@ namespace Opc.Ua.Wot
         public string Name { get; init; } = string.Empty;
 
         /// <summary>
-        /// Gets the <c>tm:ref</c> value exactly as authored.
+        /// Gets the <c>wot:ref</c> value exactly as authored.
         /// </summary>
         public string Reference { get; init; } = string.Empty;
 
         /// <summary>
-        /// Gets the members written alongside <c>tm:ref</c>, which override the
+        /// Gets the members written alongside <c>wot:ref</c>, which override the
         /// referenced definition when the view is resolved.
         /// </summary>
         public JsonElement Annotations { get; init; }
+
+        /// <summary>
+        /// Gets the decoded, validated RFC 6901 pointer from the selector's URI fragment.
+        /// </summary>
+        internal string Pointer { get; init; } = string.Empty;
     }
 
     /// <summary>

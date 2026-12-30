@@ -605,20 +605,20 @@ namespace Opc.Ua.Types.Tests.Wot
                 {
                     projects.Append(',');
                 }
-                projects.Append("{\"uav:sourceName\":\"").Append(name)
+                projects.Append("{\"wot:sourceName\":\"").Append(name)
                     .Append("\",\"href\":\"").Append(href)
-                    .Append("\",\"type\":\"application/td+json\",\"uav:routing\":\"source\"," +
-                        "\"uav:selectAll\":true}");
+                    .Append("\",\"type\":\"application/td+json\",\"wot:routing\":\"source\"," +
+                        "\"wot:selectAll\":true}");
             }
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"tm\":\"https://www.w3.org/2019/wot/tm#\"}]," +
-                "\"@type\":[\"Thing\",\"uav:projection\"]," +
+                "\"@type\":[\"Thing\",\"wot:projection\"]," +
                 "\"id\":\"urn:view\",\"title\":\"View\"," +
-                "\"uav:scenario\":\"http://example.com/scenario/View\"," +
+                "\"wot:scenario\":\"http://example.com/scenario/View\"," +
                 "\"securityDefinitions\":{" + securityDefinitions + "}," +
                 "\"security\":\"" + security + "\"," +
-                "\"uav:projects\":[" + projects + "]}";
+                "\"wot:projects\":[" + projects + "]}";
         }
 
         private static string Source(string id, string scheme, string definition, string property)

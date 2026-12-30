@@ -158,7 +158,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("{\"@type\":\"Thing\",\"properties\":{\"z\":{}}}", WotDiagnosticCode.ValidationError, "")]
         [TestCase("{\"@type\":\"tm:ThingModel\",\"properties\":{\"z\":{},\"z\":{}}}",
             WotDiagnosticCode.ValidationError, "/0")]
-        [TestCase("{\"@type\":[\"tm:ThingModel\",\"uav:projection\"],\"properties\":{\"z\":{}}}",
+        [TestCase("{\"@type\":[\"tm:ThingModel\",\"wot:projection\"],\"properties\":{\"z\":{}}}",
             WotDiagnosticCode.ValidationError, "")]
         [TestCase("{", WotDiagnosticCode.MalformedJson, "")]
         public void PinnedBytesMustDescribeAnUnambiguousModel(string parent, WotDiagnosticCode code, string suffix)

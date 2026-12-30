@@ -55,7 +55,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     {
                         ["type"] = "string",
                         ["const"] = "OK",
-                        ["uav:resolvedFrom"] = scenario == "foreignOrigin" ? "https://other.invalid/td#" + pointer
+                        ["wot:resolvedFrom"] = scenario == "foreignOrigin" ? "https://other.invalid/td#" + pointer
                             : "#" + pointer
                     },
                     ["original/reading~%"] = new JsonObject { ["type"] = "string", ["const"] = "OK" }
@@ -78,15 +78,15 @@ namespace Opc.Ua.Types.Tests.Wot
                 location, pin, pin, WotResolverResult.FromBytes(supplied, "application/td+json"));
             var entry = new JsonObject
             {
-                ["uav:sourceName"] = "sensor",
+                ["wot:sourceName"] = "sensor",
                 ["href"] = location,
                 ["type"] = "application/td+json",
-                ["uav:sourceDigest"] = scenario == "wrongManifestPin" ? "sha-256:" + new string('0', 64) : pinned,
-                ["uav:minVersion"] = scenario == "semver" ? "1.2.0" : "6"
+                ["wot:sourceDigest"] = scenario == "wrongManifestPin" ? "sha-256:" + new string('0', 64) : pinned,
+                ["wot:minVersion"] = scenario == "semver" ? "1.2.0" : "6"
             };
             if (requiredLine is not null)
             {
-                entry["uav:compatibilityLine"] = requiredLine;
+                entry["wot:compatibilityLine"] = requiredLine;
             }
             JsonObject plan = DirectPlan(entry);
             if (scenario == "wrongType")
@@ -136,18 +136,18 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             WotDocument resolved = view.Required();
-            Assert.That(resolved.RootElement.TryGetProperty("uav:projects", out _), Is.False);
-            Assert.That(resolved.TypeTokens, Does.Not.Contain("uav:projection"));
+            Assert.That(resolved.RootElement.TryGetProperty("wot:projects", out _), Is.False);
+            Assert.That(resolved.TypeTokens, Does.Not.Contain("wot:projection"));
             JsonElement snapshot = resolved.Properties["snapshot"];
             JsonElement member = snapshot.GetProperty("properties").GetProperty("state");
-            Assert.That(member.TryGetProperty("uav:sourceProperty", out _), Is.False);
-            Assert.That(member.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(location + "#" + pointer));
+            Assert.That(member.TryGetProperty("wot:sourceProperty", out _), Is.False);
+            Assert.That(member.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo(location + "#" + pointer));
             Assert.That(snapshot.GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo("https://host.invalid/views/snapshot"));
             JsonElement link = resolved.Links.Single();
-            Assert.That(link.GetProperty("rel").GetString(), Is.EqualTo("uav:resolvedSource"));
+            Assert.That(link.GetProperty("rel").GetString(), Is.EqualTo("wot:resolvedSource"));
             Assert.That(link.GetProperty("href").GetString(), Is.EqualTo(location));
-            Assert.That(link.GetProperty("uav:sourceDigest").GetString(), Is.EqualTo(pinned));
+            Assert.That(link.GetProperty("wot:sourceDigest").GetString(), Is.EqualTo(pinned));
         }
 
         /// <summary>
@@ -184,14 +184,14 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             JsonObject leaf = ScalarThing("urn:fixture:nested-leaf");
             leaf["base"] = "https://not-the-document-base.invalid/live/";
-            leaf["properties"]!["reading"]!["uav:resolvedFrom"] = "#" + pointer;
+            leaf["properties"]!["reading"]!["wot:resolvedFrom"] = "#" + pointer;
             leaf["properties"]!["original/reading~%"] = leaf["properties"]!["reading"]!.DeepClone();
-            leaf["properties"]!["original/reading~%"]!.AsObject().Remove("uav:resolvedFrom");
+            leaf["properties"]!["original/reading~%"]!.AsObject().Remove("wot:resolvedFrom");
             leaf["links"] = new JsonArray(new JsonObject
             {
-                ["rel"] = "uav:resolvedSource",
+                ["rel"] = "wot:resolvedSource",
                 ["href"] = "../archive/./revision.json",
-                ["uav:sourceDigest"] = scenario == "wrongRetainedPin"
+                ["wot:sourceDigest"] = scenario == "wrongRetainedPin"
                     ? "sha-256:" + new string('0', 64) : replayDigest
             });
             captures.Add(Capture(leafUri, leaf, out string leafDigest));
@@ -201,42 +201,42 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject unused = ScalarThing("urn:fixture:unused");
             unused["links"] = new JsonArray(new JsonObject
             {
-                ["rel"] = "uav:resolvedSource", ["href"] = "./unavailable.json", ["uav:sourceDigest"] = replayDigest
+                ["rel"] = "wot:resolvedSource", ["href"] = "./unavailable.json", ["wot:sourceDigest"] = replayDigest
             });
             captures.Add(Capture(unusedUri, unused, out string unusedDigest));
             const string cycleHref = "./selected.json";
             bool cycle = scenario == "selectedCycle";
             string selectedHref = cycle ? cycleHref : "../catalog/leaf.json";
             JsonObject nested = ScalarThing("urn:fixture:nested");
-            nested["@type"] = new JsonArray("Thing", "uav:projection");
-            nested["uav:scenario"] = "urn:fixture:nested";
-            nested["uav:projects"] = new JsonArray(
+            nested["@type"] = new JsonArray("Thing", "wot:projection");
+            nested["wot:scenario"] = "urn:fixture:nested";
+            nested["wot:projects"] = new JsonArray(
                 Manifest("leaf", selectedHref, leafDigest),
                 Manifest("other", "../catalog/other.json", otherDigest),
                 Manifest("unusedSelf", cycleHref, null),
                 Manifest("unused", "../catalog/unused.json", unusedDigest));
             if (cycle)
             {
-                ((JsonArray)nested["uav:projects"]!).RemoveAt(2);
+                ((JsonArray)nested["wot:projects"]!).RemoveAt(2);
                 captures.RemoveAt(captures.FindIndex(capture => capture.Location == leafUri));
             }
             nested["properties"] = new JsonObject
             {
-                ["reading"] = new JsonObject { ["tm:ref"] = selectedHref + "#/properties/reading" },
-                ["trimmed"] = new JsonObject { ["tm:ref"] = "../catalog/other.json#/properties/reading" }
+                ["reading"] = new JsonObject { ["wot:ref"] = selectedHref + "#/properties/reading" },
+                ["trimmed"] = new JsonObject { ["wot:ref"] = "../catalog/other.json#/properties/reading" }
             };
             captures.Add(Capture(nestedUri, nested, out string nestedDigest));
 
             var dormant = (JsonObject)nested.DeepClone();
             dormant["id"] = "urn:fixture:dormant";
-            dormant["uav:projects"] = new JsonArray(Manifest("cycle", "./dormant.json", null));
+            dormant["wot:projects"] = new JsonArray(Manifest("cycle", "./dormant.json", null));
             dormant["properties"] = new JsonObject
             {
-                ["reading"] = new JsonObject { ["tm:ref"] = "./dormant.json#/properties/reading" }
+                ["reading"] = new JsonObject { ["wot:ref"] = "./dormant.json#/properties/reading" }
             };
             captures.Add(Capture(dormantUri, dormant, out string dormantDigest));
             JsonObject plan = DirectPlan(Manifest("sensor", nestedUri, nestedDigest));
-            ((JsonArray)plan["uav:projects"]!).Add(Manifest("unused", dormantUri, dormantDigest));
+            ((JsonArray)plan["wot:projects"]!).Add(Manifest("unused", dormantUri, dormantDigest));
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(plan.ToJsonString()));
             var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
             var forms = new Mock<IWotProjectionFormProvider>(MockBehavior.Strict);
@@ -271,15 +271,15 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonElement fields = resolved.Properties["snapshot"].GetProperty("properties");
             JsonProperty member = fields.EnumerateObject().Single();
             Assert.That(member.Name, Is.EqualTo("state"));
-            Assert.That(member.Value.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(leafUri + "#" + pointer));
+            Assert.That(member.Value.GetProperty("wot:resolvedFrom").GetString(), Is.EqualTo(leafUri + "#" + pointer));
             Assert.That(resolved.Links.Select(link =>
                 (link.GetProperty("rel").GetString(), link.GetProperty("href").GetString(),
-                    link.GetProperty("uav:sourceDigest").GetString())), Is.EquivalentTo(new[]
+                    link.GetProperty("wot:sourceDigest").GetString())), Is.EquivalentTo(new[]
                 {
-                    ("uav:resolvedSource", nestedUri, nestedDigest),
-                    ("uav:resolvedSource", leafUri, leafDigest),
-                    ("uav:resolvedSource", otherUri, otherDigest),
-                    ("uav:resolvedSource", retainedUri, replayDigest)
+                    ("wot:resolvedSource", nestedUri, nestedDigest),
+                    ("wot:resolvedSource", leafUri, leafDigest),
+                    ("wot:resolvedSource", otherUri, otherDigest),
+                    ("wot:resolvedSource", retainedUri, replayDigest)
                 }));
         }
 
@@ -288,27 +288,27 @@ namespace Opc.Ua.Types.Tests.Wot
             return new JsonObject
             {
                 ["@context"] = Context(),
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["title"] = "Captured view",
                 ["base"] = "https://host.invalid/views/",
                 ["security"] = "anonymous",
                 ["securityDefinitions"] = Security(),
-                ["uav:scenario"] = "urn:fixture:direct",
-                ["uav:projects"] = new JsonArray(entry),
+                ["wot:scenario"] = "urn:fixture:direct",
+                ["wot:projects"] = new JsonArray(entry),
                 ["properties"] = new JsonObject
                 {
                     ["snapshot"] = new JsonObject
                     {
                         ["type"] = "object",
                         ["readOnly"] = true,
-                        ["uav:sourceName"] = "sensor",
+                        ["wot:sourceName"] = "sensor",
                         ["required"] = new JsonArray("state"),
                         ["properties"] = new JsonObject
                         {
                             ["state"] = new JsonObject
                             {
                                 ["type"] = "string",
-                                ["uav:sourceProperty"] = "/properties/reading"
+                                ["wot:sourceProperty"] = "/properties/reading"
                             }
                         },
                         ["forms"] = new JsonArray(new JsonObject
@@ -340,12 +340,12 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             var entry = new JsonObject
             {
-                ["uav:sourceName"] = alias, ["href"] = href, ["type"] = "application/td+json",
-                ["uav:compatibilityLine"] = CaptureLine
+                ["wot:sourceName"] = alias, ["href"] = href, ["type"] = "application/td+json",
+                ["wot:compatibilityLine"] = CaptureLine
             };
             if (digest is not null)
             {
-                entry["uav:sourceDigest"] = digest;
+                entry["wot:sourceDigest"] = digest;
             }
             return entry;
         }
@@ -376,7 +376,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static JsonArray Context()
         {
             return new JsonArray(WotVocabulary.WotContext,
-                new JsonObject { ["uav"] = WotVocabulary.VocabularyNamespace });
+                new JsonObject { ["wot"] = WotVocabulary.CommonNamespace });
         }
 
         private static JsonObject Security()
