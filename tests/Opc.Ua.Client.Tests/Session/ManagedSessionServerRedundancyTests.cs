@@ -1276,7 +1276,8 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                // SessionCreated runs before the CreateSession response. A timer can fire after Open completes.
+                set.Backup.OnSessionCreated(cancel.Cancel);
             }
             try
             {

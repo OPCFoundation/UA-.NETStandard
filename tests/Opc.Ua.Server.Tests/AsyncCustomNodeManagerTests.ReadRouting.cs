@@ -124,6 +124,7 @@ namespace Opc.Ua.Server.Tests
         /// attributes of the node once; the node is read again after another node.
         /// </summary>
         [Test]
+        [NonParallelizable] // A grant change in another test invalidates an in-progress permission cache fill.
         public async Task ConsecutiveReadsOfANodeReadItsPermissionsOnceAsync()
         {
             (MasterNodeManager dispatcher, ITestNodeManager manager, ISession session) =
