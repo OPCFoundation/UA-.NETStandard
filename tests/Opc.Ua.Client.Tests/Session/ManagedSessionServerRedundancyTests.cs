@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -13,6 +14,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Bindings;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Server;
@@ -1246,7 +1248,7 @@ namespace Opc.Ua.Client.Tests
 
         /// <summary>
         /// Cancelling a recreate without a channel manager during Open or while closing the
-        /// previous session does not wait for the previous Server to answer the close request.
+        /// previous session still attempts to close it without waiting for the previous Server to answer.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
@@ -1278,6 +1280,26 @@ namespace Opc.Ua.Client.Tests
                 // SessionCreated runs before the CreateSession response. A timer can fire after Open completes.
                 set.Backup.OnSessionCreated(cancel.Cancel);
             }
+            ActivitySource sessionSource = set.Telemetry.GetActivitySource(typeof(Session).Assembly);
+            ActivitySource transportSource = set.Telemetry.GetActivitySource(typeof(ClientRequestActivity).Assembly);
+            var closeAttempted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var listener = new ActivityListener
+            {
+                ShouldListenTo = source => source == sessionSource || source == transportSource,
+                Sample = (ref _) => ActivitySamplingResult.AllData,
+                ActivityStarted = activity =>
+                {
+                    // The transport starts this activity before checking cancellation.
+                    // Closing the replacement belongs to OpenCoreAsync, not directly to the recreate.
+                    if (activity.Source == transportSource &&
+                        activity.Parent?.OperationName == "RecreateInPlaceCoreAsync" &&
+                        activity.GetTagItem(ClientRequestActivity.ServiceTag) is "CloseSession")
+                    {
+                        closeAttempted.TrySetResult(true);
+                    }
+                }
+            };
+            ActivitySource.AddActivityListener(listener);
             try
             {
                 Task recreate = inner.RecreateInPlaceAsync(
@@ -1302,6 +1324,8 @@ namespace Opc.Ua.Client.Tests
                 Assert.That(cancel.IsCancellationRequested, Is.True);
                 Assert.That(recreate.Status == TaskStatus.RanToCompletion, Is.EqualTo(!duringOpen));
                 _ = recreate.Exception;
+                Assert.That(closeAttempted.Task.IsCompleted, Is.True,
+                    "The client must attempt to close the previous session.");
             }
             finally
             {
