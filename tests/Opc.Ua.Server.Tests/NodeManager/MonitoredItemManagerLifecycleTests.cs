@@ -1926,15 +1926,19 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// A failed node deletion does not restore a released item the client deleted meanwhile.
-        /// It restores the other items and reports the deletion failure only.
+        /// It restores the other items and reports the deletion failure only, also when the source
+        /// of the deleted item no longer validates.
         /// </summary>
-        [TestCase(ManagerPath.AsyncMonitoredNode, false)]
-        [TestCase(ManagerPath.AsyncMonitoredNode, true)]
-        [TestCase(ManagerPath.AsyncSamplingGroup, false)]
-        [TestCase(ManagerPath.AsyncSamplingGroup, true)]
+        [TestCase(ManagerPath.AsyncMonitoredNode, false, false)]
+        [TestCase(ManagerPath.AsyncMonitoredNode, true, false)]
+        [TestCase(ManagerPath.AsyncMonitoredNode, false, true)]
+        [TestCase(ManagerPath.AsyncSamplingGroup, false, false)]
+        [TestCase(ManagerPath.AsyncSamplingGroup, true, false)]
+        [TestCase(ManagerPath.AsyncSamplingGroup, false, true)]
         public async Task FailedNodeDeletionDoesNotRestoreItemsDeletedByTheClientAsync(
             ManagerPath path,
-            bool duringAdoption)
+            bool duringAdoption,
+            bool failValidation)
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(
                 out MonitoredItemQueueFactory queueFactory);
@@ -1971,10 +1975,11 @@ namespace Opc.Ua.Server.Tests
                     server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), value.NodeId, 2);
                 using EventMonitoredItem eventItem = CreateEventMonitoredItem(
                     server.Object, Mock.Of<IAsyncNodeManager>(), new NodeHandle(), events.NodeId, 3);
-                MonitoredItem valueLifecycle = valueItem;
-                MonitoredItem eventLifecycle = eventItem;
-                valueLifecycle.ReleaseSource();
-                eventLifecycle.ReleaseSource();
+                // Only a data item is validated when it is adopted.
+                MonitoredItem deletedItem = failValidation ? valueItem : eventItem;
+                MonitoredItem survivingItem = failValidation ? eventItem : valueItem;
+                deletedItem.ReleaseSource();
+                survivingItem.ReleaseSource();
                 Assert.That(ServiceResult.IsGood(
                     await owner.Lifecycle.AdoptSourceAsync(valueItem).ConfigureAwait(false)), Is.True);
                 Assert.That(ServiceResult.IsGood(
@@ -1992,9 +1997,13 @@ namespace Opc.Ua.Server.Tests
                     restoring = true;
                     if (!duringAdoption)
                     {
-                        // The subscription of the client gives up the released event item before the restoration.
+                        // The subscription of the client gives up the released item before the restoration.
                         clientDeleted = true;
-                        ((IMonitoredItemGenerationBinding)eventItem).UnbindSubscription(eventItem.SubscriptionCallback!);
+                        ((IMonitoredItemGenerationBinding)deletedItem).UnbindSubscription(deletedItem.SubscriptionCallback!);
+                    }
+                    if (failValidation)
+                    {
+                        owner.AsyncManager.MonitoringFilterStatusOverride = StatusCodes.BadCommunicationError;
                     }
                     throw deletionFailure;
                 });
@@ -2018,11 +2027,11 @@ namespace Opc.Ua.Server.Tests
                 {
                     Assert.That(clientDeleted, Is.True);
                     Assert.That(failure, Is.SameAs(deletionFailure));
-                    Assert.That(eventLifecycle.IsRemoved, Is.True);
-                    Assert.That(valueLifecycle.IsSourceUnavailable, Is.False);
-                    Assert.That(valueLifecycle.IsDeleted, Is.False);
-                    Assert.That(owner.Owns(valueItem.NodeManager), Is.True);
-                    Assert.That(owner.CaptureMonitoredItems(), Is.EqualTo(new[] { valueItem }));
+                    Assert.That(deletedItem.IsRemoved, Is.True);
+                    Assert.That(survivingItem.IsSourceUnavailable, Is.False);
+                    Assert.That(survivingItem.IsDeleted, Is.False);
+                    Assert.That(owner.Owns(survivingItem.NodeManager), Is.True);
+                    Assert.That(owner.CaptureMonitoredItems(), Is.EqualTo(new[] { survivingItem }));
                 }
             }
         }
