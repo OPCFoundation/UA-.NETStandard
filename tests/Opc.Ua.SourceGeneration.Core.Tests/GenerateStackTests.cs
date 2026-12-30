@@ -73,7 +73,8 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             Dictionary<string, string> generatedText = GenerateStack(
                 StackGenerationType.Models,
                 telemetry,
-                out _);
+                out _,
+                NodeStateFormat.Code);
             string nodeStates = generatedText.Single(pair =>
                 pair.Key.EndsWith(
                     "Opc.Ua.NodeStates.ex.g.cs",
@@ -305,7 +306,8 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
 #pragma warning restore NUnit1028 // The non-test method is public
             StackGenerationType generationType,
             ITelemetryContext telemetry,
-            out Dictionary<string, string> nonSourceCode)
+            out Dictionary<string, string> nonSourceCode,
+            NodeStateFormat nodeStateFormat = NodeStateFormat.Table)
         {
             // Generate
             var sw = Stopwatch.StartNew();
@@ -318,6 +320,7 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             Generators.GenerateStack(generationType, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = nodeStateFormat,
                     OmitFluentApi = true
                 });
             var generatedText = fileSystem.CreatedFiles

@@ -378,7 +378,8 @@ first endpoint discovery to an activated session.
 - **Server start.** The 2.0 sample server needs about 2.6 s to open its endpoint, against 0.7 s
   for 1.5.378, and its working set at that point is 24 to 44 MB larger. Private memory is
   lower (107 to 128 MB against 136 MB). This run does not break the start time down; it is
-  paid once per process.
+  paid once per process. The next version removes the largest part, see
+  [Next version (in development)](#next-version-in-development).
 - **Server CPU per session.** Creating and activating a session costs the server 9 % more CPU
   than in 1.5.378 without encryption (1.57 ms against 1.44 ms) and 38 % more with encryption
   (4.1 ms against 3.0 ms). The session rate is still slightly higher, because the 2.0 server
@@ -436,6 +437,37 @@ A servicing release with fixes and one performance change: cached permission ver
 kept when a session connects ([#5251](https://github.com/OPCFoundation/UA-.NETStandard/pull/5251)).
 Its numbers match 2.0.3 within the run-to-run spread. Measured from the `release/2.0` branch
 at `3c986806e`.
+
+### Next version (in development)
+
+The nodes of namespace 0 and of companion models are read from a table instead of being created
+by one generated method for each node. Almost all of the time to create the address space went
+into compiling these methods, each of which runs once.
+
+These numbers come from a minimal server with namespace 0 only
+([perf/SmallFootprint](../perf/SmallFootprint/README.md)), not from the comparison above, so compare
+only the two columns with each other. Both are the same source, built with
+`StackSourceGeneratorNodeStateFormat` set to `Code` and to `Table`. Medians of 9 alternating pairs,
+.NET 10, Windows 11:
+
+| | Code | Table |
+|---|--:|--:|
+| JIT: process start to first session | 3,702 ms | 2,184 ms |
+| JIT: CPU time up to the first session | 3,812 ms | 2,328 ms |
+| JIT: methods compiled | 23,631 | 16,681 |
+| JIT: working set | 139 MB | 123 MB |
+| ReadyToRun: working set | 117 MB | 107 MB |
+| NativeAOT: working set | 72 MB | 60 MB |
+| NativeAOT: private memory | 31 MB | 35 MB |
+| NativeAOT: executable | 53.0 MB | 38.8 MB |
+| `Opc.Ua.Core.Types.dll` | 12.7 MB | 8.9 MB |
+
+- The first session was faster in 9 of 9 pairs under the JIT, by 1.2 to 2.3 s. With ReadyToRun
+  (1,121 against 1,040 ms) and NativeAOT (331 against 323 ms) the difference is within the noise.
+- Creating an instance of a type at run time costs more once the code is compiled: 25 to 28
+  instead of 20 µs for an `ExclusiveLimitAlarmType` with 38 nodes, with 8 % more allocation. An
+  application that creates very many instances of the types of its own model can build this model
+  with `ModelSourceGeneratorNodeStateFormat` set to `Code`.
 
 ## On .NET 11
 

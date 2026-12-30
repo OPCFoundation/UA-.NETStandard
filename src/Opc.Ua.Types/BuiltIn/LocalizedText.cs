@@ -397,7 +397,7 @@ namespace Opc.Ua
             {
                 merged[kvp.Key] = kvp.Value;
             }
-            if (m_locale != null && m_text != null)
+            if (m_locale != null && m_text != null && !IsMultiLanguage)
             {
                 merged[m_locale] = m_text;
             }
