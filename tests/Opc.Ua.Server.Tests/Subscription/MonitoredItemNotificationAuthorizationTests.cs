@@ -106,6 +106,26 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A resend after the grants changed has no last value to repeat, so it publishes
+        /// nothing instead of an empty value, and the next value is reported.
+        /// </summary>
+        [Test]
+        public void ResendAfterGrantsChangePublishesNoEmptyValue()
+        {
+            using var harness = new Harness();
+            harness.Item.AsData().QueueValue(new DataValue(1), ServiceResult.Good);
+            Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(1) }));
+
+            harness.SetOperator(true);
+            harness.Item.EnsureNotificationAuthorization();
+            harness.Item.SetupResendDataTrigger();
+
+            Assert.That(harness.Publish(), Is.Empty);
+            harness.Item.AsData().QueueValue(new DataValue(2), ServiceResult.Good);
+            Assert.That(harness.Publish(), Is.EqualTo(new[] { new Variant(2) }));
+        }
+
+        /// <summary>
         /// An item without a subscription has no session to check and keeps its queued values.
         /// </summary>
         [Test]
