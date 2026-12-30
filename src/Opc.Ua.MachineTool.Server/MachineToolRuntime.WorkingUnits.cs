@@ -19,7 +19,9 @@ namespace Opc.Ua.MachineTool.Server
             MachineToolOperation operation = snapshot.Operation;
             if (Has(MachineToolFeatures.LegacyPowerOnDuration | MachineToolFeatures.OperationCounters))
             {
-                if (operation.PowerOnDurationMilliseconds is not double duration || !IsFinite(duration) || duration < 0 ||
+                if (operation.PowerOnDurationMilliseconds is not double duration ||
+                    !IsFinite(duration) ||
+                    duration < 0 ||
                     (Has(MachineToolFeatures.LegacyPowerOnDuration) && duration / 3_600_000 > uint.MaxValue))
                 {
                     throw Configuration("Selected power-on counters require a valid equipment lifetime duration.");
@@ -31,7 +33,8 @@ namespace Opc.Ua.MachineTool.Server
             }
             if (Has(MachineToolFeatures.PartsProducedInLifetime))
             {
-                if (!Has(MachineToolFeatures.OperationCounters) || operation.PartsProducedInLifetime == null ||
+                if (!Has(MachineToolFeatures.OperationCounters) ||
+                    operation.PartsProducedInLifetime == null ||
                     (!initializing && operation.PartsProducedInLifetime < m_lastLifetimeParts))
                 {
                     throw Configuration("Lifetime parts require OperationCounters and a nondecreasing equipment counter.");
@@ -44,17 +47,21 @@ namespace Opc.Ua.MachineTool.Server
             }
             if (Has(MachineToolFeatures.MachineryState))
             {
-                if (operation.ItemState == null || operation.MachineryMode == null ||
-                    (int)operation.ItemState is < 0 or > 3 || (int)operation.MachineryMode is < 0 or > 3 ||
+                if (operation.ItemState == null ||
+                    operation.MachineryMode == null ||
+                    (int)operation.ItemState is < 0 or > 3 ||
+                    (int)operation.MachineryMode is < 0 or > 3 ||
                     (operation.FeedOverride is double feed && !ValidOverride(feed, 200)) ||
-                    (operation.IsWarmUp == true && (operation.ItemState != MachineToolItemState.Executing ||
-                        operation.MachineryMode != MachineToolMachineryMode.Setup)))
+                    (operation.IsWarmUp == true &&
+                        (operation.ItemState != MachineToolItemState.Executing ||
+                            operation.MachineryMode != MachineToolMachineryMode.Setup)))
                 {
                     throw Configuration("Selected Machinery states require consistent item/mode and warm-up observations.");
                 }
             }
             if (Has(MachineToolFeatures.MaintenanceMode) &&
-                (!Has(MachineToolFeatures.MachineryState) || operation.MaintenanceMode == null ||
+                (!Has(MachineToolFeatures.MachineryState) ||
+                    operation.MaintenanceMode == null ||
                     (int)operation.MaintenanceMode is < 0 or > 4))
             {
                 throw Configuration("Maintenance mode requires a Machinery parent mode and a valid maintenance observation.");
@@ -68,10 +75,13 @@ namespace Opc.Ua.MachineTool.Server
                 var names = new HashSet<string>(StringComparer.Ordinal);
                 foreach (MachineToolSoftware software in snapshot.Software)
                 {
-                    if (software == null || string.IsNullOrWhiteSpace(software.Identifier) ||
-                        string.IsNullOrWhiteSpace(software.Revision) || !names.Add(software.Identifier) ||
-                        (!initializing && (!m_software.TryGetValue(software.Identifier, out SoftwareIdentificationState? node) ||
-                            software.Manufacturer.IsNull != (node.Manufacturer == null))))
+                    if (software == null ||
+                        string.IsNullOrWhiteSpace(software.Identifier) ||
+                        string.IsNullOrWhiteSpace(software.Revision) ||
+                        !names.Add(software.Identifier) ||
+                        (!initializing &&
+                            (!m_software.TryGetValue(software.Identifier, out SoftwareIdentificationState? node) ||
+                                software.Manufacturer.IsNull != (node.Manufacturer == null))))
                     {
                         throw Configuration("Invalid or changed software-component inventory.");
                     }
@@ -93,14 +103,16 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     ValidateUnitName(spindle.Name, names, initializing);
                     ValidateSample(spindle.Sample);
-                    if (!IsFinite(spindle.MaximumOverride) || spindle.MaximumOverride <= 0 ||
+                    if (!IsFinite(spindle.MaximumOverride) ||
+                        spindle.MaximumOverride <= 0 ||
                         (spindle.Override is double value && !ValidOverride(value, spindle.MaximumOverride)))
                     {
                         throw Configuration("Invalid spindle override.");
                     }
-                    if (!initializing && (m_workingUnits[spindle.Name] is not SpindleMonitoringState state ||
-                        (state.Override != null) != spindle.Override.HasValue ||
-                        (state.IsUsedAsAxis != null) != spindle.IsUsedAsAxis.HasValue))
+                    if (!initializing &&
+                        (m_workingUnits[spindle.Name] is not SpindleMonitoringState state ||
+                            state.Override != null != spindle.Override.HasValue ||
+                            state.IsUsedAsAxis != null != spindle.IsUsedAsAxis.HasValue))
                     {
                         throw Configuration("A refresh cannot change spindle type or optional-member selection.");
                     }
@@ -361,10 +373,13 @@ namespace Opc.Ua.MachineTool.Server
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (MachineToolStacklight light in snapshot.Stacklights)
             {
-                if (light == null || string.IsNullOrWhiteSpace(light.Name) || !names.Add(light.Name) ||
+                if (light == null ||
+                    string.IsNullOrWhiteSpace(light.Name) ||
+                    !names.Add(light.Name) ||
                     light.Lights.Count is 0 or > 32 ||
-                    (!initializing && (!m_stacklights.TryGetValue(light.Name, out ArrayOf<StackElementLightState> nodes) ||
-                        nodes.Count != light.Lights.Count)))
+                    (!initializing &&
+                        (!m_stacklights.TryGetValue(light.Name, out ArrayOf<StackElementLightState> nodes) ||
+                            nodes.Count != light.Lights.Count)))
                 {
                     throw Configuration("A segmented stacklight requires a stable name and one to 32 light elements.");
                 }
@@ -464,7 +479,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private void ValidateUnitName(string name, HashSet<string> names, bool initializing)
         {
-            if (string.IsNullOrWhiteSpace(name) || !names.Add(name) ||
+            if (string.IsNullOrWhiteSpace(name) ||
+                !names.Add(name) ||
                 (!initializing && !m_workingUnits.ContainsKey(name)))
             {
                 throw Configuration("Invalid or changed working-unit inventory.");

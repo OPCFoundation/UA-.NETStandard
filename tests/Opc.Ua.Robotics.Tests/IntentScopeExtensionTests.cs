@@ -837,7 +837,7 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(renewed.Expiry, Is.GreaterThanOrEqualTo(initial.Expiry));
             });
 
-            RealTimeLease expired = RealTimeLease.Refused("not yet expired");
+            var expired = RealTimeLease.Refused("not yet expired");
             await WaitAsync(() =>
             {
                 expired = host.OpenRealTimeChannel(m_context, second, "rtde", 1000);

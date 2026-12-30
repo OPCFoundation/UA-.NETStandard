@@ -89,8 +89,9 @@ namespace Opc.Ua.Extrusion.Server
             {
                 return false;
             }
-            return m_all || m_included.Any(included =>
-                IsAtOrBelow(path, included) || IsAtOrBelow(included, path)) ||
+            return m_all ||
+                m_included.Any(included =>
+                    IsAtOrBelow(path, included) || IsAtOrBelow(included, path)) ||
                 m_counts.Any(pair => pair.Value > 0 && IsAtOrBelow(pair.Key, path));
         }
 
@@ -140,7 +141,9 @@ namespace Opc.Ua.Extrusion.Server
         /// </summary>
         private static void ValidatePath(string path)
         {
-            if (string.IsNullOrWhiteSpace(path) || path[0] == '/' || path[path.Length - 1] == '/' ||
+            if (string.IsNullOrWhiteSpace(path) ||
+                path[0] == '/' ||
+                path[path.Length - 1] == '/' ||
                 path.Contains("//", StringComparison.Ordinal))
             {
                 throw new ArgumentException("A nonempty relative BrowseName path is required.", nameof(path));

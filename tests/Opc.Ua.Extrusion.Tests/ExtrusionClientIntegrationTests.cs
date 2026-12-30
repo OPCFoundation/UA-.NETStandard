@@ -19,6 +19,8 @@ using Opc.Ua.Client.StateMachines;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.Extrusion.Client;
+using Opc.Ua.Extrusion.Extruder;
+using Opc.Ua.Extrusion.Filter;
 using Opc.Ua.Extrusion.Line;
 using Opc.Ua.Extrusion.Server;
 using Opc.Ua.Machinery.Server;
@@ -141,7 +143,7 @@ namespace Opc.Ua.Extrusion.Tests
             try
             {
                 await host.StartAsync(ct).ConfigureAwait(false);
-                Task execution = Task.WhenAll(host.Services.GetServices<IHostedService>()
+                var execution = Task.WhenAll(host.Services.GetServices<IHostedService>()
                     .OfType<BackgroundService>().Select(service => service.ExecuteTask).OfType<Task>());
                 Task completed = await Task.WhenAny(configured.Task, execution).WaitAsync(ct).ConfigureAwait(false);
                 await completed.ConfigureAwait(false);
@@ -179,7 +181,7 @@ namespace Opc.Ua.Extrusion.Tests
                     }
                     Assert.That(found, Has.Count.EqualTo(11));
                     Assert.That(asset!.NodeId, Is.EqualTo(extruder!.NodeId));
-                    var proxy = client.Extruder(extruder.NodeId);
+                    Extruder_InterfaceTypeClient proxy = client.Extruder(extruder.NodeId);
                     ClientRead<bool> present = await proxy.IsPresentVariable().ReadAsync(ct).ConfigureAwait(false);
                     ClientRead<string> barrel = await proxy.BarrelIdVariable().ReadAsync(ct).ConfigureAwait(false);
                     Assert.Multiple(() =>
@@ -201,7 +203,7 @@ namespace Opc.Ua.Extrusion.Tests
                         substate!.GetCurrentFiniteStateAsync(ct).ConfigureAwait(false)).CurrentState.Text,
                         Is.EqualTo("ControlledRun"));
 
-                    var filterProxy = client.Filter(filter!.NodeId);
+                    Filter_InterfaceTypeClient filterProxy = client.Filter(filter!.NodeId);
                     await filterProxy.BackflushPressureVariable().WriteAsync(6.5, ct).ConfigureAwait(false);
                     Assert.That((await
                         filterProxy.BackflushPressureVariable().ReadAsync(ct).ConfigureAwait(false)).Value,

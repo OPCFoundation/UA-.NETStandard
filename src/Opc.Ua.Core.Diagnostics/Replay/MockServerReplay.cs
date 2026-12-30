@@ -121,7 +121,6 @@ namespace Opc.Ua.Pcap.Replay
                 catch (ObjectDisposedException)
                 {
                 }
-
             }
 
             m_stopCts?.Dispose();
@@ -274,5 +273,4 @@ namespace Opc.Ua.Pcap.Replay
             Message = "Mock-server replay listening on {ListenUri}.")]
         public static partial void MockServerReplayListening(this ILogger logger, [NetworkAddress] Uri listenUri);
     }
-
 }

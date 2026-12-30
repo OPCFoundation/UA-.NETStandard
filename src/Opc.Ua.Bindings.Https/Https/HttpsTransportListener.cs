@@ -27,6 +27,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
 
@@ -566,7 +567,6 @@ namespace Opc.Ua.Bindings
                     "HttpsListener",
                     m_quotas.MaxBufferSize,
                     m_telemetry));
-
         }
 
         /// <inheritdoc/>
@@ -1384,8 +1384,8 @@ namespace Opc.Ua.Bindings
             }
 
             string? currentThumbprint = GetCurrentTlsThumbprint();
-            bool pinnedIsCurrent = currentThumbprint != null && string.Equals(
-                currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
+            bool pinnedIsCurrent = currentThumbprint != null &&
+                string.Equals(currentThumbprint, m_pinnedServerCert?.Thumbprint, StringComparison.OrdinalIgnoreCase);
             if (rotation == SharedHostRotation.Unchanged && !pinnedIsCurrent)
             {
                 // Another listener rotated the host already, and clients may
@@ -2752,7 +2752,7 @@ namespace Opc.Ua.Bindings
                 await closed.ConfigureAwait(false);
                 return;
             }
-            TimeSpan period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
+            var period = TimeSpan.FromMilliseconds(Math.Max(1, lifetime / 2));
             // Not linked to ct: closed already completes on it. A cancelled delay could continue
             // this loop inside ct's Cancel(), before the callback that completes closed. Every
             // further delay would then complete at once and the loop would spin on that thread.
@@ -2762,7 +2762,7 @@ namespace Opc.Ua.Bindings
                 while (!closed.IsCompleted)
                 {
 #if NET8_0_OR_GREATER
-                    Task check = Task.Delay(period, TimeProvider, stop.Token);
+                    var check = Task.Delay(period, TimeProvider, stop.Token);
 #else
                     Task check = TimeProvider.Delay(period, stop.Token);
 #endif
@@ -3280,7 +3280,7 @@ namespace Opc.Ua.Bindings
                     {
                         return;
                     }
-                    using var usage = requestActivity;
+                    using WebSocketActivity.RequestActivity usage = requestActivity;
                     using HttpBodyAdmission? messageAdmission = TryAdmitHttpBody(context, Math.Max(1, totalRead));
                     if (messageAdmission == null)
                     {
@@ -3499,7 +3499,7 @@ namespace Opc.Ua.Bindings
                         expiredAtCommit = true;
                         m_logger.OpenApiCredentialExpired(deadline);
                         context.Response.Headers.Clear();
-                        foreach (var header in original)
+                        foreach (KeyValuePair<string, StringValues> header in original)
                         {
                             context.Response.Headers[header.Key] = header.Value;
                         }
@@ -3927,7 +3927,7 @@ namespace Opc.Ua.Bindings
                 Touch();
                 if (owner.m_quotas.ChannelLifetime > 0)
                 {
-                    TimeSpan period = TimeSpan.FromMilliseconds(Math.Max(1, owner.m_quotas.ChannelLifetime / 2));
+                    var period = TimeSpan.FromMilliseconds(Math.Max(1, owner.m_quotas.ChannelLifetime / 2));
                     m_timer = owner.TimeProvider.CreateTimer(CheckInactive, null, period, period);
                 }
             }
@@ -4077,7 +4077,7 @@ namespace Opc.Ua.Bindings
                 {
                     lock (m_lock)
                     {
-                        TimeSpan lifetime = TimeSpan.FromMilliseconds(m_owner.m_quotas.ChannelLifetime);
+                        var lifetime = TimeSpan.FromMilliseconds(m_owner.m_quotas.ChannelLifetime);
                         if (m_closed ||
                             (m_pendingRequests != 0
                                 ? !IsWaitingForPeerToRead(lifetime)

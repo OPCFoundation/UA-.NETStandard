@@ -446,7 +446,7 @@ namespace Opc.Ua.Client.Tests.AsyncPrimitives
             // A writer requested in the awaiter's continuation finds no reader left,
             // as after a using block around the awaited operation.
             bool writerAcquiredAtOnce = false;
-            Task resumed = Task.Run(async () =>
+            var resumed = Task.Run(async () =>
             {
                 await call.ConfigureAwait(false);
                 ValueTask<AsyncReaderWriterLock.Releaser> writer = rwLock.WriterLockAsync(timeout.Token);

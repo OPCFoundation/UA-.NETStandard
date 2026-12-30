@@ -25,7 +25,6 @@ namespace UaLens.Tests.Companions
 {
     public sealed partial class CompanionDeploymentWorkflowTests
     {
-
         private static void AddAlternateSelections(CompanionPreparedOperationTestContext context)
         {
             context.Targets = [context.Target, context.Target with { NodeId = new NodeId(4321u, 2) }];

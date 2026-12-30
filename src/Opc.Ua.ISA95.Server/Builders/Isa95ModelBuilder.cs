@@ -305,7 +305,8 @@ namespace Opc.Ua.ISA95.Server.Builders
                 ? BindGeoSpatialLocation(
                     state,
                     provider,
-                    sourceId ?? throw new ArgumentException(
+                    sourceId ??
+                    throw new ArgumentException(
                         "A source identifier is required when a provider is supplied.",
                         nameof(sourceId)),
                     formatter,

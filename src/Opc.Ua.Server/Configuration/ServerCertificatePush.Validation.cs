@@ -159,6 +159,9 @@ namespace Opc.Ua.Server
         /// that the TrustList associated with the CertificateGroup already
         /// contains the IssuerCertificates."
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="trustedStore"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Delegates entirely to the shared certificate validator's own
         /// suppressible-status-code classification (accepting every error

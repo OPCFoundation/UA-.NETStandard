@@ -4,6 +4,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -11,15 +12,15 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using OnboardingClientSample;
+using OnboardingDevice;
+using OnboardingRegistrar;
 using Opc.Ua;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
 using Opc.Ua.Gds.Client;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
-using OnboardingDevice;
-using OnboardingRegistrar;
-using OnboardingClientSample;
 using DeviceRegistrarTypeClient = Opc.Ua.Onboarding.DeviceRegistrarTypeClient;
 
 try
@@ -48,9 +49,11 @@ try
             "client-pki");
     bool useAnonymous = bool.TryParse(
         builder.Configuration["anonymous"],
-        out bool anonymous) && anonymous;
+
+        out bool anonymous) &&
+        anonymous;
     bool runPull = bool.TryParse(builder.Configuration["pull"], out bool pull) && pull;
-    OnboardingSoftwareStatus? softwareStatus =
+    var softwareStatus =
         OnboardingSoftwareStatus.FromConfiguration(builder.Configuration);
     string? externalAuthentication = builder.Configuration["externalAuthentication"];
     if (externalAuthentication != null && !bool.TryParse(externalAuthentication, out _))
@@ -89,15 +92,17 @@ try
         throw new ArgumentException("Build with -p:EnableFdoOnboarding=true to use FDO.");
 #endif
     }
-    if (runExternalAuthentication && (!runPull ||
-        builder.Configuration["signingJournal"] != null ||
-        builder.Configuration["resumeApplicationId"] != null ||
-        builder.Configuration["resumeRequestId"] != null ||
-        builder.Configuration["resumeSigningKeyCertificate"] != null ||
-        builder.Configuration["exportSigningKeyCertificate"] != null ||
-        builder.Configuration["deviceTicket"] != null ||
-        builder.Configuration["compositeTicket"] != null ||
-        (bool.TryParse(builder.Configuration["prepareTickets"], out bool prepare) && prepare)))
+
+    if (runExternalAuthentication &&
+        (!runPull ||
+            builder.Configuration["signingJournal"] != null ||
+            builder.Configuration["resumeApplicationId"] != null ||
+            builder.Configuration["resumeRequestId"] != null ||
+            builder.Configuration["resumeSigningKeyCertificate"] != null ||
+            builder.Configuration["exportSigningKeyCertificate"] != null ||
+            builder.Configuration["deviceTicket"] != null ||
+            builder.Configuration["compositeTicket"] != null ||
+            (bool.TryParse(builder.Configuration["prepareTickets"], out bool prepare) && prepare)))
     {
         throw new ArgumentException(
             "External authentication requires --pull and installed DCA credentials; " +
@@ -114,7 +119,7 @@ try
     }
     bool discardSigningRequest =
         bool.TryParse(builder.Configuration["discardSigningRequest"], out bool discard) && discard;
-    if ((signingJournal == null) != (signingKeyStore == null) || (signingJournal != null && !runPull))
+    if (signingJournal == null != (signingKeyStore == null) || (signingJournal != null && !runPull))
     {
         throw new ArgumentException("--signingJournal and --signingKeyStore are used together with --pull.");
     }
@@ -214,8 +219,9 @@ try
             builder.Services.AddSingleton(services => new DevicePullJournal(
                 services.GetRequiredService<PushRegistrarCheckpointFiles>(),
                 services.GetRequiredService<IOpcUaApplicationConfigurationProvider>().Configuration.ApplicationUri ??
-                    throw new ServiceResultException(
-                        StatusCodes.BadConfigurationError, "The DCA application URI is missing."),
+
+                throw new ServiceResultException(
+                    StatusCodes.BadConfigurationError, "The DCA application URI is missing."),
                 builder.Configuration["registrarApplicationUri"],
                 services.GetRequiredService<ITelemetryContext>()));
             builder.Services.AddSingleton<IPullDcaSigningJournal>(services =>
@@ -312,7 +318,7 @@ try
                 Func<CancellationToken, Task<ManagedSession>>>();
         ManagedSession session = await connect(ct)
             .ConfigureAwait(false);
-        await using var sessionLifetime = session.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable sessionLifetime = session.ConfigureAwait(false);
         selectedSession = session;
 #if ENABLE_FDO_ONBOARDING
         if (fdoInitialRecordId != Guid.Empty)
@@ -331,7 +337,7 @@ try
                 throw new InvalidOperationException("The installed pull receipt has no retained credentials.");
             SessionRequestContext recoveredContext = await SessionRequestContext.CaptureConfidentialAsync(session, ct)
                 .ConfigureAwait(false);
-            await using var recoveredContextLifetime = recoveredContext.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable recoveredContextLifetime = recoveredContext.ConfigureAwait(false);
             ITransportChannel channel = recoveredContext.Session.TransportChannel;
             if (!installedCredentials.Certificate.Span.SequenceEqual(channel.ClientChannelCertificate) ||
                 !installed.Binding.RegistrarChannelCertificate.Span.SequenceEqual(channel.ServerChannelCertificate) ||
@@ -350,7 +356,7 @@ try
         }
         if (softwareStatus != null)
         {
-            NodeId deviceRegistrarId = ExpandedNodeId.ToNodeId(
+            var deviceRegistrarId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar, session.NamespaceUris);
             if (deviceRegistrarId.IsNull)
             {
@@ -379,10 +385,10 @@ try
             {
                 issuerBytes[i] = ByteString.From(identity.IssuerChain[i].RawData.AsSpan());
             }
-            NodeId deviceRegistrar = ExpandedNodeId.ToNodeId(
+            var deviceRegistrar = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar, session.NamespaceUris);
-            NodeId directory = ExpandedNodeId.ToNodeId(Opc.Ua.Gds.ObjectIds.Directory, session.NamespaceUris);
-            NodeId group = ExpandedNodeId.ToNodeId(
+            var directory = ExpandedNodeId.ToNodeId(Opc.Ua.Gds.ObjectIds.Directory, session.NamespaceUris);
+            var group = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Gds.ObjectIds.Directory_CertificateGroups_DefaultApplicationGroup, session.NamespaceUris);
             var registrar = new PullDcaRegistrar(new Uri(endpoint), deviceRegistrar, directory);
             var profile = new PullDcaCertificateProfile(group, ObjectTypeIds.RsaSha256ApplicationCertificateType);
@@ -512,7 +518,7 @@ try
         {
             Console.WriteLine($"  ns={i}: {session.NamespaceUris.GetString((uint)i)}");
         }
-        NodeId registrarId = ExpandedNodeId.ToNodeId(
+        var registrarId = ExpandedNodeId.ToNodeId(
             Opc.Ua.Onboarding.ObjectIds.DeviceRegistrar_Administration,
             session.NamespaceUris);
         if (registrarId.IsNull)

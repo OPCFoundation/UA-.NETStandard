@@ -8,11 +8,11 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using Moq;
 using NUnit.Framework;
-using ISession = Opc.Ua.Client.ISession;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.MonitoredItems;
 using Opc.Ua.CranesHoists.Client;
 using Opc.Ua.Tests;
+using ISession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.CranesHoists.Tests
 {
@@ -59,7 +59,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task EventObservationPreservesIdentityAndOverflowEvidence()
         {
             var harness = new Harness();
-            ByteString eventId = ByteString.From(new byte[] { 1, 2, 3 });
+            var eventId = ByteString.From(new byte[] { 1, 2, 3 });
             Task<CraneObservation> operation = harness.Client.ObserveEventsAsync(new NodeId(42, 1),
                 new CraneObservationOptions { MaximumNotifications = 1 }).AsTask();
             await harness.EmitEventAsync(Opc.Ua.ObjectTypeIds.EventQueueOverflowEventType, eventId)

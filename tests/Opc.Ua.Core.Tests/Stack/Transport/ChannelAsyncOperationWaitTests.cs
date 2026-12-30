@@ -177,12 +177,12 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 ValueTask wait = operation.WaitForCompletionAsync(cts.Token);
 
                 using var start = new Barrier(2);
-                Task complete = Task.Run(() =>
+                var complete = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     operation.Complete(true, 0);
                 });
-                Task cancel = Task.Run(() =>
+                var cancel = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     cts.Cancel();

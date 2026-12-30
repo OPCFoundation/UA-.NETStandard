@@ -126,9 +126,15 @@ namespace GmsSample.Server
                     builder.WithMachineToolFeatures(MachineToolFeatures.ProductionStatistics)
                         .WithOptions(new GmsSystemOptions
                         {
-                            Features = GmsFeatures.Identification | GmsFeatures.Sensors | GmsFeatures.Loading |
-                                GmsFeatures.ToolMonitoring | GmsFeatures.Accessories | GmsFeatures.AdditionalSensors |
-                                GmsFeatures.Calibration | GmsFeatures.Production | GmsFeatures.SensorWarnings,
+                            Features = GmsFeatures.Identification |
+                                GmsFeatures.Sensors |
+                                GmsFeatures.Loading |
+                                GmsFeatures.ToolMonitoring |
+                                GmsFeatures.Accessories |
+                                GmsFeatures.AdditionalSensors |
+                                GmsFeatures.Calibration |
+                                GmsFeatures.Production |
+                                GmsFeatures.SensorWarnings,
                             MaximumSensors = 1,
                             MaximumEquipment = 2,
                             MaximumSensorWarnings = 1,
@@ -209,7 +215,10 @@ namespace GmsSample.Server
         /// <summary>
         /// Stamps simulation inputs separately from eventual server and client receipt.
         /// </summary>
-        private DateTimeUtc AcquiredAt() => new(m_clock.GetUtcNow().UtcDateTime);
+        private DateTimeUtc AcquiredAt()
+        {
+            return new(m_clock.GetUtcNow().UtcDateTime);
+        }
 
         /// <summary>
         /// Couples only one native handle to each pair of application-owned providers.

@@ -893,8 +893,8 @@ namespace Opc.Ua.Machinery.Tests
 
             // One such match is decided FALSE within the budget, at between
             // 0.4 and 0.8 million steps; three of them are not.
-            Variant text = Variant.From(new string('a', 1300));
-            Variant pattern = Variant.From("%" + new string('a', 500) + "b");
+            var text = Variant.From(new string('a', 1300));
+            var pattern = Variant.From("%" + new string('a', 500) + "b");
             Variant[] cheap = [Variant.From("aaab"), Variant.From("%b")];
 
             // Or(expensive, cheap): the cheap match is still decided. Every
@@ -935,8 +935,8 @@ namespace Opc.Ua.Machinery.Tests
             // search string. Validate() refuses it as a literal, but a pattern
             // can also come from a field; it then matches nothing, which is
             // FALSE and not NULL, so its negation selects.
-            Variant text = Variant.From("abc");
-            Variant pattern = Variant.From("abc\\");
+            var text = Variant.From("abc");
+            var pattern = Variant.From("abc\\");
 
             Assert.That(Evaluate(Single(FilterOperator.Like, text, pattern), target), Is.False);
 
@@ -954,8 +954,8 @@ namespace Opc.Ua.Machinery.Tests
             // Every position of the text restarts the match of a long run that
             // only fails on its last character: the product of both lengths,
             // far beyond ContentFilter.MaxLikeMatchSteps.
-            Variant text = Variant.From(new string('a', 8000));
-            Variant pattern = Variant.From("%" + new string('a', 4000) + "b");
+            var text = Variant.From(new string('a', 8000));
+            var pattern = Variant.From("%" + new string('a', 4000) + "b");
 
             var like = new ContentFilter();
             like.Push(FilterOperator.Like, text, pattern);

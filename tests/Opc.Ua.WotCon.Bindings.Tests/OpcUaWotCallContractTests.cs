@@ -73,7 +73,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 }
                 if (condition is not null)
                 {
-                    ByteString eventId = ByteString.From(Convert.FromBase64String(
+                    var eventId = ByteString.From(Convert.FromBase64String(
                         test.GetProperty("value").GetProperty("EventId").GetString()!));
                     await using IWotBindingChannel channel = await harness.OpenAsync().ConfigureAwait(false);
                     WotInvokeResult result = await channel.InvokeAsync([new Variant(eventId)]).ConfigureAwait(false);

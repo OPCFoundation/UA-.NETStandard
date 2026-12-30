@@ -29,7 +29,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             try
             {
-                using JsonDocument json = JsonDocument.Parse(
+                using var json = JsonDocument.Parse(
                     payload.Memory, new JsonDocumentOptions { MaxDepth = 128 });
                 JsonElement root = json.RootElement;
                 if (root.ValueKind != JsonValueKind.Object ||
@@ -150,8 +150,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WotCanonicalViewGraphContext.RequireUri(dto.LogicalServerUri, nameof(dto.LogicalServerUri));
             WotCanonicalViewGraphContext.RequireUri(dto.AllocationNamespaceUri, nameof(dto.AllocationNamespaceUri));
             if (dto.AllocationNamespaceUri == global::Opc.Ua.Namespaces.OpcUa ||
-                dto.Definitions.Length > 10_000 || dto.Sources.Length > 1_000_000 ||
-                dto.Nodes.Length > 1_000_000 || dto.References.Length > 4_000_000)
+                dto.Definitions.Length > 10_000 ||
+                dto.Sources.Length > 1_000_000 ||
+                dto.Nodes.Length > 1_000_000 ||
+                dto.References.Length > 4_000_000)
             {
                 throw new FormatException("The canonical graph violates allocation or size bounds.");
             }
@@ -162,7 +164,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 RequireCanonicalIdentity(source.NodeId);
                 if (source.NodeClass is not (NodeClass.Object or NodeClass.Variable or NodeClass.Method or
                     NodeClass.ObjectType or NodeClass.VariableType or NodeClass.DataType or
-                    NodeClass.ReferenceType or NodeClass.View) || !knownMembership.Add(source.NodeId))
+                    NodeClass.ReferenceType or NodeClass.View) ||
+                    !knownMembership.Add(source.NodeId))
                 {
                     throw new FormatException("The canonical source catalogue has invalid or duplicate facts.");
                 }
@@ -175,7 +178,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (string.IsNullOrEmpty(definition.ResourceXid) ||
                     !definitions.TryAdd(definition.ResourceXid, definition) ||
                     (definition.DocumentKind != (int)WotDocumentKind.ThingDescription &&
-                    definition.DocumentKind != (int)WotDocumentKind.ThingModel))
+                        definition.DocumentKind != (int)WotDocumentKind.ThingModel))
                 {
                     throw new FormatException("A canonical definition has an invalid identity or kind.");
                 }
@@ -209,8 +212,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 RequireCanonicalSet(view.Membership);
                 if (!viewIds.Add(view.ResourceXid) ||
                     !definitions.TryGetValue(view.ResourceXid, out CanonicalViewDefinition? definition) ||
-                    view.ResourceNodeId != definition.ResourceNodeId || view.ViewNodeId != definition.ViewNodeId ||
-                    view.ViewVersion == 0 || view.MembershipDigest.Length != 32 ||
+                    view.ResourceNodeId != definition.ResourceNodeId ||
+                    view.ViewNodeId != definition.ViewNodeId ||
+                    view.ViewVersion == 0 ||
+                    view.MembershipDigest.Length != 32 ||
                     view.Membership.Any(member => !knownMembership.Contains(member)) ||
                     !WotPortableIdentity.ProjectionMembershipDigest(view.Membership.ToArrayOf()).Span
                         .SequenceEqual(view.MembershipDigest))

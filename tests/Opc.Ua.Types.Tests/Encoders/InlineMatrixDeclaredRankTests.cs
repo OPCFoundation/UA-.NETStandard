@@ -119,7 +119,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 d => d.ReadVariantValue("M", type));
             Assert.That(nullArray.GetDoubleMatrix().IsNull, Is.True);
 
-            Variant full = Variant.From(new double[] { 1, 2, 3, 4, 5, 6 }.ToArrayOf().ToMatrix(2, 3));
+            var full = Variant.From(new double[] { 1, 2, 3, 4, 5, 6 }.ToArrayOf().ToMatrix(2, 3));
             Variant decodedFull = RoundTrip(
                 codec,
                 e => e.WriteInlineMatrixValue("M", full),
@@ -240,7 +240,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             for (int ii = 0; ii < values.Length; ii++)
             {
-                var variable = imported
+                BaseVariableState variable = imported
                     .OfType<BaseVariableState>()
                     .Single(v => v.NodeId == new NodeId((uint)(7100 + ii), 1));
                 AssertSameContent(values[ii], variable.Value);
@@ -426,7 +426,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
 
             string xml =
-                "<Root xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                "<Root xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<M><Matrix><Dimensions><Int32>-1</Int32><Int32>3</Int32></Dimensions></Matrix></M>" +
                 "<E><Dimensions><Int32>-5</Int32><Int32>2</Int32></Dimensions></E>" +
                 "</Root>";

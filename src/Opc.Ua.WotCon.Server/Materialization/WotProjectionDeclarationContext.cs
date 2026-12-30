@@ -97,14 +97,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (WotResource resource in m_snapshot.AllResources())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!resource.Enabled || resource.DefaultVersion is not { } version ||
+                if (!resource.Enabled ||
+                    resource.DefaultVersion is not { } version ||
                     !contents.TryGetValue(version.DigestHex, out ByteString content))
                 {
                     continue;
                 }
                 try
                 {
-                    using WotDocument document = WotDocument.Parse(content.Memory, options);
+                    using var document = WotDocument.Parse(content.Memory, options);
                     if (!document.TryGetNativeProjection(out _) && !document.TryGetEnvelope(out _))
                     {
                         continue;

@@ -150,7 +150,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         [TestCase(false)]
         public void ResultFiltersRejectTimezoneUnspecifiedBounds(bool lowerBound)
         {
-            using JsonDocument json = JsonDocument.Parse("\"2026-01-01T00:00:00\"");
+            using var json = JsonDocument.Parse("\"2026-01-01T00:00:00\"");
             DateTime timestamp = json.RootElement.GetDateTime();
             var namespaces = new NamespaceTable();
             namespaces.GetIndexOrAppend(Ua.Machinery.Result.Namespaces.MachineryResult);
@@ -172,8 +172,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         [TestCase("2026-01-01T00:00:00Z", "2025-12-31T19:00:00-05:00")]
         public void ResultFiltersPreserveExplicitTimestampInstants(string lowerBound, string upperBound)
         {
-            using JsonDocument lower = JsonDocument.Parse($"\"{lowerBound}\"");
-            using JsonDocument upper = JsonDocument.Parse($"\"{upperBound}\"");
+            using var lower = JsonDocument.Parse($"\"{lowerBound}\"");
+            using var upper = JsonDocument.Parse($"\"{upperBound}\"");
             var namespaces = new NamespaceTable();
             namespaces.GetIndexOrAppend(Ua.Machinery.Result.Namespaces.MachineryResult);
             var expected = new DateTimeUtc(new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));

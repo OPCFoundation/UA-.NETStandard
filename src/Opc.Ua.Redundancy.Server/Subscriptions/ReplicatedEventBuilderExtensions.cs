@@ -16,6 +16,11 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Installs the hosted authoritative feed using the enrolled store and the distributed writer election.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="sourceFactory"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Configure Transparent or HotAndMirrored server redundancy and the built-in leadership ServiceLevel
         /// policy. Register a provider for the application's own event data and call

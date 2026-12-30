@@ -551,8 +551,8 @@ namespace Opc.Ua.Core.Security.Tests
                 Assert.That(
                     found,
                     Has.Count.GreaterThan(0),
-                    "The rejected X509 user certificate must be persisted to the "
-                        + "rejectedUser review store.");
+                    "The rejected X509 user certificate must be persisted to the " +
+                    "rejectedUser review store.");
                 await store.DeleteAsync(expiredCert.Thumbprint).ConfigureAwait(false);
             }
             finally

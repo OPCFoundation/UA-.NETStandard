@@ -30,7 +30,7 @@ public sealed class ConnectionTransportReadinessTests
             ReverseConnectionProfile reverse = Reverse();
             var setup = new ConnectionSetupSelection(reverse.EndpointUrl, reverse, application.Id);
 
-            ConnectionTransportReadiness readiness = ConnectionTransportReadiness.Assess(
+            var readiness = ConnectionTransportReadiness.Assess(
                 new ConnectionTransportCatalog(), configurations, setup, owner.Snapshot);
 
             Assert.That(readiness.CanUseSetup, Is.True, "Safe intent can be selected without listening.");
@@ -59,7 +59,7 @@ public sealed class ConnectionTransportReadinessTests
         bindings.Setup(value => value.HasChannelFactory(scheme)).Returns(true);
         var setup = new ConnectionSetupSelection($"{scheme}://server.example.test:4840/Factory");
 
-        ConnectionTransportReadiness readiness = ConnectionTransportReadiness.Assess(
+        var readiness = ConnectionTransportReadiness.Assess(
             new ConnectionTransportCatalog(bindings.Object), new ConnectionConfigurationCatalog(), setup, Stopped());
 
         Assert.That(readiness.CanUseSetup, Is.True);
@@ -98,7 +98,7 @@ public sealed class ConnectionTransportReadinessTests
         bindings.Setup(value => value.HasChannelFactory("wss")).Returns(true);
         bindings.Setup(value => value.HasListenerFactory("wss")).Returns(true);
 
-        ConnectionTransportReadiness readiness = ConnectionTransportReadiness.Assess(
+        var readiness = ConnectionTransportReadiness.Assess(
             new ConnectionTransportCatalog(bindings.Object), new ConnectionConfigurationCatalog(),
             new ConnectionSetupSelection(reverse.EndpointUrl, reverse), Stopped());
 
@@ -126,7 +126,7 @@ public sealed class ConnectionTransportReadinessTests
                 _ => throw new InvalidOperationException("Readiness must not acquire listener certificates."))
         ]);
 
-        ConnectionTransportReadiness readiness = ConnectionTransportReadiness.Assess(
+        var readiness = ConnectionTransportReadiness.Assess(
             new ConnectionTransportCatalog(bindings.Object), configurations,
             new ConnectionSetupSelection(reverse.EndpointUrl, reverse), Stopped());
 
@@ -313,7 +313,7 @@ public sealed class ConnectionTransportReadinessTests
         ConfiguredApplicationIdentity application = ApplicationIdentity(certificates.Object, passwords.Object, missing);
         var configurations = new ConnectionConfigurationCatalog([application]);
 
-        ConnectionTransportReadiness readiness = ConnectionTransportReadiness.Assess(
+        var readiness = ConnectionTransportReadiness.Assess(
             new ConnectionTransportCatalog(), configurations,
             new ConnectionSetupSelection(Reverse().EndpointUrl, ApplicationIdentityId: application.Id), Stopped());
 

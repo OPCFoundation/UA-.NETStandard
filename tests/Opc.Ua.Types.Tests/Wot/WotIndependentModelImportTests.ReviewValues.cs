@@ -123,14 +123,14 @@ namespace Opc.Ua.Types.Tests.Wot
             IReference originalRemote = references.Single(reference => reference.TargetId.ServerIndex != 0);
             Assert.That(originalRemote.TargetId.ServerIndex, Is.EqualTo(1));
             Assert.That(importedContext.ServerUris.GetString(1), Is.EqualTo("urn:test:remote:first"));
-            UAVariable nativeValue = (UAVariable)CreateValuePartition(
+            var nativeValue = (UAVariable)CreateValuePartition(
                 ReviewExpandedXml("svr=1;ns=1;i=42")).Items![1];
             nativeValue.ParentNodeId = "ns=1;i=1";
             b.Items = [.. b.Items!, nativeValue];
             byte[] originalA = Serialize(a);
             byte[] originalB = Serialize(b);
             WotNodeSetConverterOptions options = IndependentOptions();
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append("urn:test:b");
             context.NamespaceUris.Append("urn:test:a");
             context.ServerUris.Update(
@@ -258,7 +258,7 @@ namespace Opc.Ua.Types.Tests.Wot
             UANodeSet source = CreateValuePartition(xml);
             System.Xml.XmlElement value = source.Items!.OfType<UAVariable>().Single().Value!;
             Assert.That(ReviewReadString(ReviewStringElements(value, "String").Single()), Is.EqualTo(expected));
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             using var decoder = new XmlDecoder(value, context);
 
             Variant decoded = decoder.ReadVariant(null);
@@ -282,18 +282,22 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             int index = declared ? 1 : 9;
             string node = "<uax:NodeId><uax:Identifier>ns=" +
-                index.ToString(CultureInfo.InvariantCulture) + ";i=42</uax:Identifier></uax:NodeId>";
+                index.ToString(CultureInfo.InvariantCulture) +
+                ";i=42</uax:Identifier></uax:NodeId>";
             string xml = kind switch
             {
                 "ExpandedServer" => ReviewExpandedXml(declared ? "ns=1;i=42" : "svr=9;ns=1;i=42"),
                 "QualifiedName" => "<uax:QualifiedName><uax:NamespaceIndex>" +
-                    index.ToString(CultureInfo.InvariantCulture) + "</uax:NamespaceIndex>" +
+                    index.ToString(CultureInfo.InvariantCulture) +
+                    "</uax:NamespaceIndex>" +
                     "<uax:Name>Value</uax:Name></uax:QualifiedName>",
                 "Argument" => "<uax:ExtensionObject><uax:TypeId><uax:Identifier>i=297</uax:Identifier>" +
                     "</uax:TypeId><uax:Body><uax:Argument><uax:DataType><uax:Identifier>ns=" +
-                    index.ToString(CultureInfo.InvariantCulture) + ";i=42</uax:Identifier></uax:DataType>" +
+                    index.ToString(CultureInfo.InvariantCulture) +
+                    ";i=42</uax:Identifier></uax:DataType>" +
                     "</uax:Argument></uax:Body></uax:ExtensionObject>",
-                "Variants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" + node +
+                "Variants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" +
+                    node +
                     "</uax:Value></uax:Variant></uax:ListOfVariant>",
                 "DataValue" => ReviewDataValue(node),
                 _ => node
@@ -398,13 +402,14 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string ReviewExpandedXml(string identifier)
         {
-            return "<uax:ExpandedNodeId><uax:Identifier>" + identifier +
+            return "<uax:ExpandedNodeId><uax:Identifier>" +
+                identifier +
                 "</uax:Identifier></uax:ExpandedNodeId>";
         }
 
         private static ExpandedNodeId ReviewReadExpanded(System.Xml.XmlElement value, UANodeSet source)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Namespaces.OpcUa, .. source.NamespaceUris ?? []]);
             context.ServerUris = new StringTable(["urn:test:local", .. source.ServerUris ?? []]);
             var element = (System.Xml.XmlElement)value.SelectSingleNode(
@@ -451,21 +456,28 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 "String" => scalar,
                 "StringArray" => "<uax:ListOfString>" + scalar + literal + "</uax:ListOfString>",
-                "Variants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" + scalar +
-                    "</uax:Value></uax:Variant><uax:Variant><uax:Value>" + literal +
+                "Variants" => "<uax:ListOfVariant><uax:Variant><uax:Value>" +
+                    scalar +
+                    "</uax:Value></uax:Variant><uax:Variant><uax:Value>" +
+                    literal +
                     "</uax:Value></uax:Variant></uax:ListOfVariant>",
                 "DataValue" => ReviewDataValue(scalar),
-                "DataValueArray" => "<uax:ListOfDataValue>" + ReviewDataValue(scalar) +
-                    ReviewDataValue(literal) + "</uax:ListOfDataValue>",
+                "DataValueArray" => "<uax:ListOfDataValue>" +
+                    ReviewDataValue(scalar) +
+                    ReviewDataValue(literal) +
+                    "</uax:ListOfDataValue>",
                 "Matrix" => "<uax:Matrix><uax:Dimensions><uax:Int32>1</uax:Int32><uax:Int32>2</uax:Int32>" +
-                    "</uax:Dimensions><uax:Elements>" + scalar + literal + "</uax:Elements></uax:Matrix>",
+                    "</uax:Dimensions><uax:Elements>" +
+                    scalar +
+                    literal +
+                    "</uax:Elements></uax:Matrix>",
                 _ => string.Empty
             };
             if (xml.Length != 0)
             {
                 return (xml, null, "String");
             }
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append("urn:test:b");
             var definition = new StructureDefinition
             {
@@ -520,7 +532,8 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string ReviewDataValue(string value)
         {
-            return "<uax:DataValue><uax:Value><uax:Value>" + value +
+            return "<uax:DataValue><uax:Value><uax:Value>" +
+                value +
                 "</uax:Value></uax:Value></uax:DataValue>";
         }
 
@@ -532,7 +545,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static string? ReviewReadString(System.Xml.XmlElement value)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             using var decoder = new XmlDecoder(value, context);
             decoder.PushNamespace(value.NamespaceURI);
             return decoder.ReadString(value.LocalName);

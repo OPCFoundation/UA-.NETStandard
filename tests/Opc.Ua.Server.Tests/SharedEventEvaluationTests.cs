@@ -307,7 +307,7 @@ namespace Opc.Ua.Server.Tests
                 "urn:tests:root-event-source");
             MonitoredNode2 monitored = CreateMonitoredNode(true);
             using MasterNodeManager master = CreateMaster([source, monitored.NodeManager]);
-            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            EventMonitoredItem item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             monitored.Add((IEventMonitoredItem)item);
             var root = new BaseObjectState(null)
@@ -371,7 +371,7 @@ namespace Opc.Ua.Server.Tests
         {
             var source = new Mock<IAsyncNodeManager>();
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = CreateCountedItem(1, CreateFilter(SelectA(), 500), monitored.NodeManager);
+            EventMonitoredItem item = CreateCountedItem(1, CreateFilter(SelectA(), 500), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
@@ -427,7 +427,7 @@ namespace Opc.Ua.Server.Tests
         {
             var source = new Mock<IAsyncNodeManager>();
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            EventMonitoredItem item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
@@ -538,7 +538,7 @@ namespace Opc.Ua.Server.Tests
         public async Task RefreshTargetRejectsChangedAuthorizationAsync(bool transfer)
         {
             MonitoredNode2 monitored = CreateMonitoredNode(true);
-            var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
+            EventMonitoredItem item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             Opc.Ua.Server.Session session = TestSessions.Create(m_server, new UserIdentity());
             var subscription = new Mock<ISubscription>();
@@ -718,9 +718,9 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ItemThatNoLongerMatchesTheGroupEvaluatesTheEventItself()
         {
-            var other = CreateItem(1, CreateFilter(SelectB(), null), null);
+            EventMonitoredItem other = CreateItem(1, CreateFilter(SelectB(), null), null);
             MonitoredItem item = CreateItem(2, CreateFilter(SelectA(), null), null);
-            var alone = CreateItem(3, CreateFilter(SelectA(), null), null);
+            EventMonitoredItem alone = CreateItem(3, CreateFilter(SelectA(), null), null);
             EventMonitoredItem.SharedEventFilterKey otherKey = other.AsEvent().GetSharedEventFilterKey()!;
             var evaluation = new EventMonitoredItem.SharedEventEvaluation();
             InstanceStateSnapshot snapshot = CreateEvent(EventSeverity.High);
@@ -939,7 +939,7 @@ namespace Opc.Ua.Server.Tests
 
         private EventMonitoredItem CreateItemWithLocales(uint id, EventFilter filter, Func<string[]>? locales)
         {
-            var item = TestMonitoredItems.CreateEvent(
+            EventMonitoredItem item = TestMonitoredItems.CreateEvent(
                 m_server,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,
@@ -1017,7 +1017,7 @@ namespace Opc.Ua.Server.Tests
             var factory = new Mock<IMainNodeManagerFactory>();
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(new Mock<IServerNodeManager>().Object);
-            Mock<IServerInternal> server = Mock.Get(m_server);
+            var server = Mock.Get(m_server);
             server.SetupGet(value => value.MainNodeManagerFactory).Returns(factory.Object);
             var master = new MasterNodeManager(
                 m_server,

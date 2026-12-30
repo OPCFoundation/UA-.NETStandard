@@ -10,19 +10,20 @@ using NUnit.Framework;
 using Opc.Ua;
 using UaLens.Plugins.Companions;
 
-namespace UaLens.Tests.Companions;
-
-internal sealed class CompanionTemporaryPackage : IDisposable
+namespace UaLens.Tests.Companions
 {
-    public string Path { get; } = System.IO.Path.Combine(
-        System.IO.Path.GetTempPath(), "ualens typed package " + Guid.NewGuid().ToString("N") + ".bin");
-
-    public void Dispose()
+    internal sealed class CompanionTemporaryPackage : IDisposable
     {
-        if (File.Exists(Path))
+        public string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "ualens typed package " + Guid.NewGuid().ToString("N") + ".bin");
+
+        public void Dispose()
         {
-            File.SetAttributes(Path, FileAttributes.Normal);
-            File.Delete(Path);
+            if (File.Exists(Path))
+            {
+                File.SetAttributes(Path, FileAttributes.Normal);
+                File.Delete(Path);
+            }
         }
     }
 }

@@ -469,7 +469,8 @@ namespace Opc.Ua.Client.FileSystem
                     written += pendingWrite;
                 }
             }
-            catch (Exception ex) when (pendingWrite != 0 && ex is IReceivedCallFailure failure &&
+            catch (Exception ex) when (pendingWrite != 0 &&
+                ex is IReceivedCallFailure failure &&
                 FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result) &&
                 StatusCode.IsGood(result.StatusCode))
             {

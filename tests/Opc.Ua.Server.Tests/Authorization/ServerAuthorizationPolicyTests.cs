@@ -37,9 +37,15 @@ namespace Opc.Ua.Server.Tests.Authorization
             [.. Enum.GetValues(typeof(ServerAuthorizationDecision)).Cast<ServerAuthorizationDecision>()
                 .Where(d => !ServerAuthorizationPolicy.HasServerRule(d))];
 
-        private static ServerAuthorizationDecision[] AllDecisions() => s_serverDecisions;
+        private static ServerAuthorizationDecision[] AllDecisions()
+        {
+            return s_serverDecisions;
+        }
 
-        private static ServerAuthorizationDecision[] CompanionDecisions() => s_companionDecisions;
+        private static ServerAuthorizationDecision[] CompanionDecisions()
+        {
+            return s_companionDecisions;
+        }
 
         [TestCaseSource(nameof(AllDecisions))]
         public void SecurityAdminOverSignAndEncryptIsGrantedEveryDecision(ServerAuthorizationDecision decision)

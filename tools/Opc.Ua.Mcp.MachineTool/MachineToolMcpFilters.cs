@@ -45,7 +45,7 @@ namespace Opc.Ua.Mcp
                                 ["maxLength"] = 1024
                             }
                         };
-                        using JsonDocument document = JsonDocument.Parse(schema.ToJsonString());
+                        using var document = JsonDocument.Parse(schema.ToJsonString());
                         tool.InputSchema = document.RootElement.Clone();
                     }
                 }

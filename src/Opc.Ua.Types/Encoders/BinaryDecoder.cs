@@ -43,6 +43,9 @@ namespace Opc.Ua
         /// <summary>
         /// Creates a decoder that reads from a memory buffer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="buffer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public BinaryDecoder(
             byte[] buffer,
             int start,
@@ -116,6 +119,9 @@ namespace Opc.Ua
         /// Creates a decoder that reads from the chunks a message was received
         /// in, see <see cref="BinaryDecoder(ReadOnlySequence{byte}, IServiceMessageContext)"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="chunks"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal BinaryDecoder(
             IReadOnlyList<ArraySegment<byte>> chunks,
             IServiceMessageContext context)
@@ -191,6 +197,9 @@ namespace Opc.Ua
         /// <summary>
         /// Creates a decoder that reads from a stream.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stream"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Forward-only streams are supported. Binary ExtensionObject bodies on
         /// these streams must have a length so recovery can buffer only that body.
@@ -896,6 +905,7 @@ namespace Opc.Ua
 
         [ThreadStatic]
         private static BinaryDecoder? t_messageDecoder;
+
         private AuthenticationTokenCache? m_tokenCache;
         private int m_tokenPosition;
         private uint m_rentedArraysNestingLevel;
@@ -2200,7 +2210,9 @@ namespace Opc.Ua
         public ArrayOf<DataValue> ReadDataValueArray(string? fieldName)
         {
             return Context is ServiceMessageContext { BatchBinaryCaptures: true } &&
-                m_hasBuffer && m_captureBlockLimit == 0 && fieldName == "Results"
+                m_hasBuffer &&
+                m_captureBlockLimit == 0 &&
+                fieldName == "Results"
                 ? ReadCapturedResults()
                 : ReadArray<DataValue, DataValueElementReader>(default);
         }
@@ -2515,10 +2527,7 @@ namespace Opc.Ua
         {
             // read the dimensions for variant encoding after the array.
             // see https://reference.opcfoundation.org/Core/Part6/v105/docs/5.2.2.16
-            int[] ReadDims()
-            {
-                return ReadInt32Array(null).ToArray() ?? [];
-            }
+            int[] ReadDims() => ReadInt32Array(null).ToArray() ?? [];
 
             static MatrixOf<T> ToMatrix<T>(
                 ArrayOf<T> values,
@@ -4244,8 +4253,9 @@ namespace Opc.Ua
             }
 
             // A sessionless request must translate its indexes before the service sees the body.
-            if (!m_undefinedIndexesAreUnknown && ExtensionObjectCaptureBase.TrySelectPolicy(
-                this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
+            if (!m_undefinedIndexesAreUnknown &&
+                ExtensionObjectCaptureBase.TrySelectPolicy(
+                    this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 CheckNestingLevel(m_nestingLevel);
                 if (encoding == (byte)ExtensionObjectEncoding.Binary)
@@ -4488,6 +4498,7 @@ namespace Opc.Ua
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => m_position;
@@ -4511,10 +4522,25 @@ namespace Opc.Ua
                 return value;
             }
 
-            public override void Flush() => throw new NotSupportedException();
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush()
+            {
+                throw new NotSupportedException();
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
 
             protected override void Dispose(bool disposing)
             {
@@ -4532,38 +4558,52 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
-        // The buffer being read, one of m_segments when the input is a sequence
-        // of buffers, and the position in it. m_segmentStart is the position of
-        // the buffer in the input.
+
+        /// <summary>
+        /// The buffer being read, one of m_segments when the input is a sequence
+        /// of buffers, and the position in it. m_segmentStart is the position of
+        /// the buffer in the input.
+        /// </summary>
         private ReadOnlyMemory<byte> m_buffer;
         private int m_bufferPosition;
         private ReadOnlyMemory<byte>[]? m_segments;
         private int m_segmentCount;
-        // The segments table of a thread decoder, reused for every message.
+
+        /// <summary>
+        /// The segments table of a thread decoder, reused for every message.
+        /// </summary>
         private ReadOnlyMemory<byte>[]? m_segmentTable;
         private int m_segmentIndex;
         private int m_segmentStart;
         private int m_inputLength;
 
-        // Holds a value read as one span that spans two buffers, see ReadStraddledSpan.
+        /// <summary>
+        /// Holds a value read as one span that spans two buffers, see ReadStraddledSpan.
+        /// </summary>
         private byte[]? m_straddleBuffer;
         private const int kMinStraddleBufferSize = 64;
         private long m_synchronizedStreamPosition;
         private uint m_nestingLevel;
         private uint m_nodeDepth;
 
-        // The end position of the ExtensionObject body being decoded, or -1
-        // when none is. See TryReadRemainingBodyBytes.
+        /// <summary>
+        /// The end position of the ExtensionObject body being decoded, or -1
+        /// when none is. See TryReadRemainingBodyBytes.
+        /// </summary>
         private int m_bodyEnd = -1;
 
-        // Shared with the decoders of the bodies of the same response, and set
-        // once this decoder counts its encodeables there.
+        /// <summary>
+        /// Shared with the decoders of the bodies of the same response, and set
+        /// once this decoder counts its encodeables there.
+        /// </summary>
         private DecoderRecoveries? m_recoveries;
 
-        // The encodeables this decoder may decode before it checks again: what is
-        // left of the allowance, which every message may decode, or of the units
-        // reserved from the count in m_recoveries once that is set. See
-        // CountEncodeable.
+        /// <summary>
+        /// The encodeables this decoder may decode before it checks again: what is
+        /// left of the allowance, which every message may decode, or of the units
+        /// reserved from the count in m_recoveries once that is set. See
+        /// CountEncodeable.
+        /// </summary>
         private int m_encodeablesLeft = kEncodeableAllowance;
 
         /// <summary>
@@ -4573,16 +4613,22 @@ namespace Opc.Ua
         /// </summary>
         internal const int kEncodeableAllowance = 1 << 17;
 
-        // The units a decoder that shares its count reserves at once.
+        /// <summary>
+        /// The units a decoder that shares its count reserves at once.
+        /// </summary>
         private const int kEncodeableReservation = 64;
 
-        // The most bytes allocated up front for an array read element by
-        // element, see ReadArrayElements. Below the large object heap limit.
+        /// <summary>
+        /// The most bytes allocated up front for an array read element by
+        /// element, see ReadArrayElements. Below the large object heap limit.
+        /// </summary>
         private const int kMaxPreallocatedArrayBytes = 16 * 1024;
 
-        // The bytes of all arrays allocated at their full length and still
-        // being read, and the most bytes they may take per remaining message
-        // byte, see ReadArrayElements.
+        /// <summary>
+        /// The bytes of all arrays allocated at their full length and still
+        /// being read, and the most bytes they may take per remaining message
+        /// byte, see ReadArrayElements.
+        /// </summary>
         private long m_preallocatedBytes;
         private int m_captureSlotsLeft;
         private int m_captureBlockLimit;
@@ -4590,11 +4636,15 @@ namespace Opc.Ua
         private const int kMaxPreallocatedBytesPerRemainingByte = 8;
         private const int kMaxRetainedSegments = 256;
 
-        // The reserved Variant built-in type ids, OPC 10000-6 5.2.2.16.
+        /// <summary>
+        /// The reserved Variant built-in type ids, OPC 10000-6 5.2.2.16.
+        /// </summary>
         private const int kFirstReservedVariantTypeId = 26;
         private const int kLastReservedVariantTypeId = 31;
 
-        // The largest valid DataValue picoseconds value, OPC 10000-6 5.2.2.17.
+        /// <summary>
+        /// The largest valid DataValue picoseconds value, OPC 10000-6 5.2.2.17.
+        /// </summary>
         private const ushort kMaxPicoseconds = 9999;
         private readonly bool m_hasBuffer;
         private bool m_baseStreamExposed;

@@ -23,7 +23,8 @@ namespace Opc.Ua.Server
     /// override (<c>OnReadDiagnosticsArray</c>, <c>OnBeforeReadDiagnostics</c>)
     /// are not restored.
     /// </remarks>
-    [Obsolete(MigrationShim.Removed + "Derive from ServerNodeManager, which has the same constructors." +
+    [Obsolete(MigrationShim.Removed +
+        "Derive from ServerNodeManager, which has the same constructors." +
         MigrationShim.ServerNodeManagerGuide)]
     public class DiagnosticsNodeManager : ServerNodeManager
     {
@@ -102,7 +103,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The server the node manager runs in.
         /// </summary>
-        [Obsolete(MigrationShim.Removed + "Use Context, the INodeProviderContext of the node manager." +
+        [Obsolete(MigrationShim.Removed +
+            "Use Context, the INodeProviderContext of the node manager." +
             MigrationShim.NodeManagerGuide)]
         public new IServerInternal Server => base.Server;
 
@@ -306,7 +308,8 @@ namespace Opc.Ua.Server
         }
 
         private const string kDiagnostics = MigrationShim.Removed +
-            "Use ServerNodeManager.Diagnostics (IServerDiagnostics)." + MigrationShim.ServerNodeManagerGuide;
+            "Use ServerNodeManager.Diagnostics (IServerDiagnostics)." +
+            MigrationShim.ServerNodeManagerGuide;
 
         private const string kCapabilities = MigrationShim.Removed +
             "Use ServerNodeManager.Capabilities (IServerCapabilitiesRegistry)." +

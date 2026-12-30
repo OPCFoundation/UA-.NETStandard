@@ -817,7 +817,6 @@ namespace Opc.Ua.History.Tests
                 throw new NotSupportedException();
             }
         }
-
     }
 
     /// <summary>

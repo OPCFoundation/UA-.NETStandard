@@ -270,7 +270,7 @@ namespace Opc.Ua.Client
 
         private void AddJoinedWaits(HashSet<Key> overlaps, long started, HashSet<Task<Outcome>> waits)
         {
-            foreach (var group in overlaps.GroupBy(key => m_pending[key].Batch))
+            foreach (IGrouping<Batch, Key> group in overlaps.GroupBy(key => m_pending[key].Batch))
             {
                 // A caller needing the whole group must observe its failure, including closure limits.
                 if (group.Count() == group.Key.Ids.Count)
@@ -397,7 +397,8 @@ namespace Opc.Ua.Client
                             m_pending.Remove(key);
                         }
                         // A failed group does not identify which individual type failed.
-                        if (!m_retired && batch.Ids.Count == 1 &&
+                        if (!m_retired &&
+                            batch.Ids.Count == 1 &&
                             outcome.Error?.SourceException is ServiceResultException or DataTypeNotSupportedException)
                         {
                             StatusCode status = outcome.Error.SourceException is ServiceResultException failure
@@ -502,7 +503,8 @@ namespace Opc.Ua.Client
             foreach (DataValue result in response.Results)
             {
                 if (StatusCode.IsGood(result.StatusCode) &&
-                    result.WrappedValue.TryGetValue(out NodeId id) && !id.IsNull &&
+                    result.WrappedValue.TryGetValue(out NodeId id) &&
+                    !id.IsNull &&
                     TypeInfo.GetBuiltInType(id) == BuiltInType.Null)
                 {
                     ids.Add(Normalize(id, session.NamespaceUris));

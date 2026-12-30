@@ -21,7 +21,7 @@ namespace Opc.Ua.WotCon.Tests
         [Test]
         public async Task NativeInverseNonPlacementReferenceIsPreserved()
         {
-            XDocument model = XDocument.Parse(s_model);
+            var model = XDocument.Parse(s_model);
             model.Root!.Add(new XElement(s_nodes + "UAReferenceType",
                 new XAttribute("NodeId", "ns=1;i=4020"), new XAttribute("BrowseName", "1:ConnectedTo"),
                 new XElement(s_nodes + "DisplayName", "ConnectedTo"),
@@ -164,7 +164,7 @@ namespace Opc.Ua.WotCon.Tests
             ArrayOf<ReferenceDescription> parents = await ReferencesAsync(
                 fixture, asset.AssetId, Ua.ReferenceTypeIds.Organizes, BrowseDirection.Inverse);
             Assert.That(parents.Count, Is.EqualTo(1));
-            NodeId parent = ExpandedNodeId.ToNodeId(parents[0].NodeId, fixture.Session.NamespaceUris);
+            var parent = ExpandedNodeId.ToNodeId(parents[0].NodeId, fixture.Session.NamespaceUris);
             ByteString content = NativeDocument(WotNodeSetPreservationMode.Always, "mapped", modify: nodes =>
             {
                 nodes.Root!.Element(s_nodes + "NamespaceUris")!.Add(
@@ -255,7 +255,7 @@ namespace Opc.Ua.WotCon.Tests
 
         private static XDocument CreateInverseReferenceModel()
         {
-            XDocument model = XDocument.Parse(s_model);
+            var model = XDocument.Parse(s_model);
             model.Root!.Add(new XElement(s_nodes + "UAReferenceType",
                 new XAttribute("NodeId", "ns=1;i=4020"), new XAttribute("BrowseName", "1:ConnectedTo"),
                 new XElement(s_nodes + "DisplayName", "ConnectedTo"),

@@ -20,6 +20,7 @@ using Opc.Ua.PubSub.Encoding;
 using Opc.Ua.PubSub.Encoding.Uadp;
 using Opc.Ua.PubSub.MetaData;
 using Opc.Ua.PubSub.Security;
+using Opc.Ua.PubSub.Transports;
 using UaLens.Diagnostics.Capture;
 using JsonDecoder = Opc.Ua.PubSub.Encoding.Json.JsonDecoder;
 using JsonEncoder = Opc.Ua.PubSub.Encoding.Json.JsonEncoder;
@@ -218,7 +219,7 @@ namespace UaLens.Plugins.PubSub
                     throw new InvalidOperationException(
                         "The configured provider returned a different transport profile.");
                 }
-                var transportFactory = transport.Factory;
+                IPubSubTransportFactory transportFactory = transport.Factory;
                 if (m_captures is not null && configuration.Profile == PubSubProfile.UdpUadp)
                 {
                     string role = configuration.Publication == PubSubPublication.Disabled ? "receiver" :

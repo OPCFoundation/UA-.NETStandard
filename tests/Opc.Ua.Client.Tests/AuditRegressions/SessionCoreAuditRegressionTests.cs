@@ -50,7 +50,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
                 ServerCertificate = ByteString.From([.. leaf.RawData, .. issuer.RawData]),
                 UserIdentityTokens = [new UserTokenPolicy()]
             };
-            using SessionMock session = SessionMock.Create(endpoint);
+            using var session = SessionMock.Create(endpoint);
 
             session.Restore(new SessionConfiguration
             {
@@ -74,7 +74,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task DisposeFromBackgroundHandlerDoesNotWaitForItself()
         {
-            SessionMock session = SessionMock.Create();
+            var session = SessionMock.Create();
             var disposed = new TaskCompletionSource<TimeSpan>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             Assert.That(session.RunBackgroundWork("test", () =>
@@ -97,7 +97,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task DisposeFromContinuationOfBackgroundHandlerStillDrains()
         {
-            SessionMock session = SessionMock.Create();
+            var session = SessionMock.Create();
             var trigger = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var otherRunning = new ManualResetEventSlim(false);
             using var releaseOther = new ManualResetEventSlim(false);

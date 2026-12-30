@@ -8,9 +8,9 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.Tests.NodeManager;
 using Opc.Ua.Tests;
-using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.Historian
 {
@@ -36,7 +36,7 @@ namespace Opc.Ua.Server.Tests.Historian
             bool missingNode)
         {
             Mock<IServerInternal> services = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using var queueLifetime = queues;
+            using MonitoredItemQueueFactory queueLifetime = queues;
             var server = new Mock<IServerInternal>();
             using var registry = new HistorianProviderRegistry(services.Object.NamespaceUris);
             server.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry);

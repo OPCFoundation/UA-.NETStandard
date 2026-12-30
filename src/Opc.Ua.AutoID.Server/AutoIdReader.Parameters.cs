@@ -82,14 +82,19 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Rejects invalid settings and unknown code indexes without calling the provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="parameters"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateParameters(AutoIdScanParameters parameters, ArrayOf<string> codes)
         {
             if (parameters == null)
             {
                 throw new ArgumentNullException(nameof(parameters));
             }
-            if (double.IsNaN(parameters.Duration) || double.IsInfinity(parameters.Duration) ||
-                parameters.Duration < 0 || parameters.Cycles < 0)
+            if (double.IsNaN(parameters.Duration) ||
+                double.IsInfinity(parameters.Duration) ||
+                parameters.Duration < 0 ||
+                parameters.Cycles < 0)
             {
                 throw ServiceResultException.Create(StatusCodes.BadOutOfRange, "Invalid scan duration or cycles.");
             }
@@ -260,7 +265,8 @@ namespace Opc.Ua.AutoID.Server
                     try
                     {
                         if (variable.BrowseName.Name == "EnableAntennas" &&
-                            value.TryGetValue(out uint antennaMask) && antennaMask == 0)
+                            value.TryGetValue(out uint antennaMask) &&
+                            antennaMask == 0)
                         {
                             return ServiceResult.Good;
                         }

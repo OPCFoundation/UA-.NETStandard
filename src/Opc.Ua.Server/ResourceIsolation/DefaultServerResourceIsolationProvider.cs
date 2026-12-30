@@ -133,7 +133,9 @@ namespace Opc.Ua.Server
             // Only inputs IsAdmissionCurrent can confirm: a binding without a liveness
             // check, or a token whose session may still bind, needs the full lookup, and a
             // classifier may map the same inputs differently at any time.
-            evidence = m_classifier == null && identity.Channel != null && !identity.OnlyStage.HasValue &&
+            evidence = m_classifier == null &&
+                identity.Channel != null &&
+                !identity.OnlyStage.HasValue &&
                 (identity.Binding?.Liveness != null || (identity.Binding == null && authenticationToken.IsNull))
                 ? identity : null;
             return owner;
@@ -179,7 +181,8 @@ namespace Opc.Ua.Server
             bool secure = channelContext.EndpointDescription is
             {
                 SecurityMode: MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt
-            } endpoint && endpoint.SecurityPolicyUri != SecurityPolicies.None;
+            } endpoint &&
+                endpoint.SecurityPolicyUri != SecurityPolicies.None;
             if (m_classifier != null)
             {
                 SecureChannelContext verifiedContext = secure ? channelContext : new SecureChannelContext(
@@ -229,7 +232,8 @@ namespace Opc.Ua.Server
         public ResourceIsolationOwner ClassifyReassembly(SecureChannelContext channelContext)
         {
             ResourceIsolationOwner owner = Classify(channelContext);
-            if (!UseFairScheduling || owner.Class != ResourceIsolationClass.Established ||
+            if (!UseFairScheduling ||
+                owner.Class != ResourceIsolationClass.Established ||
                 owner.Key.StartsWith("mapped:", StringComparison.Ordinal) ||
                 m_sessionBindings?.HasSession(channelContext.SecureChannelId) != true)
             {
@@ -319,7 +323,8 @@ namespace Opc.Ua.Server
                 ? ResourceIsolationClass.Control
                 : current != null && sessionEstablishment
                     ? ResourceIsolationClass.Reconnect : ResourceIsolationClass.Established;
-            return owner.Class == expected && !owner.Key.StartsWith("mapped:", StringComparison.Ordinal) &&
+            return owner.Class == expected &&
+                !owner.Key.StartsWith("mapped:", StringComparison.Ordinal) &&
                 !owner.Key.StartsWith("trusted:", StringComparison.Ordinal)
                 ? StatusCodes.Good : StatusCodes.BadServerTooBusy;
         }
@@ -578,7 +583,8 @@ namespace Opc.Ua.Server
             }
             long fromShared = amount - fromReserved;
             bool admitted = TryAddBounded(ref state.Used, amount, state.Plan.Capacity);
-            if (admitted && fromShared > 0 &&
+            if (admitted &&
+                fromShared > 0 &&
                 !TryAddBounded(ref state.SharedUsed, fromShared, state.Plan.SharedCapacity))
             {
                 Interlocked.Add(ref state.Used, -amount);
@@ -806,7 +812,8 @@ namespace Opc.Ua.Server
             SessionBindingContext? binding = null,
             SecureChannelContext? channelContext = null)
         {
-            if (string.IsNullOrEmpty(identity.Key) || identity.Key.Length > Plan.MaxOwnerKeyLength ||
+            if (string.IsNullOrEmpty(identity.Key) ||
+                identity.Key.Length > Plan.MaxOwnerKeyLength ||
                 identity.Class is < ResourceIsolationClass.Bootstrap or > ResourceIsolationClass.Control)
             {
                 throw new InvalidOperationException("The configured classifier returned an invalid owner.");
@@ -839,9 +846,10 @@ namespace Opc.Ua.Server
             ClassificationCache? cache = channelContext == null ? null :
                 m_channelClassifications.GetValue(
                     channelContext.SecureChannelId, static _ => new ClassificationCache());
-            if (cache != null && cache.TryGet(
-                ownerClass, binding, channelContext!, out ResourceIsolationOwner? cached,
-                out OwnerIdentity? cachedIdentity, key, onlyStage, mapped))
+            if (cache != null &&
+                cache.TryGet(
+                    ownerClass, binding, channelContext!, out ResourceIsolationOwner? cached,
+                    out OwnerIdentity? cachedIdentity, key, onlyStage, mapped))
             {
                 identity = cachedIdentity;
                 return cached;
@@ -855,7 +863,8 @@ namespace Opc.Ua.Server
                 // that already holds a reconnect slot can still cancel or close, and the reverse.
                 long floor = ownerClass is ResourceIsolationClass.Bootstrap or
                     ResourceIsolationClass.Reconnect or ResourceIsolationClass.Control
-                    ? Math.Max(0, stage.BootstrapReserved) + Math.Max(0, stage.ReconnectReserved) +
+                    ? Math.Max(0, stage.BootstrapReserved) +
+                        Math.Max(0, stage.ReconnectReserved) +
                         Math.Max(0, stage.ControlReserved)
                     : 0;
                 ceilings[ii] = provisioned?.HardLimits[ii] ??
@@ -1002,8 +1011,10 @@ namespace Opc.Ua.Server
                 foreach (Entry entry in entries)
                 {
                     if (entry.Owner.Class == ownerClass &&
-                        entry.Mapped == mapped && entry.Stage == onlyStage &&
-                        ReferenceEquals(entry.Binding, binding) && (key == null || key == entry.Owner.Key) &&
+                        entry.Mapped == mapped &&
+                        entry.Stage == onlyStage &&
+                        ReferenceEquals(entry.Binding, binding) &&
+                        (key == null || key == entry.Owner.Key) &&
                         entry.Snapshot.Matches(context))
                     {
                         owner = entry.Owner;
@@ -1157,6 +1168,7 @@ namespace Opc.Ua.Server
                 Justification = "The provider is borrowed; leases release accounting but must not dispose it. " +
                     "TODO: remove when the analyzer recognizes borrowed provider ownership.")]
             private DefaultServerResourceIsolationProvider? m_provider = provider;
+
             private readonly ResourceIsolationStage m_stage = stage;
             private readonly ResourceIsolationClass m_class = ownerClass;
             private readonly long m_amount = amount;

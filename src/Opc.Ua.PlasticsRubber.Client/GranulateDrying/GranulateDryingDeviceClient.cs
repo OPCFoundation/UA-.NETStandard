@@ -74,7 +74,8 @@ namespace Opc.Ua.GranulateDrying.Client
             CancellationToken cancellationToken = default)
         {
             OperationTypeClient proxy = await Proxy.GetOperationAsync(m_context.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadNotSupported);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
             return new GranulateDryingOperationClient(m_context, proxy);
         }
 
@@ -168,7 +169,7 @@ namespace Opc.Ua.GranulateDrying.Client
             ExpandedNodeId expectedType,
             CancellationToken cancellationToken)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(expectedType, m_context.Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(expectedType, m_context.Session.NamespaceUris);
             var found = new List<NodeId>();
             var seen = new HashSet<NodeId>();
             ArrayOf<ReferenceDescription> references = await m_context.BrowseAsync(parent, cancellationToken)
@@ -176,9 +177,11 @@ namespace Opc.Ua.GranulateDrying.Client
             for (int index = 0; index < references.Count; index++)
             {
                 ReferenceDescription reference = references[index];
-                NodeId actual = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_context.Session.NamespaceUris);
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, m_context.Session.NamespaceUris);
-                if (!node.IsNull && !actual.IsNull && seen.Add(node) &&
+                var actual = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_context.Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, m_context.Session.NamespaceUris);
+                if (!node.IsNull &&
+                    !actual.IsNull &&
+                    seen.Add(node) &&
                     await m_context.Session.NodeCache.IsTypeOfAsync(actual, type,
                         cancellationToken).ConfigureAwait(false))
                 {
@@ -258,16 +261,20 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Gets the generated optional common EnergyType proxy.
         /// </summary>
-        public ValueTask<EnergyTypeClient?> TotalEnergyAsync(CancellationToken cancellationToken = default) =>
-            Proxy.GetTotalEnergyAsync(m_context.Telemetry, cancellationToken);
+        public ValueTask<EnergyTypeClient?> TotalEnergyAsync(CancellationToken cancellationToken = default)
+        {
+            return Proxy.GetTotalEnergyAsync(m_context.Telemetry, cancellationToken);
+        }
 
         /// <summary>
         /// Creates an operation-qualified variable.
         /// </summary>
         /// <typeparam name="T">The declared variable value type.</typeparam>
         private GranulateDryingVariable<T> Value<T>(string name, GranulateDryingCodec<T> codec,
-            bool writable = false) =>
-            m_context.Variable(Proxy.ObjectId, codec, writable, Gdd(name));
+            bool writable = false)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, writable, Gdd(name));
+        }
 
         /// <summary>
         /// The connected-session context.
@@ -334,8 +341,10 @@ namespace Opc.Ua.GranulateDrying.Client
         /// Resolves a common UserType property under the generated GDD ActualUser child.
         /// </summary>
         /// <typeparam name="T">The declared property value type.</typeparam>
-        private GranulateDryingVariable<T> Value<T>(string name, GranulateDryingCodec<T> codec) =>
-            m_context.Variable(Proxy.ObjectId, codec, false, Gdd("ActualUser"), Common(name));
+        private GranulateDryingVariable<T> Value<T>(string name, GranulateDryingCodec<T> codec)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, false, Gdd("ActualUser"), Common(name));
+        }
 
         /// <summary>
         /// The connected-session context.

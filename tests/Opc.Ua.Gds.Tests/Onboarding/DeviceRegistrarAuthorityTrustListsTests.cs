@@ -29,7 +29,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task AuthorityNodesUseManagedStoreResolverAndDisposeOwnedHandles()
         {
             var harness = new Harness();
-            using (var binding = harness.Bind())
+            using (DeviceRegistrarAuthorityTrustLists binding = harness.Bind())
             {
                 foreach (TrustListState node in new[]
                 {
@@ -68,7 +68,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task AddingAuthorityNotifiesOnlyItsManagedTrustList(bool identityAuthorities)
         {
             var harness = new Harness();
-            using var binding = harness.Bind();
+            using DeviceRegistrarAuthorityTrustLists binding = harness.Bind();
             using Certificate certificate = CertificateBuilder.Create("CN=Registrar authority")
                 .SetRSAKeySize(2048).CreateForRSA();
             TrustListState node = identityAuthorities
@@ -107,7 +107,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             StatusCode expected = admin ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.BadUserAccessDenied;
             var harness = new Harness(admin, mode);
-            using var binding = harness.Bind();
+            using DeviceRegistrarAuthorityTrustLists binding = harness.Bind();
             TrustListState node = harness.Administration.TicketAuthorities!;
             OpenWithMasksMethodState method = node.OpenWithMasks!;
 
@@ -147,7 +147,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void RebindingDoesNotReplaceExistingAuthorityHandlers()
         {
             var harness = new Harness();
-            using var binding = harness.Bind();
+            using DeviceRegistrarAuthorityTrustLists binding = harness.Bind();
             TrustListState node = harness.Administration.TicketAuthorities!;
             OpenWithMasksMethodStateMethodCallHandler original = node.OpenWithMasks!.OnCall!;
 
@@ -188,7 +188,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 MessageSecurityMode mode = MessageSecurityMode.SignAndEncrypt)
             {
                 Telemetry = NUnitTelemetryContext.Create();
-                ServiceMessageContext messages = ServiceMessageContext.Create(Telemetry);
+                var messages = ServiceMessageContext.Create(Telemetry);
                 messages.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
                 messages.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
                 RegistrarRole = ExpandedNodeId.ToNodeId(

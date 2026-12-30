@@ -412,7 +412,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             // JSON decoder let it escape instead of reporting BadDecodingError.
             ServiceMessageContext context = CreateContext();
             string json =
-                "{\"Samples\":{\"Dimensions\":" + dimensions +
+                "{\"Samples\":{\"Dimensions\":" +
+                dimensions +
                 ",\"Array\":[{\"Value\":1},{\"Value\":2}]}}";
             using var decoder = new JsonDecoder(json, context);
 
@@ -457,7 +458,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     current = current.InnerDiagnosticInfo;
                 }
                 var variant = new Variant(
-                    new Variant[] { new Variant(new Variant[] { new Variant(depth) }) });
+                    new Variant[] { new(new Variant[] { new(depth) }) });
 
                 foreach (Action<JsonEncoder> write in new Action<JsonEncoder>[]
                 {
@@ -580,7 +581,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.MaxEncodingNestingLevels = 4;
             using var decoder = new JsonDecoder(
                 "{\"Inner\":{\"UaTypeId\":\"i=99021\",\"UaEncoding\":1,\"UaBody\":\"" +
-                base64 + "\"}}",
+                base64 +
+                "\"}}",
                 context);
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
@@ -621,7 +623,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             // An offset-less value was converted with ToUniversalTime, which
             // treats it as host-local time, so the result depended on the
             // time zone of the decoding host (a non-UTC zone is forced here).
-            using BuiltIn.LocalTimeZoneScope scope = BuiltIn.LocalTimeZoneScope.Create();
+            using var scope = BuiltIn.LocalTimeZoneScope.Create();
             ServiceMessageContext context = CreateContext();
             using var decoder = new JsonDecoder(
                 "{\"Value\":\"2024-01-01T00:00:00\",\"Utc\":\"2024-01-01T00:00:00Z\"}",

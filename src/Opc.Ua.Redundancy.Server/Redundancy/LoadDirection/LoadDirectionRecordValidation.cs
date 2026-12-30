@@ -14,6 +14,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Rejects the no-op protector unless the store is process-local.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="protector"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IRecordProtector RequireProtection(ISharedKeyValueStore store, IRecordProtector protector)
         {
             if (protector == null)

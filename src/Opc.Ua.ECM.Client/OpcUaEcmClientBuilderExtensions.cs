@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds the typed ECM client factory and optional DI exclusive-access client services.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddEcmClient(this IOpcUaClientBuilder builder)
         {
             if (builder == null)

@@ -784,7 +784,12 @@ after-handlers run, so a nested transition cannot rewrite an earlier event.
 `DoCause` and `DoTransition` report transition and audit events through the
 synchronous `ReportEvent` and publish change masks through `ClearChangeMasks`.
 When a monitored-event or change-notification sink completes asynchronously,
-the calling thread waits for it. The native virtual `DoCauseAsync` and
+the calling thread waits for it. A machine of a condition, such as the limit
+state of an alarm, changes in a transition of the condition: its callbacks run
+in it, and its events and change notifications are delivered in the order of the
+transitions when the condition is free again. So a sink can change the condition
+from any thread. If another call delivers at the moment, it also delivers these.
+The native virtual `DoCauseAsync` and
 `DoTransitionAsync` counterparts await `ReportEventAsync` and
 `ClearChangeMasksAsync` without blocking that thread. Each transition publishes
 its live state before another admitted async transition can mutate the machine.

@@ -267,6 +267,11 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Rejects foreign pumps before changing provider bindings or node metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="pump"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void ValidatePump(PumpsRuntime runtime, IPumpBuilder pump)
         {
             if (runtime == null)

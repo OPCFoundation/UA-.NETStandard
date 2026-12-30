@@ -158,5 +158,4 @@ namespace Opc.Ua.PubSub.Pcap.DependencyInjection
             Exception exception,
             [FilePath] string pcapFile);
     }
-
 }

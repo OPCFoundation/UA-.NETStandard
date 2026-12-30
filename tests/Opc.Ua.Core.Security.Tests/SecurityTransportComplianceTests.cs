@@ -261,7 +261,7 @@ namespace Opc.Ua.Core.Security.Tests
             using Certificate userCertificate = CreateUserCertificate();
             CertificateTrustList trustedUsers = ServerFixture.Config.SecurityConfiguration.TrustedUserCertificates!;
             using (ICertificateStore store = trustedUsers.OpenStore(Telemetry))
-            using (Certificate publicOnly = Certificate.FromRawData(userCertificate.RawData))
+            using (var publicOnly = Certificate.FromRawData(userCertificate.RawData))
             {
                 await store.AddAsync(publicOnly).ConfigureAwait(false);
             }
@@ -305,7 +305,7 @@ namespace Opc.Ua.Core.Security.Tests
             ArrayOf<EndpointDescription> endpoints = await ClientFixture.GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
             EndpointDescription encrypted = FindEndpoint(
                 endpoints, SecurityPolicies.Basic256Sha256, MessageSecurityMode.SignAndEncrypt)!;
-            using Certificate certificate = Certificate.FromRawData(encrypted.ServerCertificate);
+            using var certificate = Certificate.FromRawData(encrypted.ServerCertificate);
 
             Assert.That(X509Utils.CompareDistinguishedName(certificate.Subject, certificate.Issuer), Is.True,
                 "the default certificate is self-signed");
@@ -318,7 +318,7 @@ namespace Opc.Ua.Core.Security.Tests
             ISession session = await ConnectAsync(encrypted, new UserIdentity()).ConfigureAwait(false);
             try
             {
-                using Certificate presented = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
+                using var presented = Certificate.FromRawData(session.ConfiguredEndpoint.Description.ServerCertificate);
                 Assert.That(presented.Thumbprint, Is.EqualTo(certificate.Thumbprint));
             }
             finally
@@ -567,7 +567,7 @@ namespace Opc.Ua.Core.Security.Tests
                 }
                 Assert.That(endpoint.SecurityMode, Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
                 Assert.That(m_offered, Does.Contain(endpoint.SecurityPolicyUri));
-                using Certificate certificate = Certificate.FromRawData(endpoint.ServerCertificate);
+                using var certificate = Certificate.FromRawData(endpoint.ServerCertificate);
                 Assert.That(X509Utils.GetApplicationUrisFromCertificate(certificate),
                     Does.Contain(ServerFixture.Config.ApplicationUri));
             }

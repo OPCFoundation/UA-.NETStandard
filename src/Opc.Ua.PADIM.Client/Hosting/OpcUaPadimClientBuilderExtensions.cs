@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds the injectable PA-DIM client factory without taking ownership of its session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddPadimClient(this IOpcUaClientBuilder builder)
         {
             if (builder == null)

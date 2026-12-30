@@ -166,7 +166,6 @@ namespace Opc.Ua.Pcap.Capture
                 await manager.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
-
         }
 
         private static string ResolveSessionFolder(string pcapFilePath)
@@ -270,5 +269,4 @@ namespace Opc.Ua.Pcap.Capture
             string keyLogEnvVar,
             [FilePath] string keyLogFilePath);
     }
-
 }

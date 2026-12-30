@@ -188,7 +188,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task AClosedDocumentBoundToAnUnbrowsableTypeFailsVisiblyAsync()
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(BrowseBehaviour.Throw);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: true));
+            using var document = WotDocument.Parse(InstanceJson(closed: true));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -216,7 +216,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task AnOpenDocumentBoundToAnUnbrowsableTypeIsWarnedAboutAsync()
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(BrowseBehaviour.Throw);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: false));
+            using var document = WotDocument.Parse(InstanceJson(closed: false));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -241,7 +241,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(
                 BrowseBehaviour.ChildrenAndRule);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: true));
+            using var document = WotDocument.Parse(InstanceJson(closed: true));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)

@@ -531,7 +531,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private static ServiceMessageContext CreateContext(string[] namespaces)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, .. namespaces]);
             return context;
         }
@@ -552,7 +552,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     string path = place == "pathTargetName"
                         ? "/{urn:device:0}Value" : "<{urn:device:0}Contains>Server";
                     string document = "{\"properties\":{\"scalar\":{\"forms\":[{\"uav:id\":\"i=85\"," +
-                        "\"uav:browsePath\":\"" + path + "\"}]}}}";
+                        "\"uav:browsePath\":\"" +
+                        path +
+                        "\"}]}}}";
                     using (var parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(document)))
                     {
                         return new WotAddressingDescriptor(string.Empty).WithBrowsePathTarget(
@@ -563,7 +565,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private static ServiceMessageContext CreateSource(out Variant value)
         {
-            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var source = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             var nodes = new NodeId[100];
             for (int i = 0; i < nodes.Length; i++)
             {

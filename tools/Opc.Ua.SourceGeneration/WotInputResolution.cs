@@ -37,7 +37,7 @@ namespace Opc.Ua.SourceGeneration
             this ImmutableArray<(AdditionalText Text, NodesetFileOptions Options)> xmlInputFiles,
             ImmutableArray<WotConversionOutcome> wotOutcomes)
         {
-            var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
+            ImmutableArray<Diagnostic>.Builder diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
             var accepted = ImmutableArray.CreateBuilder<(AdditionalText, NodesetFileOptions)>();
             // Explicit inputs are never displaced by a WoT-synthesized path;
             // claim their own virtual path (== their real path) first.

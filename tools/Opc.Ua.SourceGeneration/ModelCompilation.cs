@@ -483,7 +483,7 @@ namespace Opc.Ua.SourceGeneration
                 return false;
             }
             return (candidate.Payload.Length == 0 &&
-                    (existing.Payload.Length == 0 || IsModelProducer(existing, cancellationToken))) ||
+                (existing.Payload.Length == 0 || IsModelProducer(existing, cancellationToken))) ||
                 (existing.Payload.Length == 0 && IsModelProducer(candidate, cancellationToken));
         }
 
@@ -597,8 +597,10 @@ namespace Opc.Ua.SourceGeneration
         private readonly ModelCompilationOptions m_options;
         private readonly CompilationOptions m_compilationOptions;
         private readonly ImmutableArray<ModelDependencyReference> m_referencedModels;
+
         private readonly ImmutableArray<ModelFluentAccessorProviderReference>
             m_referencedAccessorProviders;
+
         private readonly ImmutableArray<NodeManagerAttributeDiscovery> m_nodeManagerBindings;
         private readonly ImmutableHashSet<string> m_availableStateTypeNames;
         private readonly SourceGeneratorTelemetry m_telemetry;

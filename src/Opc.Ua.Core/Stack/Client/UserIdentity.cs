@@ -164,6 +164,12 @@ namespace Opc.Ua
         /// <summary>
         /// Creates a certificate identity using the specified security policies.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="certificateId"/> compares equal to <see langword="null"/>;
+        /// <paramref name="certificateProvider"/> compares equal to <see langword="null"/>;
+        /// <paramref name="passwordProvider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static Task<UserIdentity> CreateAsync(
             CertificateIdentifier certificateId,
             ICertificatePasswordProvider passwordProvider,

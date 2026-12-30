@@ -183,7 +183,7 @@ namespace Opc.Ua.Core.Tests.Programs
         {
             SystemContext context = CreateContext();
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUaPrograms(context);
-            NodeId typeId = ExpandedNodeId.ToNodeId(ProgramModelIds.ManagedProgramType, context.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(ProgramModelIds.ManagedProgramType, context.NamespaceUris);
             var type = (BaseObjectTypeState)nodes.Single(n => n.NodeId == typeId);
             var children = new List<BaseInstanceState>();
             type.GetChildren(context, children);
@@ -276,7 +276,7 @@ namespace Opc.Ua.Core.Tests.Programs
             var registry = new EventRecordDecoderRegistry().RegisterOpcUaProgramsDecoders(context.NamespaceUris);
             QualifiedName[][] paths = registry.StandardFields;
             var fields = new Variant[paths.Length];
-            NodeId eventTypeId = ExpandedNodeId.ToNodeId(
+            var eventTypeId = ExpandedNodeId.ToNodeId(
                 ProgramModelIds.ManagedProgramTransitionEventType, context.NamespaceUris);
             fields[FindField(paths, BrowseNames.EventType)] = Variant.From(eventTypeId);
             fields[FindField(paths, BrowseNames.SourceNode)] = Variant.From(new NodeId("Invocation", 2));

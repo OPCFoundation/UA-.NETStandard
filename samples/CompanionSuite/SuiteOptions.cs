@@ -127,7 +127,8 @@ namespace CompanionSuite
             }
             if (!Uri.TryCreate(result.Endpoint, UriKind.Absolute, out Uri? endpoint) ||
                 endpoint.Scheme != "opc.tcp" ||
-                !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) ||
+                !string.IsNullOrEmpty(endpoint.UserInfo) ||
+                !string.IsNullOrEmpty(endpoint.Query) ||
                 !string.IsNullOrEmpty(endpoint.Fragment))
             {
                 throw new ArgumentException(
@@ -211,7 +212,8 @@ namespace CompanionSuite
             // The .NET Framework custom-scheme parser loses :0. A known-scheme parse preserves that input;
             // this URI is used only for parsing, never for discovery, hosting, or a conformance declaration.
             return Uri.TryCreate("http" + endpoint.OriginalString.Substring(endpoint.Scheme.Length),
-                UriKind.Absolute, out Uri? parsed) && parsed.Port == 0 ? 0 : -1;
+                UriKind.Absolute, out Uri? parsed) &&
+                parsed.Port == 0 ? 0 : -1;
 #else
             return -1;
 #endif
@@ -235,7 +237,8 @@ namespace CompanionSuite
         private static int Number(string text, int minimum, int maximum)
         {
             if (!int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int value) ||
-                value < minimum || value > maximum)
+                value < minimum ||
+                value > maximum)
             {
                 throw new ArgumentException($"Expected a number between {minimum} and {maximum}.");
             }

@@ -24,7 +24,6 @@ namespace UaLens.Tests.ViewModels;
 [NonParallelizable]
 public sealed partial class SubscriptionViewModelLifecycleTests
 {
-
     [Test]
     public async Task AttachAppliesConfigurationBeforeReplayingItemsAndPreservesDocumentIds()
     {
@@ -235,7 +234,7 @@ public sealed partial class SubscriptionViewModelLifecycleTests
         Assert.That(await ReadAsync(playback).ConfigureAwait(false), Is.EqualTo(second));
         Assert.That(await ReadAsync(playback).ConfigureAwait(false), Is.EqualTo(third));
 
-        List<NotificationEvent> retained = model.Recorder.Snapshot().ToList();
+        var retained = model.Recorder.Snapshot().ToList();
         Assert.That(retained.Select(value => value.SequenceNumber), Is.EqualTo(new uint[] { 51, 52, 53 }));
         Assert.That(retained.Select(value => value.Kind), Is.EqualTo(new[]
         {
@@ -343,22 +342,25 @@ public sealed partial class SubscriptionViewModelLifecycleTests
         Assert.That(await playback.WaitToReadAsync().ConfigureAwait(false), Is.False);
         await playback.Completion.ConfigureAwait(false);
     }
+
     private static readonly string[] s_attachOrder =
     [
         "apply",
         "Temperature",
-        "Pressure",
+        "Pressure"
     ];
+
     private static readonly int[] s_attachedItemIds =
     [
         501,
-        702,
+        702
     ];
+
     private static readonly string[] s_reattachDrainsOldCaptureBeforeDisposingAdapterOrApplyingReplaExpected =
     [
         "capture drained",
         "old adapter disposed",
-        "new adapter applied",
+        "new adapter applied"
     ];
 
     private sealed class DrainControlledReader(List<string> order) : ChannelReader<NotificationEvent>

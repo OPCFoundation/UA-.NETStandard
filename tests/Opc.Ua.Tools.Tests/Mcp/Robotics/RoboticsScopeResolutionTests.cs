@@ -87,7 +87,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void UnknownToolFrameIsRejectedWithNamesAndNodeIds()
         {
-            var exception = Assert.Throws<ArgumentException>(
+            ArgumentException? exception = Assert.Throws<ArgumentException>(
                 () => RoboticsIntentDtoConverter.ConvertLinearMove(
                     new LinearMoveIntentInput { Target = MakePose(), ToolFrame = "NoSuchFrame" },
                     MakeScope()));
@@ -210,7 +210,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         [Test]
         public void UnknownToolIsRejectedWithNamesAndNodeIds()
         {
-            var exception = Assert.Throws<ArgumentException>(
+            ArgumentException? exception = Assert.Throws<ArgumentException>(
                 () => RoboticsIntentDtoConverter.ConvertGrasp(
                     new GraspIntentInput { Tool = "Welder", Force = 10 },
                     MakeScope()));
@@ -482,7 +482,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             ];
             var scope = new RoboticsScopeResolver(new RobotIntentLookups { Locations = locations });
 
-            var exception = Assert.Throws<ArgumentException>(() => scope.ResolveLocation("Slot"));
+            ArgumentException? exception = Assert.Throws<ArgumentException>(() => scope.ResolveLocation("Slot"));
 
             Assert.Multiple(() =>
             {

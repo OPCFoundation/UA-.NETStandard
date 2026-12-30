@@ -27,8 +27,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task ClosingAwaitsRegisteredCleanupAndTheOverride(bool deleteSubscriptions)
         {
             await using Harness harness = CreateHarness();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             NodeId owner = new("owner", 1);
             using var cancellation = new CancellationTokenSource();
             using IDisposable registration = harness.Manager.RegisterSessionClosingHandler(async (session, token) =>
@@ -126,8 +126,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task UnregisterDoesNotAbandonAnAdmittedCallback()
         {
             await using Harness harness = CreateHarness();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             int calls = 0;
             using IDisposable registration = harness.Manager.RegisterSessionClosingHandler(async (_, _) =>
             {
@@ -189,8 +189,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task ManagerDisposalDrainsAnActiveDispatchAndRejectsNewRegistration()
         {
             await using Harness harness = CreateHarness();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             using IDisposable registration = harness.Manager.RegisterSessionClosingHandler(async (_, _) =>
             {
                 entered.TrySetResult(true);
@@ -229,8 +229,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         public async Task CompanionOperationCompletesRegistrationAndRollbackDuringDisposal(bool registerBeforeShutdown)
         {
             await using Harness harness = CreateHarness();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             var node = new BaseObjectState(null)
             {
                 NodeId = new NodeId("companion", harness.Manager.NamespaceIndex),
@@ -290,8 +290,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             await using Harness harness = CreateHarness();
             using var cancellation = new CancellationTokenSource();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             Task<int> operation = harness.Manager.RunOperationAsync<int>(async token =>
             {
                 Assert.That(token, Is.EqualTo(cancellation.Token));

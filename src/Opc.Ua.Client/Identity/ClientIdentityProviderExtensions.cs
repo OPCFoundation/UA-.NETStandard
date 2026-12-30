@@ -667,5 +667,4 @@ namespace Opc.Ua.Identity
             int count,
             [NetworkAddress] string url);
     }
-
 }

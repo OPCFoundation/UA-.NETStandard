@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public async Task PreCreationHandlerCanRefuseRequestsAsync()
         {
-            using var harness = await MonitoredItemHarness.CreateAsync(builder =>
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(builder =>
             {
                 builder.Node("Value")
                     .OnCreateMonitoredItem((context, cancellationToken) =>
@@ -97,7 +97,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             int createBatches = 0;
             int deleteBatches = 0;
 
-            using var harness = await MonitoredItemHarness.CreateAsync(
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(
                 builder =>
                 {
                     builder.OnMonitoredItemsCreated((context, items, cancellationToken) =>
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             int firstSubscribers = 0;
             int lastSubscribers = 0;
 
-            using var harness = await MonitoredItemHarness.CreateAsync(builder =>
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(builder =>
             {
                 IVariableBuilder<int> variable = builder.Variable<int>("Value");
                 variable.OnFirstSubscriber((context, node, cancellationToken) =>
@@ -278,7 +278,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             int acquired = 0;
             int released = 0;
 
-            using var harness = await MonitoredItemHarness.CreateAsync(builder =>
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(builder =>
             {
                 builder.Variable<int>("Value")
                     .AcquireWhileMonitored((context, node, cancellationToken) =>
@@ -314,7 +314,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             int released = 0;
 
-            using var harness = await MonitoredItemHarness.CreateAsync(builder =>
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(builder =>
             {
                 builder.Variable<int>("Value")
                     .AcquireWhileMonitored((context, node, cancellationToken) =>
@@ -377,7 +377,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             bool resourceAlive = false;
             var sampleEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseSample = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            using var harness = await MonitoredItemHarness.CreateAsync(builder =>
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(builder =>
             {
                 builder.Variable<int>("Value")
                     .AcquireWhileMonitored((_, _, _) =>
@@ -522,7 +522,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         public async Task CustomFactoryFailureRollsBackRegistrationAsync(
             bool useSamplingGroups)
         {
-            using var harness = await MonitoredItemHarness.CreateAsync(
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(
                 builder =>
                 {
                     builder.Node("Value")
@@ -553,7 +553,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         public async Task CustomItemCanQueueInitialValueAsync(
             bool useSamplingGroups)
         {
-            using var harness = await MonitoredItemHarness.CreateAsync(
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(
                 builder =>
                 {
                     builder.Node("Value")
@@ -587,7 +587,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         public async Task FatalInitialReadRollsBackCustomItemAsync(
             bool useSamplingGroups)
         {
-            using var harness = await MonitoredItemHarness.CreateAsync(
+            using MonitoredItemHarness harness = await MonitoredItemHarness.CreateAsync(
                 builder =>
                 {
                     builder.Node("Value")

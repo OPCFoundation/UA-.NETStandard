@@ -232,18 +232,29 @@ public sealed class WriterGroupMessageSettingsTests
     }
 
     private const UadpNetworkMessageContentMask kUadpNetworkMask =
-        UadpNetworkMessageContentMask.PublisherId | UadpNetworkMessageContentMask.GroupHeader |
-        UadpNetworkMessageContentMask.WriterGroupId | UadpNetworkMessageContentMask.PayloadHeader |
-        UadpNetworkMessageContentMask.GroupVersion | UadpNetworkMessageContentMask.SequenceNumber;
+        UadpNetworkMessageContentMask.PublisherId |
+        UadpNetworkMessageContentMask.GroupHeader |
+        UadpNetworkMessageContentMask.WriterGroupId |
+        UadpNetworkMessageContentMask.PayloadHeader |
+        UadpNetworkMessageContentMask.GroupVersion |
+        UadpNetworkMessageContentMask.SequenceNumber;
+
     private const UadpDataSetMessageContentMask kUadpDataSetMask =
-        UadpDataSetMessageContentMask.SequenceNumber | UadpDataSetMessageContentMask.Timestamp |
-        UadpDataSetMessageContentMask.MajorVersion | UadpDataSetMessageContentMask.MinorVersion;
+        UadpDataSetMessageContentMask.SequenceNumber |
+        UadpDataSetMessageContentMask.Timestamp |
+        UadpDataSetMessageContentMask.MajorVersion |
+        UadpDataSetMessageContentMask.MinorVersion;
+
     private const JsonNetworkMessageContentMask kJsonNetworkMask =
-        JsonNetworkMessageContentMask.NetworkMessageHeader | JsonNetworkMessageContentMask.DataSetMessageHeader |
+        JsonNetworkMessageContentMask.NetworkMessageHeader |
+        JsonNetworkMessageContentMask.DataSetMessageHeader |
         JsonNetworkMessageContentMask.PublisherId;
+
     private const JsonDataSetMessageContentMask kJsonDataSetMask =
-        JsonDataSetMessageContentMask.DataSetWriterId | JsonDataSetMessageContentMask.SequenceNumber |
+        JsonDataSetMessageContentMask.DataSetWriterId |
+        JsonDataSetMessageContentMask.SequenceNumber |
         JsonDataSetMessageContentMask.MetaDataVersion;
+
     private static readonly DateTimeUtc s_sourceTime =
         DateTimeUtc.From(new DateTimeOffset(2026, 9, 8, 11, 59, 59, TimeSpan.Zero));
 }

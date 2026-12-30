@@ -96,7 +96,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         }
 
         private static readonly Dictionary<string, Entry> s_map =
-            new Dictionary<string, Entry>(StringComparer.Ordinal)
+            new(StringComparer.Ordinal)
             {
                 // Scalars that map straight onto a built-in.
                 ["bool"] = new Entry(null, Opc.Ua.DataTypeIds.Boolean, BuiltInType.Boolean, 0),
@@ -147,7 +147,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 ["quatd"] = new Entry(
                     DataTypeIds.UsdQuatd, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 4),
                 ["matrix4d"] = new Entry(
-                    DataTypeIds.UsdMatrix4d, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 16),
+                    DataTypeIds.UsdMatrix4d, Opc.Ua.DataTypeIds.Double, BuiltInType.Double, 16)
             };
 
         /// <summary>
@@ -238,7 +238,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 // built-in supertype carries exactly the same value encoding.
                 return entry.BuiltIn;
             }
-            NodeId resolved = ExpandedNodeId.ToNodeId(semantic.Value, namespaceUris);
+            var resolved = ExpandedNodeId.ToNodeId(semantic.Value, namespaceUris);
             return resolved.IsNull ? entry.BuiltIn : resolved;
         }
     }

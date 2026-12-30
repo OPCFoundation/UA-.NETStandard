@@ -513,7 +513,7 @@ namespace Opc.Ua.Server.Tests
                 int released = 0;
                 bool saved = false;
                 holder.HistoryContinuationPointsReleased += () => Interlocked.Increment(ref released);
-                Task saving = Task.Run(async () =>
+                var saving = Task.Run(async () =>
                 {
                     readyToSave.TrySetResult(true);
                     await start.Task.ConfigureAwait(false);
@@ -527,7 +527,7 @@ namespace Opc.Ua.Server.Tests
                         // Disposal can win before the session acquires ownership.
                     }
                 });
-                Task disposing = Task.Run(async () =>
+                var disposing = Task.Run(async () =>
                 {
                     readyToDispose.TrySetResult(true);
                     await start.Task.ConfigureAwait(false);
@@ -587,8 +587,8 @@ namespace Opc.Ua.Server.Tests
             holder.BindHistoryGeneration(
                 first.ContinuationPoint,
                 s_historyGenerations.GetOrCreate(Mock.Of<IAsyncNodeManager>()));
-            using HistorianContinuationState captured = holder.RestoreHistory(first.ContinuationPoint)
-                as HistorianContinuationState ??
+            using HistorianContinuationState captured = holder.RestoreHistory(first.ContinuationPoint) as
+                HistorianContinuationState ??
                 throw new AssertionException("The first page did not retain its original history state.");
             holder.SaveHistory(captured);
             Assert.That(captured.Provider, Is.SameAs(legacy.Object));

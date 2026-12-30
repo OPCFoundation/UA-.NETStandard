@@ -266,8 +266,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 string xml =
                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
                     "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">" +
-                    "<NamespaceUris><Uri>" + m_namespaceUri + "</Uri></NamespaceUris>" +
-                    "<Models><Model ModelUri=\"" + m_namespaceUri + "\" Version=\"1.0\" " +
+                    "<NamespaceUris><Uri>" +
+                    m_namespaceUri +
+                    "</Uri></NamespaceUris>" +
+                    "<Models><Model ModelUri=\"" +
+                    m_namespaceUri +
+                    "\" Version=\"1.0\" " +
                     "PublicationDate=\"2026-01-01T00:00:00Z\" /></Models>" +
                     "</UANodeSet>";
                 return new ValueTask<Stream?>(

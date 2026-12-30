@@ -20,6 +20,9 @@ namespace Microsoft.Extensions.DependencyInjection
             /// Registers a 2.0.3 node manager factory.
             /// </summary>
             /// <param name="factory">The factory.</param>
+            /// <exception cref="ArgumentNullException">
+            /// <paramref name="factory"/> compares equal to <see langword="null"/>.
+            /// </exception>
             [Obsolete(MigrationShim.Removed +
                 "Register an IAsyncNodeManagerFactory with AddNodeManager(IAsyncNodeManagerFactory)." +
                 MigrationShim.NodeManagerGuide)]

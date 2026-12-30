@@ -726,8 +726,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that native condition pairing validates targets without truncating context.
         /// </summary>
-        /// <param name="matchingTarget">The matching-target flag for this test case.</param>
         /// <param name="standard">The standard flag for this test case.</param>
+        /// <param name="matchingTarget">The matching-target flag for this test case.</param>
         [TestCase(1, true, true)]
         [TestCase(1, true, false)]
         [TestCase(2, true, true)]

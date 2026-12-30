@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Server;
@@ -135,7 +136,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "The deciding record has lost the current canonical graph history.");
                 }
-                var recordedViews = graph?.Views.ToList()
+                Dictionary<string, WotCanonicalViewPublication> recordedViews = graph?.Views.ToList()
                     .ToDictionary(view => view.ResourceXid, StringComparer.Ordinal)
                     ?? new Dictionary<string, WotCanonicalViewPublication>(StringComparer.Ordinal);
                 var selected = new List<WoTResourceSelectorDataType>();
@@ -196,14 +197,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     .ConfigureAwait(false);
                 IWotRegistryPublication registryPublication = await resolver.BeginRecoveryPublicationAsync(cancellationToken)
                     .ConfigureAwait(false);
-                await using var registryLifetime = registryPublication.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable registryLifetime = registryPublication.ConfigureAwait(false);
                 if (registryPublication is not IWotRegistryRecoveryPublication recoveryRegistry)
                 {
                     throw new NotSupportedException("The registry invocation cannot recover a committed image.");
                 }
                 IWotProjectionPublication publication = await sourceCapture.BeginAsync(null, cancellationToken)
                     .ConfigureAwait(false);
-                await using var publicationLifetime = publication.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable publicationLifetime = publication.ConfigureAwait(false);
                 if (!ReferenceEquals(snapshot, registryPublication.Current) || !publication.IsCurrent)
                 {
                     continue;
@@ -287,7 +288,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     IWotPreparedProjectionPublication prepared = await publication.PrepareAsync(
                         capture.Changes.Select(change => change.Change).ToArrayOf(), views, cancellationToken)
                         .ConfigureAwait(false);
-                    await using var preparedLifetime = prepared.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
                     int index = 0;
                     foreach (CapturedProjection change in capture.Changes)
                     {
@@ -337,7 +338,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     }
                     IWotPreparedRegistryRecovery metadata = await recoveryRegistry.PrepareRecoveryAsync(
                         snapshot, runtime, cancellationToken).ConfigureAwait(false);
-                    await using var metadataLifetime = metadata.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable metadataLifetime = metadata.ConfigureAwait(false);
                     if (metadata.ReadImages.Count != 0)
                     {
                         prepared.BindReadImages(metadata.ReadImages);
@@ -408,13 +409,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IWotProjectionPublicationCapture capture = CaptureSourcePublication(host, readiness);
             IWotRegistryPublication registryPublication = await resolver.BeginRecoveryPublicationAsync(cancellationToken)
                 .ConfigureAwait(false);
-            await using var registryLifetime = registryPublication.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable registryLifetime = registryPublication.ConfigureAwait(false);
             if (registryPublication is not IWotRegistryRecoveryPublication recovery)
             {
                 throw new NotSupportedException("The registry invocation cannot reconcile recovered metadata.");
             }
             IWotProjectionPublication source = await capture.BeginAsync(null, cancellationToken).ConfigureAwait(false);
-            await using var sourceLifetime = source.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable sourceLifetime = source.ConfigureAwait(false);
             if (!ReferenceEquals(snapshot, registryPublication.Current) || !source.IsCurrent)
             {
                 return false;
@@ -455,7 +456,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             IWotPreparedProjectionPublication prepared = await source.PrepareReadImagesAsync(
                 metadata.ReadImages, cancellationToken).ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
             await prepared.CommitAsync(metadata.ValidateAsync, Publish, cancellationToken).ConfigureAwait(false);
             await CompleteRecoveredMetadataAsync(metadata).ConfigureAwait(false);
             if (prepared.CleanupFailure is { } failure)
@@ -480,7 +481,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private bool RuntimeMatches(WotRegistrySnapshot snapshot)
         {
             WotRegistrySnapshot previous = CommittedPublication.RegistrySnapshot;
-            return m_runtimeInitialized && previous.RefreshGeneration == snapshot.RefreshGeneration &&
+            return m_runtimeInitialized &&
+                previous.RefreshGeneration == snapshot.RefreshGeneration &&
                 previous.CanonicalViewGraphState == snapshot.CanonicalViewGraphState &&
                 previous.AllResources().Where(resource => resource.ActiveVersionId is not null)
                     .Select(resource => (resource.Xid, resource.ActiveVersionId,
@@ -498,7 +500,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<WotViewProjectionHandle> views,
             IEnumerable<ClosureState> closures)
         {
-            var active = graph?.Views.ToList().Where(view => view.Active)
+            Dictionary<string, WotCanonicalViewPublication> active = graph?.Views.ToList().Where(view => view.Active)
                 .ToDictionary(view => view.ResourceXid, StringComparer.Ordinal)
                 ?? new Dictionary<string, WotCanonicalViewPublication>(StringComparer.Ordinal);
             if (active.Count != views.Count)
@@ -510,12 +512,16 @@ namespace Opc.Ua.WotCon.Server.Materialization
             foreach (WotViewProjectionHandle view in views)
             {
                 WotResource? resource = snapshot.FindResourceByXid(view.ResourceXid);
-                if (!bound.Add(view.ResourceXid) || !active.TryGetValue(view.ResourceXid, out var recorded) ||
-                    resource is null || resource.ActiveVersionId is null || resource.CommittedVersion is null ||
+                if (!bound.Add(view.ResourceXid) ||
+                    !active.TryGetValue(view.ResourceXid, out WotCanonicalViewPublication? recorded) ||
+                    resource is null ||
+                    resource.ActiveVersionId is null ||
+                    resource.CommittedVersion is null ||
                     resource.MaterializedNodeCount != recorded.MaterializedNodeCount +
                         GetLocalProjectionNodeCount(closures, view.ResourceXid) ||
                     view.MaterializedNodeCount != recorded.MaterializedNodeCount ||
-                    resource.RootNodeId.IsNull || view.ViewNodeId.IsNull ||
+                    resource.RootNodeId.IsNull ||
+                    view.ViewNodeId.IsNull ||
                     resource.RootNodeId.WithNamespaceIndex(0) != view.ViewNodeId.WithNamespaceIndex(0) ||
                     ResolveRootNodeId(recorded.ViewNodeId) != view.ViewNodeId)
                 {

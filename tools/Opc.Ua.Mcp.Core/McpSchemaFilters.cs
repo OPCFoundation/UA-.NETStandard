@@ -35,7 +35,7 @@ namespace Opc.Ua.Mcp
                         continue;
                     }
 
-                    JsonObject? schema = JsonNode.Parse(inputSchema.GetRawText()) as JsonObject;
+                    var schema = JsonNode.Parse(inputSchema.GetRawText()) as JsonObject;
                     if (schema == null)
                     {
                         continue;
@@ -46,7 +46,7 @@ namespace Opc.Ua.Mcp
                     // JsonSerializer.SerializeToElement would reflect over JsonObject; parsing
                     // the node's own text is reflection-free. Clone detaches the element from
                     // the document so it stays valid after disposal.
-                    using (JsonDocument document = JsonDocument.Parse(schema.ToJsonString()))
+                    using (var document = JsonDocument.Parse(schema.ToJsonString()))
                     {
                         tool.InputSchema = document.RootElement.Clone();
                     }

@@ -33,7 +33,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ManifestPinsEveryEmbeddedExample()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
             IReadOnlyList<string> embedded = EmbeddedExampleNames();
 
             Assert.Multiple(() =>
@@ -48,7 +48,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void EveryEmbeddedExampleMatchesItsRecordedHash()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -64,7 +64,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ManifestPinsTheOfficialSpecificationBaseline()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -83,7 +83,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void FixtureNumberingHasNoGaps()
         {
-            WotSpecFixtureManifest manifest = WotSpecFixtureManifest.Load();
+            var manifest = WotSpecFixtureManifest.Load();
 
             Assert.Multiple(() =>
             {
@@ -101,7 +101,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void LocalContextFixtureUsesKnownTerms()
         {
-            using JsonDocument context = JsonDocument.Parse(
+            using var context = JsonDocument.Parse(
                 ReadEmbeddedExample("opc-ua-wot-binding.context.jsonld"));
             Assert.That(
                 context.RootElement.GetProperty("@id").GetString(),
@@ -188,7 +188,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     StringComparison.Ordinal));
             using Stream stream = assembly.GetManifestResourceStream(resource)
                 ?? throw new InvalidOperationException("The fixture manifest is not embedded.");
-            using JsonDocument document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream);
             JsonElement root = document.RootElement;
             JsonElement baseline = root.GetProperty("baseline");
             var files = new List<WotSpecFixtureEntry>();

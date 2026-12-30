@@ -39,8 +39,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager first = CreateOverrideManager(nodeId);
             IAsyncNodeManager second = CreateOverrideManager(nodeId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var previous = View([first], routes, []);
-            var next = View([second], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot previous = View([first], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot next = View([second], routes, []);
 
             Assert.That(previous.NodeOverrides[nodeId], Is.SameAs(first));
             Assert.That(next.NodeOverrides[nodeId], Is.SameAs(second));
@@ -70,7 +70,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var nodeId = new NodeId(29878u);
             IAsyncNodeManager owner = CreateOverrideManager(nodeId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var snapshot = View([owner], routes, [owner]);
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = View([owner], routes, [owner]);
 
             Assert.That(snapshot.NodeOverrides.ContainsKey(nodeId), Is.False);
         }
@@ -85,8 +85,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager owner = CreateOverrideManager(target);
             var source = new Mock<IAsyncNodeManager>();
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var current = View([source.Object], routes, []);
-            var next = View([source.Object, owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot current = View([source.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot next = View([source.Object, owner], routes, []);
 
             Assert.That(() => OverrideBrowsePublicationValidator.Validate(current, next),
                 Throws.TypeOf<NotSupportedException>());
@@ -100,12 +100,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var target = new NodeId(29878u);
             var browser = new Mock<IAsyncNodeManager>();
-            var capability = browser.As<INodeManagerOverrideBrowseCapability>();
+            Mock<INodeManagerOverrideBrowseCapability> capability = browser.As<INodeManagerOverrideBrowseCapability>();
             capability.Setup(owner => owner.SupportsOverrideBrowse(It.IsAny<ArrayOf<NodeId>>())).Returns(false);
             IAsyncNodeManager candidate = CreateCertifiedOverrideManager(target);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var current = View([browser.Object], routes, []);
-            var next = View([browser.Object, candidate], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot current = View([browser.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot next = View([browser.Object, candidate], routes, []);
 
             Assert.That(() => OverrideBrowsePublicationValidator.Validate(current, next),
                 Throws.TypeOf<NotSupportedException>());
@@ -122,8 +122,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var source = new Mock<IAsyncNodeManager>();
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var current = View([source.Object], routes, []);
-            var next = View([source.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot current = View([source.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot next = View([source.Object], routes, []);
 
             Assert.DoesNotThrow(() => OverrideBrowsePublicationValidator.Validate(current, next));
         }
@@ -137,9 +137,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var target = new NodeId(29878u);
             IAsyncNodeManager owner = CreateCertifiedOverrideManager(target);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var current = View([owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot current = View([owner], routes, []);
             var unsafeSource = new Mock<IAsyncNodeManager>();
-            var rejected = View([owner, unsafeSource.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot rejected = View([owner, unsafeSource.Object], routes, []);
 
             Assert.That(() => OverrideBrowsePublicationValidator.Validate(current, rejected),
                 Throws.TypeOf<NotSupportedException>());
@@ -148,7 +148,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<INodeManagerOverrideBrowseCapability> capability =
                 safeSource.As<INodeManagerOverrideBrowseCapability>();
             capability.Setup(source => source.SupportsOverrideBrowse(It.IsAny<ArrayOf<NodeId>>())).Returns(true);
-            var accepted = View([owner, safeSource.Object], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot accepted = View([owner, safeSource.Object], routes, []);
             Assert.DoesNotThrow(() => OverrideBrowsePublicationValidator.Validate(current, accepted));
             capability.Verify(source => source.SupportsOverrideBrowse(
                 It.Is<ArrayOf<NodeId>>(targets => targets.Count == 1 && targets[0] == target)), Times.Once);
@@ -165,12 +165,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager first = CreateCertifiedOverrideManager(target);
             IAsyncNodeManager second = CreateCertifiedOverrideManager(target);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var current = View([first], routes, []);
-            var next = View(remove ? [] : [second], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot current = View([first], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot next = View(remove ? [] : [second], routes, []);
 
             Assert.DoesNotThrow(() => OverrideBrowsePublicationValidator.Validate(current, next));
-            var uncertified = CreateOverrideManager(target);
-            var unsafeView = View([uncertified], routes, []);
+            IAsyncNodeManager uncertified = CreateOverrideManager(target);
+            NodeManagerRoutingTable.RoutingSnapshot unsafeView = View([uncertified], routes, []);
             Assert.That(() => OverrideBrowsePublicationValidator.Validate(unsafeView, next),
                 Throws.TypeOf<NotSupportedException>());
         }
@@ -185,9 +185,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager first = CreateOverrideManager(nodeId);
             IAsyncNodeManager second = CreateOverrideManager(nodeId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var previous = View([first], routes, []);
-            var unchanged = View([first], routes, []);
-            var replaced = View([second], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot previous = View([first], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot unchanged = View([first], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot replaced = View([second], routes, []);
 
             using var point = new ContinuationPoint
             {
@@ -213,8 +213,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var nodeId = new NodeId(29878u);
             IAsyncNodeManager owner = CreateOverrideManager(nodeId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var without = View([], routes, []);
-            var with = View([owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot without = View([], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot with = View([owner], routes, []);
             using var before = new ContinuationPoint
             {
                 OverrideOwners = new Dictionary<NodeId, NodeManagerGenerationReference>()
@@ -247,9 +247,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager replacement = CreateOverrideManager(observedId);
             IAsyncNodeManager unrelated = CreateOverrideManager(unrelatedId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var original = View([first], routes, []);
-            var unrelatedChange = View([first, unrelated], routes, []);
-            var changed = View([replacement], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot original = View([first], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot unrelatedChange = View([first, unrelated], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot changed = View([replacement], routes, []);
             using var point = new ContinuationPoint
             {
                 OverrideOwners = new Dictionary<NodeId, NodeManagerGenerationReference>
@@ -276,10 +276,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager owner = CreateOverrideManager(targetId);
             IAsyncNodeManager replacement = CreateOverrideManager(targetId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var empty = View([], routes, []);
-            var original = View([owner], routes, []);
-            var unchanged = View([owner], routes, []);
-            var changed = View([replacement], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot empty = View([], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot original = View([owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot unchanged = View([owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot changed = View([replacement], routes, []);
             using var before = new ContinuationPoint
             {
                 OverrideOwners = new Dictionary<NodeId, NodeManagerGenerationReference>()
@@ -318,7 +318,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var unrelatedId = new NodeId(42u);
             IAsyncNodeManager owner = CreateOverrideManager(targetId);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var snapshot = View([owner], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = View([owner], routes, []);
             var source = new BaseObjectState(null);
             source.AddReference(ReferenceTypeIds.Organizes, false, targetId);
             ISystemContext context = new Mock<ISystemContext>().Object;
@@ -355,7 +355,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var inner = new Mock<INodeBrowser>();
             inner.Setup(browser => browser.NextAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IReference?>(original));
-            var disposable = inner.As<IAsyncDisposable>();
+            Mock<IAsyncDisposable> disposable = inner.As<IAsyncDisposable>();
             disposable.Setup(browser => browser.DisposeAsync()).Returns(default(ValueTask));
 
             INodeBrowser browser = OverrideNodeBrowser.Wrap(inner.Object, snapshot);
@@ -407,7 +407,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(point.OverrideTargets, Is.Null);
             Assert.That(successor.OverrideTargets, Is.Null);
             Assert.DoesNotThrow(() => point.ValidateOverrideOwners(empty));
-            var published = View([CreateOverrideManager(nodeId)],
+            NodeManagerRoutingTable.RoutingSnapshot published = View([CreateOverrideManager(nodeId)],
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
             Assert.That(Assert.Throws<ServiceResultException>(() => point.ValidateOverrideOwners(published))
                 .StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var overridden = new NodeId(29878u);
             var target = new NodeId(29880u);
-            var snapshot = View([CreateOverrideManager(overridden)],
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = View([CreateOverrideManager(overridden)],
                 new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>(), []);
             var owners = new Dictionary<NodeId, NodeManagerGenerationReference>
             {
@@ -460,8 +460,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var target = new NodeId(42u, 1);
             var original = new NodeStateReference(ReferenceTypeIds.Organizes, false, target);
             var routes = new Dictionary<int, IReadOnlyList<IAsyncNodeManager>>();
-            var oldView = View([], routes, []);
-            var newView = View([], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot oldView = View([], routes, []);
+            NodeManagerRoutingTable.RoutingSnapshot newView = View([], routes, []);
             oldView.InstallReferenceImages(new Dictionary<NodeState, ArrayOf<IReference>>
             {
                 [source] = [original]

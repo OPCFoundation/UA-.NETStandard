@@ -359,9 +359,9 @@ namespace Opc.Ua.Server
         {
             // Retain mirrors OPC 10000-9: an alarm is retained while it is
             // active, or while it still needs acknowledgement/confirmation.
-            bool retain = active
-                || !alarm.AckedState!.Id!.Value
-                || (alarm.SupportsConfirm() && !alarm.ConfirmedState!.Id!.Value);
+            bool retain = active ||
+                !alarm.AckedState!.Id!.Value ||
+                (alarm.SupportsConfirm() && !alarm.ConfirmedState!.Id!.Value);
             alarm.Retain!.Value = retain;
         }
 

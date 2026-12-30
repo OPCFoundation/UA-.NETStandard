@@ -232,7 +232,7 @@ namespace Opc.Ua
             {
                 throw new ArgumentNullException(nameof(timeProvider));
             }
-            TimeSpan maximumTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
+            var maximumTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
             if (delay > maximumTimerDelay)
             {
                 delay = maximumTimerDelay;

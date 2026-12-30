@@ -188,7 +188,7 @@ namespace Opc.Ua.MachineTool.Tests
             WmtpMeasurement measurement = peripheral.Measurements[0];
             using var cancellation = new CancellationTokenSource();
             uint deviceTrigger = 1000;
-            Variant deviceDelta = Variant.From(0d);
+            var deviceDelta = Variant.From(0d);
             int acceptances = 0;
             equipment.Measurement.Setup(provider => provider.ConfigureAsync(
                     "Temperature", It.IsAny<uint>(), It.IsAny<Variant>(), It.IsAny<CancellationToken>()))
@@ -276,7 +276,8 @@ namespace Opc.Ua.MachineTool.Tests
             {
                 BaseInstanceState? root = m_fixture.Context.MachinesFolder.FindChild(m_fixture.Context.Context,
                     new QualifiedName(name, m_fixture.Context.InstanceNamespaceIndex));
-                if (armed && root != null &&
+                if (armed &&
+                    root != null &&
                     ReferenceEquals(m_fixture.Context.Manager.FindPredefinedNode(root.NodeId), root))
                 {
                     armed = false;

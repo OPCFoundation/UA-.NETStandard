@@ -100,15 +100,16 @@ namespace Opc.Ua.Vision.Tests
                 .Callback<NodeStateCollection, ISystemContext>((nodes, context) =>
                 {
                     int diIndex = context.NamespaceUris.GetIndex(Di.Namespaces.OpcUaDi);
-                    bool hasDeviceSet = diIndex >= 0 && nodes.Any(node =>
-                        node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
+                    bool hasDeviceSet = diIndex >= 0 &&
+                        nodes.Any(node =>
+                            node.NodeId == new NodeId(Di.Objects.DeviceSet, (ushort)diIndex));
                     Assert.That(nodes.Any(node => node.SymbolicName == "NeutralProvider"), Is.EqualTo(hasDeviceSet));
                 });
             services.AddSingleton(family.Object);
             services.AddSingleton(family.Object);
             services.AddSingleton<IDiModelProvider>(family.Object);
             using ServiceProvider provider = services.BuildServiceProvider();
-            RecordingDiProvider neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
+            var neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
                 .Single(model => model is RecordingDiProvider);
             neutral.Order = neutralOrder;
             IAsyncNodeManagerFactory factory = hosted

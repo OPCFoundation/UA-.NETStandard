@@ -115,7 +115,7 @@ namespace Opc.Ua.Tools.Tests
             Assert.That(weights, Does.ContainKey("Opc.Ua.Slow.Tests").WithValue(2));
             Assert.That(weights, Does.ContainKey("Opc.Ua.New.Tests").WithValue(2));
 
-            using JsonDocument document = JsonDocument.Parse(await File.ReadAllTextAsync(m_tablePath).ConfigureAwait(false));
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(m_tablePath).ConfigureAwait(false));
             Assert.That(document.RootElement.GetProperty("defaultMinutes").GetInt32(), Is.EqualTo(5));
             Assert.That(document.RootElement.GetProperty("source").GetString(), Is.EqualTo("test run"));
         }
@@ -157,7 +157,7 @@ namespace Opc.Ua.Tools.Tests
 
         private async Task<Dictionary<string, int>> ReadWeightsAsync()
         {
-            using JsonDocument document = JsonDocument.Parse(await File.ReadAllTextAsync(m_tablePath).ConfigureAwait(false));
+            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(m_tablePath).ConfigureAwait(false));
             return document.RootElement.GetProperty("projects").EnumerateObject()
                 .ToDictionary(project => project.Name, project => project.Value.GetInt32(), StringComparer.Ordinal);
         }

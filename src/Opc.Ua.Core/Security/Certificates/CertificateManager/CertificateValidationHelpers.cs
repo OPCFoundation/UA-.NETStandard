@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Opc.Ua.Security.Certificates;
@@ -64,6 +65,9 @@ namespace Opc.Ua
         /// <returns>
         /// A certificate collection that owns the certificates created by the factory.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="createCertificate"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static CertificateCollection BuildValidationCertificateCollection(
             X509Certificate? certificate,
             X509Chain? chain,
@@ -146,6 +150,48 @@ namespace Opc.Ua
         internal static bool IsSignatureValid(Certificate cert)
         {
             return X509Utils.VerifySelfSigned(cert);
+        }
+
+        /// <summary>
+        /// Checks the signature of <paramref name="certificate"/> with the public key of
+        /// <paramref name="issuer"/>.
+        /// </summary>
+        /// <param name="certificate">The certificate whose signature is checked.</param>
+        /// <param name="issuer">The certificate of the signer.</param>
+        /// <returns>
+        /// Whether the signature matches, or null if it cannot be checked, for example
+        /// because the signature algorithm is not supported.
+        /// </returns>
+        internal static bool? CheckSignature(Certificate certificate, Certificate issuer)
+        {
+            try
+            {
+                var signature = new X509Signature(certificate.RawData);
+                using X509Certificate2 signer = issuer.AsX509Certificate2();
+                return signature.Verify(signer) &&
+                    (!X509PfxUtils.IsECDsaSignature(certificate) || HasPositiveIntegers(signature.Signature));
+            }
+            catch (AsnContentException)
+            {
+                // The value is not an encoded ECDSA signature.
+                return false;
+            }
+            catch (Exception ex) when (ex is CryptographicException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Returns whether r and s of an ECDSA signature are positive, as platform chain engines
+        /// require. <see cref="X509Signature"/> reads them as unsigned: it also checks revocation
+        /// lists, and a list it refused would no longer revoke any certificate.
+        /// </summary>
+        private static bool HasPositiveIntegers(byte[] signature)
+        {
+            AsnReader reader = new AsnReader(signature, AsnEncodingRules.DER).ReadSequence();
+            int firstSignBit = reader.ReadIntegerBytes().Span[0] & 0x80;
+            return firstSignBit == 0 && (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
         }
 
         /// <summary>

@@ -20,6 +20,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers PackML units using explicitly supplied equipment providers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPackML(
             this IOpcUaServerBuilder builder,
             Action<PackMLServerOptions> configure)
@@ -35,6 +38,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers units with providers resolved from the application's service
         /// container. The container retains provider ownership.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPackML(
             this IOpcUaServerBuilder builder,
             Action<IServiceProvider, PackMLServerOptions> configure)

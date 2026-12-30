@@ -25,7 +25,8 @@ namespace Opc.Ua.WotCon.Server.Assets
         internal async ValueTask RestorePendingDeletionsAsync(CancellationToken cancellationToken)
         {
             string? folder = m_options.ThingDescriptionStorageFolder;
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder) ||
+            if (string.IsNullOrEmpty(folder) ||
+                !Directory.Exists(folder) ||
                 m_options.MaxPersistedThingDescriptionFiles <= 0)
             {
                 return;
@@ -61,8 +62,10 @@ namespace Opc.Ua.WotCon.Server.Assets
                     }
                     intent = await JsonSerializer.DeserializeAsync(
                         stream, ThingDescriptionJsonContext.Default.AssetRegistryDeletionIntent, cancellationToken)
-                        .ConfigureAwait(false) ?? throw new JsonException("The pending deletion record is empty.");
-                    if (string.IsNullOrEmpty(intent.GroupId) || string.IsNullOrEmpty(intent.ResourceId) ||
+                        .ConfigureAwait(false) ??
+                        throw new JsonException("The pending deletion record is empty.");
+                    if (string.IsNullOrEmpty(intent.GroupId) ||
+                        string.IsNullOrEmpty(intent.ResourceId) ||
                         intent.Generation < 0)
                     {
                         throw new JsonException("The pending deletion record has invalid identity or generation fields.");
@@ -95,7 +98,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 return default;
             }
             var intent = new AssetRegistryDeletionIntent(mirror.GroupId, mirror.ResourceId, mirror.Generation);
-            ByteString content = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
+            var content = ByteString.From(JsonSerializer.SerializeToUtf8Bytes(
                 intent, ThingDescriptionJsonContext.Default.AssetRegistryDeletionIntent));
             if (content.Length > MaximumDeletionIntentBytes)
             {

@@ -550,7 +550,8 @@ namespace Opc.Ua
                     ? (proposed.Length >= m_strings.Count
                         ? m_strings.SequenceEqual(proposed.Take(m_strings.Count))
                         : proposed.SequenceEqual(m_strings.Take(proposed.Length)))
-                    : m_version == revision && proposed.Length >= m_strings.Count &&
+                    : m_version == revision &&
+                        proposed.Length >= m_strings.Count &&
                         m_strings.SequenceEqual(proposed.Take(m_strings.Count));
                 if (!consistent)
                 {

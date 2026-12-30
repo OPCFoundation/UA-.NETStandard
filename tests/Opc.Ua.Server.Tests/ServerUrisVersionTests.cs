@@ -603,10 +603,7 @@ namespace Opc.Ua.Server.Tests
                 await store.SaveAsync(uint.MaxValue).ConfigureAwait(false);
                 Assert.That(await LoadAsync().ConfigureAwait(false), Is.EqualTo(uint.MaxValue));
 
-                async Task<uint> LoadAsync()
-                {
-                    return await store.LoadAsync().ConfigureAwait(false);
-                }
+                async Task<uint> LoadAsync() => await store.LoadAsync().ConfigureAwait(false);
             }
             finally
             {

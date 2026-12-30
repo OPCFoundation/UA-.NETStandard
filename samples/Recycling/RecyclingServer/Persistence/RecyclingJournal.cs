@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
@@ -82,8 +83,10 @@ namespace Opc.Ua.Recycling
                         }
                         (RecyclingCheckpoint image, string hash) = await ReadAsync(name, cancellationToken)
                             .ConfigureAwait(false);
-                        if (image.SchemaVersion != 2 || image.ConfigurationHash != configurationHash ||
-                            image.LineId != lineId || image.Sequence < 0)
+                        if (image.SchemaVersion != 2 ||
+                            image.ConfigurationHash != configurationHash ||
+                            image.LineId != lineId ||
+                            image.Sequence < 0)
                         {
                             throw new InvalidDataException(
                                 "Persistence schema, configuration/model or line mismatch.");
@@ -233,7 +236,7 @@ namespace Opc.Ua.Recycling
             digest.CopyTo(header, 12);
             Stream stream = await m_provider.OpenWriteAsync(
                 path, FileWriteMode.Truncate, cancellationToken).ConfigureAwait(false);
-            await using var streamLifetime = stream.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable streamLifetime = stream.ConfigureAwait(false);
             await stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
             await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
             await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -256,12 +259,14 @@ namespace Opc.Ua.Recycling
                 throw new InvalidDataException("Truncated or oversized committed record.");
             }
             Stream stream = await m_provider.OpenReadAsync(path, cancellationToken).ConfigureAwait(false);
-            await using var streamLifetime = stream.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable streamLifetime = stream.ConfigureAwait(false);
             byte[] header = new byte[kHeaderLength];
             await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
             int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(8));
-            if (!header.AsSpan(0, 8).SequenceEqual("RECYCL02"u8) || length < 1 ||
-                length > kMaximumRecordBytes || entry.Length != length + kHeaderLength)
+            if (!header.AsSpan(0, 8).SequenceEqual("RECYCL02"u8) ||
+                length < 1 ||
+                length > kMaximumRecordBytes ||
+                entry.Length != length + kHeaderLength)
             {
                 throw new InvalidDataException("Invalid framing or partial committed record.");
             }

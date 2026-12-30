@@ -43,7 +43,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("pump:Root/pump:Motor/pump:Speed", true)]
         public void EveryRelativePathElementMustBePortable(string path, bool portable)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@context": { "pump": "http://example.com/demo/pump" },
@@ -89,7 +89,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 string.Empty,
                 StringComparison.Ordinal);
 
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(withoutAnchor));
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
@@ -148,7 +148,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotConversionResult<UANodeSet> result = Convert(
                 string.Empty,
-                "\"Speed\":{\"type\":\"object\"," + affordanceTerms +
+                "\"Speed\":{\"type\":\"object\"," +
+                affordanceTerms +
                 "\"properties\":{\"Rpm\":{\"type\":\"number\"," +
                 "\"uav:browsePath\":\"pump:Rpm\"}}}");
 
@@ -237,8 +238,8 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ATermStatesAValueOnlyWhereItIsANonEmptyString(
             string json, string? expected)
         {
-            using JsonDocument parsed = JsonDocument.Parse(json);
-            JsonNode? node = JsonNode.Parse(json);
+            using var parsed = JsonDocument.Parse(json);
+            var node = JsonNode.Parse(json);
 
             Assert.Multiple(() =>
             {
@@ -275,15 +276,20 @@ namespace Opc.Ua.Types.Tests.Wot
         private static WotConversionResult<UANodeSet> Convert(
             string rootTerms, string properties)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                "\"pump\":\"" + Pump + "\"}]," +
+                "\"pump\":\"" +
+                Pump +
+                "\"}]," +
                 "\"@type\":\"uav:object\",\"id\":\"urn:dev:opcua:pump-07\"," +
-                "\"title\":\"Pump\"," + rootTerms +
+                "\"title\":\"Pump\"," +
+                rootTerms +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
-                "\"properties\":{" + properties + "}}"));
+                "\"properties\":{" +
+                properties +
+                "}}"));
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
     }

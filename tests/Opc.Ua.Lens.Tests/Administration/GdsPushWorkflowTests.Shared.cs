@@ -14,8 +14,9 @@ using Opc.Ua.Security.Certificates;
 using UaLens.Plugins.GdsPush;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests.Administration;
-
-public sealed partial class GdsPushWorkflowTests
+namespace UaLens.Tests.Administration
 {
+    public sealed partial class GdsPushWorkflowTests
+    {
+    }
 }

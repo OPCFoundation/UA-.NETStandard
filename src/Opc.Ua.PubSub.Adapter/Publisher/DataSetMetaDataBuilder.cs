@@ -584,5 +584,4 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
                 "BaseDataType/Variant/Scalar field types and retrying later.")]
         public static partial void MetadataFallbackReadFailed(this ILogger logger, Exception exception, int count);
     }
-
 }

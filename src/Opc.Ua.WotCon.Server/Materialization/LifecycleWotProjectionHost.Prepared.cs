@@ -208,8 +208,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (change.Document is null)
                 {
                     lifecycleChanges.Add(LifecycleChange.Remove(
-                        (current ?? throw new ArgumentException(
-                            "Retirement has no current owner.", nameof(changes))).Slot));
+                        (current ??
+                            throw new ArgumentException(
+                                "Retirement has no current owner.", nameof(changes))).Slot));
                     continue;
                 }
                 RuntimeNodeSetOptions options = BuildOptions(change.Document);

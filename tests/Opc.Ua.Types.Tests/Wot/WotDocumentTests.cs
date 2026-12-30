@@ -126,7 +126,7 @@ namespace Opc.Ua.Types.Tests.Wot
             byte[] json = Encoding.UTF8.GetBytes("{ \"title\" : \"T\", \"vendor:x\" : 2 }");
             byte[] input = includePreamble ? [0xEF, 0xBB, 0xBF, .. json] : [.. json];
             byte[] expected = [.. input];
-            using WotDocument document = WotDocument.Parse(input);
+            using var document = WotDocument.Parse(input);
             input[0] = 0;
 
             Assert.That(document.Title, Is.EqualTo("T"));
@@ -154,7 +154,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             else
             {
-                using WotDocument document = WotDocument.Parse(input, options);
+                using var document = WotDocument.Parse(input, options);
                 Assert.That(document.RootElement.ValueKind, Is.EqualTo(JsonValueKind.Object));
                 Assert.That(document.Utf8Json.ToArray(), Is.EqualTo(input));
             }

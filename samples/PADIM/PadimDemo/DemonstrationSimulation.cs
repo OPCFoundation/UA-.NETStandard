@@ -15,6 +15,11 @@ namespace PadimSample
         /// <summary>
         /// Attempts simulation, reads its result, and always requests disable without caller cancellation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="readAsync"/> compares equal to <see langword="null"/>;
+        /// <paramref name="writeStateAsync"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static async ValueTask RunAsync(
             Func<bool, CancellationToken, ValueTask> writeStateAsync,
             Func<CancellationToken, ValueTask> readAsync,

@@ -27,7 +27,7 @@ namespace Opc.Ua.LADS.Server
             }
             Validate(data, identity);
             using var buffer = new LadsSnapshotBuffer(maxBytes);
-            using (XmlWriter writer = XmlWriter.Create(buffer, new XmlWriterSettings
+            using (var writer = XmlWriter.Create(buffer, new XmlWriterSettings
             {
                 Encoding = new UTF8Encoding(false, true),
                 CloseOutput = false,
@@ -60,7 +60,7 @@ namespace Opc.Ua.LADS.Server
                 throw new InvalidDataException("The LADS snapshot exceeds the configured byte limit.");
             }
             using var buffer = new MemoryStream(content, writable: false);
-            using XmlReader reader = XmlReader.Create(buffer, new XmlReaderSettings
+            using var reader = XmlReader.Create(buffer, new XmlReaderSettings
             {
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
@@ -193,8 +193,10 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private static void ValidateTemplate(LadsStoredTemplateData template)
         {
-            if (template == null || string.IsNullOrWhiteSpace(template.Id) ||
-                template.Author == null || template.Version == null)
+            if (template == null ||
+                string.IsNullOrWhiteSpace(template.Id) ||
+                template.Author == null ||
+                template.Version == null)
             {
                 throw new InvalidDataException("Required template metadata is missing.");
             }
@@ -226,8 +228,10 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private static void ValidateDuration(double value)
         {
-            if (double.IsNaN(value) || double.IsInfinity(value) ||
-                value < 0 || value > TimeSpan.MaxValue.TotalMilliseconds)
+            if (double.IsNaN(value) ||
+                double.IsInfinity(value) ||
+                value < 0 ||
+                value > TimeSpan.MaxValue.TotalMilliseconds)
             {
                 throw new InvalidDataException("Snapshot durations must be finite, nonnegative and fit in a TimeSpan.");
             }
@@ -683,7 +687,8 @@ namespace Opc.Ua.LADS.Server
         private static void RequireElement(XmlReader reader, string name)
         {
             if (reader.MoveToContent() != XmlNodeType.Element ||
-                reader.LocalName != name || reader.NamespaceURI.Length != 0)
+                reader.LocalName != name ||
+                reader.NamespaceURI.Length != 0)
             {
                 throw new InvalidDataException("Missing or unexpected LADS snapshot element: " + name);
             }

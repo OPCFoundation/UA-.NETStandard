@@ -539,7 +539,7 @@ namespace Opc.Ua.Core.Tests.Stack.State
             BaseDataVariableState entries = AddDictionary(node);
             if (malformedDictionary)
             {
-                BaseVariableState matrix = (BaseVariableState)node.FindChild(
+                var matrix = (BaseVariableState)node.FindChild(
                     m_context, new QualifiedName(BrowseNames.EnumDictionaryEntries))!;
                 matrix.WrappedValue = Variant.From((MatrixOf<NodeId>)new NodeId[,] { { new("wrong-row-count", 0) } });
             }

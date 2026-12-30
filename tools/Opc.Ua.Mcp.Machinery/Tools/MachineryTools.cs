@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Di;
 using Opc.Ua.Machinery.Client;
 using Opc.Ua.Machinery.Result;
@@ -617,7 +618,7 @@ namespace Opc.Ua.Mcp.Tools
             {
                 MachineryClient client = CreateClient(sessionName);
                 NodeId node = MachineryJson.Node(nodeId);
-                var streaming = McpCompanionTools.GetStreaming(client.Session);
+                IStreamingSubscription streaming = McpCompanionTools.GetStreaming(client.Session);
                 return kind switch
                 {
                     MachineryObservationKind.ItemState => await McpCompanionTools.ObserveAsync(

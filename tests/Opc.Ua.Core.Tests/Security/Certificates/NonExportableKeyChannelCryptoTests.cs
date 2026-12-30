@@ -137,13 +137,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static Certificate CreateDetachedRsaCertificate(out NonExportableRsa hardwareKey)
         {
-            RSA softwareKey = RSA.Create(2048);
+            var softwareKey = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=ChannelCryptoRsa", softwareKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             hardwareKey = new NonExportableRsa(softwareKey, ownsKey: true);
             return publicOnly.CopyWithDetachedPrivateKey(hardwareKey);
         }
@@ -152,13 +152,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             ECCurve curve,
             out NonExportableECDsa hardwareKey)
         {
-            ECDsa softwareKey = ECDsa.Create(curve);
+            var softwareKey = ECDsa.Create(curve);
             var request = new CertificateRequest(
                 "CN=ChannelCryptoEcc", softwareKey, HashAlgorithmName.SHA256);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             hardwareKey = new NonExportableECDsa(softwareKey, ownsKey: true);
             return publicOnly.CopyWithDetachedPrivateKey(hardwareKey);
         }

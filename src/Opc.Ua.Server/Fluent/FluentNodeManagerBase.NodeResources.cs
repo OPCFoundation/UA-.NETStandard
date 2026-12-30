@@ -14,6 +14,11 @@ namespace Opc.Ua.Server.Fluent
         /// Registers one composite lifetime resource for a currently indexed node.
         /// The manager awaits its disposal on actual node removal and on manager disposal.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="node"/> compares equal to <see langword="null"/>;
+        /// <paramref name="resource"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A resource must make concurrent DisposeAsync calls join the same cleanup.
         /// A failed registration leaves ownership with the caller. Unlike a change-mask callback,

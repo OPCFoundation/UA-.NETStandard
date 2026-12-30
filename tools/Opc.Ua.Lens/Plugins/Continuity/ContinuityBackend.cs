@@ -7,42 +7,43 @@ using System.Threading.Tasks;
 using Opc.Ua;
 using UaLens.Diagnostics;
 
-namespace UaLens.Plugins.Continuity;
-
-internal enum ContinuityAvailability
+namespace UaLens.Plugins.Continuity
 {
-    Supported,
-    RequiresConfiguration,
-    Unsupported,
-    Denied,
-    Unknown
-}
+    internal enum ContinuityAvailability
+    {
+        Supported,
+        RequiresConfiguration,
+        Unsupported,
+        Denied,
+        Unknown
+    }
 
-internal sealed record ContinuitySetup(ContinuityAvailability Availability, string Description)
-{
-    public bool CanStart => Availability == ContinuityAvailability.Supported;
-}
+    internal sealed record ContinuitySetup(ContinuityAvailability Availability, string Description)
+    {
+        public bool CanStart => Availability == ContinuityAvailability.Supported;
+    }
 
-internal sealed record ContinuityStepResult(bool WaitingForRestore, string Description);
+    internal sealed record ContinuityStepResult(bool WaitingForRestore, string Description);
 
-/// <summary>
-/// Owns only scenario resources. Implementations must observe cancellation, finish
-/// release before Stop returns, and never replace or dispose the workspace session.
-/// </summary>
-internal interface IContinuityBackend : IAsyncDisposable
-{
-    ContinuitySetup CheckSetup(ContinuityConfiguration configuration);
+    /// <summary>
+    /// Owns only scenario resources. Implementations must observe cancellation, finish
+    /// release before Stop returns, and never replace or dispose the workspace session.
+    /// </summary>
+    internal interface IContinuityBackend : IAsyncDisposable
+    {
+        ContinuitySetup CheckSetup(ContinuityConfiguration configuration);
 
-    Task StartAsync(ContinuityConfiguration configuration, CancellationToken ct);
+        Task StartAsync(ContinuityConfiguration configuration, CancellationToken ct);
 
-    Task<ContinuityStepResult> StepAsync(CancellationToken ct);
+        Task<ContinuityStepResult> StepAsync(CancellationToken ct);
 
-    Task StopAsync(CancellationToken ct);
+        Task StopAsync(CancellationToken ct);
 
-    ArrayOf<DiagnosticMetric> CaptureDiagnostics();
-}
+        ArrayOf<DiagnosticMetric> CaptureDiagnostics();
+    }
 
-internal interface IContinuityBackendFactory
-{
-    IContinuityBackend Create(ContinuityTimeline timeline);
+    internal interface IContinuityBackendFactory
+    {
+        IContinuityBackend Create(ContinuityTimeline timeline);
+    }
 }

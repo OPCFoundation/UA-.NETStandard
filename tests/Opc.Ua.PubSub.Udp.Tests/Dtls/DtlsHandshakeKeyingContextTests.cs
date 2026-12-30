@@ -62,7 +62,7 @@ namespace Opc.Ua.PubSub.Udp.Tests.Dtls
 
         private static void FillRandom(byte[] buffer)
         {
-            using RandomNumberGenerator random = RandomNumberGenerator.Create();
+            using var random = RandomNumberGenerator.Create();
             random.GetBytes(buffer);
         }
     }

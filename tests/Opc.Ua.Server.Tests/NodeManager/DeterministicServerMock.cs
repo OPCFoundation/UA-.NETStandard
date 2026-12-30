@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 throw new InvalidOperationException("The serving server event source unexpectedly refused the probe.");
             }
-            using var admission = probe;
+            using NodeManagerEventSources.SourceEmissionAdmission? admission = probe;
             return ReferenceEquals(probe?.Generation.NodeManager, source);
         }
 
@@ -136,9 +136,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ushort namespaceIndex,
             NamespaceMetadataState? metadata)
         {
-            Mock<INamespaceMetadataService> configuration = Mock.Get(
+            var configuration = Mock.Get(
                 server.Object.NamespaceMetadata!);
-            NamespaceMetadataNode? node = NamespaceMetadataNode.From(metadata);
+            var node = NamespaceMetadataNode.From(metadata);
             configuration.As<INamespaceMetadataSnapshot>()
                 .Setup(manager => manager.TryGetNamespaceMetadataState(namespaceIndex, out node))
                 .Returns(true);

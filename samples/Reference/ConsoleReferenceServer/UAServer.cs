@@ -469,5 +469,4 @@ namespace Quickstarts
             string userIdentity,
             NodeId sessionId);
     }
-
 }

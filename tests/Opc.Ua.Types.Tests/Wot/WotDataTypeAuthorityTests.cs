@@ -301,8 +301,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that authoritative nested value schemas are compared recursively.
         /// </summary>
-        /// <param name="leafType">The leaf type used by this test case.</param>
         /// <param name="array">The array flag for this test case.</param>
+        /// <param name="leafType">The leaf type used by this test case.</param>
         /// <param name="invalid">The invalid flag for this test case.</param>
         [TestCase(false, "boolean", false)]
         [TestCase(true, "boolean", false)]

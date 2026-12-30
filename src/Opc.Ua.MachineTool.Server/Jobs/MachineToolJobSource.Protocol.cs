@@ -41,9 +41,10 @@ namespace Opc.Ua.MachineTool.Server
                 string id = jobOrder.JobOrderID ?? string.Empty;
                 bool writesContent = operation is Isa95JobOrderOperationV2.Store
                     or Isa95JobOrderOperationV2.StoreAndStart or Isa95JobOrderOperationV2.Update;
-                if (writesContent && (!m_descriptors.TryGetValue(id, out MachineToolJobSourceDescriptor? descriptor) ||
-                    jobOrder.WorkMasterID.Count != 1 ||
-                    jobOrder.WorkMasterID[0].ID != descriptor.WorkMasterId))
+                if (writesContent &&
+                    (!m_descriptors.TryGetValue(id, out MachineToolJobSourceDescriptor? descriptor) ||
+                        jobOrder.WorkMasterID.Count != 1 ||
+                        jobOrder.WorkMasterID[0].ID != descriptor.WorkMasterId))
                 {
                     return Refused(Isa95JobReturnStatus.InvalidRequest,
                         "The job and its sole work master must match an explicit program descriptor.");
@@ -124,8 +125,9 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     foreach (MachineToolProductionJob active in m_jobs.Values)
                     {
-                        if (active.Identifier != jobOrderId && active.Phase is (
-                            MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted))
+                        if (active.Identifier != jobOrderId &&
+                            active.Phase is
+                                MachineToolProductionPhase.Running or MachineToolProductionPhase.Interrupted)
                         {
                             return Refused(Isa95JobReturnStatus.UnableToAccept,
                                 "This single-machine simulator already has an executing job.");
@@ -136,8 +138,10 @@ namespace Opc.Ua.MachineTool.Server
                 if (job != null)
                 {
                     bool normalEnd = transition == Isa95JobExecutionTransition.Complete &&
-                        job.Phase == MachineToolProductionPhase.Running && job.RunsCompleted + 1 == job.RunsPlanned;
-                    if (normalEnd && job.PartSets.Count != 0 &&
+                        job.Phase == MachineToolProductionPhase.Running &&
+                        job.RunsCompleted + 1 == job.RunsPlanned;
+                    if (normalEnd &&
+                        job.PartSets.Count != 0 &&
                         job.PartSets[0].PartsCompletedPerRun != job.PartSets[0].PartsPlannedPerRun)
                     {
                         return Refused(Isa95JobReturnStatus.UnableToAccept,
@@ -329,8 +333,9 @@ namespace Opc.Ua.MachineTool.Server
             Isa95JobOrderOperationV2 operation, string id, MachineToolSampleInfo sample)
         {
             m_jobs.TryGetValue(id, out MachineToolProductionJob? job);
-            if (job == null && operation is (
-                Isa95JobOrderOperationV2.Store or Isa95JobOrderOperationV2.StoreAndStart))
+            if (job == null &&
+                operation is
+                    Isa95JobOrderOperationV2.Store or Isa95JobOrderOperationV2.StoreAndStart)
             {
                 MachineToolJobSourceDescriptor descriptor = m_descriptors[id];
                 return new MachineToolProductionJob
@@ -390,7 +395,8 @@ namespace Opc.Ua.MachineTool.Server
             }
             for (int i = 0; i < expected.Count; i++)
             {
-                if (actual[i] == null || actual[i].StateNumber != expected[i].StateNumber ||
+                if (actual[i] == null ||
+                    actual[i].StateNumber != expected[i].StateNumber ||
                     !actual[i].BrowsePath.IsEqual(expected[i].BrowsePath))
                 {
                     return false;
@@ -402,19 +408,25 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Preserves the standard return-status bitmap semantics for adapter policy refusals.
         /// </summary>
-        private static Isa95JobOrderReceiptV2 Refused(ulong returnStatus, string message) => new()
+        private static Isa95JobOrderReceiptV2 Refused(ulong returnStatus, string message)
         {
-            ReturnStatus = returnStatus,
-            Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
-        };
+            return new()
+            {
+                ReturnStatus = returnStatus,
+                Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
+            };
+        }
 
         /// <summary>
         /// Reports a refused explicit response without mutating either representation.
         /// </summary>
-        private static Isa95JobResponseReceiptV2 RefusedResponse(ulong returnStatus, string message) => new()
+        private static Isa95JobResponseReceiptV2 RefusedResponse(ulong returnStatus, string message)
         {
-            ReturnStatus = returnStatus,
-            Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
-        };
+            return new()
+            {
+                ReturnStatus = returnStatus,
+                Result = new ServiceResult(StatusCodes.Uncertain, new LocalizedText(message))
+            };
+        }
     }
 }

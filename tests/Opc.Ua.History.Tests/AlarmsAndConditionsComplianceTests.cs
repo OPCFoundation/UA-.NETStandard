@@ -391,7 +391,8 @@ namespace Opc.Ua.History.Tests
                 BrowseResult result = await BrowseForwardAsync(current).ConfigureAwait(false);
                 foreach (ReferenceDescription r in result.References.ToArray()!)
                 {
-                    if (r.NodeClass != NodeClass.Variable || r.BrowseName.Name == null ||
+                    if (r.NodeClass != NodeClass.Variable ||
+                        r.BrowseName.Name == null ||
                         !seen.Add(r.BrowseName.Name))
                     {
                         continue;
@@ -713,7 +714,7 @@ namespace Opc.Ua.History.Tests
         {
             NodeId alarm = RequireCttAlarm("AlarmConditionType");
             ByteString eventId = await WaitForEventIdAsync(alarm).ConfigureAwait(false);
-            NodeId unknown = new NodeId("Alarms.NoSuchCondition." + Guid.NewGuid().ToString("N"), alarm.NamespaceIndex);
+            var unknown = new NodeId("Alarms.NoSuchCondition." + Guid.NewGuid().ToString("N"), alarm.NamespaceIndex);
             CallMethodResult result = await CallMethodOnAlarmAsync(
                 unknown, MethodIds.AcknowledgeableConditionType_Confirm,
                 new Variant(eventId), new Variant(new LocalizedText("en", "unknown condition"))).ConfigureAwait(false);
@@ -962,7 +963,7 @@ namespace Opc.Ua.History.Tests
             }
             Assert.That(value.WrappedValue.TryGetValue(out DateTimeUtc utc), Is.True,
                 $"EnabledState/TransitionTime of {name}: '{value.WrappedValue}' {value.StatusCode}");
-            DateTime t = utc.ToDateTime();
+            var t = utc.ToDateTime();
             Assert.That(t, Is.InRange(notBefore, DateTime.UtcNow.AddSeconds(1)), $"EnabledState/TransitionTime of {name}");
         }
 
@@ -1270,10 +1271,7 @@ namespace Opc.Ua.History.Tests
                 Assert.That(HasSource(e, sourceName) || HasSource(e, otherName), Is.True, "OR");
             }
 
-            static bool HasSource(ArrayOf<Variant> e, string? name)
-            {
-                return e[2].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasSource(ArrayOf<Variant> e, string? name) => e[2].TryGetValue(out string? s) && s == name;
         }
 
         /// <summary>
@@ -1425,20 +1423,11 @@ namespace Opc.Ua.History.Tests
                     $"Filter {i} delivered an event it excludes.");
             }
 
-            bool IsSource(ArrayOf<Variant> e)
-            {
-                return HasSource(e, sourceName);
-            }
+            bool IsSource(ArrayOf<Variant> e) => HasSource(e, sourceName);
 
-            static bool HasCondition(ArrayOf<Variant> e, string name)
-            {
-                return e[3].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasCondition(ArrayOf<Variant> e, string name) => e[3].TryGetValue(out string? s) && s == name;
 
-            static bool HasSource(ArrayOf<Variant> e, string? name)
-            {
-                return e[2].TryGetValue(out string? s) && s == name;
-            }
+            static bool HasSource(ArrayOf<Variant> e, string? name) => e[2].TryGetValue(out string? s) && s == name;
         }
 
         // ---------------------------------------------------------------
@@ -1555,7 +1544,8 @@ namespace Opc.Ua.History.Tests
                 p => Enumerable.Range(0, classes.Length).All(i => p.Events(i).Any(e => !ConditionIdOf(e, 0).IsNull)),
                 s_cycle).ConfigureAwait(false);
             Assert.That(all, Is.True,
-                "Conditions of every class arrive; missing: " + string.Join(", ",
+                "Conditions of every class arrive; missing: " +
+                string.Join(", ",
                     Enumerable.Range(0, classes.Length).Where(i => probe.Events(i).All(e => ConditionIdOf(e, 0).IsNull)).Select(i => classes[i])));
             for (int i = 0; i < classes.Length; i++)
             {
@@ -1648,13 +1638,25 @@ namespace Opc.Ua.History.Tests
             }
         }
 
-        private static bool? IsActive(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.ActiveStateId);
+        private static bool? IsActive(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.ActiveStateId);
+        }
 
-        private static bool? IsAcked(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.AckedStateId);
+        private static bool? IsAcked(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.AckedStateId);
+        }
 
-        private static bool? IsConfirmed(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.ConfirmedStateId);
+        private static bool? IsConfirmed(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.ConfirmedStateId);
+        }
 
-        private static bool? IsEnabled(EventFieldList e) => Bool(e, AlarmEventCollector.FieldIndex.EnabledStateId);
+        private static bool? IsEnabled(EventFieldList e)
+        {
+            return Bool(e, AlarmEventCollector.FieldIndex.EnabledStateId);
+        }
 
         private static bool? Bool(EventFieldList e, AlarmEventCollector.FieldIndex index)
         {
@@ -1673,7 +1675,8 @@ namespace Opc.Ua.History.Tests
         /// </summary>
         private static bool IsRefresh(ArrayOf<Variant> e)
         {
-            return e.Count > 0 && e[0].TryGetValue(out NodeId t) &&
+            return e.Count > 0 &&
+                e[0].TryGetValue(out NodeId t) &&
                 (t == ObjectTypeIds.RefreshStartEventType || t == ObjectTypeIds.RefreshEndEventType);
         }
 

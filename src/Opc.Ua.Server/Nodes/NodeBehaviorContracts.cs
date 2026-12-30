@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Nodes
         /// </summary>
         public NodeState? Find(ExpandedNodeId nodeId)
         {
-            NodeId finalNodeId = ExpandedNodeId.ToNodeId(nodeId, m_namespaceUris);
+            var finalNodeId = ExpandedNodeId.ToNodeId(nodeId, m_namespaceUris);
             return finalNodeId.IsNull ? null : m_find(finalNodeId);
         }
 

@@ -296,7 +296,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That((DateTime)variable.EURange.Timestamp, Is.GreaterThan(DateTime.MinValue));
             Assert.That(variable.WrappedValue.GetDouble(), Is.EqualTo(12.5));
 
-            DateTime timestamp = (DateTime)variable.EURange.Timestamp;
+            var timestamp = (DateTime)variable.EURange.Timestamp;
             ScaleValues.SetRange(m_fixture.Context, variable, null);
             ScaleValues.SetRange(m_fixture.Context, null, range);
             ScaleValues.SetRange(m_fixture.Context, new AnalogItemState(null), range);
@@ -878,7 +878,7 @@ namespace Opc.Ua.Scales.Tests
         {
             ScaleHandle scale = await CreateAsync(ScaleKind.Catchweigher);
             ScaleProductionPreset preset = scale.ProductionPreset!;
-            var products = new[]
+            CatchweigherProductState[] products = new[]
             {
                 (CatchweigherProductState)preset.Find("A")!,
                 (CatchweigherProductState)preset.Find("B")!
@@ -886,7 +886,7 @@ namespace Opc.Ua.Scales.Tests
             const int iterations = 200;
             int[] committed = new int[2];
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task reports = Task.Run(async () =>
+            var reports = Task.Run(async () =>
             {
                 await start.Task.ConfigureAwait(false);
                 for (int i = 0; i < iterations; i++)
@@ -904,7 +904,7 @@ namespace Opc.Ua.Scales.Tests
                     }
                 }
             });
-            Task switches = Task.Run(async () =>
+            var switches = Task.Run(async () =>
             {
                 await start.Task.ConfigureAwait(false);
                 for (int i = 0; i < iterations; i++)
@@ -962,7 +962,8 @@ namespace Opc.Ua.Scales.Tests
                 Throws.TypeOf<ArgumentOutOfRangeException>());
             var customGram = new EUInformation
             {
-                NamespaceUri = "urn:custom:units", UnitId = ScaleUnits.Gram.UnitId
+                NamespaceUri = "urn:custom:units",
+                UnitId = ScaleUnits.Gram.UnitId
             };
             Assert.That(ScaleUnits.TryConvertMass(1000, customGram, ScaleUnits.Kilogram, out _), Is.False);
         }
@@ -2019,7 +2020,10 @@ namespace Opc.Ua.Scales.Tests
         {
             return new CurrencyUnitType
             {
-                AlphabeticCode = "EUR", NumericCode = 978, Exponent = 2, Currency = new LocalizedText("Euro")
+                AlphabeticCode = "EUR",
+                NumericCode = 978,
+                Exponent = 2,
+                Currency = new LocalizedText("Euro")
             };
         }
 
@@ -2198,6 +2202,8 @@ namespace Opc.Ua.Scales.Tests
         }
 
         private static EUInformation Millimetre => ScaleUnits.Create("MMT", "mm", "millimetre");
+
+
         /// <summary>The selected product while the first product reservation is active.</summary>
         private static readonly string[] FirstProductSelection = ["A"];
 

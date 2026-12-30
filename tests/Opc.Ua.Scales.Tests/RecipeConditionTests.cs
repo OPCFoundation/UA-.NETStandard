@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -64,7 +65,7 @@ namespace Opc.Ua.Scales.Tests
             {
                 AggregateException? failure = await Assert.ThrowsAsync<AggregateException>(
                     async () => await m_fixture.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
-                var failures = failure!.Flatten().InnerExceptions;
+                ReadOnlyCollection<Exception> failures = failure!.Flatten().InnerExceptions;
                 Assert.That(failures, Has.Count.EqualTo(1));
                 Assert.That(failures[0], Is.SameAs(m_expectedShutdownFailure));
             }
@@ -1243,7 +1244,7 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(first.IsCompleted, Is.False, "a disposal after Dispose still waits for the callback");
             Assert.That(second.IsCompleted, Is.False, "every caller awaits the same completion");
             release.Set();
-            Task all = Task.WhenAll(first, second);
+            var all = Task.WhenAll(first, second);
             Task winner = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
             Assert.That(winner, Is.SameAs(all));
             Assert.That(start.IsCompleted, Is.True);
@@ -1441,7 +1442,7 @@ namespace Opc.Ua.Scales.Tests
             var resource = new GatedShutdownResource(pauseDuringStop, stopGate);
             ScaleRuntimeServices services = m_scale.Services;
             services.OwnResource(resource);
-            Task first = Task.Run(async () =>
+            var first = Task.Run(async () =>
             {
                 if (asyncFirst)
                 {
@@ -1496,7 +1497,7 @@ namespace Opc.Ua.Scales.Tests
             };
             try
             {
-                Task fired = Task.Run(() => m_clock.Advance(TimeSpan.FromMilliseconds(1000)));
+                var fired = Task.Run(() => m_clock.Advance(TimeSpan.FromMilliseconds(1000)));
                 Assert.That(entered.Wait(TimeSpan.FromSeconds(10)), Is.True);
 
                 m_controller.Dispose();
@@ -1779,16 +1780,22 @@ namespace Opc.Ua.Scales.Tests
 
             /// <summary>The clock that schedules this callback.</summary>
             private readonly RecipeClock m_clock;
+
             /// <summary>The callback invoked when this timer fires.</summary>
             private readonly Action m_callback;
+
             /// <summary>Protects the timer state and callback drain.</summary>
             private readonly Lock m_lock = new();
+
             /// <summary>The next scheduled firing time.</summary>
             private DateTimeOffset m_due;
+
             /// <summary>Whether this timer has stopped.</summary>
             private bool m_disposed;
+
             /// <summary>The number of callbacks currently running.</summary>
             private int m_runningCallbacks;
+
             /// <summary>Completes when the active timer callbacks have returned.</summary>
             private TaskCompletionSource<bool>? m_callbacksDrained;
         }
@@ -1853,6 +1860,7 @@ namespace Opc.Ua.Scales.Tests
 
         /// <summary>A timer-disposal failure a test injects on purpose; teardown expects it.</summary>
         private Exception? m_expectedShutdownFailure;
+
         /// <summary>The failures from the two throwing process-fault subscribers.</summary>
         private static readonly string[] SubscriberFailureMessages = ["Subscriber failed.", "Subscriber failed."];
 

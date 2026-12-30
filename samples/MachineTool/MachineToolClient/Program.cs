@@ -38,7 +38,7 @@ namespace MachineToolSample.Client
             Console.CancelKeyPress += Cancel;
             try
             {
-                ClientOptions options = ClientOptions.Parse(ArrayOf.Wrapped(args));
+                var options = ClientOptions.Parse(ArrayOf.Wrapped(args));
                 if (options.CancelAfterMilliseconds.HasValue)
                 {
                     cancelled.CancelAfter(options.CancelAfterMilliseconds.Value);

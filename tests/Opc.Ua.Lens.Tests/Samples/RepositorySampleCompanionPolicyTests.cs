@@ -45,7 +45,7 @@ namespace UaLens.Tests.Samples
         {
             var context = new PolicyContext();
             context.Snapshot = context.Snapshot with { Selection = RepositorySampleId.PumpSoftwareUpdateSimulator };
-            var target = context.Target with { ProviderId = "di", TypeName = "Software update" };
+            CompanionTarget target = context.Target with { ProviderId = "di", TypeName = "Software update" };
             var draft = new CompanionOperationDraft(target,
                 new CompanionOperation(operation, operation, CompanionOperationSafety.DeploymentMutation),
                 null, context.Session.Object, context.Clock.Now.AddSeconds(20));

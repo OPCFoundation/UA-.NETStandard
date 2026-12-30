@@ -67,7 +67,6 @@ namespace Opc.Ua.Pcap.Frame
                 m_logger.SkippedBytesWhileResynchronizing(consume);
                 buffer.Consume(consume);
             }
-
         }
 
         private FlowBuffer GetBuffer(string flowKey)
@@ -314,5 +313,4 @@ namespace Opc.Ua.Pcap.Frame
             Message = "Skipped {ByteCount} bytes while resynchronizing OPC UA chunk stream.")]
         public static partial void SkippedBytesWhileResynchronizing(this ILogger logger, int byteCount);
     }
-
 }

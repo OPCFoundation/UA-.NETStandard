@@ -1390,8 +1390,11 @@ namespace Opc.Ua
         }
 
         private const NumberStyles kReal =
-            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint |
-            NumberStyles.AllowExponent | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
+            NumberStyles.AllowLeadingSign |
+            NumberStyles.AllowDecimalPoint |
+            NumberStyles.AllowExponent |
+            NumberStyles.AllowLeadingWhite |
+            NumberStyles.AllowTrailingWhite;
 
         /// <summary>
         /// OfType FilterOperator

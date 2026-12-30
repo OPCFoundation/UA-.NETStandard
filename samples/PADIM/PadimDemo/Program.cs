@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -254,7 +256,8 @@ static async ValueTask<DataValue> WaitForChangeAsync(
     await foreach (DataValueChange change in client.ObserveValueAsync(previous.NodeId, timeout.Token)
         .ConfigureAwait(false))
     {
-        if (StatusCode.IsGood(change.Value.StatusCode) && !change.Value.WrappedValue.IsNull &&
+        if (StatusCode.IsGood(change.Value.StatusCode) &&
+            !change.Value.WrappedValue.IsNull &&
             change.Value.WrappedValue != previous.Sample.WrappedValue)
         {
             return change.Value;

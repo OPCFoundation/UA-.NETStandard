@@ -63,7 +63,7 @@ namespace Opc.Ua.AMB.Tests
                 .ConfigureAwait(false);
             ushort amb = server.Manager.AmbNamespaceIndex;
             var typeId = new NodeId("AssetMaintenanceActivityConditionType", server.Manager.TypeNamespaceIndex);
-            NodeId diMaintenance = server.ToNodeId(Opc.Ua.Di.ObjectTypeIds.MaintenanceRequiredAlarmType);
+            var diMaintenance = server.ToNodeId(Opc.Ua.Di.ObjectTypeIds.MaintenanceRequiredAlarmType);
             var stateMachine = (FiniteStateMachineState)condition.FindChildWithQualifiedName(
                 server.Manager.SystemContext,
                 new QualifiedName("MaintenanceState", amb))!;
@@ -324,10 +324,7 @@ namespace Opc.Ua.AMB.Tests
 
             // Another thread reads the activity while a hook runs; with the
             // lock held across the hook it would wait for the hook.
-            bool ReadableElsewhere()
-            {
-                return Task.Run(() => improvement.State).Wait(TimeSpan.FromSeconds(5));
-            }
+            bool ReadableElsewhere() => Task.Run(() => improvement.State).Wait(TimeSpan.FromSeconds(5));
             bool readableBefore = false;
             bool readableAfter = false;
             bool readableInUpdate = false;

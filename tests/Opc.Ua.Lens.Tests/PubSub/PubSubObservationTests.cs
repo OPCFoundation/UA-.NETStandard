@@ -335,7 +335,8 @@ public sealed class PubSubObservationTests
             PublisherId = PublisherId.FromUInt16(1),
             WriterGroupId = 100,
             ContentMask = UadpNetworkMessageContentMask.PublisherId |
-                UadpNetworkMessageContentMask.GroupHeader | UadpNetworkMessageContentMask.WriterGroupId |
+                UadpNetworkMessageContentMask.GroupHeader |
+                UadpNetworkMessageContentMask.WriterGroupId |
                 UadpNetworkMessageContentMask.PayloadHeader,
             DataSetMessages =
             [

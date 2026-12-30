@@ -33,10 +33,14 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
             "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
             "  <NamespaceUris>\r\n" +
-            "    <Uri>" + kNamespaceUri + "</Uri>\r\n" +
+            "    <Uri>" +
+            kNamespaceUri +
+            "</Uri>\r\n" +
             "  </NamespaceUris>\r\n" +
             "  <Models>\r\n" +
-            "    <Model ModelUri=\"" + kNamespaceUri + "\" />\r\n" +
+            "    <Model ModelUri=\"" +
+            kNamespaceUri +
+            "\" />\r\n" +
             "  </Models>\r\n" +
             "</UANodeSet>";
 

@@ -20,6 +20,7 @@ using Opc.Ua.Identity;
 using Opc.Ua.Redundancy;
 using Opc.Ua.Redundancy.Server;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using UaLens.Connection;
 using UaLens.Plugins.Continuity;
@@ -68,9 +69,9 @@ namespace UaLens.Tests.Samples
                     await WaitForOwnedCompanionStartupAsync(targetHost, targetReady, deadline.Token)
                         .ConfigureAwait(false);
                     await sourceHost.StartAsync(deadline.Token).ConfigureAwait(false);
-                    var sourceServer = await WaitForOwnedCompanionStartupAsync(
+                    IServerContext sourceServer = await WaitForOwnedCompanionStartupAsync(
                         sourceHost, sourceReady, deadline.Token).ConfigureAwait(false);
-                    var targetServer = await targetReady.Ready.ConfigureAwait(false);
+                    IServerContext targetServer = await targetReady.Ready.ConfigureAwait(false);
                     if (sourceServer is not Opc.Ua.Server.IServerInternal sourceInternal ||
                         targetServer is not Opc.Ua.Server.IServerInternal targetInternal)
                     {
@@ -138,7 +139,7 @@ namespace UaLens.Tests.Samples
                                     }
                                     UserTokenPolicy policy = selected.UserIdentityTokens.ToList()
                                         .Single(candidate => candidate.TokenType == UserTokenType.Anonymous);
-                                    ConnectionProfile profile = ConnectionProfile.Create(
+                                    var profile = ConnectionProfile.Create(
                                         selected, policy, SubscriptionEngineKind.ChannelV2);
                                     IClientIdentityProvider identity = await credentials.GetAsync(profile, ct)
                                         .ConfigureAwait(false);

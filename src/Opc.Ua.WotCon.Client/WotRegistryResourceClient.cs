@@ -270,8 +270,8 @@ namespace Opc.Ua.WotCon.Client
         /// Meta epoch and removes its Versions. An exact Version uses its own
         /// epoch and deletes only that Version, including when it is the default.
         /// </summary>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="expectedEpoch">The expected epoch.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask DeleteAsync(uint expectedEpoch, CancellationToken ct = default)
         {
             return Proxy.DeleteAsync(expectedEpoch, ct);
@@ -319,9 +319,9 @@ namespace Opc.Ua.WotCon.Client
         /// <exception cref="ArgumentOutOfRangeException">
         /// <paramref name="chunkSize"/> is not positive.
         /// </exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="content">The byte string.</param>
         /// <param name="chunkSize">The chunk size.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public ValueTask<WotRegistryUploadResult> UploadNewVersionAndGetResultAsync(
             ByteString content,
             int chunkSize = FileTypeClientExtensions.DefaultChunkSize,

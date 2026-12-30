@@ -34,5 +34,4 @@ namespace Opc.Ua.AutoID.Server
             AutoIdScanParameters parameters,
             CancellationToken cancellationToken = default);
     }
-
 }

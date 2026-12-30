@@ -44,8 +44,10 @@ namespace Opc.Ua.Bindings.WebApi
                     }
                     // Create and clear the mirror in the request factory's flow. This includes
                     // startup filters and OnCompleted, and clears holders inherited by child flows.
-                    bool mirror = value != null && preserveFrameworkContext &&
-                        s_frameworkAccessor.HttpContext == null && !HttpsTransportListener.IsWssBearerUpgrade(value);
+                    bool mirror = value != null &&
+                        preserveFrameworkContext &&
+                        s_frameworkAccessor.HttpContext == null &&
+                        !HttpsTransportListener.IsWssBearerUpgrade(value);
                     if (mirror)
                     {
                         s_frameworkAccessor.HttpContext = value;
@@ -83,7 +85,8 @@ namespace Opc.Ua.Bindings.WebApi
                 // An instance or factory may already have handed callbacks the original accessor.
                 // Leave it intact for other endpoints; WSS bearer validation requires our isolated accessor.
                 if (descriptor.ServiceType != typeof(IHttpContextAccessor) ||
-                    accessorIndex >= 0 || descriptor.IsKeyedService ||
+                    accessorIndex >= 0 ||
+                    descriptor.IsKeyedService ||
                     descriptor.ImplementationType != typeof(HttpContextAccessor))
                 {
                     return;

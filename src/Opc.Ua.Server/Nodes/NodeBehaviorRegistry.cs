@@ -41,6 +41,9 @@ namespace Opc.Ua.Server.Nodes
         /// <summary>
         /// Initializes a registry for one activation pass.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> is <see langword="null"/>.
+        /// </exception>
         public NodeBehaviorRegistry(
             IReadOnlyList<NodeBehaviorRegistration> registrations,
             NamespaceTable namespaceUris,
@@ -182,7 +185,7 @@ namespace Opc.Ua.Server.Nodes
                     "namespace URI.");
             }
 
-            NodeId resolved = ExpandedNodeId.ToNodeId(typeDefinitionId, namespaceUris);
+            var resolved = ExpandedNodeId.ToNodeId(typeDefinitionId, namespaceUris);
             if (resolved.IsNull)
             {
                 throw new InvalidOperationException(

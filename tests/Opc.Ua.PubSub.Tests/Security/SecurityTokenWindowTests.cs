@@ -91,8 +91,8 @@ namespace Opc.Ua.PubSub.Tests.Security
             var window = new SecurityTokenWindow(historySize: 4);
             window.RegisterToken(tokenId);
             var scopedWindow = (IScopedSecurityTokenWindow)window;
-            PublisherId publisherA = PublisherId.FromUInt32(100U);
-            PublisherId publisherB = PublisherId.FromUInt32(200U);
+            var publisherA = PublisherId.FromUInt32(100U);
+            var publisherB = PublisherId.FromUInt32(200U);
             byte[] reusedNonce = MakeNonce(1);
 
             Assert.That(
@@ -138,8 +138,8 @@ namespace Opc.Ua.PubSub.Tests.Security
             var window = new SecurityTokenWindow(historySize: 64, timeProvider: null, nonceFilterSizeInBytes: 8192);
             window.RegisterToken(tokenId);
             var scoped = (IScopedSecurityTokenWindow)window;
-            PublisherId first = PublisherId.FromUInt32(100);
-            PublisherId second = PublisherId.FromUInt32(200);
+            var first = PublisherId.FromUInt32(100);
+            var second = PublisherId.FromUInt32(200);
             Span<byte> nonce = stackalloc byte[8];
             uint rejected = 0;
             for (uint sequence = 1; sequence <= messages; sequence++)
@@ -176,8 +176,8 @@ namespace Opc.Ua.PubSub.Tests.Security
             window.RegisterToken(retiredToken);
             window.RegisterToken(survivingToken);
             var scopedWindow = (IScopedSecurityTokenWindow)window;
-            PublisherId publisherA = PublisherId.FromUInt32(100U);
-            PublisherId publisherB = PublisherId.FromUInt32(200U);
+            var publisherA = PublisherId.FromUInt32(100U);
+            var publisherB = PublisherId.FromUInt32(200U);
 
             // Populate two publisher/writer-group scopes on the token that is
             // about to be retired, plus one scope on a token that survives.

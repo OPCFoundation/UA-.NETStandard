@@ -260,5 +260,4 @@ namespace Opc.Ua.Bindings
             Message = "ChannelId {Id}: ProcessReverseHelloMessage")]
         public static partial void TcpReverseConnectChannelLogMessage0(this ILogger logger, uint id);
     }
-
 }

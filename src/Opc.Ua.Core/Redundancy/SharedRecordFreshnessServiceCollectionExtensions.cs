@@ -22,6 +22,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <param name="deploymentId">The deployment identity shared by participating replicas.</param>
         /// <param name="epoch">The enrolled authority epoch shared by participating replicas.</param>
         /// <returns>The service collection.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="authorityStoreFactory"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Registers <see cref="FreshnessProtectedKeyValueStore"/> independently of
         /// <see cref="ISharedKeyValueStore"/>. Enroll the authority before starting the deployment.

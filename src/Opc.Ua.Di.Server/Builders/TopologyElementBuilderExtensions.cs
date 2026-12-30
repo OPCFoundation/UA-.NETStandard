@@ -176,6 +176,9 @@ namespace Opc.Ua.Di.Server.Builders
         /// Adds a forward DI <c>ConnectsTo</c> reference.
         /// </summary>
         /// <typeparam name="TElement">Concrete topology-element state type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ITopologyElementBuilder<TElement> ConnectsTo<TElement>(
             this ITopologyElementBuilder<TElement> builder,
             NodeId other)
@@ -200,6 +203,9 @@ namespace Opc.Ua.Di.Server.Builders
         /// Adds an inverse DI <c>ConnectsTo</c> reference.
         /// </summary>
         /// <typeparam name="TElement">Concrete topology-element state type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ITopologyElementBuilder<TElement> ConnectsToParent<TElement>(
             this ITopologyElementBuilder<TElement> builder,
             NodeId parent)
@@ -224,6 +230,11 @@ namespace Opc.Ua.Di.Server.Builders
         /// Invokes application configuration against the raw state and context.
         /// </summary>
         /// <typeparam name="TElement">Concrete topology-element state type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ITopologyElementBuilder<TElement> Configure<TElement>(
             this ITopologyElementBuilder<TElement> builder,
             Action<TElement, ISystemContext> configure)

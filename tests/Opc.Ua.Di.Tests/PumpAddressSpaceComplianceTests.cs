@@ -133,7 +133,8 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(
                     references,
                     Has.Some.Matches<ReferenceDescription>(reference =>
-                        reference is not null && reference.BrowseName.Name == "OverTempAlarm" &&
+                        reference is not null &&
+                        reference.BrowseName.Name == "OverTempAlarm" &&
                         ExpandedNodeId.ToNodeId(reference.NodeId, server.NamespaceUris).NamespaceIndex ==
                         server.NamespaceUris.GetIndex("urn:localhost:" + nameof(PumpAddressSpaceComplianceTests))),
                     "OverTempAlarm was not browsable from Pump_1/Events through References/Both.");

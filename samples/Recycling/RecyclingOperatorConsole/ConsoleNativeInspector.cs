@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Opc.Ua.Client;
 using Opc.Ua.Extrusion.Client;
 using Opc.Ua.GranulateDrying.Client;
 using Opc.Ua.Machinery.Client;
+using Opc.Ua.Pumps;
 using Opc.Ua.Pumps.Client;
 using Opc.Ua.Recycling.Model;
 using Opc.Ua.Scales.Client;
@@ -21,7 +23,10 @@ internal sealed class ConsoleNativeInspector(
     ConsoleConnections connections, ConsoleOptions options, ITelemetryContext telemetry) : IDisposable
 {
     /// <inheritdoc/>
-    public void Dispose() => m_gate.Dispose();
+    public void Dispose()
+    {
+        m_gate.Dispose();
+    }
 
     /// <summary>
     /// Reads one independently mapped process without acquiring or renewing process membership.
@@ -44,7 +49,7 @@ internal sealed class ConsoleNativeInspector(
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
             ManagedSession session = await connections.ConnectAsync(endpoint, timeout.Token).ConfigureAwait(false);
-            await using var sessionScope = session.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable sessionScope = session.ConfigureAwait(false);
             session.MessageContext.Factory.Builder.AddOpcUaRecyclingModel().Commit();
             int index = session.NamespaceUris.GetIndex(RecyclingModelMapping.NamespaceUri);
             if (index <= 0)
@@ -61,14 +66,18 @@ internal sealed class ConsoleNativeInspector(
             DataValue available = await ReadRawAsync(session,
                 new NodeId(Model.Variables.ProcessView_Available, model), timeout.Token).ConfigureAwait(false);
             if (!StatusCode.IsGood(line.StatusCode) ||
-                !line.WrappedValue.TryGetValue(out string lineId) || lineId != options.LineId ||
-                !StatusCode.IsGood(role.StatusCode) || !role.WrappedValue.TryGetValue(out int processIndex) ||
-                !Enum.TryParse(process.Name, out RecyclingProcess expected) || processIndex != (int)expected)
+                !line.WrappedValue.TryGetValue(out string lineId) ||
+                lineId != options.LineId ||
+                !StatusCode.IsGood(role.StatusCode) ||
+                !role.WrappedValue.TryGetValue(out int processIndex) ||
+                !Enum.TryParse(process.Name, out RecyclingProcess expected) ||
+                processIndex != (int)expected)
             {
                 return Unavailable("Native line/process identity does not match the explicitly configured mapping.");
             }
             if (!StatusCode.IsGood(available.StatusCode) ||
-                !available.WrappedValue.TryGetValue(out bool usable) || !usable)
+                !available.WrappedValue.TryGetValue(out bool usable) ||
+                !usable)
             {
                 return Unavailable("Process endpoint is reachable but its native projection is unavailable.");
             }
@@ -91,7 +100,8 @@ internal sealed class ConsoleNativeInspector(
                 MachineIdentification? identity = await machinery.ReadIdentificationAsync(
                     machine.NodeId, timeout.Token).ConfigureAwait(false);
                 StageSnapshot? stage = native.Stages.Span.ToArray().FirstOrDefault(item =>
-                    item.Process == expected && identity?.ProductInstanceUri ==
+                    item.Process == expected &&
+                    identity?.ProductInstanceUri ==
                         "urn:recycling-sample:" + Uri.EscapeDataString(options.LineId) + ":" + item.Name);
                 if (stage == null)
                 {
@@ -109,7 +119,8 @@ internal sealed class ConsoleNativeInspector(
                     ExpandedNodeId.ToNodeId(stageIndex.NodeId, session.NamespaceUris), timeout.Token)
                     .ConfigureAwait(false);
                 if (!StatusCode.IsGood(position.StatusCode) ||
-                    !position.WrappedValue.TryGetValue(out int actual) || actual != stage.Index)
+                    !position.WrappedValue.TryGetValue(out int actual) ||
+                    actual != stage.Index)
                 {
                     return Unavailable("Native asset identity and stable stage index disagree.");
                 }
@@ -173,7 +184,7 @@ internal sealed class ConsoleNativeInspector(
                 {
                     break;
                 }
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                 string childName = name + " / " + child.BrowseName.Name;
                 if (child.NodeClass == NodeClass.Object && depth < 6 && pending.Count < 200)
                 {
@@ -201,8 +212,10 @@ internal sealed class ConsoleNativeInspector(
                             ExpandedNodeId.ToNodeId(eu.NodeId, session.NamespaceUris), cancellationToken)
                             .ConfigureAwait(false);
                         unitQuality = metadata.StatusCode.ToString();
-                        if (StatusCode.IsGood(metadata.StatusCode) && metadata.WrappedValue.TryGetValue<EUInformation>(
-                            out EUInformation? information, session.MessageContext) && information != null)
+                        if (StatusCode.IsGood(metadata.StatusCode) &&
+                            metadata.WrappedValue.TryGetValue<EUInformation>(
+                                out EUInformation? information, session.MessageContext) &&
+                            information != null)
                         {
                             unit = information.DisplayName.Text ?? string.Empty;
                         }
@@ -228,13 +241,13 @@ internal sealed class ConsoleNativeInspector(
         {
             return;
         }
-        NodeId type = ExpandedNodeId.ToNodeId(definition, session.NamespaceUris);
+        var type = ExpandedNodeId.ToNodeId(definition, session.NamespaceUris);
         try
         {
             if (type == ExpandedNodeId.ToNodeId(Opc.Ua.Pumps.ObjectTypeIds.PumpType, session.NamespaceUris))
             {
                 var pumps = new PumpsClient(session, telemetry);
-                var values = await pumps.ReadMeasurementsAsync(node, cancellationToken: cancellationToken)
+                PumpValueSet values = await pumps.ReadMeasurementsAsync(node, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 foreach (Opc.Ua.Pumps.PumpValue sample in values)
                 {
@@ -344,8 +357,10 @@ internal sealed class ConsoleNativeInspector(
             Add(readings, name + " / simulated result",
                 new DataValue(Variant.From(simulated), StatusCodes.Good, time.ToDateTime(), DateTime.UnixEpoch),
                 string.Empty, "OPC 40100 ResultManagementType", native, overviewTick);
-            if (content.Count > 0 && content[0].TryGetValue<ExecutionDataType>(
-                out ExecutionDataType? execution, session.MessageContext) && execution != null)
+            if (content.Count > 0 &&
+                content[0].TryGetValue<ExecutionDataType>(
+                    out ExecutionDataType? execution, session.MessageContext) &&
+                execution != null)
             {
                 Add(readings, name + " / inspected execution",
                     new DataValue(Variant.From(execution.Id), StatusCodes.Good,
@@ -382,14 +397,16 @@ internal sealed class ConsoleNativeInspector(
     /// Browses only hierarchical children and excludes controls from the reading interface.
     /// </summary>
     private static ValueTask<ArrayOf<ReferenceDescription>> ChildrenAsync(
-        ManagedSession session, NodeId parent, CancellationToken cancellationToken) =>
-        new Browser(session, new BrowserOptions
+        ManagedSession session, NodeId parent, CancellationToken cancellationToken)
+    {
+        return new Browser(session, new BrowserOptions
         {
             BrowseDirection = BrowseDirection.Forward,
             ReferenceTypeId = ReferenceTypeIds.HierarchicalReferences,
             IncludeSubtypes = true,
             ResultMask = (uint)BrowseResultMask.All
         }).BrowseAsync(parent, cancellationToken);
+    }
 
     /// <summary>
     /// Enforces a total cross-machine reading budget without changing source quality or units.
@@ -410,10 +427,14 @@ internal sealed class ConsoleNativeInspector(
     /// <summary>
     /// Recognizes missing optional members, not transport/session failures.
     /// </summary>
-    private static bool IsOptionalAbsence(StatusCode status) =>
-        status == StatusCodes.BadNoData || status == StatusCodes.BadNotSupported ||
-        status == StatusCodes.BadNotFound || status == StatusCodes.BadNodeIdUnknown ||
+    private static bool IsOptionalAbsence(StatusCode status)
+    {
+        return status == StatusCodes.BadNoData ||
+        status == StatusCodes.BadNotSupported ||
+        status == StatusCodes.BadNotFound ||
+        status == StatusCodes.BadNodeIdUnknown ||
         status == StatusCodes.BadNoMatch;
+    }
 
     /// <summary>
     /// Formats only known scalar UA types without boxed-value access or reflection.

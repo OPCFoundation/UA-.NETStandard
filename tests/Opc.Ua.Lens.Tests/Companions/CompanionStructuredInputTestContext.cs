@@ -15,7 +15,6 @@ using UaLens.Tests.StructuredValues;
 
 namespace UaLens.Tests.Companions
 {
-
     internal sealed class CompanionStructuredInputTestContext : IAsyncDisposable
     {
         public CompanionStructuredInputTestContext(ITelemetryContext? telemetry = null)

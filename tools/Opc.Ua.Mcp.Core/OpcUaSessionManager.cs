@@ -847,7 +847,8 @@ namespace Opc.Ua.Mcp
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The application certificate manager is not initialized.");
             ICertificatePasswordProvider passwords = m_serviceProvider
-                .GetService<ICertificatePasswordProvider>() ?? new CertificatePasswordProvider();
+                .GetService<ICertificatePasswordProvider>() ??
+                new CertificatePasswordProvider();
             return new CompositeClientIdentityProviderBuilder()
                 .AddX509(options =>
                 {
@@ -1112,8 +1113,10 @@ namespace Opc.Ua.Mcp
                 if (!Uri.TryCreate(endpoint.EndpointUrl, UriKind.Absolute, out Uri? uri) ||
                     !string.Equals(uri.Scheme, requestUri.Scheme, StringComparison.OrdinalIgnoreCase) ||
                     (mode != null && endpoint.SecurityMode != mode) ||
-                    (securityPolicy != null && !(endpoint.SecurityPolicyUri?.EndsWith(
-                        "#" + securityPolicy, StringComparison.OrdinalIgnoreCase) ?? false)))
+                    (securityPolicy != null &&
+                        !(endpoint.SecurityPolicyUri?.EndsWith(
+                            "#" + securityPolicy, StringComparison.OrdinalIgnoreCase) ??
+                        false)))
                 {
                     continue;
                 }

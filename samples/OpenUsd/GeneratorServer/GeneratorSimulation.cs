@@ -77,7 +77,7 @@ namespace Generators
         Fault,
 
         /// <summary>Shut down by the emergency stop.</summary>
-        EmergencyStopped,
+        EmergencyStopped
     }
 
     /// <summary>
@@ -183,7 +183,7 @@ namespace Generators
         Overload,
 
         /// <summary>Governor failure: the engine runs away.</summary>
-        GovernorFailure,
+        GovernorFailure
     }
 
     /// <summary>
@@ -416,7 +416,7 @@ namespace Generators
                 (GeneratorRunState.Stopping, GeneratorRunState.Off) => true,
                 (GeneratorRunState.Fault, GeneratorRunState.Off) => true,
                 (GeneratorRunState.EmergencyStopped, GeneratorRunState.Off) => true,
-                _ => false,
+                _ => false
             };
         }
 
@@ -565,7 +565,7 @@ namespace Generators
                 GeneratorRunState.Stopping =>
                     GeneratorDatasheet.Engine.RatedSpeedRpm * 0.35,
                 _ when spinning => GeneratorDatasheet.Engine.RatedSpeedRpm,
-                _ => 0.0,
+                _ => 0.0
             };
 
             // Isochronous governor: rated speed with a small load-dependent droop
@@ -607,8 +607,8 @@ namespace Generators
             {
                 case GeneratorFault.CoolingFailure when spinning:
                     m_coolantCelsius +=
-                        (GeneratorDatasheet.TripPoints.HighCoolantCelsius + 8.0 - m_coolantCelsius)
-                            * 0.25;
+                        (GeneratorDatasheet.TripPoints.HighCoolantCelsius + 8.0 - m_coolantCelsius) *
+                        0.25;
                     break;
                 case GeneratorFault.OilPressureLoss when spinning:
                     OilPressureBar = GeneratorDatasheet.TripPoints.LowOilPressureBar * 0.5;

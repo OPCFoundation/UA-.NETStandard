@@ -15,6 +15,7 @@ namespace Opc.Ua.Recycling
     {
         /// <summary>The only material engine and journal owner.</summary>
         Coordinator,
+
         /// <summary>A committed-state projection with no independent material clock.</summary>
         ProcessView
     }
@@ -126,14 +127,20 @@ namespace Opc.Ua.Recycling
         public void Validate()
         {
             Simulation.Validate();
-            if (!Enum.IsDefined(Role) || !Enum.IsDefined(Process) ||
-                string.IsNullOrWhiteSpace(LineId) || LineId.Length > 64 ||
+            if (!Enum.IsDefined(Role) ||
+                !Enum.IsDefined(Process) ||
+                string.IsNullOrWhiteSpace(LineId) ||
+                LineId.Length > 64 ||
                 !LineId.All(static character => char.IsAsciiLetterOrDigit(character) || character == '-') ||
-                string.IsNullOrWhiteSpace(ApplicationName) || ApplicationName.Length > 128 ||
+                string.IsNullOrWhiteSpace(ApplicationName) ||
+                ApplicationName.Length > 128 ||
                 !Uri.TryCreate(ApplicationUri, UriKind.Absolute, out _) ||
-                !Uri.TryCreate(EndpointUrl, UriKind.Absolute, out Uri? endpoint) || endpoint.Scheme != "opc.tcp" ||
-                string.IsNullOrWhiteSpace(PkiRoot) || string.IsNullOrWhiteSpace(StateRoot) ||
-                TickPeriod < TimeSpan.FromMilliseconds(100) || TickPeriod > TimeSpan.FromMinutes(1) ||
+                !Uri.TryCreate(EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
+                endpoint.Scheme != "opc.tcp" ||
+                string.IsNullOrWhiteSpace(PkiRoot) ||
+                string.IsNullOrWhiteSpace(StateRoot) ||
+                TickPeriod < TimeSpan.FromMilliseconds(100) ||
+                TickPeriod > TimeSpan.FromMinutes(1) ||
                 ViewPollPeriod < TimeSpan.FromMilliseconds(100) ||
                 ViewPollPeriod.TotalSeconds >= Simulation.LeaseSeconds / 2.0)
             {
@@ -142,7 +149,8 @@ namespace Opc.Ua.Recycling
             if (Role == RecyclingHostRole.ProcessView &&
                 (!Uri.TryCreate(CoordinatorUrl, UriKind.Absolute, out Uri? coordinator) ||
                     coordinator.Scheme != "opc.tcp" ||
-                    string.IsNullOrWhiteSpace(IdentityStorePath) || string.IsNullOrWhiteSpace(IdentitySubject)))
+                    string.IsNullOrWhiteSpace(IdentityStorePath) ||
+                    string.IsNullOrWhiteSpace(IdentitySubject)))
             {
                 throw new ArgumentException(
                     "A process view needs a secure coordinator endpoint and provisioned user certificate.");

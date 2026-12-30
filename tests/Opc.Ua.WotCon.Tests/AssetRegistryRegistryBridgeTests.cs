@@ -415,8 +415,8 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Verifies that restarted indeterminate deletion never remirrors or reactivates the asset.
         /// </summary>
-        /// <param name="initializeBeforeStart">The initialize-before-start flag for this test case.</param>
         /// <param name="committed">The committed flag for this test case.</param>
+        /// <param name="initializeBeforeStart">The initialize-before-start flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(false, true)]
         [TestCase(true, false)]
@@ -919,7 +919,7 @@ namespace Opc.Ua.WotCon.Tests
 
             public async Task StartAsync()
             {
-                Dictionary<NodeId, IList<IReference>> externalReferences =
+                var externalReferences =
                     new Dictionary<NodeId, IList<IReference>>();
                 await Manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             }

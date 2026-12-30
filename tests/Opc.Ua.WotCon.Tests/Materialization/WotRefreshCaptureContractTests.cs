@@ -93,7 +93,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Selection = [selector],
                 Options = new WoTRefreshOptionsDataType { Force = true }
             };
-            WotCapturedRefreshRequest captured = WotCapturedRefreshRequest.Capture(request);
+            var captured = WotCapturedRefreshRequest.Capture(request);
             selector.ResourceId = "caller-change";
             request.RequestId = "caller-change";
             request.Options.Force = false;

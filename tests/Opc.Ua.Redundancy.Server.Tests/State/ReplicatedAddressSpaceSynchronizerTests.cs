@@ -812,8 +812,10 @@ namespace Opc.Ua.Redundancy.Server.Tests
             var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnApplied(NodeStateChange change)
             {
-                if (change.Kind == NodeStateChangeKind.Upsert && change.NodeId == nodeId &&
-                    change.Node is { } stored && stored.Payload == payload)
+                if (change.Kind == NodeStateChangeKind.Upsert &&
+                    change.NodeId == nodeId &&
+                    change.Node is { } stored &&
+                    stored.Payload == payload)
                 {
                     synchronizer.InboundApplied -= OnApplied;
                     completion.TrySetResult(true);

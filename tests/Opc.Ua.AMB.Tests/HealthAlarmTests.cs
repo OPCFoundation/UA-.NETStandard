@@ -53,8 +53,8 @@ namespace Opc.Ua.AMB.Tests
             AlarmConditionState alarm = await server.FindNodeAsync<AlarmConditionState>(fieldbus!.NodeId)
                 .ConfigureAwait(false);
             var typeId = new NodeId("AssetFailureAlarmType", server.Manager.TypeNamespaceIndex);
-            NodeId diFailure = server.ToNodeId(Opc.Ua.Di.ObjectTypeIds.FailureAlarmType);
-            NodeId rootCauseInterface = server.ToNodeId(ObjectTypeIds.IRootCauseIndicationType);
+            var diFailure = server.ToNodeId(Opc.Ua.Di.ObjectTypeIds.FailureAlarmType);
+            var rootCauseInterface = server.ToNodeId(ObjectTypeIds.IRootCauseIndicationType);
 
             IReadOnlyList<ReferenceDescription> rootCauses = await server
                 .BrowseAsync(alarm.NodeId, Ua.ReferenceTypeIds.HasProperty)

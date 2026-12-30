@@ -2767,7 +2767,8 @@ namespace Opc.Ua.Client
                     await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
                 }
                 catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteSubscriptionsResponse received &&
-                    received.Results.Count == 1 && StatusCode.IsNotBad(received.Results[0]))
+                    received.Results.Count == 1 &&
+                    StatusCode.IsNotBad(received.Results[0]))
                 {
                     deliveryError = ex;
                 }
@@ -3246,7 +3247,7 @@ namespace Opc.Ua.Client
             {
                 return typeId;
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(typeId, NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(typeId, NamespaceUris);
             return nodeId.IsNull ? typeId : nodeId;
         }
 
@@ -3994,7 +3995,10 @@ namespace Opc.Ua.Client
                     }
                 }
 
-                if (manager != null && channel == null && oldManagedLease != null && !requireTokenReuse &&
+                if (manager != null &&
+                    channel == null &&
+                    oldManagedLease != null &&
+                    !requireTokenReuse &&
                     (expectedPeerUri == null || string.Equals(peerUri, previousPeerUri, StringComparison.Ordinal)))
                 {
                     var targetKey = ManagedChannelKey.FromEndpoint(
@@ -4168,7 +4172,8 @@ namespace Opc.Ua.Client
                 // existing session on the failover server by reusing the current
                 // AuthenticationToken instead of CreateSession. Any failure
                 // falls through to the full re-authentication below.
-                if (tryTokenReuse && !HasSessionClientCertificateChanged(
+                if (tryTokenReuse &&
+                    !HasSessionClientCertificateChanged(
                         (recoveryClient?.TransportChannel ?? TransportChannel).ClientChannelCertificate))
                 {
                     try
@@ -4485,9 +4490,13 @@ namespace Opc.Ua.Client
 
             bool IsSessionAvailable()
             {
-                return !Reconnecting && !Closing && !Disposed && Connected &&
+                return !Reconnecting &&
+                    !Closing &&
+                    !Disposed &&
+                    Connected &&
                     (ManagedChannel is null or { State: ChannelState.Ready }) &&
-                    m_pendingSubscriptionRecovery == null && Volatile.Read(ref m_subscriptionRecoveryDeferrals) == 0;
+                    m_pendingSubscriptionRecovery == null &&
+                    Volatile.Read(ref m_subscriptionRecoveryDeferrals) == 0;
             }
         }
 
@@ -4908,7 +4917,9 @@ namespace Opc.Ua.Client
                             "Session is already attempting to reconnect.");
                     }
 
-                    recreateForCertificateChange = mgr == null && channel == null && recoveryClient == null &&
+                    recreateForCertificateChange = mgr == null &&
+                        channel == null &&
+                        recoveryClient == null &&
                         m_instanceCertificateEntry is { } entry &&
                         HasSessionClientCertificateChanged(entry.Certificate.RawData);
                     if (!recreateForCertificateChange)
@@ -6970,7 +6981,8 @@ namespace Opc.Ua.Client
                     using CertificateCollection returnedCertificateChain =
                         Utils.ParseCertificateChainBlob(serverCertificateData, m_telemetry);
 
-                    if (serverCertificateChain.Count == 0 || returnedCertificateChain.Count == 0 ||
+                    if (serverCertificateChain.Count == 0 ||
+                        returnedCertificateChain.Count == 0 ||
                         !serverCertificateChain[0].RawData.AsSpan()
                             .SequenceEqual(returnedCertificateChain[0].RawData))
                     {

@@ -389,7 +389,7 @@ namespace Opc.Ua.WotCon.Tests
                 ImmutableDictionary<string, WotResourceGroup>.Empty;
             if (hasResource)
             {
-                WotResourceVersion version = WotResourceVersion.CreatePlaceholder(
+                var version = WotResourceVersion.CreatePlaceholder(
                     "v1",
                     s_unixEpoch);
                 var resource = new WotResource(
@@ -417,6 +417,7 @@ namespace Opc.Ua.WotCon.Tests
 
         private static readonly DateTime s_unixEpoch =
             new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly long[] s_expectedGenerations = [1, 2, 3];
         private static readonly long[] s_expectedRestartedGenerations = [1, 2];
         private static readonly string[] s_expectedInteractions = ["create", "delete"];

@@ -36,13 +36,13 @@ namespace Opc.Ua.Mcp
                         continue;
                     }
 
-                    JsonObject? schema = JsonNode.Parse(tool.InputSchema.GetRawText()) as JsonObject;
+                    var schema = JsonNode.Parse(tool.InputSchema.GetRawText()) as JsonObject;
                     if (schema is null || !SetInferenceRequestContract(schema))
                     {
                         continue;
                     }
 
-                    using JsonDocument document = JsonDocument.Parse(schema.ToJsonString());
+                    using var document = JsonDocument.Parse(schema.ToJsonString());
                     tool.InputSchema = document.RootElement.Clone();
                 }
 

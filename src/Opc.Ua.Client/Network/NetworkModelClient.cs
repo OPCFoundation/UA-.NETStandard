@@ -140,6 +140,11 @@ namespace Opc.Ua.Client.Network
         /// Invokes the generated AddPriorityMappingEntry contract once, preserving operation
         /// status and argument diagnostics. PCP 255 and DSCP UInt32.MaxValue mean not used.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="mappingUri"/> is <see langword="null"/>;
+        /// <paramref name="priorityLabel"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<CallMethodResult> AddPriorityMappingEntryAsync(
             NodeId tableId,
             string mappingUri,
@@ -166,6 +171,11 @@ namespace Opc.Ua.Client.Network
         /// Invokes the generated DeletePriorityMappingEntry contract once. A missing entry is
         /// BadBrowseNameInvalid; deletion is not silently treated as a successful no-op.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="mappingUri"/> is <see langword="null"/>;
+        /// <paramref name="priorityLabel"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<CallMethodResult> DeletePriorityMappingEntryAsync(
             NodeId tableId,
             string mappingUri,

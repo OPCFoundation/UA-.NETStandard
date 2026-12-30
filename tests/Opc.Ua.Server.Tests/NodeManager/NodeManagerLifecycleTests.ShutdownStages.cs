@@ -123,7 +123,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 (await CommitChangeAsync(
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(
                 factory.Object), timeout.Token).ConfigureAwait(false)).Registrations[0]);
-            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            var generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration application = generations.GetOrCreate(manager.Object);
             NodeManagerGeneration configuration = generations.GetOrCreate(
                 server.NodeManager.ServerNodeManager!);
@@ -246,7 +246,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             IServerInternal server = m_server.CurrentInstance;
-            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            var generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration preparedGeneration = generations.GetOrCreate(prepared.Object);
             NodeManagerGeneration retryingGeneration = generations.GetOrCreate(retrying.Object);
             NodeManagerGeneration configurationGeneration = generations.GetOrCreate(

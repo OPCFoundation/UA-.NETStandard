@@ -1146,7 +1146,8 @@ namespace Opc.Ua.Server
                 }
                 NodeMetadata? metadata = await owner.GetNodeMetadataAsync(
                     context, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false);
-                if (metadata == null || !ReferenceEquals(owner, item.NodeManager) ||
+                if (metadata == null ||
+                    !ReferenceEquals(owner, item.NodeManager) ||
                     !ReferenceEquals(handle, item.ManagerHandle))
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);

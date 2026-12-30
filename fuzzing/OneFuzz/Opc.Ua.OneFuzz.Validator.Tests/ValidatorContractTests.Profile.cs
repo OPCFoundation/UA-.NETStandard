@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
@@ -42,7 +43,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
                 JsonNode entry = entries[index]!;
                 JsonNode target = drop.Targets[index]!;
                 string id = target["id"]!.GetValue<string>();
-                foreach (var property in profile["ownership"]!.AsObject())
+                foreach (KeyValuePair<string, JsonNode?> property in profile["ownership"]!.AsObject())
                 {
                     Assert.That(JsonNode.DeepEquals(entry[property.Key], property.Value), Is.True, property.Key);
                 }

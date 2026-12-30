@@ -136,8 +136,10 @@ namespace Opc.Ua.Wot
             }
 
             private readonly UANodeSet m_context;
+
             private readonly Dictionary<string, Dictionary<string, UANode?>> m_factIndexes =
                 new(StringComparer.Ordinal);
+
             private WotReferenceTypeNames? m_referenceTypes;
             private (HashSet<string> NodeIds, HashSet<string> BrowseNames)? m_identities;
         }

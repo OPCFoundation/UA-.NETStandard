@@ -340,7 +340,7 @@ public sealed class ModelInspectorBackendTests
                 .ConfigureAwait(false);
             Assert.That(inspection.ArrayDimensions, Is.EqualTo((ArrayOf<uint>)[2u, 3u]));
             dimensions = [3u, 2u];
-            Variant candidate = Variant.From(((ArrayOf<int>)[8, 9, 10]).ToMatrix([1, 3]));
+            var candidate = Variant.From(((ArrayOf<int>)[8, 9, 10]).ToMatrix([1, 3]));
 
             await Assert.ThatAsync(() => backend.WriteAsync(inspection, candidate, CancellationToken.None),
                 Throws.TypeOf<ServiceResultException>().With.Message.Contains("dimensions changed"))
@@ -371,7 +371,7 @@ public sealed class ModelInspectorBackendTests
             await backend.BindAsync(context.Session.Object, CancellationToken.None).ConfigureAwait(false);
             ModelInspection inspection = await backend.ReadAsync("i=2258", false, CancellationToken.None)
                 .ConfigureAwait(false);
-            Variant oversized = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([3, 2]));
+            var oversized = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([3, 2]));
 
             await Assert.ThatAsync(() => backend.WriteAsync(inspection, oversized, CancellationToken.None),
                 Throws.TypeOf<ServiceResultException>().With.Message.Contains("declared maximum"))

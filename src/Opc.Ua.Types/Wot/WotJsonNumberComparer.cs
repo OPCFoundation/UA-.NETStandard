@@ -67,8 +67,8 @@ namespace Opc.Ua.Wot
         /// Decomposes a decimal literal into its sign, significant digits and decimal position:
         /// the value is <c>0.&lt;digits&gt; * 10^exponent</c>, without leading or trailing zeros.
         /// </summary>
-        /// <param name="negative">The negative flag supplied by the caller.</param>
         /// <param name="literal">The decimal JSON number literal to decompose.</param>
+        /// <param name="negative">The negative flag supplied by the caller.</param>
         /// <param name="digits">Receives the significant digits without leading or trailing zeros.</param>
         /// <param name="exponent">Receives the decimal exponent applied to the digits as <c>0.digits</c>.</param>
         internal static bool TryDecompose(

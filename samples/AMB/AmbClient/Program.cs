@@ -15,7 +15,7 @@ using Opc.Ua.AMB.Client;
 using Opc.Ua.Client;
 using AmbClientOptions = AmbSample.Client.AmbClientOptions;
 
-AmbClientOptions options = AmbClientOptions.Parse(args);
+var options = AmbClientOptions.Parse(args);
 
 ITelemetryContext telemetry = DefaultTelemetry.Create(
     logging => logging.AddConsole().SetMinimumLevel(LogLevel.Warning));
@@ -266,10 +266,7 @@ static async Task WatchMaintenanceAsync(AmbClient amb, CancellationToken ct)
     }
 }
 
-static string UriOf(DocumentationLinkRecord link)
-{
-    return string.IsNullOrEmpty(link.Uri) ? "(not set)" : link.Uri;
-}
+static string UriOf(DocumentationLinkRecord link) => string.IsNullOrEmpty(link.Uri) ? "(not set)" : link.Uri;
 
 static string Format(DateTimeUtc value)
 {

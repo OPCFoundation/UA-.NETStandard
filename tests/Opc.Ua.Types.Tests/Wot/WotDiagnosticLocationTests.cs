@@ -28,7 +28,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ANodeIsLocatedByItsIdentity()
         {
-            WotLocation location = WotLocation.FromNode("nsu=urn:test;i=5001", "DataType");
+            var location = WotLocation.FromNode("nsu=urn:test;i=5001", "DataType");
 
             Assert.Multiple(() =>
             {
@@ -50,7 +50,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ANodeWithNoIdentityLocatesTheDocument()
         {
-            WotLocation location = WotLocation.FromNode(null);
+            var location = WotLocation.FromNode(null);
 
             Assert.Multiple(() =>
             {
@@ -66,7 +66,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void APointerLocatesTheWotDocument()
         {
-            WotLocation location = WotLocation.FromPointer("/properties/Speed");
+            var location = WotLocation.FromPointer("/properties/Speed");
 
             Assert.Multiple(() =>
             {

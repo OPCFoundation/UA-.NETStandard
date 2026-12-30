@@ -179,7 +179,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 var failed = new HashSet<string>(StringComparer.Ordinal);
                 var unreadable = new HashSet<string>(StringComparer.Ordinal);
                 bool changedMembers = false;
-                ArrayOf<string> cohort = group.Resources.Values.Select(resource => resource.Xid).ToArrayOf();
+                var cohort = group.Resources.Values.Select(resource => resource.Xid).ToArrayOf();
                 foreach (WotResource resource in group.Resources.Values)
                 {
                     WotRegistryLifecyclePlan plan = await PlanResourceLifecycleLockedAsync(
@@ -200,12 +200,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                     unreadable.UnionWith(plan.Result.Unreadable);
                 }
                 bool retainGroup = policy == WoTDeletePolicyEnum.Retire && !group.Resources.IsEmpty;
-                ImmutableArray<string> dependentXids = dependents.OrderBy(xid => xid, StringComparer.Ordinal)
+                var dependentXids = dependents.OrderBy(xid => xid, StringComparer.Ordinal)
                     .ToImmutableArray();
-                ImmutableArray<string> unloadedXids = unloaded.OrderBy(xid => xid, StringComparer.Ordinal)
+                var unloadedXids = unloaded.OrderBy(xid => xid, StringComparer.Ordinal)
                     .ToImmutableArray();
-                ImmutableArray<string> failedXids = failed.OrderBy(xid => xid, StringComparer.Ordinal).ToImmutableArray();
-                ImmutableArray<string> unreadableXids = unreadable.OrderBy(xid => xid, StringComparer.Ordinal)
+                var failedXids = failed.OrderBy(xid => xid, StringComparer.Ordinal).ToImmutableArray();
+                var unreadableXids = unreadable.OrderBy(xid => xid, StringComparer.Ordinal)
                     .ToImmutableArray();
                 if (retainGroup && !changedMembers)
                 {

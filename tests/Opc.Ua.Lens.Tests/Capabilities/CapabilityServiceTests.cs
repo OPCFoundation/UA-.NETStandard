@@ -34,7 +34,7 @@ public sealed class CapabilityServiceTests
     [TestCaseSource(nameof(s_failedEvidenceCases))]
     public void FailedEvidenceNeverBecomesAnEmptySuccess(StatusCode status, int expected)
     {
-        CapabilityResult result = CapabilityResult.FromFailure(status);
+        var result = CapabilityResult.FromFailure(status);
 
         Assert.That(result.State, Is.EqualTo((CapabilityState)expected));
         Assert.That(result.CanExecute, Is.False);
@@ -599,6 +599,7 @@ public sealed class CapabilityServiceTests
 
     private static readonly CapabilityRequest s_request = new(new NodeId("target", 0), CapabilityOperation.ReadValue);
     private static readonly CapabilityResult s_supported = new(CapabilityState.Supported, "Concrete target evidence.");
+
     private static readonly TestCaseData[] s_failedEvidenceCases =
     [
         new(StatusCodes.BadNodeIdUnknown, (int)CapabilityState.Unsupported),

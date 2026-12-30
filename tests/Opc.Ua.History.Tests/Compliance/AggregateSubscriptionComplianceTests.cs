@@ -155,10 +155,10 @@ namespace Opc.Ua.History.Tests.Compliance
         private void AssertDelivered(string label, ItemResult item, List<DataValue> expected)
         {
             // only intervals that ended before the last raw value are complete in both sequences.
-            DateTime lastRaw = (DateTime)m_raw[^1].SourceTimestamp;
+            var lastRaw = (DateTime)m_raw[^1].SourceTimestamp;
             double interval = item.Revised.RevisedProcessingInterval;
-            DateTime start = (DateTime)item.Revised.RevisedStartTime;
-            List<DataValue> complete = expected
+            var start = (DateTime)item.Revised.RevisedStartTime;
+            var complete = expected
                 .Where(v => IntervalStart(start, interval, v.SourceTimestamp).AddMilliseconds(interval) <= lastRaw)
                 .ToList();
             Assert.That(complete, Has.Count.GreaterThanOrEqualTo(interval >= kLongInterval ? 2 : 5),
@@ -189,7 +189,7 @@ namespace Opc.Ua.History.Tests.Compliance
 
             foreach (DataValue want in complete)
             {
-                DateTime at = (DateTime)want.SourceTimestamp;
+                var at = (DateTime)want.SourceTimestamp;
                 if (!delivered.TryGetValue(at, out List<DataValue>? got))
                 {
                     Assert.Fail($"{label}: interval {at:HH:mm:ss.fff} was not delivered.");
@@ -228,9 +228,9 @@ namespace Opc.Ua.History.Tests.Compliance
                 return;
             }
 
-            DateTime start = (DateTime)item.Revised.RevisedStartTime;
+            var start = (DateTime)item.Revised.RevisedStartTime;
             double interval = item.Revised.RevisedProcessingInterval;
-            DateTime lastRaw = (DateTime)m_raw[^1].SourceTimestamp;
+            var lastRaw = (DateTime)m_raw[^1].SourceTimestamp;
             foreach (DataValue got in item.Values)
             {
                 DateTime from = IntervalStart(start, interval, got.SourceTimestamp);
@@ -290,7 +290,8 @@ namespace Opc.Ua.History.Tests.Compliance
                 DateTime.MaxValue,
                 revised.RevisedProcessingInterval,
                 false,
-                configuration) ?? throw new AssertionException($"No calculator for {aggregateId}.");
+                configuration) ??
+                throw new AssertionException($"No calculator for {aggregateId}.");
             var values = new List<DataValue>();
             foreach (DataValue raw in m_raw)
             {
@@ -463,7 +464,7 @@ namespace Opc.Ua.History.Tests.Compliance
         /// </summary>
         private static (double Value, StatusCode Status) Sample(int i)
         {
-            double value = 10 + ((i * 7) % 53) + (i * 0.25);
+            double value = 10 + (i * 7 % 53) + (i * 0.25);
             StatusCode status = i % 7 == 6
                 ? StatusCodes.BadSensorFailure
                 : i % 4 == 3

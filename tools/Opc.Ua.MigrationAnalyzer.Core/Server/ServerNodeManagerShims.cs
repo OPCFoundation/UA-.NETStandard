@@ -33,7 +33,8 @@ namespace Opc.Ua.Server
         private const string kAccessor = MigrationShim.Removed +
             "One ServerNodeManager replaces the core, diagnostics and configuration node managers; " +
             "use ServerNodeManager, or the Diagnostics, Capabilities, ServerConfiguration and " +
-            "NamespaceMetadata services it exposes." + MigrationShim.ServerNodeManagerGuide;
+            "NamespaceMetadata services it exposes." +
+            MigrationShim.ServerNodeManagerGuide;
 
         private const string kDiagnostics = MigrationShim.Removed +
             "The diagnostics moved to IServerNodeManager.Diagnostics (IServerDiagnostics); " +
@@ -93,7 +94,8 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Creates the node manager that hosts the server configuration.
             /// </summary>
-            [Obsolete(MigrationShim.Removed + "Use IMainNodeManagerFactory.CreateServerNodeManager()." +
+            [Obsolete(MigrationShim.Removed +
+                "Use IMainNodeManagerFactory.CreateServerNodeManager()." +
                 MigrationShim.ServerNodeManagerGuide)]
             public IServerNodeManager CreateConfigurationNodeManager()
             {
@@ -451,15 +453,17 @@ namespace Opc.Ua.Server
 
         internal static IServerConfigurationService ServerConfiguration(IServerNodeManager manager)
         {
-            return Require(manager).ServerConfiguration ?? throw new InvalidOperationException(
-                "The server node manager hosts no Part 12 server configuration. " +
-                "Pass PushConfigurationDependencies to the ServerNodeManager or MainNodeManagerFactory.");
+            return Require(manager).ServerConfiguration ??
+                throw new InvalidOperationException(
+                    "The server node manager hosts no Part 12 server configuration. " +
+                    "Pass PushConfigurationDependencies to the ServerNodeManager or MainNodeManagerFactory.");
         }
 
         internal static INamespaceMetadataService NamespaceMetadata(IServerNodeManager manager)
         {
-            return Require(manager).NamespaceMetadata ?? throw new InvalidOperationException(
-                "The server node manager hosts no namespace metadata.");
+            return Require(manager).NamespaceMetadata ??
+                throw new InvalidOperationException(
+                    "The server node manager hosts no namespace metadata.");
         }
 
         private static T Require<T>(T value) where T : class

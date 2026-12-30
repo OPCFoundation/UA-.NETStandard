@@ -331,8 +331,8 @@ namespace Opc.Ua.AI.Inference
                 return passthrough;
             }
 
-            InferenceParameters parameters = InferenceParameters.Parse(request.Parameters);
-            using JsonDocument document = JsonDocument.Parse(request.Payload);
+            var parameters = InferenceParameters.Parse(request.Parameters);
+            using var document = JsonDocument.Parse(request.Payload);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new ArgumentException(
@@ -413,7 +413,7 @@ namespace Opc.Ua.AI.Inference
             // missing optional field would be brittle against every real service.
             try
             {
-                using JsonDocument doc = JsonDocument.Parse(body);
+                using var doc = JsonDocument.Parse(body);
                 JsonElement root = doc.RootElement;
 
                 // Which model ACTUALLY answered. Reported rather than assumed,

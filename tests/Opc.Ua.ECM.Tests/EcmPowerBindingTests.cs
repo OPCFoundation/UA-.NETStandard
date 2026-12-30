@@ -37,7 +37,7 @@ namespace Opc.Ua.ECM.Tests
             MethodState start = Required(binding.Standby.StartPause);
             MethodState end = Required(binding.Standby.EndPause);
             MethodState change = Required(binding.Standby.SwitchToEnergySavingMode);
-            var inputs = Required(start.InputArguments).Value;
+            ArrayOf<Argument> inputs = Required(start.InputArguments).Value;
             Assert.That(inputs.Count, Is.EqualTo(1));
             Assert.That(inputs[0].Name, Is.EqualTo("PauseTime"));
             Assert.That(inputs[0].DataType, Is.EqualTo(Opc.Ua.DataTypeIds.Duration));
@@ -92,12 +92,12 @@ namespace Opc.Ua.ECM.Tests
         public async Task PauseTimeWriteAndZeroReversalUseControlPipeline()
         {
             SystemContext context = CreateContext();
-            var provider = CreateProvider();
+            SimulatedEcmPowerProvider provider = CreateProvider();
             await using EcmPowerBinding binding = CreateBinding(context, provider);
             await binding.RefreshAsync().ConfigureAwait(false);
 
-            var pauseTime = Required(binding.Standby.PauseTime);
-            var status = Required(binding.Standby.StandbyManagementStatus);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
+            MultiStateDiscreteState<byte> status = Required(binding.Standby.StandbyManagementStatus);
             AttributeWriteResult write = await pauseTime.WriteThroughSourceAsync(
                 context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
 
@@ -125,7 +125,7 @@ namespace Opc.Ua.ECM.Tests
         {
             SystemContext context = CreateContext();
             await using EcmPowerBinding binding = CreateBinding(context, CreateProvider());
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             await pauseTime.WriteThroughSourceAsync(
                 context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
             DateTimeUtc timestamp = pauseTime.Timestamp;
@@ -151,9 +151,9 @@ namespace Opc.Ua.ECM.Tests
                 browseName: new QualifiedName("Power", 4));
             await using var binding = new EcmPowerBinding(context, standby, provider.Object);
 
-            var startPause = Required(standby.StartPause);
-            var pauseTime = Required(standby.PauseTime);
-            var call = await startPause.OnCall!(
+            StartPauseMethodState startPause = Required(standby.StartPause);
+            BaseDataVariableState<double> pauseTime = Required(standby.PauseTime);
+            StartPauseMethodStateResult call = await startPause.OnCall!(
                 new NodeCallbackContext(context, CancellationToken.None), startPause, standby.NodeId, 10000).ConfigureAwait(false);
             AttributeWriteResult write = await pauseTime.WriteThroughSourceAsync(
                 context, new Variant(10000d), CancellationToken.None).ConfigureAwait(false);
@@ -249,7 +249,7 @@ namespace Opc.Ua.ECM.Tests
             var caller = new Mock<ISessionSystemContext>(MockBehavior.Strict);
             caller.SetupGet(value => value.UserIdentity).Returns(identity.Object);
 
-            var call = await Required(standby.StartPause).OnCall!(
+            StartPauseMethodStateResult call = await Required(standby.StartPause).OnCall!(
                 new NodeCallbackContext(caller.Object, CancellationToken.None), Required(standby.StartPause),
                 standby.NodeId, 10000);
             AttributeWriteResult write = await Required(standby.PauseTime).WriteThroughSourceAsync(
@@ -309,7 +309,7 @@ namespace Opc.Ua.ECM.Tests
                 .Throws(new InvalidOperationException("Simulated acquisition failure."));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var status = Required(binding.Standby.StandbyManagementStatus);
+            MultiStateDiscreteState<byte> status = Required(binding.Standby.StandbyManagementStatus);
             DateTimeUtc timestamp = status.Timestamp;
             byte state = status.Value;
 
@@ -361,7 +361,7 @@ namespace Opc.Ua.ECM.Tests
                 authorize: static (_, _) => new ValueTask<bool>(true));
             await binding.RefreshAsync().ConfigureAwait(false);
 
-            var call = await Required(powerOff.SwitchOffWOL).OnCall!(
+            SwitchOffWOLMethodStateResult call = await Required(powerOff.SwitchOffWOL).OnCall!(
                 new NodeCallbackContext(context, CancellationToken.None), Required(powerOff.SwitchOffWOL), powerOff.NodeId)
                 .ConfigureAwait(false);
 
@@ -409,7 +409,7 @@ namespace Opc.Ua.ECM.Tests
                 standby.CreateChild(context, new QualifiedName(
                     Di.BrowseNames.Lock, context.NamespaceUris.GetIndexOrAppend(Di.Namespaces.OpcUaDi)));
                 Assert.That(standby.Lock, Is.Not.Null);
-                var lockState = Required(standby.Lock);
+                Di.LockingServicesState lockState = Required(standby.Lock);
                 lockState.InitLock = new Di.InitLockMethodState(lockState);
                 lockState.RenewLock = new Di.RenewLockMethodState(lockState);
                 lockState.ExitLock = new Di.ExitLockMethodState(lockState);
@@ -494,7 +494,7 @@ namespace Opc.Ua.ECM.Tests
                 .Returns(new ValueTask<EcmPowerSnapshot>(invalid));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var status = Required(binding.Standby.StandbyManagementStatus);
+            MultiStateDiscreteState<byte> status = Required(binding.Standby.StandbyManagementStatus);
             DateTimeUtc timestamp = status.Timestamp;
 
             if (invalidCase == 1)
@@ -545,13 +545,14 @@ namespace Opc.Ua.ECM.Tests
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
             EnergySavingModeState savingMode = Required(binding.Standby.EnergySavingModes).FindChild(
-                context, new QualifiedName("Pause", context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM)))
-                as EnergySavingModeState ?? throw new InvalidOperationException("The mode was not published.");
+                context, new QualifiedName("Pause", context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM))) as
+                EnergySavingModeState ??
+                throw new InvalidOperationException("The mode was not published.");
             Assert.That(savingMode.ReferenceTypeId, Is.EqualTo(Opc.Ua.ReferenceTypeIds.HasComponent));
             Assert.That(Required(binding.Standby.EnergySavingModes).TypeDefinitionId, Is.EqualTo(NodeId.Create(
                 ObjectTypes.EnergySavingModesContainerType, Namespaces.ECM, context.NamespaceUris)));
             NodeId identity = savingMode.NodeId;
-            var power = Required(savingMode.ModePowerConsumption);
+            AnalogUnitState<float> power = Required(savingMode.ModePowerConsumption);
 
             if (dynamicData)
             {
@@ -595,7 +596,7 @@ namespace Opc.Ua.ECM.Tests
                 .Returns(new ValueTask<EcmPowerSnapshot>(reentrant));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancellation = new CancellationTokenSource();
@@ -649,7 +650,7 @@ namespace Opc.Ua.ECM.Tests
                 .Throws(new InvalidOperationException("Acquisition failed."));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             DateTimeUtc acquiredTimestamp = pauseTime.Timestamp;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -703,7 +704,7 @@ namespace Opc.Ua.ECM.Tests
                 .Returns(new ValueTask<EcmPowerSnapshot>(updated));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int notifications = 0;
@@ -752,7 +753,7 @@ namespace Opc.Ua.ECM.Tests
                 .Returns(new ValueTask<EcmControlResult>(new EcmControlResult(StatusCodes.Good, 0)));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int notifications = 0;
@@ -801,7 +802,7 @@ namespace Opc.Ua.ECM.Tests
                 .Throws(new InvalidOperationException("Command failed."));
             await using EcmPowerBinding binding = CreateBinding(context, provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
-            var pauseTime = Required(binding.Standby.PauseTime);
+            BaseDataVariableState<double> pauseTime = Required(binding.Standby.PauseTime);
             double acquiredPauseTime = pauseTime.Value;
             DateTimeUtc acquiredTimestamp = pauseTime.Timestamp;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -852,8 +853,8 @@ namespace Opc.Ua.ECM.Tests
             EcmPowerBinding binding = CreateBinding(context, provider.Object);
             try
             {
-                var startPause = Required(binding.Standby.StartPause);
-                var callback = startPause.OnCall!;
+                StartPauseMethodState startPause = Required(binding.Standby.StartPause);
+                StartPauseMethodStateMethodCallHandler callback = startPause.OnCall!;
                 Task command = callback(new NodeCallbackContext(context, CancellationToken.None), startPause,
                     binding.Standby.NodeId, 10000).AsTask();
                 await entered.Task.ConfigureAwait(false);
@@ -929,6 +930,7 @@ namespace Opc.Ua.ECM.Tests
         /// <summary>
         /// Starts a typed operation and records whether it returns while the sink remains blocked.
         /// </summary>
+        /// <typeparam name="T">The operation's result type.</typeparam>
         private static async Task<(bool ReturnedBeforeRelease, Task<T> Operation)>
             CompleteAfterGatedNotificationAsync<T>(
             Func<Task<T>> startOperation,

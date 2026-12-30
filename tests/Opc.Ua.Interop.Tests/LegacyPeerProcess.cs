@@ -55,8 +55,10 @@ namespace Opc.Ua.Interop.Tests
         private readonly Process m_process;
         private readonly StringBuilder m_output = new();
         private readonly List<string> m_lines = [];
+
         private readonly TaskCompletionSource<int> m_exited =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly Lock m_lock = new();
 
         private LegacyPeerProcess(Process process)

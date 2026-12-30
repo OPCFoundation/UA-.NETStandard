@@ -163,5 +163,4 @@ namespace Opc.Ua.PubSub.Transcoding
             Exception exception,
             string connection);
     }
-
 }

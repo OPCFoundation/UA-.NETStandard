@@ -82,7 +82,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
             Assert.That(statuses, Is.EqualTo(expected));
             Assert.That(observedRequest, Is.Not.Null);
-            NodeId expectedMethodId = ExpandedNodeId.ToNodeId(
+            var expectedMethodId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.MethodIds.DeviceRegistrarAdminType_RegisterTickets,
                 messageContext.NamespaceUris);
             Assert.That(observedRequest!.MethodId, Is.EqualTo(expectedMethodId));
@@ -106,7 +106,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 session.Object,
                 kRegistrarId,
                 CreateTelemetry());
-            NodeId typeMethodId = ExpandedNodeId.ToNodeId(
+            var typeMethodId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.MethodIds.DeviceRegistrarAdminType_RegisterTickets,
                 messageContext.NamespaceUris);
             var instanceMethodId = new NodeId("Reg_Register", kRegistrarId.NamespaceIndex);
@@ -194,7 +194,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             out IServiceMessageContext messageContext)
         {
             ITelemetryContext telemetry = CreateTelemetry();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var namespaceUris = new NamespaceTable();
             namespaceUris.GetIndexOrAppend(
                 Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
@@ -324,7 +324,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             CreateGeneratedRegistrar()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.GetIndexOrAppend(
                 Opc.Ua.Gds.Namespaces.OpcUaGds);
             messageContext.NamespaceUris.GetIndexOrAppend(
@@ -366,7 +366,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             DeviceRegistrarAdminState registrar)
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(context.Telemetry);
+            var messageContext = ServiceMessageContext.Create(context.Telemetry);
             messageContext.NamespaceUris = context.NamespaceUris;
             messageContext.ServerUris = context.ServerUris;
             session.SetupGet(s => s.MessageContext).Returns(messageContext);
@@ -502,6 +502,5 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             return null;
         }
-
     }
 }

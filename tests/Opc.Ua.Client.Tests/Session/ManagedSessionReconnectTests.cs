@@ -181,7 +181,7 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             initialSubscription.Release();
             CreateMonitoredItemsRequest request = await WaitForPhaseAsync(
                 harness.NextMonitoredItemsAsync().AsTask(), "initial monitored-item batch").ConfigureAwait(false);
-            List<MonitoredItemCreateRequest> items = request.ItemsToCreate.ToList();
+            var items = request.ItemsToCreate.ToList();
             Assert.That(items, Has.Count.EqualTo(4));
             WirePublish publish = await WaitForPhaseAsync(harness.NextWirePublishAsync().AsTask(), "initial publish")
                 .ConfigureAwait(false);
@@ -196,7 +196,8 @@ namespace Opc.Ua.Client.Tests.ManagedSession
                 harness.NextNotificationAsync().AsTask(), "publish during snapshot read").ConfigureAwait(false);
             Assert.That(notification.Change.Value.WrappedValue, Is.EqualTo(new Variant(500)));
             uint removed = items.First(x => x.ItemToMonitor.NodeId != raced.ItemToMonitor.NodeId &&
-                x.ItemToMonitor.NodeId != badNode && x.ItemToMonitor.NodeId != secondNode)
+                x.ItemToMonitor.NodeId != badNode &&
+                x.ItemToMonitor.NodeId != secondNode)
                 .RequestedParameters.ClientHandle;
             Assert.That(subscription.MonitoredItems.TryRemove(removed), Is.True);
             releaseRead.TrySetResult(true);
@@ -257,8 +258,8 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             // the state manager may register its backoff timer only after a single advance.
             await WaitForPhaseAsync(AdvanceUntilAsync(harness.Clock, () => flaky!.Created),
                 "retried monitored item created").ConfigureAwait(false);
-
         }
+
         /// <summary>
         /// New items that cut the retry backoff short do not retry an item that already failed: it keeps its
         /// retry deadline, so a stream of additions cannot use up its retry budget before the server recovers.
@@ -307,7 +308,6 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             await WaitForPhaseAsync(AdvanceUntilAsync(harness.Clock, () => flaky.Created),
                 "retried monitored item created").ConfigureAwait(false);
             Assert.That(Volatile.Read(ref flakyAttempts), Is.EqualTo(2));
-
         }
 
         /// <summary>
@@ -375,6 +375,7 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             }
             Assert.That(condition(), Is.True);
         }
+
         [Test]
         public async Task NewRecoveryInvalidatesPendingSnapshotAsync()
         {
@@ -864,7 +865,8 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             bool failureSuppressed = false;
             harness.Session.KeepAlive += (_, args) =>
             {
-                if (args.Status != null && ServiceResult.IsBad(args.Status) &&
+                if (args.Status != null &&
+                    ServiceResult.IsBad(args.Status) &&
                     Interlocked.Increment(ref failedKeepAlives) == 1)
                 {
                     failureSuppressed = harness.Logs.Records.Any(

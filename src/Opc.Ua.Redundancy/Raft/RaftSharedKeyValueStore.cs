@@ -52,7 +52,9 @@ namespace Opc.Ua.Redundancy
         /// <inheritdoc/>
         public bool IsLinearizable(string key)
         {
-            return key != null && Volatile.Read(ref m_applierFault) == null && Volatile.Read(ref m_disposed) == 0 &&
+            return key != null &&
+                Volatile.Read(ref m_applierFault) == null &&
+                Volatile.Read(ref m_disposed) == 0 &&
                 m_consensus is not DefaultRaftConsensus { IsAvailable: false };
         }
 
@@ -371,7 +373,8 @@ namespace Opc.Ua.Redundancy
             ReadOnlySpan<byte> snapshot,
             ulong logIndex = ulong.MaxValue)
         {
-            if (snapshot.Length < kSnapshotHeaderLength || snapshot.Length > MaxSnapshotBytes ||
+            if (snapshot.Length < kSnapshotHeaderLength ||
+                snapshot.Length > MaxSnapshotBytes ||
                 snapshot[0] != s_snapshotEncodingVersion)
             {
                 throw new FormatException("The snapshot has an invalid size or encoding version.");
@@ -382,7 +385,9 @@ namespace Opc.Ua.Redundancy
                 throw new FormatException("The snapshot holds an invalid command position.");
             }
             int count = BinaryPrimitives.ReadInt32LittleEndian(snapshot.Slice(1 + sizeof(long)));
-            if (count < 0 || count > kMaxSnapshotEntries || count > lastIncludedCommand ||
+            if (count < 0 ||
+                count > kMaxSnapshotEntries ||
+                count > lastIncludedCommand ||
                 count > (snapshot.Length - kSnapshotHeaderLength) / kSnapshotEntryOverhead)
             {
                 throw new FormatException("The snapshot holds an invalid entry count.");
@@ -848,7 +853,8 @@ namespace Opc.Ua.Redundancy
             (Dictionary<string, ByteString> state, long lastIncludedCommand) = DecodeEngineSnapshot(snapshot, logIndex);
             lock (m_lock)
             {
-                if (logIndex <= m_lastLogIndex || lastIncludedCommand < m_lastEngineCommand ||
+                if (logIndex <= m_lastLogIndex ||
+                    lastIncludedCommand < m_lastEngineCommand ||
                     (ulong)(lastIncludedCommand - m_lastEngineCommand) > logIndex - m_lastLogIndex)
                 {
                     throw new FormatException("The Raft engine snapshot does not advance the applied log.");
@@ -910,7 +916,8 @@ namespace Opc.Ua.Redundancy
             var originator = new Guid(command.Slice(2, 16).ToArray());
             long requestId = BinaryPrimitives.ReadInt64LittleEndian(command.Slice(18));
             if (op is not (OpSet or OpDelete or OpCas or OpBarrier or OpGuardedCas) ||
-                originator == Guid.Empty || requestId <= 0)
+                originator == Guid.Empty ||
+                requestId <= 0)
             {
                 throw new FormatException("The committed Raft key/value command has an invalid operation or identity.");
             }

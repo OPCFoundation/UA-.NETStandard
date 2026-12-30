@@ -41,19 +41,22 @@ namespace Opc.Ua.MachineTool.Server
         /// Gets the optional factory for a ToolType or a genuine generated subtype such as GMS SensorType.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, MachineToolTool, CancellationToken,
-            ValueTask<MachineToolEquipmentNode<ToolState>>>? CreateToolAsync { get; init; }
+            ValueTask<MachineToolEquipmentNode<ToolState>>>? CreateToolAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the optional factory for a MultiToolType or a genuine generated subtype such as MultiSensorType.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, MachineToolTool, CancellationToken,
-            ValueTask<MachineToolEquipmentNode<MultiToolState>>>? CreateMultiToolAsync { get; init; }
+            ValueTask<MachineToolEquipmentNode<MultiToolState>>>? CreateMultiToolAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the required factory for explicitly selected concrete Companion entries of BaseToolType.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, MachineToolTool, CancellationToken,
-            ValueTask<MachineToolEquipmentNode<BaseToolState>>>? CreateCompanionToolAsync { get; init; }
+            ValueTask<MachineToolEquipmentNode<BaseToolState>>>? CreateCompanionToolAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the final-value server-publication barrier required before dynamic removal.

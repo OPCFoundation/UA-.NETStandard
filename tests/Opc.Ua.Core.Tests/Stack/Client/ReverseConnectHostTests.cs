@@ -676,7 +676,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 });
             var host = new ReverseConnectHost(m_telemetry, registry.Object);
 
-            Task create = Task.Run(
+            var create = Task.Run(
                 () => host.CreateListener(
                     new Uri("opc.test://localhost:4840"),
                     IgnoreConnectionWaitingAsync,

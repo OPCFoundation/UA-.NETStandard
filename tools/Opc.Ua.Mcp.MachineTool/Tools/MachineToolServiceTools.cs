@@ -4,6 +4,7 @@
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -11,8 +12,8 @@ using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Opc.Ua.Client;
-using Opc.Ua.MachineTool.Client;
 using Opc.Ua.Machinery.Jobs;
+using Opc.Ua.MachineTool.Client;
 using V2 = Opc.Ua.ISA95.JobControl.V2;
 
 namespace Opc.Ua.Mcp.Tools
@@ -58,7 +59,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 ArrayOf<V2.ISA95StateDataType> state = query == "ResponsesByState"
                     ? MachineToolServiceParameters.DecodeStates(
                         states.GetValueOrDefault(), client.Session.MessageContext) : [];
@@ -144,7 +145,7 @@ namespace Opc.Ua.Mcp.Tools
                     MachineToolServiceJson.JobStatus(operation, ulong.MaxValue - 1), maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 V2.ISA95JobOrderDataType? order = MachineToolServiceParameters.Present(jobOrder.GetValueOrDefault())
                     ? MachineToolServiceParameters.DecodeOrder(
                         jobOrder.GetValueOrDefault(), client.Session.MessageContext) : null;
@@ -235,13 +236,15 @@ namespace Opc.Ua.Mcp.Tools
             {
                 throw new ServiceResultException(path.StatusCode);
             }
-            if (path.Targets.Count != 1 || path.Targets[0].RemainingPathIndex != uint.MaxValue ||
+
+            if (path.Targets.Count != 1 ||
+                path.Targets[0].RemainingPathIndex != uint.MaxValue ||
                 path.Targets[0].TargetId.ServerIndex != 0)
             {
                 throw new ServiceResultException(StatusCodes.BadUnexpectedError,
                     "JobOrderList must resolve to one complete local target.");
             }
-            NodeId list = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, client.Session.NamespaceUris);
+            var list = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, client.Session.NamespaceUris);
             if (list.IsNull)
             {
                 throw Unsupported("JobOrderList");

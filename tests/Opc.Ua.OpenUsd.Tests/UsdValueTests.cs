@@ -29,7 +29,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void BooleanRoundTrips()
         {
-            UsdValue value = UsdValue.From(true);
+            var value = UsdValue.From(true);
 
             Assert.That(value.Kind, Is.EqualTo(UsdValueKind.Boolean));
             Assert.That(value.IsNull, Is.False);
@@ -41,7 +41,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void IntegerRoundTripsWithoutPrecisionLoss()
         {
             const long large = 9007199254740993L;
-            UsdValue value = UsdValue.From(large);
+            var value = UsdValue.From(large);
 
             Assert.That(value.TryGetInteger(out long l), Is.True);
             Assert.That(l, Is.EqualTo(large),
@@ -51,7 +51,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void DoubleRoundTrips()
         {
-            UsdValue value = UsdValue.From(1.5);
+            var value = UsdValue.From(1.5);
 
             Assert.That(value.TryGetDouble(out double d), Is.True);
             Assert.That(d, Is.EqualTo(1.5));
@@ -69,7 +69,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void AccessorsRejectTheWrongKind()
         {
-            UsdValue value = UsdValue.From(1.5);
+            var value = UsdValue.From(1.5);
 
             Assert.That(value.TryGetInteger(out _), Is.False);
             Assert.That(value.TryGetBoolean(out _), Is.False);
@@ -84,10 +84,10 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void TextKindsStayDistinct()
         {
-            UsdValue s = UsdValue.FromString("x");
-            UsdValue token = UsdValue.FromToken("x");
-            UsdValue asset = UsdValue.FromAssetPath("x");
-            UsdValue path = UsdValue.FromPathReference("x");
+            var s = UsdValue.FromString("x");
+            var token = UsdValue.FromToken("x");
+            var asset = UsdValue.FromAssetPath("x");
+            var path = UsdValue.FromPathReference("x");
 
             Assert.That(s.Kind, Is.EqualTo(UsdValueKind.String));
             Assert.That(token.Kind, Is.EqualTo(UsdValueKind.Token));
@@ -122,8 +122,8 @@ namespace Opc.Ua.OpenUsd.Tests
         public void TupleAndArrayStayDistinct()
         {
             ArrayOf<UsdValue> items = new[] { UsdValue.From(1L), UsdValue.From(2L) }.ToArrayOf();
-            UsdValue tuple = UsdValue.FromTuple(items);
-            UsdValue array = UsdValue.FromArray(items);
+            var tuple = UsdValue.FromTuple(items);
+            var array = UsdValue.FromArray(items);
 
             Assert.That(tuple.Kind, Is.EqualTo(UsdValueKind.Tuple));
             Assert.That(array.Kind, Is.EqualTo(UsdValueKind.Array));
@@ -150,9 +150,9 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void ArrayOfTuplesNests()
         {
-            UsdValue row = UsdValue.FromTuple(
+            var row = UsdValue.FromTuple(
                 new[] { UsdValue.From(1.0), UsdValue.From(2.0), UsdValue.From(3.0) }.ToArrayOf());
-            UsdValue array = UsdValue.FromArray(new[] { row, row }.ToArrayOf());
+            var array = UsdValue.FromArray(new[] { row, row }.ToArrayOf());
 
             Assert.That(array.TryGetArray(out ArrayOf<UsdValue> rows), Is.True);
             Assert.That(rows.Count, Is.EqualTo(2));
@@ -171,7 +171,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 ["order"] = UsdValue.From(3L)
             };
 
-            UsdValue value = UsdValue.FromDictionary(entries);
+            var value = UsdValue.FromDictionary(entries);
 
             Assert.That(value.Kind, Is.EqualTo(UsdValueKind.Dictionary));
             Assert.That(value.TryGetDictionary(out IReadOnlyDictionary<string, UsdValue> read),
@@ -184,9 +184,9 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void EqualValuesShareAHashCode()
         {
-            UsdValue first = UsdValue.FromTuple(
+            var first = UsdValue.FromTuple(
                 new[] { UsdValue.From(1.0), UsdValue.FromString("a") }.ToArrayOf());
-            UsdValue second = UsdValue.FromTuple(
+            var second = UsdValue.FromTuple(
                 new[] { UsdValue.From(1.0), UsdValue.FromString("a") }.ToArrayOf());
 
             Assert.That(first, Is.EqualTo(second));
@@ -200,8 +200,8 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void DifferingComponentsAreNotEqual()
         {
-            UsdValue first = UsdValue.FromTuple(new[] { UsdValue.From(1.0) }.ToArrayOf());
-            UsdValue second = UsdValue.FromTuple(new[] { UsdValue.From(2.0) }.ToArrayOf());
+            var first = UsdValue.FromTuple(new[] { UsdValue.From(1.0) }.ToArrayOf());
+            var second = UsdValue.FromTuple(new[] { UsdValue.From(2.0) }.ToArrayOf());
 
             Assert.That(first, Is.Not.EqualTo(second));
         }
@@ -209,13 +209,13 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void EqualDictionariesShareAHashCodeWhateverTheEntryOrder()
         {
-            UsdValue first = UsdValue.FromDictionary(
+            var first = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["author"] = UsdValue.FromString("acme"),
                     ["order"] = UsdValue.From(3L)
                 });
-            UsdValue second = UsdValue.FromDictionary(
+            var second = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["order"] = UsdValue.From(3L),
@@ -231,13 +231,13 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             // The hash must take the entries into account, not only their count, or every
             // dictionary of the same size would collide in a hash based collection.
-            UsdValue first = UsdValue.FromDictionary(
+            var first = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["author"] = UsdValue.FromString("acme"),
                     ["order"] = UsdValue.From(3L)
                 });
-            UsdValue second = UsdValue.FromDictionary(
+            var second = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["author"] = UsdValue.FromString("globex"),
@@ -251,7 +251,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void DictionaryRendersItsEntriesOrderedByKey()
         {
-            UsdValue value = UsdValue.FromDictionary(
+            var value = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["order"] = UsdValue.From(3L),
@@ -271,7 +271,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void TryGetMatrixReadsTheRows()
         {
-            UsdValue value = UsdValue.FromMatrix(
+            var value = UsdValue.FromMatrix(
                 new[]
                 {
                     UsdValue.FromTuple(new[] { UsdValue.From(1.0), UsdValue.From(0.0) }.ToArrayOf()),
@@ -309,11 +309,11 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void CompositesRenderTheirItems()
         {
-            UsdValue tuple = UsdValue.FromTuple(
+            var tuple = UsdValue.FromTuple(
                 new[] { UsdValue.From(1.0), UsdValue.FromString("a") }.ToArrayOf());
-            UsdValue array = UsdValue.FromArray(
+            var array = UsdValue.FromArray(
                 new[] { UsdValue.From(1L), UsdValue.From(2L) }.ToArrayOf());
-            UsdValue matrix = UsdValue.FromMatrix(new[] { tuple }.ToArrayOf());
+            var matrix = UsdValue.FromMatrix(new[] { tuple }.ToArrayOf());
 
             Assert.That(tuple.ToString(), Is.EqualTo("(1, a)"));
             Assert.That(array.ToString(), Is.EqualTo("[1, 2]"));
@@ -324,7 +324,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void AnEmptyDictionaryRendersAsEmptyBraces()
         {
-            UsdValue value = UsdValue.FromDictionary(
+            var value = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal));
 
             Assert.That(value.ToString(), Is.EqualTo("{}"));
@@ -333,8 +333,8 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void CompositesOfDifferentLengthsAreNotEqual()
         {
-            UsdValue first = UsdValue.FromArray(new[] { UsdValue.From(1L) }.ToArrayOf());
-            UsdValue second = UsdValue.FromArray(
+            var first = UsdValue.FromArray(new[] { UsdValue.From(1L) }.ToArrayOf());
+            var second = UsdValue.FromArray(
                 new[] { UsdValue.From(1L), UsdValue.From(2L) }.ToArrayOf());
 
             Assert.That(first, Is.Not.EqualTo(second));
@@ -343,12 +343,12 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void DictionariesOfDifferentSizesAreNotEqual()
         {
-            UsdValue first = UsdValue.FromDictionary(
+            var first = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["a"] = UsdValue.From(1L)
                 });
-            UsdValue second = UsdValue.FromDictionary(
+            var second = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["a"] = UsdValue.From(1L),
@@ -361,12 +361,12 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void DictionariesThatDifferInAKeyAreNotEqual()
         {
-            UsdValue first = UsdValue.FromDictionary(
+            var first = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["a"] = UsdValue.From(1L)
                 });
-            UsdValue second = UsdValue.FromDictionary(
+            var second = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal)
                 {
                     ["b"] = UsdValue.From(1L)
@@ -378,9 +378,9 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void EmptyDictionariesAreEqualAndShareAHashCode()
         {
-            UsdValue first = UsdValue.FromDictionary(
+            var first = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal));
-            UsdValue second = UsdValue.FromDictionary(
+            var second = UsdValue.FromDictionary(
                 new Dictionary<string, UsdValue>(System.StringComparer.Ordinal));
 
             Assert.That(first, Is.EqualTo(second));
@@ -393,12 +393,12 @@ namespace Opc.Ua.OpenUsd.Tests
             // An absent value and every text kind must hash without reading an unset payload.
             UsdValue absent = UsdValue.Null;
             UsdValue alsoAbsent = default;
-            UsdValue path = UsdValue.FromPathReference("/P");
-            UsdValue samePath = UsdValue.FromPathReference("/P");
-            UsdValue number = UsdValue.From(1.5);
-            UsdValue sameNumber = UsdValue.From(1.5);
-            UsdValue flag = UsdValue.From(true);
-            UsdValue sameFlag = UsdValue.From(true);
+            var path = UsdValue.FromPathReference("/P");
+            var samePath = UsdValue.FromPathReference("/P");
+            var number = UsdValue.From(1.5);
+            var sameNumber = UsdValue.From(1.5);
+            var flag = UsdValue.From(true);
+            var sameFlag = UsdValue.From(true);
 
             Assert.That(absent.GetHashCode(), Is.EqualTo(alsoAbsent.GetHashCode()));
             Assert.That(path.GetHashCode(), Is.EqualTo(samePath.GetHashCode()));

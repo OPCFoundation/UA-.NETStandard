@@ -38,7 +38,7 @@ namespace Opc.Ua.CranesHoists.Tests
                 Times.Exactly(6));
             builder.VerifyNoOtherCalls();
 
-            ServiceMessageContext message = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var message = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             IEncodeableFactoryBuilder encodeables = message.Factory.Builder;
             Assert.That(encodeables.AddOpcUaCranesHoists(), Is.SameAs(encodeables));
             encodeables.Commit();

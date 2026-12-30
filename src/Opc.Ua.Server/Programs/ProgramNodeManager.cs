@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Programs
         /// <exception cref="ArgumentException">The concrete type is not registered.</exception>
         public uint GetInstanceCount(ExpandedNodeId typeId)
         {
-            NodeId id = ExpandedNodeId.ToNodeId(typeId, Server.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(typeId, Server.NamespaceUris);
             return m_types.TryGetValue(id, out TypeRegistration? registration)
                 ? Volatile.Read(ref registration.InstanceCount)
                 : throw new ArgumentException("The concrete Program type is not registered.", nameof(typeId));
@@ -98,6 +98,9 @@ namespace Opc.Ua.Server.Programs
         /// Adopts an exclusively owned, unindexed generated invocation, consuming the same capacity as creation.
         /// The caller must not use the node after successful ownership transfer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> is <see langword="null"/>.
+        /// </exception>
         public ValueTask<ProgramRuntime> AdoptInvocationAsync(
             ExpandedNodeId typeId,
             ProgramStateMachineState node,
@@ -160,7 +163,7 @@ namespace Opc.Ua.Server.Programs
                 for (int index = 0; index < m_definitions.Count; index++)
                 {
                     ProgramDefinition definition = m_definitions[index];
-                    NodeId typeId = ExpandedNodeId.ToNodeId(definition.TypeId, Server.NamespaceUris);
+                    var typeId = ExpandedNodeId.ToNodeId(definition.TypeId, Server.NamespaceUris);
                     if (Find(typeId) is not BaseObjectTypeState { IsAbstract: false } type)
                     {
                         throw new InvalidOperationException(
@@ -268,7 +271,8 @@ namespace Opc.Ua.Server.Programs
                 {
                     throw new ServiceResultException(StatusCodes.BadParentNodeIdInvalid);
                 }
-                if (browseName.IsNull || string.IsNullOrEmpty(browseName.Name) ||
+                if (browseName.IsNull ||
+                    string.IsNullOrEmpty(browseName.Name) ||
                     browseName.NamespaceIndex != NamespaceIndex)
                 {
                     throw new ServiceResultException(StatusCodes.BadBrowseNameInvalid);
@@ -298,8 +302,9 @@ namespace Opc.Ua.Server.Programs
                 }
                 registration.Reservations++;
                 reserved = true;
-                node = adoptedNode ?? registration.Definition.NodeFactory(m_root) ??
-                    throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                node = adoptedNode ??
+                    registration.Definition.NodeFactory(m_root) ??
+                        throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 if (node.Parent is not null && node.Parent != m_root)
                 {
                     throw new ServiceResultException(StatusCodes.BadParentNodeIdInvalid);
@@ -416,8 +421,10 @@ namespace Opc.Ua.Server.Programs
             for (int index = 0; index < pending.Count; index++)
             {
                 NodeState node = pending[index];
-                if (node.NodeId.IsNull || node.NodeId.NamespaceIndex != NamespaceIndex ||
-                    !identities.Add(node.NodeId) || PredefinedNodes.ContainsKey(node.NodeId))
+                if (node.NodeId.IsNull ||
+                    node.NodeId.NamespaceIndex != NamespaceIndex ||
+                    !identities.Add(node.NodeId) ||
+                    PredefinedNodes.ContainsKey(node.NodeId))
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdExists);
                 }
@@ -637,7 +644,8 @@ namespace Opc.Ua.Server.Programs
             var uris = new List<string> { instanceNamespaceUri, Opc.Ua.Programs.Namespaces.OpcUaPrograms };
             foreach (ProgramDefinition definition in definitions)
             {
-                if (definition is not null && !string.IsNullOrEmpty(definition.TypeId.NamespaceUri) &&
+                if (definition is not null &&
+                    !string.IsNullOrEmpty(definition.TypeId.NamespaceUri) &&
                     !uris.Contains(definition.TypeId.NamespaceUri))
                 {
                     uris.Add(definition.TypeId.NamespaceUri);
@@ -666,8 +674,10 @@ namespace Opc.Ua.Server.Programs
         private readonly CancellationTokenSource m_lifetime = new();
         private readonly ConcurrentDictionary<NodeId, TypeRegistration> m_types = new();
         private readonly ConcurrentDictionary<NodeId, ProgramRuntime> m_invocations = new();
+
         private readonly Channel<ProgramRuntime> m_terminated = Channel.CreateUnbounded<ProgramRuntime>(
             new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
+
         private readonly Task m_autoDeletion;
         private FolderState? m_root;
         private Exception? m_stopError;

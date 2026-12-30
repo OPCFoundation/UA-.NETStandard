@@ -48,7 +48,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString originalId = ByteString.From(new byte[] { 0xD3, 0x10, 0x20, 0x30 });
+                var originalId = ByteString.From(new byte[] { 0xD3, 0x10, 0x20, 0x30 });
                 DateTimeUtc boundary = DateTimeUtc.Now;
                 await source.ReportAsync(originalId, ct).ConfigureAwait(false);
                 ArrayOf<Variant> sourceFields = await sourceEvents.ReadAsync(ct).ConfigureAwait(false);
@@ -70,11 +70,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(fields[6].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(fields[7].TryGetValue(out ushort severity), Is.True);
 
-                ExpandedNodeId upstreamType = NodeId.ToExpandedNodeId(upstreamEventType, source.Session.NamespaceUris);
-                ExpandedNodeId upstreamSource = NodeId.ToExpandedNodeId(
+                var upstreamType = NodeId.ToExpandedNodeId(upstreamEventType, source.Session.NamespaceUris);
+                var upstreamSource = NodeId.ToExpandedNodeId(
                     upstreamSourceNode, source.Session.NamespaceUris);
-                ExpandedNodeId actualType = NodeId.ToExpandedNodeId(eventType, destination.Session.NamespaceUris);
-                ExpandedNodeId actualSource = NodeId.ToExpandedNodeId(sourceNode, destination.Session.NamespaceUris);
+                var actualType = NodeId.ToExpandedNodeId(eventType, destination.Session.NamespaceUris);
+                var actualSource = NodeId.ToExpandedNodeId(sourceNode, destination.Session.NamespaceUris);
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(upstreamEventId, Is.EqualTo(originalId));

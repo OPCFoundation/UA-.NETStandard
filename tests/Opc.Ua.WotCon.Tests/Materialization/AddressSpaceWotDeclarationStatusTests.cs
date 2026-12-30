@@ -151,7 +151,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(
                 StatusCodes.BadUserAccessDenied);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: false));
+            using var document = WotDocument.Parse(InstanceJson(closed: false));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -194,7 +194,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(
                 StatusCodes.BadAttributeIdInvalid);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: true));
+            using var document = WotDocument.Parse(InstanceJson(closed: true));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -223,7 +223,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             AddressSpaceWotNodeResolver resolver = CreateResolver(
                 StatusCodes.BadAttributeIdInvalid);
-            using WotDocument document = WotDocument.Parse(InstanceJson(closed: false));
+            using var document = WotDocument.Parse(InstanceJson(closed: false));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)

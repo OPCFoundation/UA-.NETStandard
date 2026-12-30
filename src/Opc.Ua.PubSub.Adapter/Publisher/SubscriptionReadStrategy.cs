@@ -317,5 +317,4 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
                 "new node/attribute/range keys are dropped.")]
         public static partial void ExternalSubscriptionCacheFull(this ILogger logger, int maxEntries);
     }
-
 }

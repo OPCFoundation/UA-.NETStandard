@@ -338,12 +338,18 @@ namespace Opc.Ua.LADS.Tests.Server
         private sealed class Clock : TimeProvider
         {
             /// <inheritdoc/>
-            public override DateTimeOffset GetUtcNow() => m_now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return m_now;
+            }
 
             /// <summary>
             /// Advances inactivity time without delaying the test.
             /// </summary>
-            public void Advance(int seconds) => m_now += TimeSpan.FromSeconds(seconds);
+            public void Advance(int seconds)
+            {
+                m_now += TimeSpan.FromSeconds(seconds);
+            }
 
             /// <summary>The current test time.</summary>
             private DateTimeOffset m_now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);

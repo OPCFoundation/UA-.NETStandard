@@ -228,7 +228,8 @@ namespace Opc.Ua.Wot
                 }
                 foreach (Reference reference in references)
                 {
-                    if (!reference.IsForward && reference.ReferenceType == WotVocabulary.HasSubtype &&
+                    if (!reference.IsForward &&
+                        reference.ReferenceType == WotVocabulary.HasSubtype &&
                         TryGetIdentifier(reference.Value, out string parent))
                     {
                         pending.Enqueue(parent);

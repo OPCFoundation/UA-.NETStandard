@@ -44,14 +44,17 @@ namespace Opc.Ua.SourceGeneration
         /// <inheritdoc/>
         public bool Equals(AdditionalTextSnapshot? other)
         {
-            return ReferenceEquals(this, other) || (other != null &&
-                m_readFailure == null && other.m_readFailure == null &&
-                string.Equals(Path, other.Path, StringComparison.Ordinal) &&
-                (ReferenceEquals(m_text, other.m_text) ||
-                    (m_text != null && other.m_text != null &&
-                        Equals(m_text.Encoding, other.m_text.Encoding) &&
-                        m_text.ChecksumAlgorithm == other.m_text.ChecksumAlgorithm &&
-                        m_text.ContentEquals(other.m_text))));
+            return ReferenceEquals(this, other) ||
+                (other != null &&
+                    m_readFailure == null &&
+                other.m_readFailure == null &&
+                    string.Equals(Path, other.Path, StringComparison.Ordinal) &&
+                    (ReferenceEquals(m_text, other.m_text) ||
+                        (m_text != null &&
+                        other.m_text != null &&
+                            Equals(m_text.Encoding, other.m_text.Encoding) &&
+                            m_text.ChecksumAlgorithm == other.m_text.ChecksumAlgorithm &&
+                            m_text.ContentEquals(other.m_text))));
         }
 
         /// <inheritdoc/>

@@ -29,8 +29,10 @@ namespace Pumps
         private NodeId m_dynamicPumpNodeId;
         private const string LinePrimPath = "/Plant/Line1";
 
-        // 1:1 (Child): create Impeller + Bearing component Objects on the pump, each
-        // with its own representation, and declare One <Component> bindings.
+        /// <summary>
+        /// 1:1 (Child): create Impeller + Bearing component Objects on the pump, each
+        /// with its own representation, and declare One <c>&lt;Component&gt;</c> bindings.
+        /// </summary>
         private void AttachPumpComponents(
             PumpState pump, OpenUsdRepresentationState pumpRep, ushort ns, string primPath)
         {
@@ -88,7 +90,7 @@ namespace Pumps
                 OpenUsdRepresentationState plantRep = SystemContext.CreateRepresentation(
                     deviceSet, m_plantStage.NodeId, PlantPrimPath, ns);
 
-                NodeId pumpTypeId = NodeId.Create(
+                var pumpTypeId = NodeId.Create(
                     Opc.Ua.Pumps.ObjectTypes.PumpType,
                     Opc.Ua.Pumps.Namespaces.Pumps,
                     Context.NamespaceUris);
@@ -123,17 +125,19 @@ namespace Pumps
             }
         }
 
-        // 1..n + dynamic aggregation: a ProductionLine aggregating pumps. The
-        // aggregation is an address-space demo only - it carries no OpenUSD
-        // representation, so the rendered hall holds exactly the pumps the
-        // connected server simulates and nothing else. A line pump is a static
-        // topology entry, not a machine anyone is driving; rendering it put
-        // phantom pumps in the twin that no client could account for.
-        // The subtree is staged on the builder rather than registered here: the
-        // manager's CreateAddressSpaceAsync registers everything staged during
-        // Configure and runs the reverse-reference pass over it, and staging
-        // mints the NodeIds through the same factory this method used to call
-        // by hand.
+        /// <summary>
+        /// 1..n + dynamic aggregation: a ProductionLine aggregating pumps. The
+        /// aggregation is an address-space demo only - it carries no OpenUSD
+        /// representation, so the rendered hall holds exactly the pumps the
+        /// connected server simulates and nothing else. A line pump is a static
+        /// topology entry, not a machine anyone is driving; rendering it put
+        /// phantom pumps in the twin that no client could account for.
+        /// The subtree is staged on the builder rather than registered here: the
+        /// manager's CreateAddressSpaceAsync registers everything staged during
+        /// Configure and runs the reverse-reference pass over it, and staging
+        /// mints the NodeIds through the same factory this method used to call
+        /// by hand.
+        /// </summary>
         private void MaterialiseProductionLine(INodeManagerBuilder builder)
         {
             if (m_plantStage == null)
@@ -176,8 +180,10 @@ namespace Pumps
             }
         }
 
-        // An aggregated line entry: a plain topology Object with no
-        // representation, because it is not a machine the server simulates.
+        /// <summary>
+        /// An aggregated line entry: a plain topology Object with no
+        /// representation, because it is not a machine the server simulates.
+        /// </summary>
         private static void CreateAggregatedPump(
             INodeManagerBuilder builder, NodeId parentId, string name, ushort ns)
         {
@@ -187,9 +193,11 @@ namespace Pumps
             entry.ReferenceTypeId = ReferenceTypeIds.Organizes;
         }
 
-        // Dynamic demo (§5.13): repeatedly add a pump (emits a GeneralModelChange),
-        // hold, then remove it (emits again), so a connector observes both the add and
-        // the remove regardless of when it connects. Bounded so the server quiesces.
+        /// <summary>
+        /// Dynamic demo (§5.13): repeatedly add a pump (emits a GeneralModelChange),
+        /// hold, then remove it (emits again), so a connector observes both the add and
+        /// the remove regardless of when it connects. Bounded so the server quiesces.
+        /// </summary>
         private async Task RunDynamicCompositionAsync(ushort ns)
         {
             try
@@ -263,9 +271,11 @@ namespace Pumps
             return (obj, rep);
         }
 
-        // Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: the
-        // component/composition-binding logic lives in the SDK
-        // (OpenUsdRepresentationAuthoring.AddComponentBinding), not in this sample.
+        /// <summary>
+        /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: the
+        /// component/composition-binding logic lives in the SDK
+        /// (OpenUsdRepresentationAuthoring.AddComponentBinding), not in this sample.
+        /// </summary>
         private void CreateComponentBinding(
             OpenUsdRepresentationState rep, ushort ns, string name, Guid bindingDefinitionId,
             OpenUsdCardinalityEnum cardinality, OpenUsdCompositionArcEnum arc, string targetPrimPath,

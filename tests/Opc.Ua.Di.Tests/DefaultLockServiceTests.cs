@@ -400,6 +400,7 @@ namespace Opc.Ua.Di.Tests
             Assert.That(service.IsLockOwner(owner, s_elementId), Is.False);
             manager.VerifyRemove(value => value.SessionClosing -= It.IsAny<SessionEventHandler>(), Times.Once);
         }
+
         /// <summary>
         /// Minimal mutable <see cref="TimeProvider"/> for tests — only
         /// overrides <c>GetUtcNow</c>. Avoids dependency on

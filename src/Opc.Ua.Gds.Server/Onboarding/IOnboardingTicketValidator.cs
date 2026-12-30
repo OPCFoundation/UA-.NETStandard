@@ -86,7 +86,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         public TicketMetadata Metadata => new(
             m_ticket is DeviceIdentityTicketType ? TicketKind.DeviceIdentity : TicketKind.CompositeIdentity,
             m_ticket.ManufacturerName ??
-                throw new ServiceResultException(StatusCodes.BadTicketInvalid),
+            throw new ServiceResultException(StatusCodes.BadTicketInvalid),
             m_ticket.ModelName ?? string.Empty,
             m_ticket.SerialNumber ?? string.Empty,
             m_ticket switch
@@ -94,7 +94,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 DeviceIdentityTicketType device => device.ProductInstanceUri,
                 CompositeIdentityTicketType composite => composite.CompositeInstanceUri,
                 _ => string.Empty
-            } ?? throw new ServiceResultException(StatusCodes.BadTicketInvalid));
+            } ??
+            throw new ServiceResultException(StatusCodes.BadTicketInvalid));
 
         /// <summary>
         /// The independently owned validated payload.

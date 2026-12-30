@@ -81,8 +81,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// </summary>
         private IStreamingSubscription Streaming(IStreamingSubscription? streaming)
         {
-            return streaming ?? (Session as ManagedSession)?.DefaultStreaming ??
-                throw new InvalidOperationException("Supply a streaming subscription or use a managed session.");
+            return streaming ??
+                (Session as ManagedSession)?.DefaultStreaming ??
+                    throw new InvalidOperationException("Supply a streaming subscription or use a managed session.");
         }
 
         /// <summary>

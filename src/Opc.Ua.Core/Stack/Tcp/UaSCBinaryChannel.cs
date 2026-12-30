@@ -657,9 +657,10 @@ namespace Opc.Ua.Bindings
 
                     if (!chunkOrSizeLimitsExceeded && !budgetExceeded && requestId != 0 && chunk.Array != null)
                     {
-                        if (isFinal || TryReservePartialMessageChunk(
-                            chunk.Array.Length,
-                            isolation is IResourceIsolationReassemblyProvider || hasSession))
+                        if (isFinal ||
+                            TryReservePartialMessageChunk(
+                                chunk.Array.Length,
+                                isolation is IResourceIsolationReassemblyProvider || hasSession))
                         {
                             if (m_partialMessageChunks == null)
                             {
@@ -1113,7 +1114,8 @@ namespace Opc.Ua.Bindings
         /// Whether a receive loop paused by a full write queue may read again.
         /// </summary>
         private bool HasWriteCapacityToResume =>
-            !ChannelFull && Volatile.Read(ref m_activeWriteRequests) <= kResumeWriteCount &&
+            !ChannelFull &&
+            Volatile.Read(ref m_activeWriteRequests) <= kResumeWriteCount &&
             Volatile.Read(ref m_queuedWriteBytes) <= WriteQueueByteLimit / 2;
 
         /// <summary>
@@ -3415,8 +3417,10 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private long m_writesPendingSince;
 
-        // Guards the transitions of m_activeWriteRequests together with
-        // m_writesPendingSince. Other readers of the count do not take it.
+        /// <summary>
+        /// Guards the transitions of m_activeWriteRequests together with
+        /// m_writesPendingSince. Other readers of the count do not take it.
+        /// </summary>
         private readonly object m_writeBacklogLock = new();
 
         /// <summary>

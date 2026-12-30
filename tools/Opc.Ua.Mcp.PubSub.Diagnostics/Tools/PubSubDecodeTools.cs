@@ -91,7 +91,7 @@ namespace Opc.Ua.Mcp.Tools
             string allowedRoot = GetPcapAllowedRoot(services);
             string ownerKey = PubSubDiagnosticsCaller.GetOwnerKey(services);
             pcapPath = McpCapturePath.ResolveAndValidate(pcapPath, allowedRoot);
-            PubSubCaptureSessionManager? manager =
+            var manager =
                 services.GetService(typeof(PubSubCaptureSessionManager)) as PubSubCaptureSessionManager;
             using CapturedKeyLogKeyResolver? resolver = await CreateKeyResolverAsync(
                 manager, ownerKey, keyLogPath, allowedRoot, ct)
@@ -197,7 +197,6 @@ namespace Opc.Ua.Mcp.Tools
                     key.Dispose();
                 }
             }
-
         }
 
         private static async ValueTask<IPubSubCaptureSource> GetLastStoppedSourceAsync(
@@ -212,8 +211,9 @@ namespace Opc.Ua.Mcp.Tools
             }
             IPubSubCaptureSource? source = await manager.GetStoppedSourceForCallerAsync(ownerKey, ct)
                 .ConfigureAwait(false);
-            return source ?? throw new PcapDiagnosticsException(
-                "No stopped PubSub capture is available. Start and stop a capture first.");
+            return source ??
+                throw new PcapDiagnosticsException(
+                    "No stopped PubSub capture is available. Start and stop a capture first.");
         }
 
         private static PubSubOfflineDissector CreateDissector(IPubSubKeyResolver? resolver)
@@ -377,7 +377,6 @@ namespace Opc.Ua.Mcp.Tools
                 key.EncryptingKey.ToArray(),
                 key.KeyNonce.ToArray());
         }
-
     }
 
     /// <summary>

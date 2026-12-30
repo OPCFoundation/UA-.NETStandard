@@ -76,16 +76,18 @@ internal sealed class HistoryUpdateOutcome
                 "{0} ({1}/{2} ok)",
                 FormatStatus(StatusCode), ok, OperationResults.Count);
         }
-        var firstBad = OperationResults.First(StatusCode.IsBad);
+        StatusCode firstBad = OperationResults.First(StatusCode.IsBad);
         return string.Format(CultureInfo.InvariantCulture,
             "{0} ({1}/{2} ok, {3} bad — first: {4})",
             FormatStatus(StatusCode), ok, OperationResults.Count, bad, FormatStatus(firstBad));
     }
 
-    private static string FormatStatus(StatusCode s) =>
-        s.SymbolicId is { Length: > 0 } sym
+    private static string FormatStatus(StatusCode s)
+    {
+        return s.SymbolicId is { Length: > 0 } sym
             ? sym
             : $"0x{s.Code:X8}";
+    }
 }
 
 /// <summary>
@@ -147,21 +149,27 @@ internal sealed class HistoryUpdater
     /// <see cref="DataValue"/> at a previously-empty timestamp.
     /// </summary>
     public Task<HistoryUpdateOutcome> InsertAsync(NodeId nodeId, DataValue dv, CancellationToken ct)
-        => UpdateDataAsync(nodeId, PerformUpdateType.Insert, dv, ct);
+    {
+        return UpdateDataAsync(nodeId, PerformUpdateType.Insert, dv, ct);
+    }
 
     /// <summary>
     /// <c>PerformUpdateType.Update</c> — inserts when the timestamp is
     /// new and replaces an existing entry otherwise.
     /// </summary>
     public Task<HistoryUpdateOutcome> InsertReplaceAsync(NodeId nodeId, DataValue dv, CancellationToken ct)
-        => UpdateDataAsync(nodeId, PerformUpdateType.Update, dv, ct);
+    {
+        return UpdateDataAsync(nodeId, PerformUpdateType.Update, dv, ct);
+    }
 
     /// <summary>
     /// <c>PerformUpdateType.Replace</c> — replaces an existing
     /// historical entry; fails if no entry exists at that timestamp.
     /// </summary>
     public Task<HistoryUpdateOutcome> ReplaceAsync(NodeId nodeId, DataValue dv, CancellationToken ct)
-        => UpdateDataAsync(nodeId, PerformUpdateType.Replace, dv, ct);
+    {
+        return UpdateDataAsync(nodeId, PerformUpdateType.Replace, dv, ct);
+    }
 
     /// <summary>
     /// Removes the single raw history entry at the given timestamp by
@@ -169,7 +177,9 @@ internal sealed class HistoryUpdater
     /// <c>StartTime == EndTime == timestamp</c>.
     /// </summary>
     public Task<HistoryUpdateOutcome> RemoveAsync(NodeId nodeId, DateTime timestamp, CancellationToken ct)
-        => DeleteRawRangeAsync(nodeId, timestamp, timestamp, isDeleteModified: false, ct);
+    {
+        return DeleteRawRangeAsync(nodeId, timestamp, timestamp, isDeleteModified: false, ct);
+    }
 
     /// <summary>
     /// Deletes every raw historical entry in <c>[start, end]</c> using
@@ -178,7 +188,9 @@ internal sealed class HistoryUpdater
     /// </summary>
     public Task<HistoryUpdateOutcome> DeleteRawAsync(
         NodeId nodeId, DateTime start, DateTime end, CancellationToken ct)
-        => DeleteRawRangeAsync(nodeId, start, end, isDeleteModified: false, ct);
+    {
+        return DeleteRawRangeAsync(nodeId, start, end, isDeleteModified: false, ct);
+    }
 
     /// <summary>
     /// Deletes every <i>modified</i> (audit-history) entry in
@@ -187,7 +199,9 @@ internal sealed class HistoryUpdater
     /// </summary>
     public Task<HistoryUpdateOutcome> DeleteModifiedAsync(
         NodeId nodeId, DateTime start, DateTime end, CancellationToken ct)
-        => DeleteRawRangeAsync(nodeId, start, end, isDeleteModified: true, ct);
+    {
+        return DeleteRawRangeAsync(nodeId, start, end, isDeleteModified: true, ct);
+    }
 
     /// <summary>
     /// Deletes the entries at the given timestamps using
@@ -344,7 +358,7 @@ internal sealed class HistoryUpdater
             {
                 return null;
             }
-            NodeId mapped = ExpandedNodeId.ToNodeId(targets[0].TargetId, m_session.NamespaceUris);
+            var mapped = ExpandedNodeId.ToNodeId(targets[0].TargetId, m_session.NamespaceUris);
             return mapped.IsNull ? null : mapped;
         }
         catch (Exception)

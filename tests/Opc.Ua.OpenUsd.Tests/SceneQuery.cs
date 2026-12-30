@@ -50,6 +50,7 @@ namespace Opc.Ua.OpenUsd.Tests
         /// The materialized AddIns of type <typeparamref name="T"/> under a prim's
         /// <c>AppliedSchemas</c> folder, in address-space order.
         /// </summary>
+        /// <typeparam name="T">The applied schema node state type to select.</typeparam>
         public static List<T> AppliedSchemas<T>(this MaterializedScene ms, string primPath)
             where T : NodeState
         {

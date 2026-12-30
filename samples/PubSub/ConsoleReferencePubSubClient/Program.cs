@@ -126,7 +126,7 @@ namespace Quickstarts.ConsoleReferencePubSubClient
                 {
                     await Console.Error.WriteLineAsync(
                         ($"Unknown --profile value '{profileArg}'. " +
-                        "Expected one of: udp-uadp, eth-uadp, mqtt-uadp, mqtt-json, kafka-uadp, kafka-json.").AsMemory(), cancellationToken)
+                            "Expected one of: udp-uadp, eth-uadp, mqtt-uadp, mqtt-json, kafka-uadp, kafka-json.").AsMemory(), cancellationToken)
                         .ConfigureAwait(false);
                     setExitCode(2);
                     return;
@@ -204,7 +204,7 @@ namespace Quickstarts.ConsoleReferencePubSubClient
                 {
                     await Console.Error.WriteLineAsync(
                         ($"Unknown --profile value '{profileArg}'. " +
-                        "Expected one of: udp-uadp, eth-uadp, mqtt-uadp, mqtt-json, kafka-uadp, kafka-json.").AsMemory(), cancellationToken)
+                            "Expected one of: udp-uadp, eth-uadp, mqtt-uadp, mqtt-json, kafka-uadp, kafka-json.").AsMemory(), cancellationToken)
                         .ConfigureAwait(false);
                     setExitCode(2);
                     return;
@@ -286,7 +286,7 @@ namespace Quickstarts.ConsoleReferencePubSubClient
                 {
                     await Console.Error.WriteLineAsync(
                         ($"Unknown --mode value '{parseResult.GetValue(directionOption)}'. " +
-                        "Expected one or more of: publisher, subscriber, responder.").AsMemory(), cancellationToken)
+                            "Expected one or more of: publisher, subscriber, responder.").AsMemory(), cancellationToken)
                         .ConfigureAwait(false);
                     setExitCode(2);
                     return;
@@ -295,7 +295,7 @@ namespace Quickstarts.ConsoleReferencePubSubClient
                 {
                     await Console.Error.WriteLineAsync(
                         ($"Unknown --read-mode value '{parseResult.GetValue(readModeOption)}'. " +
-                        "Expected one of: cyclic, subscription.").AsMemory(), cancellationToken)
+                            "Expected one of: cyclic, subscription.").AsMemory(), cancellationToken)
                         .ConfigureAwait(false);
                     setExitCode(2);
                     return;
@@ -305,7 +305,7 @@ namespace Quickstarts.ConsoleReferencePubSubClient
                 {
                     await Console.Error.WriteLineAsync(
                         ($"Unknown --affinity value '{parseResult.GetValue(affinityOption)}'. " +
-                        "Expected one of: writergroup, datasetwriter.").AsMemory(), cancellationToken)
+                            "Expected one of: writergroup, datasetwriter.").AsMemory(), cancellationToken)
                         .ConfigureAwait(false);
                     setExitCode(2);
                     return;

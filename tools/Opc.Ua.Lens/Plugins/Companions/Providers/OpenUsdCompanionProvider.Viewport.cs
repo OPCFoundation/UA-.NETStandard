@@ -56,8 +56,9 @@ namespace UaLens.Plugins.Companions.Providers
                 CellCompanionSupport.CheckCount(bindings.Count, 128, "Viewport telemetry bindings");
                 foreach (OpenUsdConnector.BindingInfo binding in bindings)
                 {
-                    if (binding.TimeSampled || binding.PropertyName is "points" or "faceVertexCounts" or
-                        "faceVertexIndices" or "normals" or "subdivisionScheme" or "extent" ||
+                    if (binding.TimeSampled ||
+                        binding.PropertyName is "points" or "faceVertexCounts" or
+                            "faceVertexIndices" or "normals" or "subdivisionScheme" or "extent" ||
                         binding.PropertyName!.Contains("inputs:", StringComparison.Ordinal) ||
                         binding.PropertyName.Contains("info:", StringComparison.Ordinal))
                     {

@@ -50,10 +50,12 @@ namespace Opc.Ua.Tests
         /// Maximum response array length, or null to keep the channel limit.
         /// </summary>
         private readonly int? m_maxArrayLength;
+
         /// <summary>
         /// Maximum response size in bytes, or null to keep the channel limit.
         /// </summary>
         private readonly int? m_maxMessageSize;
+
         /// <summary>
         /// Number of response contexts requested across concurrent dispatches.
         /// </summary>

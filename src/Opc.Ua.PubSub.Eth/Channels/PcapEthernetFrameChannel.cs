@@ -350,7 +350,6 @@ namespace Opc.Ua.PubSub.Eth.Channels
             Level = LogLevel.Debug, Message = "SharpPcap StopCapture raised an exception.")]
         public static partial void SharpPcapStopCaptureRaisedException(this ILogger logger, Exception exception);
     }
-
 }
 
 #endif

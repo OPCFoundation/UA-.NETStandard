@@ -63,18 +63,40 @@ namespace Opc.Ua.GranulateDrying.Tests
         internal static DateTimeUtc SourceTime => (DateTimeUtc)new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         internal static DateTimeUtc ServerTime => (DateTimeUtc)new DateTime(2024, 1, 2, 3, 4, 6, DateTimeKind.Utc);
 
-        internal QualifiedName Gdd(string name) => Name(Namespaces.GranulateDrying, name);
-        internal QualifiedName Common(string name) => Name(PlasticsRubber.Namespaces.PlasticsRubber, name);
-        internal QualifiedName Di(string name) => Name(Opc.Ua.Di.Namespaces.OpcUaDi, name);
-        internal QualifiedName Machinery(string name) => Name(Opc.Ua.Machinery.Namespaces.Machinery, name);
+        internal QualifiedName Gdd(string name)
+        {
+            return Name(Namespaces.GranulateDrying, name);
+        }
 
-        internal QualifiedName Name(string uri, string name) =>
-            new(name, checked((ushort)Context.NamespaceUris.GetIndex(uri)));
+        internal QualifiedName Common(string name)
+        {
+            return Name(PlasticsRubber.Namespaces.PlasticsRubber, name);
+        }
 
-        internal NodeId NextNode() => new(++m_nextNode, 1);
+        internal QualifiedName Di(string name)
+        {
+            return Name(Opc.Ua.Di.Namespaces.OpcUaDi, name);
+        }
 
-        internal static DataValue Sample(Variant payload, StatusCode status = default) =>
-            new(payload, status, SourceTime, ServerTime);
+        internal QualifiedName Machinery(string name)
+        {
+            return Name(Opc.Ua.Machinery.Namespaces.Machinery, name);
+        }
+
+        internal QualifiedName Name(string uri, string name)
+        {
+            return new(name, checked((ushort)Context.NamespaceUris.GetIndex(uri)));
+        }
+
+        internal NodeId NextNode()
+        {
+            return new(++m_nextNode, 1);
+        }
+
+        internal static DataValue Sample(Variant payload, StatusCode status = default)
+        {
+            return new(payload, status, SourceTime, ServerTime);
+        }
 
         internal NodeId ExpectPath(NodeId owner, params QualifiedName[] names)
         {
@@ -98,10 +120,13 @@ namespace Opc.Ua.GranulateDrying.Tests
             return target;
         }
 
-        internal static BrowsePathResult Target(NodeId target) => new()
+        internal static BrowsePathResult Target(NodeId target)
         {
-            Targets = [new BrowsePathTarget { TargetId = target, RemainingPathIndex = uint.MaxValue }]
-        };
+            return new()
+            {
+                Targets = [new BrowsePathTarget { TargetId = target, RemainingPathIndex = uint.MaxValue }]
+            };
+        }
 
         internal void ExpectTranslation(
             NodeId owner, ArrayOf<BrowsePathResult> results, bool generated, params QualifiedName[] names)
@@ -142,7 +167,8 @@ namespace Opc.Ua.GranulateDrying.Tests
         {
             Session.Setup(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns(new ValueTask<ReadResponse>(new ReadResponse
                 {
                     ResponseHeader = new ResponseHeader(),
@@ -150,14 +176,16 @@ namespace Opc.Ua.GranulateDrying.Tests
                 }));
             m_verify.Add(() => Session.Verify(session => session.ReadAsync(null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
         internal void ExpectWrite(NodeId node, Action<Variant> check, params StatusCode[] results)
         {
             Session.Setup(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token))
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token))
                 .Returns((RequestHeader _, ArrayOf<WriteValue> items, CancellationToken _) =>
                 {
                     check(items[0].Value.WrappedValue);
@@ -169,14 +197,19 @@ namespace Opc.Ua.GranulateDrying.Tests
                 });
             m_verify.Add(() => Session.Verify(session => session.WriteAsync(null,
                 It.Is<ArrayOf<WriteValue>>(items => items.Count == 1 &&
-                    items[0].NodeId == node && items[0].AttributeId == Attributes.Value), Token), Times.Once));
+                    items[0].NodeId == node &&
+                    items[0].AttributeId == Attributes.Value), Token), Times.Once));
         }
 
-        internal NodeId Type(ExpandedNodeId type) => ExpandedNodeId.ToNodeId(type, Context.NamespaceUris);
+        internal NodeId Type(ExpandedNodeId type)
+        {
+            return ExpandedNodeId.ToNodeId(type, Context.NamespaceUris);
+        }
 
         internal static ReferenceDescription Reference(ExpandedNodeId node, ExpandedNodeId type,
-            string name = "Member") =>
-            new()
+            string name = "Member")
+        {
+            return new()
             {
                 NodeId = node,
                 TypeDefinition = type,
@@ -186,6 +219,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent,
                 IsForward = true
             };
+        }
 
         internal void ExpectBrowse(NodeId node, params ReferenceDescription[] references)
         {
@@ -285,9 +319,12 @@ namespace Opc.Ua.GranulateDrying.Tests
             Assert.That(error!.StatusCode, Is.EqualTo(status));
         }
 
-        private static bool Matches(ArrayOf<BrowsePath> paths, NodeId owner, QualifiedName[] names) =>
-            paths.Count == 1 && paths[0].StartingNode == owner &&
+        private static bool Matches(ArrayOf<BrowsePath> paths, NodeId owner, QualifiedName[] names)
+        {
+            return paths.Count == 1 &&
+            paths[0].StartingNode == owner &&
             paths[0].RelativePath.Elements.ToArray()!.Select(element => element.TargetName).SequenceEqual(names);
+        }
 
         private readonly List<Action> m_verify = [];
         private uint m_nextNode = 8000;

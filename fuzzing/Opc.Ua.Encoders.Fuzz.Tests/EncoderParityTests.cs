@@ -234,7 +234,7 @@ namespace Opc.Ua.Fuzzing
                 LocalizedText = 0
             };
             string serialized = FuzzableCode.EncodeJsonMessage(message, options);
-            using JsonDocument document = JsonDocument.Parse(serialized);
+            using var document = JsonDocument.Parse(serialized);
             JsonElement diagnostic = document.RootElement
                 .GetProperty("ResponseHeader").GetProperty("ServiceDiagnostics");
 
@@ -292,7 +292,7 @@ namespace Opc.Ua.Fuzzing
             ReadRequest request = Testcases.CreateRichReadRequest();
             request.MaxAge = 0;
             string serialized = FuzzableCode.EncodeJsonMessage(request, options);
-            using JsonDocument document = JsonDocument.Parse(serialized);
+            using var document = JsonDocument.Parse(serialized);
             // The message body is inline next to its type id (Part 6 5.4.9, 5.4.2.16).
             JsonElement body = document.RootElement;
             JsonElement timestampMode = body.GetProperty("TimestampsToReturn");
@@ -340,7 +340,7 @@ namespace Opc.Ua.Fuzzing
                 Results = [new DataValue(Variant.From("status payload"), StatusCodes.BadDataLost)]
             };
             string serialized = FuzzableCode.EncodeJsonMessage(response, options);
-            using JsonDocument document = JsonDocument.Parse(serialized);
+            using var document = JsonDocument.Parse(serialized);
             JsonElement value = document.RootElement.GetProperty("Results")[0];
             JsonElement status = value.GetProperty("Status");
 
@@ -365,8 +365,8 @@ namespace Opc.Ua.Fuzzing
             WriteRequest original = Testcases.CreateRichWriteRequest();
             string serialized = FuzzableCode.EncodeJsonMessage(original, options);
             string metadata = FuzzableCode.EncodeJsonMessage(original, options with { SuppressArtifacts = false });
-            using JsonDocument raw = JsonDocument.Parse(serialized);
-            using JsonDocument schema = JsonDocument.Parse(metadata);
+            using var raw = JsonDocument.Parse(serialized);
+            using var schema = JsonDocument.Parse(metadata);
 
             Assert.That(raw.RootElement.GetProperty("UaTypeId").GetString(), Is.EqualTo("i=671"));
             // Only the envelope keeps its UaTypeId; the body is inline next to it.
@@ -377,7 +377,7 @@ namespace Opc.Ua.Fuzzing
                 Is.EqualTo(10));
 
             string restored = FuzzableCode.RestoreJsonArtifacts(serialized, metadata, FuzzableCode.MessageContext);
-            using JsonDocument result = JsonDocument.Parse(restored);
+            using var result = JsonDocument.Parse(restored);
             Assert.That(CountTypeArtifacts(result.RootElement), Is.EqualTo(CountTypeArtifacts(schema.RootElement)));
             IEncodeable decoded = FuzzableCode.DecodeJsonWithMetadata(
                 serialized,
@@ -410,7 +410,7 @@ namespace Opc.Ua.Fuzzing
                 k_artifactSchema,
                 FuzzableCode.MessageContext);
 
-            using JsonDocument result = JsonDocument.Parse(restored);
+            using var result = JsonDocument.Parse(restored);
             JsonElement body = result.RootElement;
             JsonElement values = body.GetProperty("Results");
             Assert.That(result.RootElement.GetProperty("UaTypeId").GetString(), Is.EqualTo("i=634"));
@@ -436,7 +436,7 @@ namespace Opc.Ua.Fuzzing
                 k_artifactSchema,
                 FuzzableCode.MessageContext);
 
-            using JsonDocument result = JsonDocument.Parse(restored);
+            using var result = JsonDocument.Parse(restored);
             JsonElement values = result.RootElement.GetProperty("Results");
             Assert.That(result.RootElement.GetProperty("UaTypeId").GetString(), Is.EqualTo("i=999"));
             Assert.That(values[0].GetProperty("UaType").GetInt32(), Is.EqualTo(6));
@@ -686,7 +686,7 @@ namespace Opc.Ua.Fuzzing
         {
             ReadRequest original = Testcases.CreateRichReadRequest();
             string serialized = Encoding.UTF8.GetString(EncoderTestMessages.Encode(original, "Xml").ToArray());
-            XDocument document = XDocument.Parse(serialized);
+            var document = XDocument.Parse(serialized);
             Assert.That(document.Root!.Name, Is.EqualTo(XName.Get(nameof(ReadRequest), Namespaces.OpcUaXsd)));
             if (usePrefix)
             {
@@ -708,13 +708,13 @@ namespace Opc.Ua.Fuzzing
         {
             string valid = Encoding.UTF8.GetString(
                 EncoderTestMessages.Encode(Testcases.CreateRichReadRequest(), "Xml").ToArray());
-            XDocument document = XDocument.Parse(valid);
+            var document = XDocument.Parse(valid);
             document.Root!.Name = XName.Get(nameof(ReadRequest), "urn:encoder-test:wrong-namespace");
             document.Root.SetAttributeValue("xmlns", "urn:encoder-test:wrong-namespace");
             string wrongNamespace = document.ToString(SaveOptions.DisableFormatting);
             Assert.That(document.Root.Name.LocalName, Is.EqualTo(nameof(ReadRequest)));
             Assert.That(document.Root.Name.NamespaceName, Is.EqualTo("urn:encoder-test:wrong-namespace"));
-            ByteString input = ByteString.From(Encoding.UTF8.GetBytes(wrongNamespace));
+            var input = ByteString.From(Encoding.UTF8.GetBytes(wrongNamespace));
             AssertMalformedSource(input, "Xml");
             foreach (CallbackCase target in s_callbacks.Where(callback => callback.Wire == "Xml"))
             {
@@ -726,7 +726,7 @@ namespace Opc.Ua.Fuzzing
         [Test]
         public void MalformedXmlIsRejectedWithItsParserExceptionPreservedInStrictMode()
         {
-            ByteString input = ByteString.From(Encoding.UTF8.GetBytes(
+            var input = ByteString.From(Encoding.UTF8.GetBytes(
                 """<ReadRequest xmlns="http://opcfoundation.org/UA/2008/02/Types.xsd"""));
 
             Assert.That(EncoderTestMessages.Decode(input.Span, "Xml", false), Is.Null);
@@ -848,7 +848,7 @@ namespace Opc.Ua.Fuzzing
             ReadValueId[] nodesToRead = remapped.NodesToRead.ToArray()!;
             for (int ii = 0; ii < nodesToRead.Length; ii++)
             {
-                ExpandedNodeId absolute = NodeId.ToExpandedNodeId(nodesToRead[ii].NodeId, sourceContext.NamespaceUris);
+                var absolute = NodeId.ToExpandedNodeId(nodesToRead[ii].NodeId, sourceContext.NamespaceUris);
                 nodesToRead[ii].NodeId = ExpandedNodeId.ToNodeId(absolute, targetContext.NamespaceUris);
             }
             remapped.NodesToRead = nodesToRead;
@@ -965,6 +965,7 @@ namespace Opc.Ua.Fuzzing
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();
@@ -1029,6 +1030,7 @@ namespace Opc.Ua.Fuzzing
         [
             "Verbose", "Compact", "RawData", "LegacyReversible", "LegacyNonReversible"
         ];
+
         private static readonly string[] s_namespaceUris =
         [
             Namespaces.OpcUa,
@@ -1037,7 +1039,9 @@ namespace Opc.Ua.Fuzzing
             "urn:opcfoundation:fuzzing:diagnostics",
             "urn:opcfoundation:fuzzing:types"
         ];
+
         private static readonly int[] s_segmentSizes = [1, 2, 7, 63, 64, 65];
+
         private static readonly CallbackCase[] s_callbacks =
         [
             new(

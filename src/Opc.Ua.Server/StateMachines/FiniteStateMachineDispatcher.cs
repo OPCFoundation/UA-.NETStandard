@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.StateMachines
                 machine.CurrentState.Number.Value = entry.Number;
             }
 
-            machine.CurrentState.ClearChangeMasks(context, includeChildren: true);
+            machine.PublishChanges(context, machine.CurrentState);
         }
 
         /// <summary>
@@ -145,7 +145,7 @@ namespace Opc.Ua.Server.StateMachines
                 machine.LastTransition.TransitionTime.Value = DateTime.UtcNow;
             }
 
-            machine.LastTransition.ClearChangeMasks(context, includeChildren: true);
+            machine.PublishChanges(context, machine.LastTransition);
         }
 
         /// <summary>
@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.StateMachines
                 machine.LastTransition.TransitionTime.Value = DateTime.MinValue;
             }
 
-            machine.LastTransition.ClearChangeMasks(context, includeChildren: true);
+            machine.PublishChanges(context, machine.LastTransition);
         }
 
         private static void EnsureLastTransition(

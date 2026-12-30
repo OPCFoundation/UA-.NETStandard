@@ -24,6 +24,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Integration, Industrial Automation, Machinery, PackML and Scales
         /// models into one address space.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The manager owns the Device Integration namespace, so this cannot
         /// be combined with <c>AddOpcUaDi</c>, <c>AddPumps</c> or any other
@@ -73,6 +76,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Creates and configures scales.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureScales(
             this IOpcUaServerBuilder builder,
             Func<IScalesSetupContext, ValueTask> configure)
@@ -103,6 +111,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Creates and configures scales.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureScales(
             this IOpcUaServerBuilder builder,
             Action<IScalesSetupContext> configure)

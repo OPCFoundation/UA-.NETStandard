@@ -140,7 +140,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 {
                     SimpleAttributeOperand existing = filter.SelectClauses[candidate];
                     if (existing.TypeDefinitionId == operand.TypeDefinitionId &&
-                        existing.AttributeId == operand.AttributeId && existing.IndexRange == operand.IndexRange &&
+                        existing.AttributeId == operand.AttributeId &&
+                        existing.IndexRange == operand.IndexRange &&
                         existing.BrowsePath.Span.SequenceEqual(operand.BrowsePath.Span))
                     {
                         match = candidate;
@@ -176,7 +177,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     throw new ServiceResultException(
                         StatusCodes.BadDecodingError, "The source event does not match its captured selection.");
                 }
-                WotCapturedEvent captured = WotCapturedEvent.Capture(
+                var captured = WotCapturedEvent.Capture(
                     source, captureClauses, captureIndexes.ConvertAll(index => fields.EventFields[index]));
                 return BuildEventNotification(selection, fields, source.Context, captured).WithCapturedEvent(captured);
             }

@@ -17,7 +17,6 @@ namespace UaLens.Tests.Themes
     [TestFixture]
     public sealed partial class ThemeDictionaryTests
     {
-
         [Test]
         [Platform("Win,Linux")]
         [Category("LensDesktopWorkflow")]

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation.Peers;
@@ -30,7 +31,7 @@ public sealed class MonitorStyleDesktopTests
         return DesktopApplication.RunAsync(async () =>
         {
             var model = new SubscriptionViewModel("Monitor", null, NullLogger.Instance);
-            await using var lifetime = model.ConfigureAwait(true);
+            await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(true);
             await model.AddItemAsync(new MonitoredItemConfig
             {
                 NodeId = new NodeId("A", 0),
@@ -114,7 +115,7 @@ public sealed class MonitorStyleDesktopTests
         return DesktopApplication.RunAsync(async () =>
         {
             var model = new SubscriptionViewModel("Monitor", null, NullLogger.Instance);
-            await using var lifetime = model.ConfigureAwait(true);
+            await using ConfiguredAsyncDisposable lifetime = model.ConfigureAwait(true);
             var view = (SubscriptionDocumentView)((IPlugin)model).View!;
             NumericUpDown interval = view.FindControl<NumericUpDown>("PublishingIntervalInput")!;
             ComboBox mode = view.FindControl<ComboBox>("DocumentViewMode")!;

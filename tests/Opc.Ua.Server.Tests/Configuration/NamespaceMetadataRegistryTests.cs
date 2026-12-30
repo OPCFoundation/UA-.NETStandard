@@ -321,7 +321,7 @@ namespace Opc.Ua.Server.Tests
             using var stop = new CancellationTokenSource();
             NamespaceMetadataState? linked = null;
             int staleAfterInvalidate = 0;
-            Task[] readers = new Task[4];
+            var readers = new Task[4];
             for (int ii = 0; ii < readers.Length; ii++)
             {
                 readers[ii] = Task.Run(async () =>

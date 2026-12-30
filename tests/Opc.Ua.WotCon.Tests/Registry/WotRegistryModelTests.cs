@@ -128,7 +128,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         public void WotResourceVersionConstructorSetsAllProperties()
         {
             byte[] content = Encoding.UTF8.GetBytes("{\"title\":\"test\"}");
-            var now = DateTime.UtcNow;
+            DateTime now = DateTime.UtcNow;
             ByteString digest = WotContentDigest.Compute(content);
             var version = new WotResourceVersion(
                 versionId: "v1",
@@ -195,7 +195,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         [Test]
         public void WotResourceVersionWithPreservesPlaceholderWithoutDigest()
         {
-            WotResourceVersion placeholder = WotResourceVersion.CreatePlaceholder(
+            var placeholder = WotResourceVersion.CreatePlaceholder(
                 "v1",
                 DateTime.UtcNow);
 
@@ -207,7 +207,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         [Test]
         public void WotResourceVersionWithPreservesPlaceholderOrCommitsRealDigest()
         {
-            WotResourceVersion placeholder = WotResourceVersion.CreatePlaceholder(
+            var placeholder = WotResourceVersion.CreatePlaceholder(
                 "v1",
                 DateTime.UtcNow);
             ByteString digest = WotContentDigest.Compute(Encoding.UTF8.GetBytes("content"));
@@ -318,7 +318,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
         [Test]
         public void WotLabelsEmptyHasOrdinalOrdering()
         {
-            var labels = WotLabels.Empty
+            ImmutableSortedDictionary<string, string> labels = WotLabels.Empty
                 .Add("beta", "2")
                 .Add("alpha", "1");
 

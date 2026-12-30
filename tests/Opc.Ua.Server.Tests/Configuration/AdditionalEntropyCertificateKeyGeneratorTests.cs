@@ -47,7 +47,7 @@ namespace Opc.Ua.Server.Tests
             byte[] expected;
             try
             {
-                using ECDsa probe = ECDsa.Create(curve);
+                using var probe = ECDsa.Create(curve);
                 expected = probe.ExportExplicitParameters(false).Curve.Order!;
             }
             catch (PlatformNotSupportedException)

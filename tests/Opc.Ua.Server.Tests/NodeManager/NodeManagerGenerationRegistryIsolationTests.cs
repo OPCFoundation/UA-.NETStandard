@@ -25,8 +25,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager manager = new Mock<IAsyncNodeManager>().Object;
             IServerInternal firstServer = new Mock<IServerInternal>().Object;
             IServerInternal secondServer = new Mock<IServerInternal>().Object;
-            NodeManagerGenerationRegistry first = NodeManagerGenerationRegistry.Of(firstServer);
-            NodeManagerGenerationRegistry second = NodeManagerGenerationRegistry.Of(secondServer);
+            var first = NodeManagerGenerationRegistry.Of(firstServer);
+            var second = NodeManagerGenerationRegistry.Of(secondServer);
 
             Assert.That(first, Is.Not.SameAs(second));
             Assert.That(NodeManagerGenerationRegistry.Of(firstServer), Is.SameAs(first));
@@ -45,7 +45,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerGenerationRegistry.ResourceLifetime firstResource = first.GetResourceOwnership(manager);
             Assert.That(second.GetResourceOwnership(manager), Is.Not.SameAs(firstResource));
 
-            var item = new Mock<IMonitoredItem>().Object;
+            IMonitoredItem item = new Mock<IMonitoredItem>().Object;
             Assert.That(firstGeneration.MonitoredItems.TryAdd(item, new Mock<ISubscription>().Object), Is.True);
             Assert.That(secondGeneration.MonitoredItems, Is.Empty);
 

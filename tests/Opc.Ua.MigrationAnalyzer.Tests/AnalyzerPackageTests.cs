@@ -19,16 +19,20 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
     [TestFixture]
     public sealed class AnalyzerPackageTests
     {
-        // DiagnosticIds is linked into both the analyzer and the code-fix assembly, so the
-        // tests use the literal values instead of the ambiguous internal type.
+        /// <summary>
+        /// DiagnosticIds is linked into both the analyzer and the code-fix assembly, so the
+        /// tests use the literal values instead of the ambiguous internal type.
+        /// </summary>
         private const string kCategory = "Migration";
+
         private const string kHelpLinkBase =
             "https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/MigrationGuide.md#";
 
         private static IEnumerable<DiagnosticAnalyzer> Analyzers()
         {
             return Assembly.Load("Opc.Ua.MigrationAnalyzer").GetTypes()
-                .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t) &&
+                .Where(t => !t.IsAbstract &&
+                    typeof(DiagnosticAnalyzer).IsAssignableFrom(t) &&
                     t.GetCustomAttribute<DiagnosticAnalyzerAttribute>() != null)
                 .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!);
         }
@@ -36,7 +40,8 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
         private static IEnumerable<CodeFixProvider> CodeFixes()
         {
             return Assembly.Load("Opc.Ua.MigrationAnalyzer.CodeFixer").GetTypes()
-                .Where(t => !t.IsAbstract && typeof(CodeFixProvider).IsAssignableFrom(t) &&
+                .Where(t => !t.IsAbstract &&
+                    typeof(CodeFixProvider).IsAssignableFrom(t) &&
                     t.GetCustomAttribute<ExportCodeFixProviderAttribute>() != null)
                 .Select(t => (CodeFixProvider)Activator.CreateInstance(t)!);
         }

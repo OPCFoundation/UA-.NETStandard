@@ -343,7 +343,10 @@ namespace Opc.Ua.Machinery.Server.Builders
             }
         }
 
-        private MachineryServerOptions ResolveOptions() => ResolveOptions(m_scope);
+        private MachineryServerOptions ResolveOptions()
+        {
+            return ResolveOptions(m_scope);
+        }
 
         private static MachineryServerOptions ResolveOptions(MachineryBuildScope scope)
         {

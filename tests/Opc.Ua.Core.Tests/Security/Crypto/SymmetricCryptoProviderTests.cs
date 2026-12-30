@@ -1005,7 +1005,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
         /// </remarks>
         private static void FillRandom(byte[] buffer)
         {
-            using RandomNumberGenerator rng = RandomNumberGenerator.Create();
+            using var rng = RandomNumberGenerator.Create();
             rng.GetBytes(buffer);
         }
 

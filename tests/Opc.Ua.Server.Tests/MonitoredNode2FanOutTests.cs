@@ -147,7 +147,7 @@ namespace Opc.Ua.Server.Tests
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1u, Attributes.Value);
             monitoredNode.Add(item.Object);
 
-            Task writer = Task.Run(async () =>
+            var writer = Task.Run(async () =>
             {
                 for (int i = 1; i <= changeCount; i++)
                 {

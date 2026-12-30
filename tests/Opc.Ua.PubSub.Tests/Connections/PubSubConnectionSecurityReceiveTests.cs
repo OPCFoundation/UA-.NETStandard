@@ -6,8 +6,8 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using NUnit.Framework;
 using Microsoft.Extensions.Time.Testing;
+using NUnit.Framework;
 using Opc.Ua.PubSub.Connections;
 using Opc.Ua.PubSub.DataSets;
 using Opc.Ua.PubSub.Diagnostics;
@@ -330,7 +330,9 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 "A chunked message with a tampered chunk must not be decoded.");
         }
 
-        // Chunk data of 4 bytes forces the small test message into several chunks.
+        /// <summary>
+        /// Chunk data of 4 bytes forces the small test message into several chunks.
+        /// </summary>
         private const int kChunkDataSize = 4;
 
         private static byte[][] ChunkFrames(byte[] message)

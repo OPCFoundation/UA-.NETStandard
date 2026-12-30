@@ -97,6 +97,9 @@ namespace Opc.Ua.Server
         /// <param name="additionalManagers">Preconstructed managers for standalone dispatch only.</param>
         /// <param name="initialFactories">The configured factories whose declarations precede system namespaces.</param>
         /// <param name="routingTable">The explicit routing owner, or null to create one.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private MasterNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration,
@@ -1394,7 +1397,7 @@ namespace Opc.Ua.Server
         private async Task<DeferredReferenceDrainOutcome> ApplyDeferredReferenceChangesAsync(
             CancellationToken cancellationToken)
         {
-            var outcome = DeferredReferenceDrainOutcome.Completed;
+            DeferredReferenceDrainOutcome outcome = DeferredReferenceDrainOutcome.Completed;
             var removals = new List<DeferredServingRemoval>();
             using (await AcquireDynamicMutationAdmissionAsync(null, cancellationToken).ConfigureAwait(false))
             {
@@ -2132,7 +2135,8 @@ namespace Opc.Ua.Server
                 null, cancellationToken).ConfigureAwait(false))
             {
                 ApplyDeferredReferencePrunes();
-                if (!IsPublishedNodeManager(registeredFacade) || owner.IsRootNotifier(notifierId) ||
+                if (!IsPublishedNodeManager(registeredFacade) ||
+                    owner.IsRootNotifier(notifierId) ||
                     HasOtherRootNotifierContribution(registeredFacade, notifierId))
                 {
                     return;
@@ -2926,6 +2930,7 @@ namespace Opc.Ua.Server
 
         private volatile Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>
             m_dynamicExternalReferences = new(RefEqualityComparer.Default);
+
         private Dictionary<NodeId, IList<IReference>>? m_foundationExternalReferences;
         private volatile Dictionary<IAsyncNodeManager, ExternalReferences>? m_foundationContributions;
 

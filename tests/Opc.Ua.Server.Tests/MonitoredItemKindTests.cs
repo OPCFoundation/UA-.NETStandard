@@ -148,11 +148,11 @@ namespace Opc.Ua.Server.Tests
         {
             var filter = new DataChangeFilter { Trigger = DataChangeTrigger.StatusValue };
             using MonitoredItem original = Create(filter, Attributes.Value, queueSize: 5);
-            DataChangeMonitoredItem data = (DataChangeMonitoredItem)original;
+            var data = (DataChangeMonitoredItem)original;
             data.QueueValue(new DataValue(new Variant(42)), null);
 
             IStoredMonitoredItem stored = original.ToStorableMonitoredItem();
-            using MonitoredItem restored = MonitoredItem.Restore(
+            using var restored = MonitoredItem.Restore(
                 m_server, Mock.Of<IAsyncNodeManager>(), null!, stored);
 
             Assert.Multiple(() =>
@@ -175,7 +175,7 @@ namespace Opc.Ua.Server.Tests
             using MonitoredItem original = Create(filter, Attributes.EventNotifier, queueSize: 7);
 
             IStoredMonitoredItem stored = original.ToStorableMonitoredItem();
-            using MonitoredItem restored = MonitoredItem.Restore(
+            using var restored = MonitoredItem.Restore(
                 m_server, Mock.Of<IAsyncNodeManager>(), null!, stored);
 
             Assert.Multiple(() =>

@@ -128,7 +128,7 @@ public sealed class CompanionDocumentStateTests
                 Assert.That(document.ConfirmLocalSample, Is.True);
                 Assert.That(document.Targets, Has.Count.EqualTo(1));
                 Assert.That(document.Values[0].Name, Is.EqualTo("Temperature"));
-                using JsonDocument saved = JsonDocument.Parse("""
+                using var saved = JsonDocument.Parse("""
                     {
                       "Version": 1,
                       "ProviderId": "sample",

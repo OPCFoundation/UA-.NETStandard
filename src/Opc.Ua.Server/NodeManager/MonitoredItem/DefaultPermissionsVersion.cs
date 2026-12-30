@@ -99,6 +99,7 @@ namespace Opc.Ua.Server
 
         private static readonly ConditionalWeakTable<INamespaceMetadataService, DefaultPermissionsVersion>
             s_versions = new();
+
         private static long s_nextBase;
         private readonly Lock m_subscribeLock = new();
         private long m_value;

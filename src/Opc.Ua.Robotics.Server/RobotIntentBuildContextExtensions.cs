@@ -15,6 +15,11 @@ namespace Opc.Ua.Robotics.Server
         /// <summary>
         /// Adds one intent controller below Server/RobotIntent/Controllers.
         /// </summary>
+        /// <exception cref="System.ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>;
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<IIntentControllerBuilder> AddIntentControllerAsync(
             this IRobotIntentBuildContext context,
             string browseName,

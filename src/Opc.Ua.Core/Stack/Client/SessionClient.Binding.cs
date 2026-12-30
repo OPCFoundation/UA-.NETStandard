@@ -29,7 +29,8 @@ namespace Opc.Ua
         /// A bound client invokes generated services directly, without an enclosing session batch.
         /// </summary>
         internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
-            BindingDispatch { get; set; }
+            BindingDispatch
+        { get; set; }
 
         /// <summary>
         /// Captures a client for the current authenticated binding.
@@ -242,10 +243,13 @@ namespace Opc.Ua
                         throw TransportChannelBinding.InvalidBinding();
                     }
                 }
-                if (!IsChannelCurrent(source, generation) || !ReferenceEquals(transport.MessageContext, context) ||
-                    (lease != null && (!lease.IsActive || !ReferenceEquals(lease.Entry, entry) ||
-                    lease.SwapCount != swap || entry!.ReconnectGeneration != reconnect ||
-                    entry.State != ChannelState.Ready || !ReferenceEquals(entry.Underlying, transport))))
+
+                if (!IsChannelCurrent(source, generation) ||
+                    !ReferenceEquals(transport.MessageContext, context) ||
+                    (lease != null &&
+                        (!lease.IsActive || !ReferenceEquals(lease.Entry, entry) ||
+                            lease.SwapCount != swap || entry!.ReconnectGeneration != reconnect ||
+                            entry.State != ChannelState.Ready || !ReferenceEquals(entry.Underlying, transport))))
                 {
                     throw TransportChannelBinding.InvalidBinding();
                 }

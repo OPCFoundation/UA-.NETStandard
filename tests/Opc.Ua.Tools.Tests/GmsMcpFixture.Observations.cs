@@ -159,74 +159,106 @@ namespace Opc.Ua.Tools.Tests
         /// <summary>
         /// Supplies a primary probe's qualification separately from environmental sensor warnings.
         /// </summary>
-        internal static GmsSensor Sensor() => new()
+        internal static GmsSensor Sensor()
         {
-            Tool = new MachineToolTool
+            return new()
             {
-                Key = "Probe", Identifier = "probe-7", Name = "Touch probe",
-                Control = new MachineToolToolControl(
+                Tool = new MachineToolTool
+                {
+                    Key = "Probe",
+                    Identifier = "probe-7",
+                    Name = "Touch probe",
+                    Control = new MachineToolToolControl(
                     7, ToolManagement.NumberBased, false, ToolLocked.CapabilityUnavailable),
-                Sample = new MachineToolSampleInfo(Acquired, StatusCodes.Good)
-            },
-            Class = Sample(Variant.From((ushort)3)),
-            Capabilities = Sample(Variant.From((ArrayOf<ushort>)[1, 4])),
-            Alignment = Sample(Variant.From(ToolAlignmentState.Fixed)),
-            Axes = Sample(Variant.From((ArrayOf<string>)["X", "Y", "Z"])),
-            IsQualifiedStatus = Sample(Variant.From(ToolIsQualifiedStatus.NotQualified)),
-            AbsoluteProbe = Sample(Variant.From(true)),
-            EngineeringUnit = Sample(Variant.FromStructure(Unit())),
-            MeasuringRange = Sample(Variant.From(50.0)),
-            WorkingRange = Sample(Variant.From(80.0)),
-            Resolution = Sample(Variant.From(0.001)),
-            Qualified = new GmsQualifiedLife
-            {
-                RemainingHours = Sample(Variant.From(-0.25), StatusCodes.UncertainSensorNotAccurate),
-                StartHours = Sample(Variant.From(10.0)), WarningHours = Sample(Variant.From(0.5)),
-                LimitHours = Sample(Variant.From(0.0))
-            }
-        };
+                    Sample = new MachineToolSampleInfo(Acquired, StatusCodes.Good)
+                },
+                Class = Sample(Variant.From((ushort)3)),
+                Capabilities = Sample(Variant.From((ArrayOf<ushort>)[1, 4])),
+                Alignment = Sample(Variant.From(ToolAlignmentState.Fixed)),
+                Axes = Sample(Variant.From((ArrayOf<string>)["X", "Y", "Z"])),
+                IsQualifiedStatus = Sample(Variant.From(ToolIsQualifiedStatus.NotQualified)),
+                AbsoluteProbe = Sample(Variant.From(true)),
+                EngineeringUnit = Sample(Variant.FromStructure(Unit())),
+                MeasuringRange = Sample(Variant.From(50.0)),
+                WorkingRange = Sample(Variant.From(80.0)),
+                Resolution = Sample(Variant.From(0.001)),
+                Qualified = new GmsQualifiedLife
+                {
+                    RemainingHours = Sample(Variant.From(-0.25), StatusCodes.UncertainSensorNotAccurate),
+                    StartHours = Sample(Variant.From(10.0)),
+                    WarningHours = Sample(Variant.From(0.5)),
+                    LimitHours = Sample(Variant.From(0.0))
+                }
+            };
+        }
 
         /// <summary>
         /// Supplies an environmental additional-sensor warning, never a primary-probe qualification alarm.
         /// </summary>
-        private static GmsSensorWarning EnvironmentalWarning() => new()
+        private static GmsSensorWarning EnvironmentalWarning()
         {
-            Key = "TemperatureWarning", SensorKey = "Temperature", ErrorCode = "ENV42",
-            Message = new LocalizedText("Ambient temperature outside measurement range"),
-            IsActive = true, Severity = 650, HighLimit = Sample(Variant.From(20.0)),
-            Sample = new MachineToolSampleInfo(Acquired, StatusCodes.Good)
-        };
+            return new()
+            {
+                Key = "TemperatureWarning",
+                SensorKey = "Temperature",
+                ErrorCode = "ENV42",
+                Message = new LocalizedText("Ambient temperature outside measurement range"),
+                IsActive = true,
+                Severity = 650,
+                HighLimit = Sample(Variant.From(20.0)),
+                Sample = new MachineToolSampleInfo(Acquired, StatusCodes.Good)
+            };
+        }
 
         /// <summary>
         /// Creates a complete characteristic with independent absolute tolerances and their limit forms.
         /// </summary>
-        private static GmsCharacteristic Characteristic() => new("Bore")
+        private static GmsCharacteristic Characteristic()
         {
-            Identifier = "bore", ResultValue = Analog(10.25), Nominal = Analog(10),
-            UpperTolerance = new GmsTolerance(Analog(10.5), ToleranceLimitEnum.LimitValue),
-            LowerTolerance = new GmsTolerance(Analog(9.5), ToleranceLimitEnum.NaturalLimit),
-            CharacteristicsClass = 4, Evaluation = ResultEvaluationEnum.OK, IsValid = true, Formula = "diameter"
-        };
+            return new("Bore")
+            {
+                Identifier = "bore",
+                ResultValue = Analog(10.25),
+                Nominal = Analog(10),
+                UpperTolerance = new GmsTolerance(Analog(10.5), ToleranceLimitEnum.LimitValue),
+                LowerTolerance = new GmsTolerance(Analog(9.5), ToleranceLimitEnum.NaturalLimit),
+                CharacteristicsClass = 4,
+                Evaluation = ResultEvaluationEnum.OK,
+                IsValid = true,
+                Formula = "diameter"
+            };
+        }
 
         /// <summary>
         /// Creates a known analog sample and explicit engineering-unit metadata.
         /// </summary>
-        private static GmsAnalogValue Analog(double value) => new(
+        private static GmsAnalogValue Analog(double value)
+        {
+            return new(
             Sample(Variant.From(value), StatusCodes.UncertainDataSubNormal), Unit());
+        }
 
         /// <summary>
         /// Supplies the released UNECE millimetre unit, not an invented workspace unit.
         /// </summary>
-        private static EUInformation Unit() => new()
+        private static EUInformation Unit()
         {
-            NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-            UnitId = 5066068, DisplayName = new LocalizedText("mm"), Description = new LocalizedText("millimetre")
-        };
+            return new()
+            {
+                NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
+                UnitId = 5066068,
+                DisplayName = new LocalizedText("mm"),
+                Description = new LocalizedText("millimetre")
+            };
+        }
 
         /// <summary>
         /// Produces a deterministic native value with source quality and time.
         /// </summary>
-        private static DataValue Sample(Variant value, StatusCode status = default) => new(value, status, Acquired);
+        private static DataValue Sample(Variant value, StatusCode status = default)
+        {
+            return new(value, status, Acquired);
+        }
     }
 }
 #endif

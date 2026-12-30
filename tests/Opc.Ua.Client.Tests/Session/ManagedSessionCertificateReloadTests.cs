@@ -77,7 +77,7 @@ namespace Opc.Ua.Client.Tests
 
             string applicationUri = ClientFixture.Config.ApplicationUri ??
                 throw new AssertionException("The client must have an application URI.");
-            X509SignatureGenerator generator = X509SignatureGenerator.CreateForRSA(
+            var generator = X509SignatureGenerator.CreateForRSA(
                 privateKey, RSASignaturePadding.Pkcs1);
             using Certificate issued = CertificateBuilder.Create(original.Certificate.SubjectName)
                 .AddExtension(new X509SubjectAltNameExtension(
@@ -105,7 +105,8 @@ namespace Opc.Ua.Client.Tests
                 noPrivateKeys: false);
             using ICertificateStore store = storeIdentifier.OpenStore(Telemetry);
             char[] password = ClientFixture.Config.SecurityConfiguration.CertificatePasswordProvider?
-                .GetPassword(identifier) ?? [];
+                .GetPassword(identifier) ??
+                [];
             try
             {
                 await store.AddAsync(replacement, password, timeout.Token).ConfigureAwait(false);

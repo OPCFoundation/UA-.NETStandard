@@ -41,6 +41,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Retains the successfully initialized binding while the shared registration owns its disposal.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void SetFileSystemBinding(IFileDirectoryBinding binding)
         {
             if (binding == null)

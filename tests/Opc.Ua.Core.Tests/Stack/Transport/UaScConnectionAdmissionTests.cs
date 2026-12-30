@@ -8,8 +8,8 @@ using System.Linq;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
-using Moq;
 using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
 
@@ -71,7 +71,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             lock (m_lock)
             {
                 lease = null;
-                var key = (owner.Key, stage);
+                (string Key, ResourceIsolationStage stage) key = (owner.Key, stage);
                 m_owners.TryGetValue(key, out long active);
                 if (active + amount > owner.GetHardLimit(stage))
                 {
@@ -163,7 +163,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [TestCase(true)]
         public void ChannelLimitReclaimsCapacityWithoutConsumingAnotherRateToken(bool withProvider)
         {
-            var provider = withProvider ? new CountingIsolationProvider() : null;
+            CountingIsolationProvider? provider = withProvider ? new CountingIsolationProvider() : null;
             var limiter = new SwitchableLimiter();
             var admission = new UaScConnectionAdmission(1, limiter, provider);
             Assert.That(admission.TryAcquire(null, out UaScConnectionAdmission.Lease? first), Is.True);
@@ -460,7 +460,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 {
                     Assert.That(admission.TryAcquire(null, out _), Is.False);
                 }
-
             }
             finally
             {
@@ -579,7 +578,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(release.Wait(TimeSpan.FromSeconds(5)), Is.True);
             });
             lease!.Attach(transport.Object);
-            Task closing = Task.Run(lease.Close);
+            var closing = Task.Run(lease.Close);
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -760,6 +759,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 get => Volatile.Read(ref m_allow);
                 set => Volatile.Write(ref m_allow, value);
             }
+
+
             public int Calls => Volatile.Read(ref m_calls);
             public bool Disposed { get; private set; }
             public EndPoint? LastEndpoint { get; private set; }

@@ -22,7 +22,7 @@ namespace Opc.Ua.Server.Tests
             this SessionContinuationPoints points,
             IHistoryContinuationPoint continuationPoint)
         {
-            points.SaveHistory(continuationPoint, default(SessionContinuationPoints.HistoryFlow));
+            points.SaveHistory(continuationPoint, default);
         }
 
         public static ValueTask SaveHistoryAsync(
@@ -31,7 +31,7 @@ namespace Opc.Ua.Server.Tests
             CancellationToken cancellationToken = default)
         {
             return points.SaveHistoryAsync(
-                continuationPoint, default(SessionContinuationPoints.HistoryFlow), cancellationToken);
+                continuationPoint, default, cancellationToken);
         }
 
         public static IHistoryContinuationPoint? RestoreHistory(
@@ -58,7 +58,7 @@ namespace Opc.Ua.Server.Tests
             CancellationToken cancellationToken = default)
         {
             return points.RestoreHistoryAsync(
-                continuationPoint, default(SessionContinuationPoints.HistoryFlow), cancellationToken);
+                continuationPoint, default, cancellationToken);
         }
 
         /// <summary>

@@ -247,8 +247,10 @@ namespace Opc.Ua
         private readonly SemaphoreSlim? m_slots;
         private readonly TimeSpan m_drainTimeout;
         private readonly CancellationTokenSource m_cts = new();
+
         private readonly TaskCompletionSource<bool> m_drained =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private int m_pending;
         private int m_shuttingDown;
         private int m_disposed;

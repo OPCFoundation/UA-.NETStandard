@@ -326,6 +326,9 @@ namespace Opc.Ua.Di.Server
         /// Duplicate registrations of the same instance have no effect. Contributions are
         /// read afresh when capabilities are published and must not refer back to this manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="contributor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void RegisterConformanceContributor(IConformanceContributor contributor)
         {
             if (contributor == null)
@@ -459,13 +462,14 @@ namespace Opc.Ua.Di.Server
                 node.GetReferences(SystemContext, references);
                 foreach (IReference reference in references)
                 {
-                    if (reference.IsInverse || reference.TargetId.IsAbsolute ||
+                    if (reference.IsInverse ||
+                        reference.TargetId.IsAbsolute ||
                         !Context.TypeTree.IsTypeOf(
                             reference.ReferenceTypeId, Opc.Ua.Types.ReferenceTypeIds.HierarchicalReferences))
                     {
                         continue;
                     }
-                    NodeId targetId = ExpandedNodeId.ToNodeId(reference.TargetId, SystemContext.NamespaceUris);
+                    var targetId = ExpandedNodeId.ToNodeId(reference.TargetId, SystemContext.NamespaceUris);
                     NodeState? next = FindPredefinedNode(targetId);
                     if (next != null)
                     {
@@ -509,7 +513,8 @@ namespace Opc.Ua.Di.Server
             BaseInstanceState root = device;
             NodeState ancestor = device;
             var visited = new HashSet<NodeState>();
-            while (ancestor is BaseInstanceState instance && instance.Parent != null &&
+            while (ancestor is BaseInstanceState instance &&
+                instance.Parent != null &&
                 Context.TypeTree.IsTypeOf(
                     instance.ReferenceTypeId, Opc.Ua.Types.ReferenceTypeIds.HierarchicalReferences) &&
                 visited.Add(ancestor))
@@ -518,8 +523,8 @@ namespace Opc.Ua.Di.Server
                 if (ReferenceEquals(ancestor, deviceSet) ||
                     (ancestor.ReferenceExists(
                         Opc.Ua.Types.ReferenceTypeIds.Organizes, true, deviceSet.NodeId) &&
-                    deviceSet.ReferenceExists(
-                        Opc.Ua.Types.ReferenceTypeIds.Organizes, false, ancestor.NodeId)))
+                        deviceSet.ReferenceExists(
+                            Opc.Ua.Types.ReferenceTypeIds.Organizes, false, ancestor.NodeId)))
                 {
                     return true;
                 }
@@ -540,9 +545,10 @@ namespace Opc.Ua.Di.Server
         /// </summary>
         private bool IsDiComponent(BaseInstanceState instance)
         {
-            return instance is ComponentState || Context.TypeTree.IsTypeOf(
-                instance.TypeDefinitionId,
-                NodeId.Create(Opc.Ua.Di.ObjectTypes.ComponentType, DiNamespaceUri, Context.NamespaceUris));
+            return instance is ComponentState ||
+                Context.TypeTree.IsTypeOf(
+                    instance.TypeDefinitionId,
+                    NodeId.Create(Opc.Ua.Di.ObjectTypes.ComponentType, DiNamespaceUri, Context.NamespaceUris));
         }
 
         /// <summary>
@@ -639,8 +645,10 @@ namespace Opc.Ua.Di.Server
         protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
         {
             base.OnPredefinedNodeAdded(context, node);
-            if (m_modelsLoaded && !node.IsPartOfTypeHierarchy &&
-                node is BaseInstanceState component && IsDiComponent(component) &&
+            if (m_modelsLoaded &&
+                !node.IsPartOfTypeHierarchy &&
+                node is BaseInstanceState component &&
+                IsDiComponent(component) &&
                 !(component.Parent is BaseInstanceState parent && IsDiComponent(parent)))
             {
                 TryEnsureDeviceSetReachability(component);
@@ -906,7 +914,7 @@ namespace Opc.Ua.Di.Server
             device.SymbolicName = browseName.Name ?? string.Empty;
             device.BrowseName = browseName;
             device.DisplayName = new LocalizedText(browseName.Name);
-            NodeId deviceSetId = NodeId.Create(
+            var deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
                 Context.NamespaceUris);
@@ -1378,7 +1386,7 @@ namespace Opc.Ua.Di.Server
 
         private bool HasDeviceSet()
         {
-            NodeId deviceSetId = NodeId.Create(
+            var deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
                 Context.NamespaceUris);

@@ -31,6 +31,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// and onboarding policy unless already registered.
         /// The host loads and binds the standard registrar namespace through its registered node manager factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddDeviceRegistrar(
             this IGdsServerBuilder builder,
             Action<IServiceCollection> configureProviders)
@@ -48,6 +51,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds registrar services to a regular OPC UA server host and returns the same builder.
         /// Providers have the same requirements as the GDS overload; the host also supplies a GDS directory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddDeviceRegistrar(
             this IOpcUaServerBuilder builder,
             Action<IServiceCollection> configureProviders)
@@ -65,6 +71,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers the device runtime and generated ProvisionableDevice node manager.
         /// The host must register the shared Part 22 Resources manager that owns the device's parent object.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddProvisionableDeviceRuntime(
             this IOpcUaServerBuilder builder,
             bool isSingleton,
@@ -89,6 +98,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers the device runtime with explicit ticket-validation and persistent registrar-store providers.
         /// An existing custom runtime is preserved; no trust or storage provider is supplied implicitly.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProvisionableDeviceRuntime(
             this IServiceCollection services,
             bool isSingleton,
@@ -116,6 +128,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// AddDeviceRegistrar binds it to the actual model namespace table before requests are accepted.
         /// The checkpoint path requires one writer; this does not register discovery candidates on the device.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddHostedFileSystemDeviceRegistrarLifecycle(
             this IServiceCollection services,
             string path,
@@ -133,10 +148,10 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(FileSystemDeviceRegistrarLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarIdentityLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarCertificateLifecycle) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarApplicationScopeLifecycle)))
+                        descriptor.ServiceType == typeof(IDeviceRegistrarLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarIdentityLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarCertificateLifecycle) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarApplicationScopeLifecycle)))
                 {
                     throw new InvalidOperationException("Select only one registrar lifecycle provider.");
                 }
@@ -159,6 +174,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The path must have one writer instance. This does not pin a registrar, grant trust, or recover credentials.
         /// Register before AddProvisionableDeviceRuntime; custom stores must be selected instead, not alongside it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddFileSystemProvisionableDeviceRegistrarStore(
             this IServiceCollection services,
             string path,
@@ -176,7 +194,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(FileSystemProvisionableDeviceRegistrarStore) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarStore)))
+                        descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarStore)))
                 {
                     throw new InvalidOperationException("Select only one device registrar candidate store.");
                 }
@@ -195,6 +213,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// A pre-startup task recovers before the standard server opens listeners. Other hosts call RecoverAsync.
         /// Registrar operations use RequireRegistrarAsync; the installer resets security without deleting software.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddProvisionableDeviceSecurity(
             this IOpcUaServerBuilder builder,
             string scope,
@@ -218,6 +239,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The application certificate slot, certificate group, and separate immutable identity store.
         /// </param>
         /// <returns>The same builder.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddProvisionableDeviceSecurity(
             this IOpcUaServerBuilder builder,
             string scope,
@@ -236,6 +260,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers one security state machine and exposes that same instance to the server's standard reset path.
         /// Custom reset providers must be incorporated by the installer rather than registered alongside this adapter.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProvisionableDeviceSecurity(
             this IServiceCollection services,
             string scope,
@@ -260,12 +287,12 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ProvisionableDeviceSecurity) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceSecurity) ||
-                    descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarConfiguration) ||
-                    descriptor.ServiceType == typeof(IProvisionableDevicePullInstallation) ||
-                    descriptor.ServiceType == typeof(IProvisionableDevicePullInstallationRecovery) ||
-                    descriptor.ServiceType == typeof(IPushConfigurationAuthorization) ||
-                    descriptor.ServiceType == typeof(IServerConfigurationResetProvider)))
+                        descriptor.ServiceType == typeof(IProvisionableDeviceSecurity) ||
+                        descriptor.ServiceType == typeof(IProvisionableDeviceRegistrarConfiguration) ||
+                        descriptor.ServiceType == typeof(IProvisionableDevicePullInstallation) ||
+                        descriptor.ServiceType == typeof(IProvisionableDevicePullInstallationRecovery) ||
+                        descriptor.ServiceType == typeof(IPushConfigurationAuthorization) ||
+                        descriptor.ServiceType == typeof(IServerConfigurationResetProvider)))
                 {
                     throw new InvalidOperationException("Select only one device security/reset provider.");
                 }
@@ -303,6 +330,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The application certificate slot, certificate group, and separate immutable identity store.
         /// </param>
         /// <returns>The same service collection.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="installerOptions"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProvisionableDeviceSecurity(
             this IServiceCollection services,
             string scope,
@@ -342,6 +374,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Requires the host's existing software-management policy before installing or accepting DCA credentials.
         /// Register this before the service provider is built whenever the deployment requires software updates.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddProvisionableDeviceSoftwareUpdatePolicy(
             this IOpcUaServerBuilder builder,
             Func<IServiceProvider, IProvisionableDeviceSoftwareUpdatePolicy> factory)
@@ -357,6 +392,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Selects one container-owned readiness policy without replacing the device's software-update engine.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="factory"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProvisionableDeviceSoftwareUpdatePolicy(
             this IServiceCollection services,
             Func<IServiceProvider, IProvisionableDeviceSoftwareUpdatePolicy> factory)
@@ -418,6 +458,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// load model nodes, or bind registrar methods.
         /// Custom runtime and authorization registrations are preserved.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configureProviders"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarRuntime(
             this IServiceCollection services,
             Action<IServiceCollection> configureProviders)
@@ -555,6 +600,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Repeating the same selection is allowed; conflicting selections require separate service collections.
         /// Existing custom runtimes retain their own role configuration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarSoftwareUpdateRole(
             this IServiceCollection services,
             ExpandedNodeId roleId)
@@ -589,6 +637,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// during shutdown. Existing custom audit providers are retained; direct hosts bind their own reporter.
         /// This registration supports one registrar host per service collection.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddHostedDeviceRegistrarAuditing(this IServiceCollection services)
         {
             if (services == null)
@@ -606,6 +657,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Target selection supplies authorized encrypted endpoints, credentials and namespace-stable model addresses.
         /// This does not register enrollment, discover Resources or accept untrusted certificates.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarPushConnections(
             this IServiceCollection services,
             ApplicationConfiguration configuration,
@@ -628,6 +684,12 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The host completes asynchronous configuration initialization before resolving its push services.
         /// Configuration resolution opens no session and does not infer certificate trust.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configurationFactory"/> compares equal to <see langword="null"/>;
+        /// <paramref name="selectTarget"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarPushConnections(
             this IServiceCollection services,
             Func<IServiceProvider, ApplicationConfiguration> configurationFactory,
@@ -649,8 +711,9 @@ namespace Microsoft.Extensions.DependencyInjection
             services.AddSingleton<IDeviceRegistrarPushConnectionProvider>(provider =>
                 new SessionDeviceRegistrarPushConnectionProvider(
                     configurationFactory(provider) ??
-                        throw new InvalidOperationException("The push client configuration factory returned null."),
-                    sessionFactory ?? provider.GetService<ISessionFactory>() ??
+                    throw new InvalidOperationException("The push client configuration factory returned null."),
+                    sessionFactory ??
+                    provider.GetService<ISessionFactory>() ??
                         new DefaultSessionFactory(provider.GetRequiredService<ITelemetryContext>()),
                     selectTarget));
             return services;
@@ -684,9 +747,10 @@ namespace Microsoft.Extensions.DependencyInjection
             services.AddSingleton<IDeviceRegistrarManagedApplicationChannelVerifier>(provider =>
                 new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                     configurationFactory(provider) ??
-                        throw new InvalidOperationException(
-                            "The managed application client configuration factory returned null."),
-                    sessionFactory ?? provider.GetService<ISessionFactory>() ??
+                    throw new InvalidOperationException(
+                        "The managed application client configuration factory returned null."),
+                    sessionFactory ??
+                    provider.GetService<ISessionFactory>() ??
                         new DefaultSessionFactory(provider.GetRequiredService<ITelemetryContext>())));
             return services;
         }
@@ -725,6 +789,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Server applications also require an endpoint metadata provider and channel verifier.
         /// Register before AddDeviceRegistrarRuntime validates the remaining registrar providers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarPush(
             this IServiceCollection services,
             int capacity = 32)
@@ -749,6 +816,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// implementing IDeviceRegistrarPushRecoveryProcessor; without a store acceptance remains in memory.
         /// </summary>
         /// <typeparam name="TProcessor">The injectable processor whose public constructors are retained.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddDeviceRegistrarPushScheduler<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProcessor>(
             this IServiceCollection services,
@@ -767,8 +837,8 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(IDeviceRegistrarPushScheduler) ||
-                    descriptor.ServiceType == typeof(DeviceRegistrarPushScheduler) ||
-                    descriptor.ServiceType == typeof(IDeviceRegistrarPushProcessor)))
+                        descriptor.ServiceType == typeof(DeviceRegistrarPushScheduler) ||
+                        descriptor.ServiceType == typeof(IDeviceRegistrarPushProcessor)))
                 {
                     throw new InvalidOperationException("Select only one registrar push scheduler and processor.");
                 }
@@ -790,6 +860,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// The namespace table must be the hosting server's table. The checkpoint path has one writer instance;
         /// distributed hosts supply their own transactional lifecycle provider instead.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddFileSystemDeviceRegistrarLifecycle(
             this IServiceCollection services,
             string path,
@@ -868,6 +943,12 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers receipts whose namespace table is bound by this GDS host before its address space is created.
         /// The supplied secret store remains host-owned and its scope requires one exclusive writer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="scope"/> compares equal to <see langword="null"/>;
+        /// <paramref name="secretStore"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddSecretStoreCertificateRequestIssuanceStore(
             this IGdsServerBuilder builder,
             ISecretStore secretStore,
@@ -902,6 +983,13 @@ namespace Microsoft.Extensions.DependencyInjection
         /// distributed hosts must register an atomic cross-writer issuance provider instead.
         /// The secret store remains host-owned and must publish complete values before completing SetAsync.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>;
+        /// <paramref name="scope"/> compares equal to <see langword="null"/>;
+        /// <paramref name="secretStore"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddSecretStoreCertificateRequestIssuanceStore(
             this IServiceCollection services,
             ISecretStore secretStore,
@@ -974,7 +1062,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ICertificateRequestIssuanceStore) ||
-                    descriptor.ServiceType == typeof(SecretStoreCertificateRequestIssuanceStore)))
+                        descriptor.ServiceType == typeof(SecretStoreCertificateRequestIssuanceStore)))
                 {
                     throw new InvalidOperationException("Select only one certificate issuance receipt provider.");
                 }

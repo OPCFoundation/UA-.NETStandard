@@ -91,7 +91,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid, "Method argument metadata must be local to the selected Server.");
                 }
-                NodeId candidate = ExpandedNodeId.ToNodeId(reference.NodeId, state.NamespaceUris);
+                var candidate = ExpandedNodeId.ToNodeId(reference.NodeId, state.NamespaceUris);
                 if (candidate.IsNull || !property.IsNull)
                 {
                     throw new ServiceResultException(
@@ -221,7 +221,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                         StatusCodes.BadNodeIdInvalid,
                         "A browse-path target must be complete and belong to this Server.");
                 }
-                NodeId target = ExpandedNodeId.ToNodeId(candidate.TargetId, sessionState.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(candidate.TargetId, sessionState.NamespaceUris);
                 if (target.IsNull ||
                     target.NamespaceIndex >= sessionState.NamespaceUris.Count ||
                     (!resolved.IsNull && resolved != target))

@@ -252,7 +252,6 @@ namespace Opc.Ua.Server.Tests.Fluent
             /// Gets the graph builder whose sealing and dispatcher behavior are under test.
             /// </summary>
             public NodeManagerBuilder Builder { get; }
-
         }
 
         /// <summary>

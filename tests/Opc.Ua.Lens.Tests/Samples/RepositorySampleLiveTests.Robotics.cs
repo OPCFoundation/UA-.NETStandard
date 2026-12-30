@@ -466,7 +466,7 @@ public sealed partial class RepositorySampleLiveTests
                 await TrustOwnedPeersAsync(configuration, endpoint, serverPki, telemetry, token).ConfigureAwait(false);
                 UserTokenPolicy userPolicy = endpoint.UserIdentityTokens.ToList().Single(
                     value => value.TokenType == UserTokenType.UserName);
-                ConnectionProfile profile = ConnectionProfile.Create(endpoint, userPolicy,
+                var profile = ConnectionProfile.Create(endpoint, userPolicy,
                     SubscriptionEngineKind.ChannelV2, identityName: "owned-operator");
                 await ConnectOwnedUserNameAsync(connection, endpoint, profile, password, token).ConfigureAwait(false);
                 ISession session = connection.CurrentSession ??

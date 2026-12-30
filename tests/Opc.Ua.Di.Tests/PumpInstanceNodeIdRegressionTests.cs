@@ -458,7 +458,7 @@ namespace Opc.Ua.Di.Tests
                 "PumpNodeManager.m_liveSignals is gone - update this regression test.");
 
             var signals = (Array)field!.GetValue(m_manager)!;
-            List<NodeId> published = signals
+            var published = signals
                 .Cast<object>()
                 .Select(entry => ((BaseVariableState)((ITuple)entry)[0]!).NodeId)
                 .ToList();
@@ -554,7 +554,8 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(
                     pumpReferences,
                     Has.Exactly(1).Matches<IReference>(reference =>
-                        reference is not null && reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasNotifier &&
+                        reference is not null &&
+                        reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasNotifier &&
                         !reference.IsInverse &&
                         reference.TargetId == events.NodeId));
 
@@ -568,13 +569,15 @@ namespace Opc.Ua.Di.Tests
                     Assert.That(
                         eventReferences,
                         Has.Exactly(1).Matches<IReference>(reference =>
-                            reference is not null && reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasNotifier &&
+                            reference is not null &&
+                            reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasNotifier &&
                             reference.IsInverse &&
                             reference.TargetId == pump.NodeId));
                     Assert.That(
                         eventReferences,
                         Has.Exactly(1).Matches<IReference>(reference =>
-                            reference is not null && reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasEventSource &&
+                            reference is not null &&
+                            reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.HasEventSource &&
                             !reference.IsInverse &&
                             reference.TargetId == alarm.NodeId));
                 });
@@ -600,7 +603,8 @@ namespace Opc.Ua.Di.Tests
             Assert.That(
                 alarmNodes,
                 Has.All.Matches<PumpNode>(node =>
-                    node is not null && !node.State.NodeId.IsNull &&
+                    node is not null &&
+                    !node.State.NodeId.IsNull &&
                     node.State.NodeId.NamespaceIndex == m_manager!.InstanceNamespaceIndex));
             Assert.That(alarmNodes.Select(node => node.State.NodeId), Is.Unique);
         }
@@ -643,8 +647,9 @@ namespace Opc.Ua.Di.Tests
             Assert.That(nodes, Is.Not.Empty);
             Assert.That(
                 nodes,
-                Has.All.Matches<PumpNode>(node => node is not null && node.State.NodeId
-                    == ExpectedChildId(node.Parent.NodeId, node.State.BrowseName)));
+                Has.All.Matches<PumpNode>(node => node is not null &&
+                    node.State.NodeId ==
+                        ExpectedChildId(node.Parent.NodeId, node.State.BrowseName)));
         }
 
         /// <summary>

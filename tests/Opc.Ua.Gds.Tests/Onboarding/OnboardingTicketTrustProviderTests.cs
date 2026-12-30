@@ -58,7 +58,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate signer = CreateRsaCertificate("CN=Explicit ticket signer");
             using CertificateCollection chain = Certificates(signer);
-            var manager = ManagerWithTrustList(() => TrustList(signer), valid: true);
+            Mock<ICertificateManager> manager = ManagerWithTrustList(() => TrustList(signer), valid: true);
             var provider = new OnboardingTicketTrustProvider(manager.Object);
             using var cancellation = new CancellationTokenSource();
 
@@ -78,7 +78,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate signer = CreateRsaCertificate("CN=Out-of-band signer");
             using CertificateCollection chain = Certificates(signer);
-            var manager = ManagerWithTrustList(static () => throw new AssertionException(
+            Mock<ICertificateManager> manager = ManagerWithTrustList(static () => throw new AssertionException(
                 "Out-of-band validation must not read an explicit-leaf trust list."), valid: true);
             var provider = new OnboardingTicketTrustProvider(manager.Object);
 
@@ -105,7 +105,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate signer = CreateRsaCertificate("CN=Invalid signer");
             using CertificateCollection chain = Certificates(signer);
-            var manager = ManagerWithTrustList(static () => new TrustListData(), valid: false);
+            Mock<ICertificateManager> manager = ManagerWithTrustList(static () => new TrustListData(), valid: false);
             var provider = new OnboardingTicketTrustProvider(manager.Object);
 
             bool trusted = await provider.IsTrustedAsync(
@@ -236,7 +236,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var collection = new CertificateCollection();
             foreach (Certificate certificate in certificates)
             {
-                using Certificate copy = Certificate.FromRawData(certificate.RawData);
+                using var copy = Certificate.FromRawData(certificate.RawData);
                 collection.Add(copy);
             }
             return collection;

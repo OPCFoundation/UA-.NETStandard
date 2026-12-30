@@ -1844,7 +1844,8 @@ namespace Opc.Ua.Schema.Model
                             uint suffix = 0;
                             while (!assignedNodeIds.Add(new NodeId(identifier, namespaceIndex)))
                             {
-                                identifier = inheritedChild.SymbolicId.Name + "_" +
+                                identifier = inheritedChild.SymbolicId.Name +
+                                    "_" +
                                     (++suffix).ToString(CultureInfo.InvariantCulture);
                             }
                             inheritedChild.SetIdentifier(identifier);
@@ -4630,7 +4631,8 @@ namespace Opc.Ua.Schema.Model
         private void ValidateInstance(InstanceDesign instance)
         {
             // check the reference type (ImportInstance assigns a default).
-            if (!IsNull(instance.ReferenceType) && instance.Parent != null &&
+            if (!IsNull(instance.ReferenceType) &&
+                instance.Parent != null &&
                 (!TryFindNode(
                     instance.ReferenceType,
                     instance.SymbolicId.Name,
@@ -8007,7 +8009,8 @@ namespace Opc.Ua.Schema.Model
                     variable.DataTypeNode = dataType as DataTypeDesign;
                 }
 
-                if (variable.DefaultValue != null && variable.DecodedValue == null &&
+                if (variable.DefaultValue != null &&
+                    variable.DecodedValue == null &&
                     TryDecodeDependencyDefaultValue(
                         variable.DefaultValue,
                         instance.SymbolicId,
@@ -8132,8 +8135,8 @@ namespace Opc.Ua.Schema.Model
             {
                 if (child != null &&
                     (child.SymbolicId == symbolicId ||
-                    child.SymbolicName?.Name == type ||
-                    string.Equals(child.BrowseName, type, StringComparison.Ordinal)))
+                        child.SymbolicName?.Name == type ||
+                        string.Equals(child.BrowseName, type, StringComparison.Ordinal)))
                 {
                     return true;
                 }

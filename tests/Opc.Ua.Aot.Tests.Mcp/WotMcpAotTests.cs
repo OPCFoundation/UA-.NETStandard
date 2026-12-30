@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Opc.Ua.Mcp;
 using Opc.Ua.Mcp.Serialization;
@@ -77,7 +78,7 @@ namespace Opc.Ua.Aot.Tests
                 InputArgumentResults = [StatusCodes.Good],
                 OutputArguments = [Variant.From(false), Variant.From(0u)]
             };
-            var result = McpModelAccess.MethodResult(method, context);
+            JsonObject result = McpModelAccess.MethodResult(method, context);
 
             await Assert.That(result["error"]!.GetValue<bool>()).IsFalse();
             await Assert.That(result["statusCodeValue"]!.GetValue<uint>())
@@ -90,7 +91,7 @@ namespace Opc.Ua.Aot.Tests
                 FormatOutcome = WoTOutcomeEnum.Warning,
                 FormatReason = "supported with caveats"
             };
-            var encoded = McpCompanionJson.Encode(validation, context)!;
+            JsonNode encoded = McpCompanionJson.Encode(validation, context)!;
             await Assert.That(encoded["FormatReason"]!.GetValue<string>()).IsEqualTo("supported with caveats");
         }
     }

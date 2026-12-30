@@ -211,10 +211,10 @@ namespace Opc.Ua.Robotics.Server.Builders
             Programs ??= new ProgramsBuilder(
                 Scope,
                 State.Programs ??
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "Generated Programs directory is missing below controller '{0}'.",
-                        State.BrowseName));
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "Generated Programs directory is missing below controller '{0}'.",
+                    State.BrowseName));
             configure(Programs);
             Programs.Schedule();
             return Programs;

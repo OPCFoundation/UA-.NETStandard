@@ -272,7 +272,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             // From() used ParseExact without AssumeUniversal, so the value was
             // shifted by the machine's local offset.
-            DateTimeUtc value = DateTimeUtc.From("2023-06-15 12:00:00");
+            var value = DateTimeUtc.From("2023-06-15 12:00:00");
 
             Assert.That(
                 value.ToDateTime(),

@@ -215,12 +215,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             if (!identity.IsNull)
             {
-                NodeId byId = ExpandedNodeId.ToNodeId(identity, m_serverNamespaceUris);
-                if (!byId.IsNull && (m_containsSourceNode is not null
-                    ? m_containsSourceNode(source.Xid, byId) ||
-                        (affordance.Kind == WotAffordanceKind.Event &&
-                            m_containsEventType?.Invoke(source.Xid, byId) == true)
-                    : IsUnderSourceRoot(byId, sourceRoot)))
+                var byId = ExpandedNodeId.ToNodeId(identity, m_serverNamespaceUris);
+                if (!byId.IsNull &&
+                    (m_containsSourceNode is not null
+                        ? m_containsSourceNode(source.Xid, byId) ||
+                            (affordance.Kind == WotAffordanceKind.Event &&
+                                m_containsEventType?.Invoke(source.Xid, byId) == true)
+                        : IsUnderSourceRoot(byId, sourceRoot)))
                 {
                     return byId;
                 }

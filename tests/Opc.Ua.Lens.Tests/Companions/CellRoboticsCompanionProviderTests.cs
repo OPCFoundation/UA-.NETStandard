@@ -22,7 +22,7 @@ public sealed class CellRoboticsCompanionProviderTests
     {
         var session = new CellProviderTestSession(Opc.Ua.Robotics.Namespaces.Robotics);
         var provider = new RoboticsCompanionProvider();
-        NodeId deviceSet = NodeId.Create(
+        var deviceSet = NodeId.Create(
             Opc.Ua.Di.Objects.DeviceSet, Opc.Ua.Di.Namespaces.OpcUaDi, session.NamespaceUris);
         var type = new NodeId(RoboticsModel.MotionDeviceSystemType, session.NamespaceIndex);
         session.Browses[deviceSet] =

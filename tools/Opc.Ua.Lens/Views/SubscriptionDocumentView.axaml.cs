@@ -52,7 +52,8 @@ namespace UaLens.Views
             };
             m_laneStyles.SelectionChanged += (_, _) =>
             {
-                if (!m_updatingLaneStyle && m_laneItems.SelectedItem is MonitoredItemConfig item &&
+                if (!m_updatingLaneStyle &&
+                    m_laneItems.SelectedItem is MonitoredItemConfig item &&
                     m_laneStyles.SelectedIndex >= 0)
                 {
                     m_animation.SetLineStyle(item.Id, (LineStyle)m_laneStyles.SelectedIndex);
@@ -341,7 +342,7 @@ namespace UaLens.Views
             m_updatingLaneStyle = true;
             try
             {
-                MonitoredItemConfig? item = m_laneItems.SelectedItem as MonitoredItemConfig;
+                var item = m_laneItems.SelectedItem as MonitoredItemConfig;
                 m_laneStyles.IsEnabled = item is not null;
                 m_laneStyles.SelectedIndex = item is null ? -1 : (int)m_animation.GetLineStyle(item.Id);
                 AutomationProperties.SetName(m_laneItems, item is null

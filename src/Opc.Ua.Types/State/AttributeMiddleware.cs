@@ -292,6 +292,9 @@ namespace Opc.Ua
         /// appended. The lists are replaced, never changed in place, so a running
         /// operation keeps the list it started with.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="item"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static AttributeMiddleware[] Append(AttributeMiddleware[]? middleware, AttributeMiddleware item)
         {
             if (item == null)

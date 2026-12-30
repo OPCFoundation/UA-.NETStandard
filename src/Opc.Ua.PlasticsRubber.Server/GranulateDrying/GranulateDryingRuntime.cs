@@ -22,6 +22,9 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Returns the owner's one drying runtime without requiring a DI container.
         /// The stock Machinery owner disposes it automatically.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static GranulateDryingRuntime CreateGranulateDryingRuntime(
             this DiNodeManager manager,
             IFileTypeBinder? fileBinder = null)
@@ -53,8 +56,8 @@ namespace Opc.Ua.GranulateDrying.Server
         {
             Manager = manager;
             FileBinder = fileBinder;
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Context.NamespaceUris);
-            NodeId machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, Context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.GranulateDryingDeviceType, Context.NamespaceUris);
+            var machines = ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, Context.NamespaceUris);
             if (manager.FindPredefinedNode(type) == null ||
                 manager.FindPredefinedNode(machines) is not BaseObjectState folder)
             {
@@ -164,6 +167,13 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Creates a selected device with reusable typed common-parameter and controller providers.
         /// Missing common providers explicitly reject their optional control operations.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="authorization"/> compares equal to <see langword="null"/>;
+        /// <paramref name="commonProviders"/> compares equal to <see langword="null"/>;
+        /// <paramref name="options"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<GranulateDryingDevice> CreateDeviceAsync(
             GranulateDryingDeviceOptions options,
             IGranulateDryingProvider provider,

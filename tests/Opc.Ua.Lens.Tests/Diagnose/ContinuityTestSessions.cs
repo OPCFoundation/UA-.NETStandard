@@ -20,32 +20,33 @@ using MonitoredItemOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.Monitore
 using SubscriptionOptions = Opc.Ua.Client.Subscriptions.SubscriptionOptions;
 using SubscriptionState = Opc.Ua.Client.Subscriptions.SubscriptionState;
 
-namespace UaLens.Tests.Diagnose;
-
-internal sealed class ContinuityTestSessions : IContinuitySessionFactory
+namespace UaLens.Tests.Diagnose
 {
-    public ContinuityTestSessions(ContinuityStackTestContext source, ContinuityStackTestContext target)
+    internal sealed class ContinuityTestSessions : IContinuitySessionFactory
     {
-        SourceLease = new ContinuityTestLease(source);
-        TargetLease = new ContinuityTestLease(target);
-    }
+        public ContinuityTestSessions(ContinuityStackTestContext source, ContinuityStackTestContext target)
+        {
+            SourceLease = new ContinuityTestLease(source);
+            TargetLease = new ContinuityTestLease(target);
+        }
 
-    public ContinuityTestLease SourceLease { get; }
+        public ContinuityTestLease SourceLease { get; }
 
-    public ContinuityTestLease TargetLease { get; }
+        public ContinuityTestLease TargetLease { get; }
 
-    public List<ContinuitySessionPurpose> Opened { get; } = new();
+        public List<ContinuitySessionPurpose> Opened { get; } = new();
 
-    public ContinuitySetup CheckSetup(ContinuityScenario scenario)
-    {
-        return new(ContinuityAvailability.Supported, "Test fixture.");
-    }
+        public ContinuitySetup CheckSetup(ContinuityScenario scenario)
+        {
+            return new(ContinuityAvailability.Supported, "Test fixture.");
+        }
 
-    public Task<IContinuitySessionLease> OpenAsync(ContinuitySessionPurpose purpose, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        Opened.Add(purpose);
-        return Task.FromResult<IContinuitySessionLease>(
-            purpose == ContinuitySessionPurpose.Source ? SourceLease : TargetLease);
+        public Task<IContinuitySessionLease> OpenAsync(ContinuitySessionPurpose purpose, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Opened.Add(purpose);
+            return Task.FromResult<IContinuitySessionLease>(
+                purpose == ContinuitySessionPurpose.Source ? SourceLease : TargetLease);
+        }
     }
 }

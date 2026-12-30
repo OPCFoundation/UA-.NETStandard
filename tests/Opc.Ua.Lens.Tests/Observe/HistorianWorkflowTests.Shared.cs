@@ -16,21 +16,22 @@ using UaLens.ViewModels;
 using UaLens.Views;
 using UaLens.Workspace;
 
-namespace UaLens.Tests.Observe;
-
-public sealed partial class HistorianWorkflowTests
+namespace UaLens.Tests.Observe
 {
-    private static readonly DateTime s_time = new(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
-
-    private static HistoryRow Row(int seconds, Variant value)
+    public sealed partial class HistorianWorkflowTests
     {
-        return new HistoryRow(s_time.AddSeconds(seconds), s_time.AddSeconds(seconds + 1), value, StatusCodes.Good);
-    }
+        private static readonly DateTime s_time = new(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
 
-    internal static PluginHost Host(DesktopConnectionContext context, NodeViewModel? selection = null)
-    {
-        var workspace = new Mock<IPluginWorkspace>();
-        workspace.SetupGet(w => w.SelectedNode).Returns(selection);
-        return new PluginHost(workspace.Object, context.Connection, context.Browser, context.Telemetry);
+        private static HistoryRow Row(int seconds, Variant value)
+        {
+            return new HistoryRow(s_time.AddSeconds(seconds), s_time.AddSeconds(seconds + 1), value, StatusCodes.Good);
+        }
+
+        internal static PluginHost Host(DesktopConnectionContext context, NodeViewModel? selection = null)
+        {
+            var workspace = new Mock<IPluginWorkspace>();
+            workspace.SetupGet(w => w.SelectedNode).Returns(selection);
+            return new PluginHost(workspace.Object, context.Connection, context.Browser, context.Telemetry);
+        }
     }
 }

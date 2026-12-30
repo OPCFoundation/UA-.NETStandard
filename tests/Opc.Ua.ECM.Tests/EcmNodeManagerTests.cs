@@ -31,7 +31,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             EnergyMeasurementState measurementPoint = context.CreateInstanceOfEnergyMeasurementType(
                 browseName: new QualifiedName("Meter", manager.InstanceNamespaceIndex));
             var browseName = new QualifiedName("Power", manager.InstanceNamespaceIndex);
@@ -101,7 +101,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var queues = new MonitoredItemQueueFactory(telemetry);
             await using EcmNodeManager manager = CreateManager(telemetry, queues);
-            var context = manager.SystemContext;
+            ServerSystemContext context = manager.SystemContext;
             ushort ecmNamespace = context.NamespaceUris.GetIndexOrAppend(Namespaces.ECM);
             EnergyMeasurementState measurementPoint = context.CreateInstanceOfEnergyMeasurementType(
                 browseName: new QualifiedName("Meter", manager.InstanceNamespaceIndex));

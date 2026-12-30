@@ -245,7 +245,9 @@ namespace Opc.Ua.PubSub.Tests.Application
             UadpNetworkMessageContentMask.NetworkMessageNumber |
             UadpNetworkMessageContentMask.SequenceNumber;
 
-        // No MajorVersion or MinorVersion: the Subscriber cannot compare versions.
+        /// <summary>
+        /// No MajorVersion or MinorVersion: the Subscriber cannot compare versions.
+        /// </summary>
         private static UadpDataSetMessageContentMask DataSetMessageContentMask =>
             UadpDataSetMessageContentMask.Status |
             UadpDataSetMessageContentMask.SequenceNumber;

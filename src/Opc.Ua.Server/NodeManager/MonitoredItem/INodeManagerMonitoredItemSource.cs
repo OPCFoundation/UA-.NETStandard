@@ -55,8 +55,8 @@ namespace Opc.Ua.Server
         /// The attempt carries the expected source incarnation and records only its own committed incarnation.
         /// </summary>
         /// <param name="monitoredItem">The subscription item whose source is adopted.</param>
-        /// <param name="cancellationToken">The token used to cancel the operation.</param>
         /// <param name="adoption">The attempt whose exact native source incarnation is recorded.</param>
+        /// <param name="cancellationToken">The token used to cancel the operation.</param>
         ValueTask<ServiceResult> AdoptSourceAsync(
             IMonitoredItem monitoredItem,
             MonitoredItemAdoption adoption,

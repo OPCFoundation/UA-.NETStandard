@@ -1,25 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Concurrent;
@@ -37,11 +17,15 @@ namespace Opc.Ua.PackML.Tests
     [Category("PackML")]
     public sealed class PackMLUnitTests
     {
-        private static PackMLRequest Command(PackMLCommand command) =>
-            new() { Operation = PackMLOperation.Command, Command = command };
+        private static PackMLRequest Command(PackMLCommand command)
+        {
+            return new() { Operation = PackMLOperation.Command, Command = command };
+        }
 
-        private static void Good(ServiceResult result) =>
+        private static void Good(ServiceResult result)
+        {
             Assert.That(ServiceResult.IsGood(result), Is.True, result.ToString());
+        }
 
         [Test]
         public async Task EveryCommandSeparatesAcceptanceFromCorrelatedCompletion()
@@ -64,7 +48,7 @@ namespace Opc.Ua.PackML.Tests
                 (PackMLCommand.Clear, PackMLStateNumbers.Clearing, PackMLStateNumbers.Stopped)
             ];
             long previousId = 0;
-            foreach (var step in sequence)
+            foreach ((PackMLCommand Command, uint Acting, uint Stable) step in sequence)
             {
                 Good(await unit.RequestAsync(context, Command(step.Command)));
                 long id = unit.PendingRequestId;
@@ -316,8 +300,8 @@ namespace Opc.Ua.PackML.Tests
             var provider = new EquipmentProvider();
             await using Unit unit = await Unit.CreateAsync(context, null, PackMLTestSupport.Name(context), provider,
                 new PackMLUnitOptions { Modes = [new PackMLMode { InitialState = PackMLInitialState.Idle }] });
-            var entered = PackMLTestSupport.Signal();
-            var release = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
             provider.Execute = async (_, ct) =>
             {
                 entered.TrySetResult(true);
@@ -358,7 +342,7 @@ namespace Opc.Ua.PackML.Tests
             SystemContext context = PackMLTestSupport.CreateContext();
             var provider = new EquipmentProvider();
             await using Unit unit = await Unit.CreateAsync(context, null, PackMLTestSupport.Name(context), provider);
-            var entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
             provider.Execute = async (_, ct) =>
             {
                 entered.TrySetResult(true);
@@ -744,7 +728,7 @@ namespace Opc.Ua.PackML.Tests
                 context, null, PackMLTestSupport.Name(context), provider,
                 new PackMLUnitOptions { AdministrationStore = store });
             int previousSaves = store.Saves;
-            var machine = unit.Node.BaseStateMachine.Required().MachineState.Required();
+            PackMLMachineStateMachineState machine = unit.Node.BaseStateMachine.Required().MachineState.Required();
             machine.SetAreEventsMonitored(context, true, includeChildren: true);
             var notificationError = new InvalidOperationException("The transition event failed.");
             machine.OnReportEventAsync = (_, _, _, _) => throw notificationError;
@@ -806,7 +790,7 @@ namespace Opc.Ua.PackML.Tests
                 new PackMLUnitOptions { AdministrationStore = store });
             var notificationError = new InvalidOperationException("The transition event failed.");
             var storeError = new InvalidOperationException("The administration store failed.");
-            var machine = unit.Node.BaseStateMachine.Required().MachineState.Required();
+            PackMLMachineStateMachineState machine = unit.Node.BaseStateMachine.Required().MachineState.Required();
             machine.SetAreEventsMonitored(context, true, includeChildren: true);
             machine.OnReportEventAsync = (_, _, _, _) => throw notificationError;
             store.SaveException = storeError;
@@ -908,7 +892,7 @@ namespace Opc.Ua.PackML.Tests
             Variant inProcessBefore = inProcess.WrappedValue;
             var restorationError = new InvalidOperationException("Restored indicator subscriber failed.");
             inProcess.OnStateChangedAsync = (_, _, _, _) =>
-                provider.Executed.Count > 0 ? throw restorationError : default(ValueTask);
+                provider.Executed.Count > 0 ? throw restorationError : default;
 
             AggregateException failure = (await Assert.ThrowsAsync<AggregateException>(
                 async () => await unit.RequestAsync(context, Command(PackMLCommand.Reset))))!;
@@ -1322,9 +1306,9 @@ namespace Opc.Ua.PackML.Tests
             SystemContext context = PackMLTestSupport.CreateContext();
             var provider = new EquipmentProvider();
             await using Unit unit = await Unit.CreateAsync(context, null, PackMLTestSupport.Name(context), provider);
-            var entered = PackMLTestSupport.Signal();
-            var cancelled = PackMLTestSupport.Signal();
-            var release = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> cancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
             provider.Execute = async (_, token) =>
             {
                 using CancellationTokenRegistration registration = token.Register(() => cancelled.TrySetResult(true));
@@ -1394,8 +1378,8 @@ namespace Opc.Ua.PackML.Tests
         public async Task ShutdownPreservesCancellationAndCleanupFailures(bool cleanupFails)
         {
             var lifetime = new PackMLLifetime();
-            var entered = PackMLTestSupport.Signal();
-            var cancelled = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> cancelled = PackMLTestSupport.Signal();
             var cancellationError = new InvalidOperationException("Cancellation callback failed.");
             var cleanupError = new InvalidOperationException("Owner cleanup failed.");
             Task operation = lifetime.RunAsync(async token =>
@@ -1433,10 +1417,10 @@ namespace Opc.Ua.PackML.Tests
         public async Task BusyAdmissionPreservesOperationsAdmittedBeforeTheProviderStarted()
         {
             await using var lifetime = new PackMLLifetime();
-            var firstEntered = PackMLTestSupport.Signal();
-            var beginProvider = PackMLTestSupport.Signal();
-            var providerEntered = PackMLTestSupport.Signal();
-            var releaseProvider = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> firstEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> beginProvider = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> providerEntered = PackMLTestSupport.Signal();
+            TaskCompletionSource<bool> releaseProvider = PackMLTestSupport.Signal();
             int order = 0;
             int firstOrder = 0;
             int secondOrder = 0;
@@ -1464,7 +1448,7 @@ namespace Opc.Ua.PackML.Tests
             {
                 Assert.That(second.IsCompleted, Is.False);
                 await Assert.ThatAsync(
-                    async () => await lifetime.RunAsync(_ => default(ValueTask), CancellationToken.None),
+                    async () => await lifetime.RunAsync(_ => default, CancellationToken.None),
                     Throws.InstanceOf<InvalidOperationException>());
             }
             finally

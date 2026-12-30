@@ -507,7 +507,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ? ["urn:B", "urn:A"]
                 : ["urn:A", "urn:B"];
             ushort receiverNamespaceIndex = checked((ushort)(Array.IndexOf(
-                sessionNamespaces, "urn:B") + 1));
+                sessionNamespaces, "urn:B") +
+                1));
             Mock<ISession> session = CreatePublishedReceiverSession(
                 [ownerA, ownerB],
                 namespaceUris: sessionNamespaces,
@@ -1035,7 +1036,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "published-component-of",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -1114,7 +1115,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Argument[]? inputArguments = null,
             Argument[]? outputArguments = null)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             context.Factory.Builder.AddOpcUa().Commit();
             var namespaces = new NamespaceTable();
@@ -1207,7 +1208,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                             references = metadataReferences.ToArrayOf();
                         }
                         bool isObjectOwner = browse.NodeId == new NodeId("NestedObject", methodNamespaceIndex) ||
-                            multipleObjectOwners && browse.NodeId == new NodeId(3000, methodNamespaceIndex);
+                            (multipleObjectOwners && browse.NodeId == new NodeId(3000, methodNamespaceIndex));
                         bool isTypeOwner = browse.NodeId == new NodeId("OwnerType", methodNamespaceIndex);
                         string ownerId = isObjectOwner || isTypeOwner
                             ? "nsu=" + namespaces.GetString(methodNamespaceIndex) + ";s=NestedObject"
@@ -1278,7 +1279,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         private static WotBindingPlan Prepare(string document)
         {
             var registry = new WotProtocolBinderRegistry([new OpcUaBindingPlanner()]);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "call-receiver-tests",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document));

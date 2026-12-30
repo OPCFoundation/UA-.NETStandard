@@ -34,7 +34,7 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task UriParsingSurvivesTrimmingAsync()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:token=aot;object=server;id=%01%A2?module-path=/tmp/m.so&pin-value=1234");
 
             await Assert.That(options.TokenLabel).IsEqualTo("aot");

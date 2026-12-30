@@ -53,7 +53,8 @@ namespace Opc.Ua.Server.Tests.Hosting
                 await client.ReverseConnectManager.StartServiceAsync(client.Config).ConfigureAwait(false);
 
                 string serverUrl = "opc.tcp://localhost:" +
-                    ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) + "/HostedReverse";
+                    ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) +
+                    "/HostedReverse";
                 var started = new TaskCompletionSource<IServerContext>(
                     TaskCreationOptions.RunContinuationsAsynchronously);
                 var services = new ServiceCollection();

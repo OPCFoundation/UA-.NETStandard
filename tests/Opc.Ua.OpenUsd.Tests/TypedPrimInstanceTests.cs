@@ -177,7 +177,7 @@ namespace Opc.Ua.OpenUsd.Tests
             // The exporter walks prims via ChildrenOfType<UsdPrimState>; the typed subclasses
             // derive from UsdPrimState, so every prim must still be found.
             UsdStage exported = ms.Context.ExportUsdStage(ms.Stage);
-            List<string> exportedPaths = exported.AllPrims().Select(p => p.PathOf()).ToList();
+            var exportedPaths = exported.AllPrims().Select(p => p.PathOf()).ToList();
             Assert.That(
                 exportedPaths,
                 Is.EquivalentTo(s_stringValues2));
@@ -187,13 +187,14 @@ namespace Opc.Ua.OpenUsd.Tests
         }
 
         private static readonly string[] s_stringValues1 = ["points"];
+
         private static readonly string[] s_stringValues2 =
         [
             "/World",
             "/World/Ball",
             "/World/Box",
             "/World/Mat",
-            "/World/Mat/Surface",
+            "/World/Mat/Surface"
         ];
     }
 }

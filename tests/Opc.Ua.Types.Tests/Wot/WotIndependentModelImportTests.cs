@@ -291,6 +291,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static readonly string[] s_namespaceUris = ["urn:test:a", "urn:test:b"];
         private static readonly string[] s_rootNodeIds = ["ns=1;i=1", "ns=2;i=1"];
+
         private static readonly (string NodeId, string BrowseName)[] s_roots =
             [("ns=1;i=1", "1:Root"), ("ns=2;i=1", "2:Root")];
     }

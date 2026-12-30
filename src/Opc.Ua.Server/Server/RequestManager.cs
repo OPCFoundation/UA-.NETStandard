@@ -678,7 +678,6 @@ namespace Opc.Ua.Server
             private readonly OperationContext m_context;
             private bool m_disposed;
         }
-
     }
 
     /// <summary>

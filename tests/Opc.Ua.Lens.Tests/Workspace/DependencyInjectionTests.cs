@@ -3,6 +3,7 @@
 
 using System;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,9 +16,9 @@ using UaLens.Capabilities;
 using UaLens.Connection;
 using UaLens.Plugins.Continuity;
 using UaLens.Storage;
-using UaLens.Themes;
 using UaLens.Tests.Diagnose;
 using UaLens.Tests.Observe;
+using UaLens.Themes;
 using UaLens.ViewModels;
 using UaLens.Views;
 using UaLens.Workspace;
@@ -94,7 +95,7 @@ public sealed class DependencyInjectionTests
         services.AddUaLens();
         services.AddUaLens();
         ServiceProvider provider = services.BuildServiceProvider();
-        await using var disposal = provider.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable disposal = provider.ConfigureAwait(false);
         IPluginFactory factory = provider.GetRequiredService<IPluginFactory>();
         var context = new ObserveTestHost();
         await using (context.ConfigureAwait(false))
@@ -199,7 +200,7 @@ public sealed class DependencyInjectionTests
         var connection = new ConnectionService(context.Telemetry, null, transport.Object, credentials);
         await using (connection.ConfigureAwait(false))
         {
-            ConnectionProfile profile = ConnectionProfile.Create(
+            var profile = ConnectionProfile.Create(
                 endpoint, endpoint.UserIdentityTokens[0], SubscriptionEngineKind.ChannelV2);
             IClientIdentityProvider identity = await credentials.GetAsync(profile, CancellationToken.None)
                 .ConfigureAwait(false);

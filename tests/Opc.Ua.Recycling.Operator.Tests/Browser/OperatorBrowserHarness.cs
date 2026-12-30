@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Playwright;
 using NUnit.Framework;
 
@@ -104,7 +105,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
             builder.Logging.ClearProviders();
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             WebApplication application = builder.Build();
-            Channel<string> updates = Channel.CreateBounded<string>(new BoundedChannelOptions(1)
+            var updates = Channel.CreateBounded<string>(new BoundedChannelOptions(1)
             {
                 FullMode = BoundedChannelFullMode.DropOldest
             });
@@ -248,7 +249,7 @@ namespace Opc.Ua.Recycling.Operator.Tests
             }
             else if (path == "/api/holds")
             {
-                var query = QueryHelpers.ParseQuery(uri.Query);
+                Dictionary<string, StringValues> query = QueryHelpers.ParseQuery(uri.Query);
                 long after = long.Parse(query["after"].ToString(), CultureInfo.InvariantCulture);
                 int limit = int.Parse(query["limit"].ToString(), CultureInfo.InvariantCulture);
                 string disposition = query["disposition"].ToString();
@@ -323,8 +324,10 @@ namespace Opc.Ua.Recycling.Operator.Tests
         private readonly IPlaywright m_playwright;
         private readonly IBrowser m_browser;
         private readonly Channel<string> m_updates;
+
         /// <summary>Actual event endpoint status supplied by the test.</summary>
         private int m_eventStatus = 200;
+
         /// <summary>Actual event endpoint requests observed by the server.</summary>
         private int m_eventRequests;
     }

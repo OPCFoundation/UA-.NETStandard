@@ -257,14 +257,18 @@ namespace Opc.Ua.SourceGeneration
                 // generated partial declaration would declare a different type.
                 if (type.IsFileLocal)
                 {
-                    return "'" + type.ToDisplayString() + "' is file-local, which generated " +
+                    return "'" +
+                        type.ToDisplayString() +
+                        "' is file-local, which generated " +
                         "code in another file cannot complete or reach";
                 }
                 if (type.DeclaredAccessibility is Accessibility.Private or
                     Accessibility.Protected or
                     Accessibility.ProtectedAndInternal)
                 {
-                    return "'" + type.ToDisplayString() + "' must be public or internal so " +
+                    return "'" +
+                        type.ToDisplayString() +
+                        "' must be public or internal so " +
                         "the generated activator can reach the [DataType] type";
                 }
                 // An enum gets no generated declaration, so only a class
@@ -273,7 +277,8 @@ namespace Opc.Ua.SourceGeneration
                     symbol.TypeKind != TypeKind.Enum &&
                     !IsPartial(type, cancellationToken))
                 {
-                    return "the containing type '" + type.ToDisplayString() +
+                    return "the containing type '" +
+                        type.ToDisplayString() +
                         "' must be declared partial";
                 }
             }
@@ -391,7 +396,7 @@ namespace Opc.Ua.SourceGeneration
                 {
                     continue;
                 }
-                Location location = comp.Location.ToLocation(compilation);
+                var location = comp.Location.ToLocation(compilation);
                 if (comp.UnresolvedBaseDefinition.Length > 0)
                 {
                     sourceContext.ReportDiagnostic(
@@ -519,8 +524,10 @@ namespace Opc.Ua.SourceGeneration
                 string hintName = first.Namespace + ".Types.g.cs";
                 for (int ii = 2; !hintNames.Add(hintName); ii++)
                 {
-                    hintName = first.Namespace + ".Types" +
-                        ii.ToString(CultureInfo.InvariantCulture) + ".g.cs";
+                    hintName = first.Namespace +
+                        ".Types" +
+                        ii.ToString(CultureInfo.InvariantCulture) +
+                        ".g.cs";
                 }
                 sourceContext.AddSource(hintName, source);
             }
@@ -910,7 +917,10 @@ namespace Opc.Ua.SourceGeneration
             }
             else if (initializer != null && !IsDefaultLiteral(initializer))
             {
-                if (!isArray && !isMatrix && !isEnum && !isEncodeable &&
+                if (!isArray &&
+                    !isMatrix &&
+                    !isEnum &&
+                    !isEncodeable &&
                     s_literalComparableTypes.Contains(shortName) &&
                     IsSimpleLiteral(initializer))
                 {
@@ -1013,7 +1023,8 @@ namespace Opc.Ua.SourceGeneration
             Stack<INamedTypeSymbol> ancestors = null;
             for (INamedTypeSymbol type = symbol.BaseType; type != null; type = type.BaseType)
             {
-                if (type.Name == symbol.Name && !type.DeclaringSyntaxReferences.IsEmpty &&
+                if (type.Name == symbol.Name &&
+                    !type.DeclaringSyntaxReferences.IsEmpty &&
                     type.HasAttribute("DataTypeAttribute"))
                 {
                     (ancestors ??= new Stack<INamedTypeSymbol>()).Push(type);

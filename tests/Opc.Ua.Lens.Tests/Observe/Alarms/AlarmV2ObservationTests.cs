@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
@@ -24,7 +25,7 @@ public sealed class AlarmV2ObservationTests
     public async Task OwnsOneV2HandlerAndUsesLogicalSubscriptionRefresh()
     {
         var context = new V2Context();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
 
         await context.Observation.InitializeAsync(
             ObjectIds.Server, TimeSpan.FromMilliseconds(500), CancellationToken.None)
@@ -53,7 +54,7 @@ public sealed class AlarmV2ObservationTests
     public async Task HandlerPreservesRefreshMarkersAndConditionInOneQueue()
     {
         var context = new V2Context();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.Observation.InitializeAsync(
             ObjectIds.Server, TimeSpan.FromMilliseconds(250), CancellationToken.None)
             .ConfigureAwait(false);
@@ -92,7 +93,7 @@ public sealed class AlarmV2ObservationTests
     public async Task QueueIsBoundedAndDroppedMarkersHaveOutOfBandLossEvidence()
     {
         var context = new V2Context();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         await context.Observation.InitializeAsync(
             ObjectIds.Server, TimeSpan.FromMilliseconds(250), CancellationToken.None)
             .ConfigureAwait(false);
@@ -116,7 +117,7 @@ public sealed class AlarmV2ObservationTests
     public async Task BadMonitoredItemStatusIsNotReportedAsSuccessfulObservation()
     {
         var context = new V2Context();
-        await using var lifetime = context.ConfigureAwait(false);
+        await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
         context.Item.SetupGet(item => item.Error).Returns(new ServiceResult(StatusCodes.BadUserAccessDenied));
 
         await Assert.ThatAsync(

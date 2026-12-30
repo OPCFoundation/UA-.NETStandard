@@ -22,7 +22,6 @@ namespace UaLens.Tests.Observe;
 [NonParallelizable]
 public sealed partial class EventViewWorkflowTests
 {
-
     [TestCase(false)]
     [TestCase(true)]
     [Platform("Win,Linux")]
@@ -117,8 +116,9 @@ public sealed partial class EventViewWorkflowTests
             Assert.That(plugin.Status, Does.Not.Contain("display paused"));
         });
     }
+
     private static readonly string[] s_filterCommandUsesOwnedDialogAndCommitsOnlyAcceptedSelectionsExpected =
     [
-        "Message",
+        "Message"
     ];
 }

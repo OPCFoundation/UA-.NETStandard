@@ -331,8 +331,8 @@ namespace Opc.Ua.PlasticsRubber.Server
                 request, (ProductionDatasetWriteOptionsType)options.Clone(), content,
                 slot.Information == null ? null : Copy(slot.Information), ct).ConfigureAwait(false);
             if (result == null ||
-                ((options.Storage & StorageEnumeration.PRODUCTION) != 0) != (result.Active != null) ||
-                ((options.Storage & StorageEnumeration.PREPARATION) != 0) != (result.Preparation != null))
+                (options.Storage & StorageEnumeration.PRODUCTION) != 0 != (result.Active != null) ||
+                (options.Storage & StorageEnumeration.PREPARATION) != 0 != (result.Preparation != null))
             {
                 throw Error(StatusCodes.BadUnexpectedError, "The authority omitted a committed destination snapshot.");
             }

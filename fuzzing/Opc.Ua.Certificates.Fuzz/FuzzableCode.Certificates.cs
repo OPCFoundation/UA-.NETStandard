@@ -79,7 +79,7 @@ namespace Opc.Ua.Fuzzing
                     return false;
                 }
 
-                using Certificate reloaded = Certificate.FromRawData(rawData);
+                using var reloaded = Certificate.FromRawData(rawData);
                 if (!rawData.AsSpan().SequenceEqual(reloaded.RawData) ||
                     !certificate.SubjectName.RawData.AsSpan().SequenceEqual(reloaded.SubjectName.RawData) ||
                     !certificate.IssuerName.RawData.AsSpan().SequenceEqual(reloaded.IssuerName.RawData) ||

@@ -16,7 +16,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         [Test]
         public void CreateCancellationTokenSourceSupportsMaximumTimerDelay()
         {
-            TimeSpan delay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
+            var delay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
 
             using CancellationTokenSource cts =
                 TimeProvider.System.CreateCancellationTokenSource(delay);
@@ -28,7 +28,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         public void CreateCancellationTokenSourceClampsDelayAboveMaximumTimerDelay()
         {
             var timeProvider = new FakeTimeProvider();
-            TimeSpan maximumTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
+            var maximumTimerDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1u);
 
             using CancellationTokenSource cts = timeProvider.CreateCancellationTokenSource(
                 TimeSpan.FromMilliseconds(uint.MaxValue));
@@ -44,7 +44,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         public void CreateCancellationTokenSourceUsesProvidedTimeProvider()
         {
             var timeProvider = new FakeTimeProvider();
-            TimeSpan delay = TimeSpan.FromMinutes(1);
+            var delay = TimeSpan.FromMinutes(1);
 
             using CancellationTokenSource cts =
                 timeProvider.CreateCancellationTokenSource(delay);

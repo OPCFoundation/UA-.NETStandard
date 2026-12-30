@@ -96,7 +96,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void NamespaceZeroUriIdentitiesMatchLocalNodeSetIdentifiers()
         {
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """
                 {
                   "@type": "uav:object",
@@ -138,7 +138,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             WotPayloadSchema captured;
             using (var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
-                /*lang=json,strict*/
+                                     /*lang=json,strict*/
                                      """
                 {
                   "@context":{"native":"urn:wrong-root","model":"urn:payload-fields"},

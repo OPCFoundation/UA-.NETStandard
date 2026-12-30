@@ -29,7 +29,7 @@ namespace Opc.Ua.IA.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.BasicStacklightType, context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.BasicStacklightType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == type))
             {
                 nodes.AddOpcUaIA(context);

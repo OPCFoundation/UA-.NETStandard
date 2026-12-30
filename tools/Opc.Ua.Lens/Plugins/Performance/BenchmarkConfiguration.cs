@@ -99,12 +99,14 @@ internal sealed record BenchmarkConfiguration
         {
             throw new FormatException("The benchmark configuration contains an invalid workload or value type.");
         }
-        if (!double.IsFinite(TargetRate) || TargetRate > 1_000_000_000 ||
+        if (!double.IsFinite(TargetRate) ||
+            TargetRate > 1_000_000_000 ||
             (UnboundedBurst ? TargetRate != 0 : TargetRate < 1))
         {
             throw new FormatException("The benchmark target rate is invalid.");
         }
-        if (!double.IsFinite(DurationSeconds) || DurationSeconds <= 0 ||
+        if (!double.IsFinite(DurationSeconds) ||
+            DurationSeconds <= 0 ||
             DurationSeconds > TimeSpan.MaxValue.TotalSeconds)
         {
             throw new FormatException("The benchmark duration is invalid.");
@@ -125,7 +127,8 @@ internal sealed record BenchmarkConfiguration
         }
         foreach (BenchmarkArgumentConfiguration argument in InputArguments)
         {
-            if (argument is null || !Enum.IsDefined(argument.GeneratedType) ||
+            if (argument is null ||
+                !Enum.IsDefined(argument.GeneratedType) ||
                 argument.ValueRank < ValueRanks.ScalarOrOneDimension)
             {
                 throw new FormatException("The benchmark input signature is invalid.");
@@ -134,7 +137,8 @@ internal sealed record BenchmarkConfiguration
         }
         if (EndpointUrl is not null &&
             (!Uri.TryCreate(EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) ||
+                !string.IsNullOrEmpty(endpoint.UserInfo) ||
+                !string.IsNullOrEmpty(endpoint.Query) ||
                 !string.IsNullOrEmpty(endpoint.Fragment)))
         {
             throw new FormatException("The benchmark endpoint must be an absolute URL without credentials or query.");
@@ -171,7 +175,8 @@ internal sealed record BenchmarkConfiguration
     private static string? CaptureEndpoint(string? endpointUrl)
     {
         if (!Uri.TryCreate(endpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-            !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Query) ||
+            !string.IsNullOrEmpty(endpoint.UserInfo) ||
+            !string.IsNullOrEmpty(endpoint.Query) ||
             !string.IsNullOrEmpty(endpoint.Fragment))
         {
             return null;
@@ -195,7 +200,9 @@ internal sealed record BenchmarkConfiguration
     private static void ValidateNodeId(string? value)
     {
         if (value is not null &&
-            (!ExpandedNodeId.TryParse(value, out ExpandedNodeId id) || id.IsNull || id.ServerIndex != 0 ||
+            (!ExpandedNodeId.TryParse(value, out ExpandedNodeId id) ||
+                id.IsNull ||
+                id.ServerIndex != 0 ||
                 (id.NamespaceIndex != 0 && string.IsNullOrEmpty(id.NamespaceUri))))
         {
             throw new FormatException("Benchmark target evidence must use a namespace URI or the standard namespace.");

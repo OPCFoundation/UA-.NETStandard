@@ -10,6 +10,7 @@ namespace Opc.Ua.SourceGeneration
     /// <summary>
     /// A read-only list that compares by content.
     /// </summary>
+    /// <typeparam name="T">The compared element type.</typeparam>
     /// <remarks>
     /// Roslyn caches an incremental step by comparing its output with the
     /// previous run's output. A record carrying a freshly allocated array or

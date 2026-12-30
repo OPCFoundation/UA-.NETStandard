@@ -277,5 +277,4 @@ namespace Quickstarts.Servers
             Message = "Failed to clean up single batch")]
         public static partial void FailedToCleanUpSingleBatch(this ILogger logger, Exception exception);
     }
-
 }

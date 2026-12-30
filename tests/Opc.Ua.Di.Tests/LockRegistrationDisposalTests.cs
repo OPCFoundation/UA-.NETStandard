@@ -56,7 +56,7 @@ namespace Opc.Ua.Di.Tests
             using var releaseFirst = new ManualResetEventSlim();
             using var releaseSecond = new ManualResetEventSlim();
             int calls = 0;
-            var service = CreateProvider(element.NodeId, id =>
+            Mock<ILockActivityService> service = CreateProvider(element.NodeId, id =>
             {
                 int call = Interlocked.Increment(ref calls);
                 if (call == 1)
@@ -73,13 +73,13 @@ namespace Opc.Ua.Di.Tests
             });
 
             IDisposable registration = await RegisterAsync(element, service.Object).ConfigureAwait(false);
-            Task firstDisposer = Task.Run(registration.Dispose);
+            var firstDisposer = Task.Run(registration.Dispose);
             Task? secondDisposer = null;
             IDisposable? replacement = null;
             try
             {
                 Assert.That(firstEntered.Wait(TimeSpan.FromSeconds(5)), Is.True);
-                Task secondTask = Task.Run(registration.Dispose);
+                var secondTask = Task.Run(registration.Dispose);
                 secondDisposer = secondTask;
                 Assert.That(
                     SpinWait.SpinUntil(
@@ -129,7 +129,7 @@ namespace Opc.Ua.Di.Tests
             using var state = new DefaultLockService();
             var failure = new InvalidOperationException("release failed");
             int calls = 0;
-            var service = CreateProvider(element.NodeId, id =>
+            Mock<ILockActivityService> service = CreateProvider(element.NodeId, id =>
             {
                 if (Interlocked.Increment(ref calls) == 1)
                 {
@@ -162,8 +162,10 @@ namespace Opc.Ua.Di.Tests
             return builder;
         }
 
-        private Task<IDisposable> RegisterAsync(DeviceState element, ILockActivityService service) =>
-            m_fixture.Manager.RegisterLockableElementAsync(element, service).AsTask();
+        private Task<IDisposable> RegisterAsync(DeviceState element, ILockActivityService service)
+        {
+            return m_fixture.Manager.RegisterLockableElementAsync(element, service).AsTask();
+        }
 
         private static Mock<ILockActivityService> CreateProvider(
             NodeId elementId,

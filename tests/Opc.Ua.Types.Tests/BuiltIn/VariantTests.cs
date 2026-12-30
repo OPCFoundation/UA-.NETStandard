@@ -516,7 +516,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void ScalarConstructor_SetsExpectedTypeInfo(Func<object> valueFactory, TypeInfo expectedTypeInfo)
         {
             object value = valueFactory();
-            var variant = CreateLegacyStorageValue(value);
+            Variant variant = CreateLegacyStorageValue(value);
 
             AssertTypeInfo(expectedTypeInfo, variant.TypeInfo);
             AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
@@ -526,7 +526,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void ArrayConstructor_SetsExpectedTypeInfo(Func<object> valueFactory, TypeInfo expectedTypeInfo)
         {
             object value = valueFactory();
-            var variant = CreateLegacyStorageValue((Array)value);
+            Variant variant = CreateLegacyStorageValue((Array)value);
 
             AssertTypeInfo(expectedTypeInfo, variant.TypeInfo);
             AssertValueEquality(value, variant.AsBoxedObject(Variant.BoxingBehavior.Legacy)!);
@@ -613,7 +613,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void TryGetArray_Succeeds(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-            var variant = CreateLegacyStorageValue(values);
+            Variant variant = CreateLegacyStorageValue(values);
             MethodInfo method = typeof(Variant).GetMethod(nameof(Variant.TryGetValue), Array(descriptor.ValueType.MakeByRefType()))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -629,7 +629,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GetScalar_ReturnsStoredValue(VariantDescriptor descriptor)
         {
             object value = descriptor.CreateValue();
-            var variant = CreateLegacyStorageValue(value);
+            Variant variant = CreateLegacyStorageValue(value);
             MethodInfo method = typeof(Variant).GetMethod(descriptor.GetMethodName, Array(descriptor.ValueType))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -643,7 +643,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GetArray_ReturnsStoredValue(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-            var variant = CreateLegacyStorageValue(values);
+            Variant variant = CreateLegacyStorageValue(values);
             MethodInfo method = typeof(Variant).GetMethod(descriptor.GetMethodName, Array(descriptor.ValueType))!;
             object[] args = Array(CreateDefaultValue(descriptor.ValueType));
 
@@ -683,7 +683,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void TryGet_Scalar_Succeeds(VariantDescriptor descriptor)
         {
             object value = descriptor.CreateValue();
-            var variant = CreateLegacyStorageValue(value);
+            Variant variant = CreateLegacyStorageValue(value);
             MethodInfo method = typeof(Variant).GetMethods().FirstOrDefault(m =>
             {
                 if (m.Name != nameof(Variant.TryGetValue))
@@ -716,7 +716,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void GenericTryGetArray_Succeeds(VariantDescriptor descriptor)
         {
             object values = descriptor.CreateValue();
-            var variant = CreateLegacyStorageValue(values);
+            Variant variant = CreateLegacyStorageValue(values);
             Type elementType = descriptor.ValueType.GetGenericArguments()[0] ?? descriptor.ValueType;
             MethodInfo method = typeof(Variant).GetMethod(nameof(Variant.TryGetArray))!
                 .MakeGenericMethod(elementType);

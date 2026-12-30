@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var view = new FreshnessProtectedKeyValueStore(payload, CreateAuthority(storage, BeforeCommit), protector,
                 Guid.NewGuid(), Guid.NewGuid());
             await view.EnrollAsync().ConfigureAwait(false);
-            Uuid group = Uuid.NewUuid();
+            var group = Uuid.NewUuid();
             await using var a = new SharedStoreLeaseElection(view, "lease/events", "a", ["a", "b"],
                 TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(2), leaseClock);
             await using var b = new SharedStoreLeaseElection(view, "lease/events", "b", ["a", "b"],
@@ -54,8 +54,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await using ServiceProvider scopeA = CreateScope(view, a, serviceA, group, telemetry, mode);
             await using ServiceProvider scopeB = CreateScope(view, b, serviceB, group, telemetry, mode);
             var policy = (Source)scopeB.GetRequiredService<IReplicatedEventSource>();
-            var writer = scopeA.GetRequiredService<ReplicatedEventFeed>();
-            var standby = scopeB.GetRequiredService<ReplicatedEventFeed>();
+            ReplicatedEventFeed writer = scopeA.GetRequiredService<ReplicatedEventFeed>();
+            ReplicatedEventFeed standby = scopeB.GetRequiredService<ReplicatedEventFeed>();
             IServerInternal serverA = CreateServer(telemetry);
             var audits = new List<AuditEventState>();
             IServerInternal serverB = CreateServer(telemetry, audits);
@@ -89,7 +89,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await writer.CatchUpAsync(true, default).ConfigureAwait(false);
             Assert.That(writer.IsReady, Is.True);
 
-            Uuid occurrence = Uuid.NewUuid();
+            var occurrence = Uuid.NewUuid();
             ByteString ordinary = await writer.PublishEventAsync(notifierA.NodeId, occurrence, 7).ConfigureAwait(false);
             Assert.That(await writer.PublishEventAsync(notifierA.NodeId, occurrence, 7).ConfigureAwait(false),
                 Is.EqualTo(ordinary));
@@ -104,7 +104,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var nativeEvent = new BaseEventState(null);
             nativeEvent.Initialize(serverA.DefaultSystemContext, notifierA, EventSeverity.High, nativeMessage);
             ByteString localId = nativeEvent.EventId!.Value;
-            Uuid nativeOccurrence = Uuid.NewUuid();
+            var nativeOccurrence = Uuid.NewUuid();
             EventPublishOptions publishing = writer.CreateNativeEventPublishOptions(_ => nativeOccurrence);
             await publishing.DispatchAsync!(notifierA, nativeEvent, default).ConfigureAwait(false);
             ByteString native = events[^1];
@@ -126,7 +126,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             draft.ReceiveTime!.Value = draft.Time.Value;
             draft.Message!.Value = new LocalizedText("native condition");
             draft.Retain!.Value = true;
-            Uuid conditionOccurrence = Uuid.NewUuid();
+            var conditionOccurrence = Uuid.NewUuid();
             ByteString current = await writer.PublishNativeConditionAsync(
                 conditionA.NodeId, branch, conditionOccurrence, draft).ConfigureAwait(false);
             Assert.That(await writer.PublishNativeConditionAsync(conditionA.NodeId, branch, conditionOccurrence, draft)

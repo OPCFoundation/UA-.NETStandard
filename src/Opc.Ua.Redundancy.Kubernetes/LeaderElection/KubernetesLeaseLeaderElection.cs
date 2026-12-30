@@ -658,5 +658,4 @@ namespace Opc.Ua.Redundancy.Kubernetes
             Exception exception,
             [NetworkAddress] string nodeId);
     }
-
 }

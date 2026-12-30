@@ -44,7 +44,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string linkContext = localContext
                 ? "\"@context\":{\"a\":{\"@id\":\"http://opcfoundation.org/UA/\",\"@prefix\":true}},"
                 : string.Empty;
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@context": { "a": "{{(localContext ? "urn:outer:" : WotVocabulary.OpcUaNamespace)}}" },
@@ -72,7 +72,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true)]
         public async Task ComponentSubtypesUseTheirDeclaredAncestryAndAbstractnessAsync(bool isAbstract)
         {
-            using WotDocument referenceType = WotDocument.Parse(WotTestData.Utf8(
+            using var referenceType = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:referenceType"],
@@ -83,7 +83,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "links": [{ "rel": "ua:HasSupertype", "href": "i=47" }]
                 }
                 """));
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": { "r": "urn:test:relations" },
@@ -186,7 +186,7 @@ namespace Opc.Ua.Types.Tests.Wot
             source.Items!.OfType<UAReferenceType>().Last().InverseName =
                 [new Export.LocalizedText { Value = "ConnectedTo" }];
             var resolver = WotDocumentNodeResolver.FromNodeSets([source]);
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink("pump:" + name, null)));
 
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter.ToNodeSetResultAsync(
@@ -731,7 +731,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string? extra,
             StubReferenceTypeResolver resolver)
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink(rel, extra)));
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -751,7 +751,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string? extra,
             StubReferenceTypeResolver resolver)
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(ThingModelWithLink(rel, extra)));
             WotConversionResult<UANodeSet> result = await WotNodeSetConverter
                 .ToNodeSetResultAsync(document, null, null, null, resolver)
@@ -790,14 +790,27 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"," +
-                "\"valve\":\"" + ValveNamespace + "\"}]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"," +
+                "\"valve\":\"" +
+                ValveNamespace +
+                "\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"PumpType\"," +
-                "\"uav:browseName\":\"nsu=" + PumpNamespace + ";PumpType\"," +
-                "\"uav:id\":\"nsu=" + PumpNamespace + ";i=1001\"," +
-                "\"links\":[{\"rel\":\"" + rel + "\",\"href\":\"" + LinkTarget + "\"" +
-                (extra is null ? ",\"uav:refName\":\"Material\"" : "," + extra) + "}]}";
+                "\"uav:browseName\":\"nsu=" +
+                PumpNamespace +
+                ";PumpType\"," +
+                "\"uav:id\":\"nsu=" +
+                PumpNamespace +
+                ";i=1001\"," +
+                "\"links\":[{\"rel\":\"" +
+                rel +
+                "\",\"href\":\"" +
+                LinkTarget +
+                "\"" +
+                (extra is null ? ",\"uav:refName\":\"Material\"" : "," + extra) +
+                "}]}";
         }
 
         /// <summary>

@@ -79,8 +79,17 @@ namespace Opc.Ua.GMS.Contracts
         /// <summary>
         /// All implemented GMS observation surfaces; each still requires an explicit provider observation.
         /// </summary>
-        All = Identification | Sensors | DynamicSensors | Loading | ToolMonitoring | Accessories |
-            AdditionalSensors | Calibration | Production | DynamicProduction | SensorWarnings
+        All = Identification |
+            Sensors |
+            DynamicSensors |
+            Loading |
+            ToolMonitoring |
+            Accessories |
+            AdditionalSensors |
+            Calibration |
+            Production |
+            DynamicProduction |
+            SensorWarnings
     }
 
     /// <summary>

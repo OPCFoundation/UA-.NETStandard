@@ -32,7 +32,7 @@ namespace Opc.Ua.Server.Tests.Location
             {
                 await AssertMissing(provider);
                 Assert.That(pending.IsCompleted, Is.False);
-                GeoLocationSample expected = GeoLocationSample.Good(
+                var expected = GeoLocationSample.Good(
                     new GeoPosition(48, 8), new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc));
                 provider.Update("new", expected);
                 Assert.That(await pending.ConfigureAwait(false), Is.True);
@@ -82,7 +82,7 @@ namespace Opc.Ua.Server.Tests.Location
                     await provider.ReadAsync("new").ConfigureAwait(false));
                 Assert.That(actual, Is.SameAs(failure));
 
-                GeoLocationSample expected = GeoLocationSample.Unavailable(StatusCodes.BadNoDataAvailable);
+                var expected = GeoLocationSample.Unavailable(StatusCodes.BadNoDataAvailable);
                 provider.Update("new", expected);
                 Assert.That(await provider.ReadAsync("new").ConfigureAwait(false), Is.EqualTo(expected));
                 if (watchFirst)

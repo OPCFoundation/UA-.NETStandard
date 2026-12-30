@@ -300,7 +300,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 }
             };
 
-            var message = InvokePrivate<JsonDiscoveryMessage>(
+            JsonDiscoveryMessage message = InvokePrivate<JsonDiscoveryMessage>(
                 connection,
                 "ConvertDiscoveryMessageForTransport",
                 response);
@@ -341,7 +341,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 SequenceNumber = 5
             };
 
-            var message = InvokePrivate<JsonDiscoveryMessage>(
+            JsonDiscoveryMessage message = InvokePrivate<JsonDiscoveryMessage>(
                 connection,
                 "ConvertDiscoveryMessageForTransport",
                 response);
@@ -391,7 +391,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
                 SequenceNumber = 5
             };
 
-            var message = InvokePrivate<JsonMetaDataMessage>(
+            JsonMetaDataMessage message = InvokePrivate<JsonMetaDataMessage>(
                 connection,
                 "ConvertDiscoveryMessageForTransport",
                 response);
@@ -470,7 +470,7 @@ namespace Opc.Ua.PubSub.Tests.Connections
         public async Task SecuredWriterUsesReservedNoncesAcrossTakeoverAsync(int maximumFrameSize)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            PublisherId publisher = PublisherId.FromUInt16(11);
+            var publisher = PublisherId.FromUInt16(11);
             var groupConfig = new WriterGroupDataType { Name = "secured-writer", WriterGroupId = 7 };
             const string component = "pubsub:writergroup:private-tests:secured-writer";
             using var ring = new PubSubSecurityKeyRing("test-group");

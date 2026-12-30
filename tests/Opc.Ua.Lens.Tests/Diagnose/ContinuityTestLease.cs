@@ -20,28 +20,32 @@ using MonitoredItemOptions = Opc.Ua.Client.Subscriptions.MonitoredItems.Monitore
 using SubscriptionOptions = Opc.Ua.Client.Subscriptions.SubscriptionOptions;
 using SubscriptionState = Opc.Ua.Client.Subscriptions.SubscriptionState;
 
-namespace UaLens.Tests.Diagnose;
-
-internal sealed class ContinuityTestLease : IContinuitySessionLease
+namespace UaLens.Tests.Diagnose
 {
-    public ContinuityTestLease(ContinuityStackTestContext context)
+    internal sealed class ContinuityTestLease : IContinuitySessionLease
     {
-        m_context = context;
+        public ContinuityTestLease(ContinuityStackTestContext context)
+        {
+            m_context = context;
+        }
+
+        public ISession Session => m_context.Session.Object;
+
+        public List<bool> RetainOnClose { get; } = new();
+
+        public Task CloseAsync(bool retainSubscriptions, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            RetainOnClose.Add(retainSubscriptions);
+            m_context.Connected = false;
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        private readonly ContinuityStackTestContext m_context;
     }
-
-    public ISession Session => m_context.Session.Object;
-
-    public List<bool> RetainOnClose { get; } = new();
-
-    public Task CloseAsync(bool retainSubscriptions, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        RetainOnClose.Add(retainSubscriptions);
-        m_context.Connected = false;
-        return Task.CompletedTask;
-    }
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-    private readonly ContinuityStackTestContext m_context;
 }

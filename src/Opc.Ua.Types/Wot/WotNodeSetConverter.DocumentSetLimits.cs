@@ -44,7 +44,7 @@ namespace Opc.Ua.Wot
                 }
                 try
                 {
-                    using JsonDocument parsed = JsonDocument.Parse(
+                    using var parsed = JsonDocument.Parse(
                         entry.Document.Utf8Json,
                         new JsonDocumentOptions { MaxDepth = options.MaxJsonDepth });
                 }

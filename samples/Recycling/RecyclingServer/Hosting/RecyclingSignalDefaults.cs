@@ -88,13 +88,21 @@ namespace Opc.Ua.Recycling
                     throw new ArgumentException("Synthetic signal coefficients must be finite and positive.");
                 }
             }
-            if (!double.IsFinite(RunningMotorLoadPct) || RunningMotorLoadPct is < 0 or > 100 ||
-                BeltSpeedMps > 100 || FlakeSizeMm > 1000 || PelletSizeMm > 1000 || MeltPressureBar > 1000 ||
+            if (!double.IsFinite(RunningMotorLoadPct) ||
+                RunningMotorLoadPct is < 0 or > 100 ||
+                BeltSpeedMps > 100 ||
+                FlakeSizeMm > 1000 ||
+                PelletSizeMm > 1000 ||
+                MeltPressureBar > 1000 ||
                 CleanFilterPressureBar + LoadedFilterPressureBar > 1000 ||
-                !double.IsFinite(AmbientTemperatureC) || AmbientTemperatureC is < -50 or > 100 ||
-                !double.IsFinite(BathTemperatureC) || BathTemperatureC < AmbientTemperatureC ||
-                BathTemperatureC > 100 || !double.IsFinite(MeltTemperatureC) ||
-                MeltTemperatureC < BathTemperatureC || MeltTemperatureC > 400)
+                !double.IsFinite(AmbientTemperatureC) ||
+                AmbientTemperatureC is < -50 or > 100 ||
+                !double.IsFinite(BathTemperatureC) ||
+                BathTemperatureC < AmbientTemperatureC ||
+                BathTemperatureC > 100 ||
+                !double.IsFinite(MeltTemperatureC) ||
+                MeltTemperatureC < BathTemperatureC ||
+                MeltTemperatureC > 400)
             {
                 throw new ArgumentException("Invalid synthetic load or temperature coefficients.");
             }

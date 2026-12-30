@@ -286,6 +286,9 @@ namespace Opc.Ua
         /// Determines whether the certificate is an X.509 version 3
         /// certificate, the only version OPC 10000-6 §6.2.2 permits.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="certificate"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static bool IsX509Version3(Certificate certificate)
         {
             if (certificate == null)

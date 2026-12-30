@@ -532,7 +532,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument readable = WithoutPreservation(document);
             UANodeSet restored = WotNodeSetConverter.ToNodeSet(readable);
             foreach (UANode node in restored.Items!.Where(node => node is UAMethod ||
-                node is UAObjectType && node.NodeId != "ns=1;i=2000"))
+                (node is UAObjectType && node.NodeId != "ns=1;i=2000")))
             {
                 Assert.That(node.DisplayName!.Single().Locale, Is.EqualTo(rootLocale ?? string.Empty));
                 Assert.That(node.Description!.Single().Locale, Is.EqualTo(descriptionLocale ?? string.Empty));

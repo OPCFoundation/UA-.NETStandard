@@ -58,6 +58,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Attaches only after the factory has initialized the model and restricted its event permissions.
         /// A second live host cannot replace the first host's reporter.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reporter"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void Attach(IDeviceRegistrarAuditReporter reporter)
         {
             if (reporter == null)
@@ -77,6 +80,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Removes only the reporter owned by the shutting-down model; a stale owner cannot detach another host.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reporter"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void Detach(IDeviceRegistrarAuditReporter reporter)
         {
             if (reporter == null)

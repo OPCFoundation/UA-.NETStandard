@@ -39,7 +39,7 @@ namespace MachineToolSample.Server
             Console.CancelKeyPress += Cancel;
             try
             {
-                ServerOptions options = ServerOptions.Parse(ArrayOf.Wrapped(args));
+                var options = ServerOptions.Parse(ArrayOf.Wrapped(args));
                 if (options.CancelAfterMilliseconds.HasValue)
                 {
                     cancelled.CancelAfter(options.CancelAfterMilliseconds.Value);

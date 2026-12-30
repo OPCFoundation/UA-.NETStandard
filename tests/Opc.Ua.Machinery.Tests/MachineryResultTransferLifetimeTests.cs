@@ -35,8 +35,8 @@ namespace Opc.Ua.Machinery.Tests
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
             GeneratedFile file = await harness.GenerateAsync(harness.FirstContext);
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             harness.Manager.RemovingFile = async _ =>
             {
                 entered.TrySetResult(true);
@@ -160,7 +160,7 @@ namespace Opc.Ua.Machinery.Tests
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
             using var cancellation = new CancellationTokenSource();
-            var entered = Signal();
+            TaskCompletionSource<bool> entered = Signal();
             var release = new TaskCompletionSource<MachineryResult?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationToken providerToken = default;
@@ -221,7 +221,7 @@ namespace Opc.Ua.Machinery.Tests
         {
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
-            var entered = Signal();
+            TaskCompletionSource<bool> entered = Signal();
             harness.Store.Setup(value => value.GetResultByIdAsync("result", It.IsAny<CancellationToken>()))
                 .Returns((string _, CancellationToken token) => new ValueTask<MachineryResult?>(ReadAsync(token)));
             Task<GeneratedFile> pending = harness.GenerateAsync(harness.FirstContext);
@@ -253,8 +253,8 @@ namespace Opc.Ua.Machinery.Tests
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
             using var cancellation = new CancellationTokenSource();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             NodeId staged = default;
             CancellationToken registrationToken = default;
             harness.Manager.RegisteredFile = async (file, token) =>
@@ -309,8 +309,8 @@ namespace Opc.Ua.Machinery.Tests
         {
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             harness.Manager.RegisteringFile = async (_, _) =>
             {
                 entered.TrySetResult(true);
@@ -394,8 +394,8 @@ namespace Opc.Ua.Machinery.Tests
             await harness.InitializeAsync();
             GeneratedFile generated = await harness.GenerateAsync(harness.FirstContext);
             FileState file = harness.File(generated);
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             harness.Manager.RemovingFile = async _ =>
             {
                 entered.TrySetResult(true);
@@ -521,7 +521,7 @@ namespace Opc.Ua.Machinery.Tests
         {
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
-            var entered = Signal();
+            TaskCompletionSource<bool> entered = Signal();
             var release = new TaskCompletionSource<MachineryResult?>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             harness.Store.Setup(value => value.GetResultByIdAsync("result", It.IsAny<CancellationToken>()))
@@ -556,8 +556,8 @@ namespace Opc.Ua.Machinery.Tests
             await using var harness = new Harness(capacity: 1);
             await harness.InitializeAsync();
             GeneratedFile generated = await harness.GenerateAsync(harness.FirstContext);
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             harness.Manager.RemovingFile = async _ =>
             {
                 entered.TrySetResult(true);
@@ -916,7 +916,10 @@ namespace Opc.Ua.Machinery.Tests
         private sealed class ManualTimeProvider : TimeProvider
         {
             /// <inheritdoc/>
-            public override DateTimeOffset GetUtcNow() => m_now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return m_now;
+            }
 
             /// <summary>
             /// Advances the transfer inactivity clock.

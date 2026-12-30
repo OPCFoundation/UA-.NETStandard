@@ -332,27 +332,32 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates a minimal explicit single-tool observation without optional fabricated values.
         /// </summary>
-        internal static MachineToolTool Tool(string key, uint identifier) => new()
+        internal static MachineToolTool Tool(string key, uint identifier)
         {
-            Key = key,
-            Name = key,
-            Control = new MachineToolToolControl(identifier, ToolManagement.NumberBased, false,
+            return new()
+            {
+                Key = key,
+                Name = key,
+                Control = new MachineToolToolControl(identifier, ToolManagement.NumberBased, false,
                 ToolLocked.CapabilityUnavailable),
-            Sample = new MachineToolSampleInfo(
+                Sample = new MachineToolSampleInfo(
                 new DateTime(2026, 4, 5, 6, 7, 8, DateTimeKind.Utc), StatusCodes.UncertainLastUsableValue)
-        };
+            };
+        }
 
         /// <summary>
         /// Creates a common public builder with an explicit provider and required nameplate.
         /// </summary>
         internal static MachineToolBuilder<MachineToolState> Builder(
-            MachineToolRuntimeFixture fixture, IMachineToolProvider provider, string name) =>
-            fixture.Context.AddMachineTool(name).WithProvider(provider).WithIdentification(identity =>
+            MachineToolRuntimeFixture fixture, IMachineToolProvider provider, string name)
+        {
+            return fixture.Context.AddMachineTool(name).WithProvider(provider).WithIdentification(identity =>
             {
                 identity.Manufacturer = new LocalizedText("Equipment lifetime tests");
                 identity.SerialNumber = name;
                 identity.ProductInstanceUri = "urn:equipment-tests:" + name;
             });
+        }
     }
 
     /// <summary>
@@ -483,8 +488,7 @@ namespace Opc.Ua.MachineTool.Tests
             };
             var items = new List<MonitoredItemCreateRequest>
             {
-                    new MonitoredItemCreateRequest
-                    {
+                    new() {
                         ItemToMonitor = new ReadValueId { NodeId = list, AttributeId = Attributes.EventNotifier },
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = new MonitoringParameters
@@ -493,8 +497,7 @@ namespace Opc.Ua.MachineTool.Tests
                             Filter = new ExtensionObject(filter)
                         }
                     },
-                    new MonitoredItemCreateRequest
-                    {
+                    new() {
                         ItemToMonitor = new ReadValueId { NodeId = variable, AttributeId = Attributes.Value },
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = new MonitoringParameters
@@ -511,7 +514,10 @@ namespace Opc.Ua.MachineTool.Tests
                     MonitoringMode = MonitoringMode.Reporting,
                     RequestedParameters = new MonitoringParameters
                     {
-                        ClientHandle = 3, QueueSize = 100, DiscardOldest = true, Filter = new ExtensionObject(filter)
+                        ClientHandle = 3,
+                        QueueSize = 100,
+                        DiscardOldest = true,
+                        Filter = new ExtensionObject(filter)
                     }
                 });
             }

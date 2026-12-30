@@ -27,7 +27,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             ServiceMessageContext context = CreateContext();
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
 
             Assert.Throws<ObjectDisposedException>(() => encoder.WriteUInt32(null, 1));
             Assert.That(stream.Length, Is.Zero);
@@ -39,7 +39,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             ServiceMessageContext context = CreateContext();
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
 
             encoder.BeginMessage(context);
             encoder.WriteUInt32(null, 7);
@@ -57,7 +57,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             ServiceMessageContext context = CreateContext();
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
 
             encoder.BeginMessage(context);
 
@@ -81,7 +81,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             ServiceMessageContext second = CreateContext();
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, first);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, first);
 
             encoder.BeginMessage(first);
             Assert.That(encoder.Context, Is.SameAs(first));
@@ -100,7 +100,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             context.NamespaceUris.Append("urn:b");
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
             var nodeId = new NodeId(5u, 1);
 
             // the first message writes with a table that lists the two namespaces the
@@ -130,7 +130,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             ReadRequest request = CreateReadRequest(3);
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
             byte[] expected = Encode(context, e => e.EncodeMessage(request, request.TypeId));
 
             for (int ii = 0; ii < 3; ii++)
@@ -151,7 +151,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             context.MaxStringLength = 4;
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, Encoding.UTF8, true);
-            BinaryEncoder encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
+            var encoder = BinaryEncoder.CreateMessageEncoder(writer, context);
 
             encoder.BeginMessage(context);
             Assert.Throws<ServiceResultException>(() => encoder.WriteString(null, "too long"));
@@ -325,7 +325,7 @@ namespace Opc.Ua.Core.Encoders.Tests
             var buffers = new BufferCollection(1) { new ArraySegment<byte>(new byte[4]) };
 
             BufferCollection.Recycle(buffers);
-            BufferCollection rented = BufferCollection.RentForMessage();
+            var rented = BufferCollection.RentForMessage();
 
             Assert.That(rented, Is.Empty);
         }

@@ -303,31 +303,39 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates explicit, deterministic identities for this test family.
         /// </summary>
-        internal static MachineToolJobSourceDescriptor Descriptor(string id = "Job-1") => new()
+        internal static MachineToolJobSourceDescriptor Descriptor(string id = "Job-1")
         {
-            JobOrderId = id,
-            WorkMasterId = "WM-1",
-            ProgramName = "SUPPLIED.NC",
-            CustomerOrderIdentifier = "Customer-1",
-            OrderIdentifier = "Order-1"
-        };
+            return new()
+            {
+                JobOrderId = id,
+                WorkMasterId = "WM-1",
+                ProgramName = "SUPPLIED.NC",
+                CustomerOrderIdentifier = "Customer-1",
+                OrderIdentifier = "Order-1"
+            };
+        }
 
         /// <summary>
         /// Creates a source configuration with one declared job.
         /// </summary>
-        internal static MachineToolJobSourceOptions Options(MachineToolJobSourceDescriptor? descriptor = null) =>
-            new() { Jobs = [descriptor ?? Descriptor()] };
+        internal static MachineToolJobSourceOptions Options(MachineToolJobSourceDescriptor? descriptor = null)
+        {
+            return new() { Jobs = [descriptor ?? Descriptor()] };
+        }
 
         /// <summary>
         /// Creates an actual generated order with an explicit work-master reference.
         /// </summary>
-        internal static V2.ISA95JobOrderDataType Order(string id = "Job-1") => new()
+        internal static V2.ISA95JobOrderDataType Order(string id = "Job-1")
         {
-            EncodingMask = (uint)(V2.ISA95JobOrderDataTypeFields.WorkMasterID |
+            return new()
+            {
+                EncodingMask = (uint)(V2.ISA95JobOrderDataTypeFields.WorkMasterID |
                 V2.ISA95JobOrderDataTypeFields.Priority),
-            JobOrderID = id,
-            WorkMasterID = [new V2.ISA95WorkMasterDataType { ID = "WM-1" }]
-        };
+                JobOrderID = id,
+                WorkMasterID = [new V2.ISA95WorkMasterDataType { ID = "WM-1" }]
+            };
+        }
 
         /// <summary>
         /// Requires the actual standard success bit, not an enum ordinal or an empty bitmap.

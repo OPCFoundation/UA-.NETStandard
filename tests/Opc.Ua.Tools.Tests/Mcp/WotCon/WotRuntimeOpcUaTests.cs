@@ -287,8 +287,12 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             string ownerText = NodeId.ToExpandedNodeId(owner, remote.Context.NamespaceUris).ToString();
             string methodText = NodeId.ToExpandedNodeId(method, remote.Context.NamespaceUris).ToString();
             string resource = "object=" + ownerText + ";method=" + methodText;
-            string preflightResource = "object=" + ownerText +
-                ";browsePath=" + Uri.EscapeDataString("i=84") + "|" + Uri.EscapeDataString(
+            string preflightResource = "object=" +
+                ownerText +
+                ";browsePath=" +
+                Uri.EscapeDataString("i=84") +
+                "|" +
+                Uri.EscapeDataString(
                     "[[\"http://opcfoundation.org/UA/\",\"Method\",\"http://opcfoundation.org/UA/\"," +
                     "\"HierarchicalReferences\",false,true]]");
             await using var fixture = new WotRuntimeTestContext(options => options.NetworkRules =
@@ -360,8 +364,12 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             string grantedSteps = explicitReference
                 ? """[["urn:granted","Run","urn:references","Related",false,true]]"""
                 : """[["urn:granted","Run","http://opcfoundation.org/UA/","HierarchicalReferences",false,true]]""";
-            string pathResource = "object=" + ownerText + ";browsePath=" +
-                Uri.EscapeDataString("i=84") + "|" + Uri.EscapeDataString(grantedSteps);
+            string pathResource = "object=" +
+                ownerText +
+                ";browsePath=" +
+                Uri.EscapeDataString("i=84") +
+                "|" +
+                Uri.EscapeDataString(grantedSteps);
             await using var fixture = new WotRuntimeTestContext(options => options.NetworkRules =
                 [WotRuntimeTestContext.Rule(McpCapability.WotInvoke, ["Call"], [callResource, pathResource],
                     endpoint.Scheme, endpoint.IdnHost, endpoint.Port)], realExecutors: true);

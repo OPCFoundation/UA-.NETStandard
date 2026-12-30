@@ -195,7 +195,6 @@ namespace Opc.Ua.Server.Tests
 
             public Action CloseDuringPostCommit { get; set; } = null!;
 
-
             protected override AdditionalParametersType ActivateSessionProcessAdditionalParameters(
                 ISession session,
                 ExtensionObject additionalHeader)

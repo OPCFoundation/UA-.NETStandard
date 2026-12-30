@@ -133,9 +133,9 @@ namespace Opc.Ua.SourceGeneration
                         SourceGenerator.GenericError,
                         Location.None,
                         $"'{m_options.Mode}' is not a valid {SourceGenerator.Name}Mode. " +
-                            $"Use one of {StackGenerationType.Stack}, " +
-                            $"{StackGenerationType.Models}, {StackGenerationType.All} or " +
-                            $"{StackGenerationType.Client}."));
+                        $"Use one of {StackGenerationType.Stack}, " +
+                        $"{StackGenerationType.Models}, {StackGenerationType.All} or " +
+                        $"{StackGenerationType.Client}."));
                 return false;
             }
             return true;

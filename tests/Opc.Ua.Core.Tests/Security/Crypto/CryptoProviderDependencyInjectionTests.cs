@@ -28,7 +28,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
             services.AddOpcUa().AddCryptoProvider();
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetService<ICryptoProviderRegistry>();
+            ICryptoProviderRegistry? registry = provider.GetService<ICryptoProviderRegistry>();
 
             Assert.That(registry, Is.Not.Null);
             Assert.That(
@@ -49,7 +49,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
                 .For(CryptoPurpose.UserIdentityKey).Use(keyVault));
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetRequiredService<ICryptoProviderRegistry>();
+            ICryptoProviderRegistry registry = provider.GetRequiredService<ICryptoProviderRegistry>();
 
             foreach (CryptoProviderConfiguration configuration in
                 provider.GetServices<CryptoProviderConfiguration>())
@@ -83,7 +83,7 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
                 .AddCryptoProvider(crypto => crypto.For(CryptoPurpose.KeyAgreement).Use(second));
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetRequiredService<ICryptoProviderRegistry>();
+            ICryptoProviderRegistry registry = provider.GetRequiredService<ICryptoProviderRegistry>();
 
             foreach (CryptoProviderConfiguration configuration in
                 provider.GetServices<CryptoProviderConfiguration>())

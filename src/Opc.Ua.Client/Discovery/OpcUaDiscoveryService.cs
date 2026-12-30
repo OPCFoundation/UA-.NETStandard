@@ -68,8 +68,9 @@ namespace Opc.Ua.Client.Discovery
                     .ConfigureAwait(false);
             }
             ApplicationConfiguration configuration =
-                configurationFromProvider ?? m_options.Configuration ??
-                throw new InvalidOperationException("OpcUaClientOptions.Configuration is required.");
+                configurationFromProvider ??
+                m_options.Configuration ??
+                    throw new InvalidOperationException("OpcUaClientOptions.Configuration is required.");
             var endpointConfiguration = EndpointConfiguration.Create(configuration);
             return await DiscoveryClient.CreateAsync(
                 new Uri(discoveryUrl),

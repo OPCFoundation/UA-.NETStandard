@@ -6,38 +6,39 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Client;
 
-namespace UaLens.Capabilities;
-
-/// <summary>
-/// Stack/test seam for a bounded, read-only check. Implementations must honor cancellation
-/// and release server resources.
-/// </summary>
-internal interface ICapabilityProbe
-{
-    Task<CapabilityResult> ProbeAsync(
-        ISession session,
-        CapabilityRequest request,
-        CancellationToken cancellationToken);
-}
-
-/// <summary>
-/// Lazy primary-session evidence. Independent network runtimes own their own configuration and availability.
-/// </summary>
-internal interface ICapabilityService : IAsyncDisposable
+namespace UaLens.Capabilities
 {
     /// <summary>
-    /// Reads current evidence without network I/O. Unknown means that a check or a retry is needed.
+    /// Stack/test seam for a bounded, read-only check. Implementations must honor cancellation
+    /// and release server resources.
     /// </summary>
-    CapabilityResult GetCached(CapabilityRequest request);
+    internal interface ICapabilityProbe
+    {
+        Task<CapabilityResult> ProbeAsync(
+            ISession session,
+            CapabilityRequest request,
+            CancellationToken cancellationToken);
+    }
 
     /// <summary>
-    /// Checks on demand with bounded concurrency, duration and caching. Caller cancellation is propagated.
+    /// Lazy primary-session evidence. Independent network runtimes own their own configuration and availability.
     /// </summary>
-    Task<CapabilityResult> ProbeAsync(CapabilityRequest request, CancellationToken cancellationToken = default);
+    internal interface ICapabilityService : IAsyncDisposable
+    {
+        /// <summary>
+        /// Reads current evidence without network I/O. Unknown means that a check or a retry is needed.
+        /// </summary>
+        CapabilityResult GetCached(CapabilityRequest request);
 
-    /// <summary>
-    /// Invalidates metadata after a model-change notification or explicit refresh, including in-flight results.
-    /// Does not attach or release session resources.
-    /// </summary>
-    void Invalidate();
+        /// <summary>
+        /// Checks on demand with bounded concurrency, duration and caching. Caller cancellation is propagated.
+        /// </summary>
+        Task<CapabilityResult> ProbeAsync(CapabilityRequest request, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// Invalidates metadata after a model-change notification or explicit refresh, including in-flight results.
+        /// Does not attach or release session resources.
+        /// </summary>
+        void Invalidate();
+    }
 }

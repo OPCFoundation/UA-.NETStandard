@@ -563,7 +563,7 @@ namespace Opc.Ua.WotCon.Tests
                 """;
             if (modify is not null)
             {
-                XDocument edited = XDocument.Parse(xml);
+                var edited = XDocument.Parse(xml);
                 modify(edited);
                 xml = edited.ToString(SaveOptions.DisableFormatting);
             }
@@ -695,7 +695,7 @@ namespace Opc.Ua.WotCon.Tests
                         }
                     }], default);
                 Assert.That(paths.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-                NodeId id = ExpandedNodeId.ToNodeId(paths.Results[0].Targets[0].TargetId, Session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(paths.Results[0].Targets[0].TargetId, Session.NamespaceUris);
                 DataValue value = (await ReadAttributesAsync(id, [Attributes.Value]))[0];
                 Assert.That(value.WrappedValue.TryGetStructure(out ArrayOf<Argument> arguments), Is.True);
                 return arguments;
@@ -949,7 +949,10 @@ namespace Opc.Ua.WotCon.Tests
             /// Delegates <c>CanHandle</c> to the <c>SimulatedWotAssetProviderFactory</c> test collaborator.
             /// </summary>
             /// <param name="thingDescription">The thing description.</param>
-            public bool CanHandle(ThingDescription thingDescription) => m_inner.CanHandle(thingDescription);
+            public bool CanHandle(ThingDescription thingDescription)
+            {
+                return m_inner.CanHandle(thingDescription);
+            }
 
             /// <summary>
             /// Counts the connection and connects through the inner provider.
@@ -999,6 +1002,7 @@ namespace Opc.Ua.WotCon.Tests
         }
 
         private const string ModelUri = "urn:test:r42-admission";
+
         private const string s_model = """
             <?xml version="1.0" encoding="utf-8"?>
             <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">

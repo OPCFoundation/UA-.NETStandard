@@ -209,11 +209,13 @@ namespace Opc.Ua.Client.Tests
         }
 
         private const string kNamespace = "urn:test:result-method";
+
         private static readonly StatusCode[] s_methodStatuses =
         [
             StatusCodes.Good, StatusCodes.GoodResultsMayBeIncomplete, StatusCodes.Uncertain,
             StatusCodes.BadMethodInvalid, StatusCodes.BadInvalidArgument
         ];
+
         private ServiceMessageContext m_context = null!;
         private Mock<ISessionClient> m_session = null!;
         private ResultProxy m_client = null!;

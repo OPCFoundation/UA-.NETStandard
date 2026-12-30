@@ -137,7 +137,7 @@ namespace IntentViewerClient
                 using var certificate = Certificate.FromRawData(description.ServerCertificate);
                 configuration.CertificateManager.ValidateDomains(certificate, endpoint, serverValidation: true);
             }
-            var builder = new ManagedSessionBuilder(configuration, telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(configuration, telemetry)
                 .UseEndpoint(endpoint)
                 .WithCheckDomain(true)
                 .WithSessionName("IntentViewerClient")

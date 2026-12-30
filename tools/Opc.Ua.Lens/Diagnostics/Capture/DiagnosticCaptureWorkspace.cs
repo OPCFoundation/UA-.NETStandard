@@ -283,7 +283,7 @@ namespace UaLens.Diagnostics.Capture
                     FileOptions.Asynchronous | FileOptions.SequentialScan);
                 await using (source.ConfigureAwait(false))
                 {
-                    ByteString digest = ByteString.From(await SHA256.HashDataAsync(source, cancellationToken)
+                    var digest = ByteString.From(await SHA256.HashDataAsync(source, cancellationToken)
                         .ConfigureAwait(false));
                     RequireCurrent();
                     if (Convert.ToHexString(digest.Span) != Snapshot().Sha256)
@@ -351,7 +351,7 @@ namespace UaLens.Diagnostics.Capture
                     SetPhase(DiagnosticCapturePhase.Recording,
                         "Recording bounded packet payloads. No decryption keys are collected.");
                     started.TrySetResult();
-                    Task duration = Task.Delay(TimeSpan.FromSeconds(limits.DurationSeconds), m_clock, token);
+                    var duration = Task.Delay(TimeSpan.FromSeconds(limits.DurationSeconds), m_clock, token);
                     Task stopped = await Task.WhenAny(duration, run.Budget.Reached).ConfigureAwait(false);
                     await stopped.ConfigureAwait(false);
                 }
@@ -477,7 +477,9 @@ namespace UaLens.Diagnostics.Capture
             {
                 await replay.StartAsync(new StartCaptureRequest
                 {
-                    Source = CaptureSourceKind.Replay, PcapFilePath = path, RequireCompleteReplay = true
+                    Source = CaptureSourceKind.Replay,
+                    PcapFilePath = path,
+                    RequireCompleteReplay = true
                 }, token).ConfigureAwait(false);
                 await foreach (CaptureFrame frame in replay.ReadCapturedFramesAsync(limits.MaxFrames + 1L, token)
                     .ConfigureAwait(false))
@@ -626,7 +628,9 @@ namespace UaLens.Diagnostics.Capture
         {
             return DiagnosticCaptureSnapshot.Empty with
             {
-                Id = Guid.NewGuid(), Kind = kind, Phase = DiagnosticCapturePhase.Starting,
+                Id = Guid.NewGuid(),
+                Kind = kind,
+                Phase = DiagnosticCapturePhase.Starting,
                 Status = "Starting the explicitly authorized recording or offline replay."
             };
         }

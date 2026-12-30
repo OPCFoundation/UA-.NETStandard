@@ -404,8 +404,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// A member the type adds is a field of that type, with the DataType,
         /// rank, dimensions and ModellingRule the schema states.
         /// </summary>
-        /// <param name="modellingRule">The modelling rule used by this test case.</param>
         /// <param name="required">The required flag for this test case.</param>
+        /// <param name="modellingRule">The modelling rule used by this test case.</param>
         [TestCase(true, "i=78")]
         [TestCase(false, "i=80")]
         public void AFieldTheTypeAddsIsMaterialized(bool required, string modellingRule)
@@ -1209,6 +1209,11 @@ namespace Opc.Ua.Types.Tests.Wot
         /// </summary>
         private sealed class ExampleResolver : IWotThingResolver
         {
+            /// <summary>
+            /// Resolves a referenced Thing from the named JSON-LD example.
+            /// </summary>
+            /// <param name="reference">The reference identifying the example.</param>
+            /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveThingAsync(
                 string reference,

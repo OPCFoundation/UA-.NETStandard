@@ -258,6 +258,7 @@ namespace Opc.Ua.WotCon.Bindings
 
             private readonly Dictionary<string, Node> m_members =
                 new(StringComparer.Ordinal);
+
             private bool m_hasValue;
             private DataValue m_value = new();
         }

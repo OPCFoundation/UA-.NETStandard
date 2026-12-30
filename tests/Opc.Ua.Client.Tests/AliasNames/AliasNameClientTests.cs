@@ -294,8 +294,8 @@ namespace Opc.Ua.Client.Tests.AliasNames
         public async Task EnumerateSubCategoriesReleasesOnlyTheCurrentPageOnEarlyExitAsync()
         {
             var harness = AliasNameSessionHarness.Create();
-            ByteString first = ByteString.From(1);
-            ByteString second = ByteString.From(2);
+            var first = ByteString.From(1);
+            var second = ByteString.From(2);
             harness.BrowseHandler = _ => new BrowseResult { ContinuationPoint = first };
             harness.BrowseNextHandler = point => point == first
                 ? new BrowseResult

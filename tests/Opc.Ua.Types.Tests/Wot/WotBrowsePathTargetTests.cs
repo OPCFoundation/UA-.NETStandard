@@ -296,7 +296,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 new JsonObject { ["1"] = "urn:form" };
             using WotDocument document = Parse(root);
 
-            WotBrowsePathTarget? target = WotBrowsePathTarget.FromForm(
+            var target = WotBrowsePathTarget.FromForm(
                 document, FormPointer, allowNumericNamespacePrefixes: true);
 
             Assert.That(target, Is.Not.Null);
@@ -315,7 +315,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 new JsonObject { ["p"] = "urn:pump" };
             using WotDocument document = Parse(root);
 
-            WotBrowsePathTarget? target =
+            var target =
                 WotBrowsePathTarget.FromForm(document, FormPointer);
 
             Assert.That(target, Is.Not.Null);
@@ -350,7 +350,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 new JsonObject { ["p"] = "urn:pump" };
             using WotDocument document = Parse(root);
 
-            WotBrowsePathTarget? target =
+            var target =
                 WotBrowsePathTarget.FromForm(document, FormPointer);
 
             Assert.That(target, Is.Not.Null);

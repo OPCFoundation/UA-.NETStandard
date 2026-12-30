@@ -175,8 +175,9 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             int number)
         {
             return list.FindChild(fixture.Manager.SystemContext,
-                new QualifiedName("Material_" + number.ToString("D3",
-                    System.Globalization.CultureInfo.InvariantCulture),
+                new QualifiedName("Material_" +
+                    number.ToString("D3",
+                        System.Globalization.CultureInfo.InvariantCulture),
                     list.NodeId.NamespaceIndex)) as MaterialState ??
                 throw new InvalidOperationException("The native material was not published.");
         }

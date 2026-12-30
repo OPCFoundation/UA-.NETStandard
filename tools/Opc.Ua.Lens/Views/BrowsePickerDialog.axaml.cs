@@ -86,12 +86,12 @@ internal sealed partial class BrowsePickerDialog : Window
         InitializeComponent();
         Title = options.Title;
 
-        var tree = this.RequiredControl<TreeView>("Tree");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var header = this.RequiredControl<TextBlock>("HeaderLabel");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var flatten = this.RequiredControl<Button>("FlattenButton");
+        TreeView tree = this.RequiredControl<TreeView>("Tree");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        TextBlock header = this.RequiredControl<TextBlock>("HeaderLabel");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        Button flatten = this.RequiredControl<Button>("FlattenButton");
 
         header.Text = options.Header ?? $"Pick a node under {options.Root}.";
 
@@ -165,8 +165,7 @@ internal sealed partial class BrowsePickerDialog : Window
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = parent.NodeId,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = m_options.ReferenceTypeId ?? ReferenceTypeIds.HierarchicalReferences,
@@ -191,13 +190,13 @@ internal sealed partial class BrowsePickerDialog : Window
             }
             foreach (ReferenceDescription r in refs)
             {
-                NodeId childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
+                var childId = ExpandedNodeId.ToNodeId(r.NodeId, m_options.Session.NamespaceUris);
                 if (childId.IsNull)
                 {
                     continue;
                 }
-                bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified
-                    || (m_options.AcceptedClasses & r.NodeClass) != 0;
+                bool classMatches = m_options.AcceptedClasses == NodeClass.Unspecified ||
+                    (m_options.AcceptedClasses & r.NodeClass) != 0;
                 string display = r.DisplayName.IsNull
                     ? r.BrowseName.Name ?? childId.ToString()
                     : r.DisplayName.Text ?? childId.ToString();
@@ -221,7 +220,7 @@ internal sealed partial class BrowsePickerDialog : Window
         catch (Exception ex)
         {
             // Surface in status; tree just shows no children.
-            var status = this.RequiredControl<TextBlock>("StatusLabel");
+            TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
             status.Text = $"Browse failed: {ex.Message}";
         }
     }

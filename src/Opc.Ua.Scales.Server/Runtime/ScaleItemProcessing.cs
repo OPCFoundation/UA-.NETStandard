@@ -231,6 +231,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="report">The completed acquisition.</param>
         /// <param name="cancellationToken">Cancels before committing the report.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="report"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ReportAsync(
             ScaleItemReport report,
             CancellationToken cancellationToken = default)
@@ -278,19 +281,25 @@ namespace Opc.Ua.Scales.Server.Runtime
             {
                 return ServiceResult.Create(StatusCodes.BadNotSupported, "Only a price labeler publishes prices.");
             }
-            if (price == null && m_calculator != null && currency != null &&
+            if (price == null &&
+                m_calculator != null &&
+                currency != null &&
                 ScaleItemPublisher.ValidCurrency(currency) &&
                 ScaleItemPublisher.TryNumber(unitPrice, out double configured) &&
-                configured >= 0 && configured < (double)decimal.MaxValue)
+                configured >= 0 &&
+                configured < (double)decimal.MaxValue)
             {
                 price = await m_calculator.CalculateAsync(
                     new ScalePriceRequest(ScaleItemPublisher.CopyReport(normalized),
                         (decimal)configured, ScaleItemPublisher.CopyCurrency(currency)),
                     cancellationToken).ConfigureAwait(false);
             }
-            if (price != null && (!ScaleItemPublisher.ValidCurrency(price.Currency) ||
-                price.Amount < 0 || (currency != null && ScaleItemPublisher.ValidCurrency(currency) &&
-                    !ScaleItemPublisher.SameCurrency(currency, price.Currency))))
+            if (price != null &&
+                (!ScaleItemPublisher.ValidCurrency(price.Currency) ||
+                    price.Amount < 0 ||
+                (currency != null &&
+                    ScaleItemPublisher.ValidCurrency(currency) &&
+                        !ScaleItemPublisher.SameCurrency(currency, price.Currency))))
             {
                 return ServiceResult.Create(StatusCodes.BadInvalidArgument, "The item price or currency is incompatible.");
             }
@@ -327,11 +336,11 @@ namespace Opc.Ua.Scales.Server.Runtime
                         if (product is AutomaticWeightPriceLabelerProductState labeler &&
                             ((labeler.UnitPrice is { } currentPrice ? currentPrice.WrappedValue : Variant.Null) !=
                                 unitPrice ||
-                            !ScaleItemPublisher.SameOptionalCurrency(
-                                currency,
-                                ScaleItemPublisher.CurrencyOf(
-                                    m_owner.Services.Context,
-                                    labeler.UnitPrice))))
+                                !ScaleItemPublisher.SameOptionalCurrency(
+                                    currency,
+                                    ScaleItemPublisher.CurrencyOf(
+                                        m_owner.Services.Context,
+                                        labeler.UnitPrice))))
                         {
                             return ServiceResult.Create(
                                 StatusCodes.BadInvalidState,
@@ -430,13 +439,15 @@ namespace Opc.Ua.Scales.Server.Runtime
                 }
                 EUInformation? lowerUnit = ScaleValues.UnitsOf(m_owner.Services.Context, zone.LowerLimit);
                 EUInformation? upperUnit = ScaleValues.UnitsOf(m_owner.Services.Context, zone.UpperLimit);
-                if (!ScaleUnits.SameUnit(lowerUnit, upperUnit) || lowerUnit == null ||
+                if (!ScaleUnits.SameUnit(lowerUnit, upperUnit) ||
+                    lowerUnit == null ||
                     !ScaleItemPublisher.TryNumber(
                         zone.LowerLimit is { } lowerLimit ? lowerLimit.WrappedValue : Variant.Null, out double lower) ||
                     !ScaleItemPublisher.TryNumber(
                         zone.UpperLimit is { } upperLimit ? upperLimit.WrappedValue : Variant.Null, out double upper) ||
                     !ScaleUnits.TryConvertMass(lower, lowerUnit, m_owner.Unit, out lower) ||
-                    !ScaleUnits.TryConvertMass(upper, upperUnit, m_owner.Unit, out upper) || !(lower < upper))
+                    !ScaleUnits.TryConvertMass(upper, upperUnit, m_owner.Unit, out upper) ||
+                    !(lower < upper))
                 {
                     return ServiceResult.Create(StatusCodes.BadConfigurationError, "A zone has incompatible limits.");
                 }
@@ -451,7 +462,8 @@ namespace Opc.Ua.Scales.Server.Runtime
             }
             foreach ((ZoneState zone, double lower, double upper) in ranges)
             {
-                if (net >= lower && net <= upper &&
+                if (net >= lower &&
+                    net <= upper &&
                     (selected == null || net == lower))
                 {
                     selected = zone;
@@ -493,6 +505,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         /// <param name="report">The completed fill, including its selected product and source weight.</param>
         /// <param name="cancellationToken">Cancels before publication.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="report"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> ReportCompletedFillAsync(
             ScaleItemReport report,
             CancellationToken cancellationToken = default)
@@ -685,13 +700,20 @@ namespace Opc.Ua.Scales.Server.Runtime
         {
             normalized = report;
             ScaleReading weight = report.Weight;
-            if (weight == null || report.Sequence == 0 || string.IsNullOrEmpty(report.ItemId) ||
-                string.IsNullOrEmpty(report.ProductId) || weight.Timestamp == default ||
+            if (weight == null ||
+                report.Sequence == 0 ||
+                string.IsNullOrEmpty(report.ItemId) ||
+                string.IsNullOrEmpty(report.ProductId) ||
+                weight.Timestamp == default ||
                 weight.EngineeringUnits == null ||
                 !ScaleUnits.TryConvertMass(weight.Gross, weight.EngineeringUnits, unit, out double gross) ||
                 !ScaleUnits.TryConvertMass(weight.Net, weight.EngineeringUnits, unit, out double net) ||
                 !ScaleUnits.TryConvertMass(weight.Tare, weight.EngineeringUnits, unit, out double tare) ||
-                !Finite(gross) || !Finite(net) || !Finite(tare) || net < 0 || tare < 0 ||
+                !Finite(gross) ||
+                !Finite(net) ||
+                !Finite(tare) ||
+                net < 0 ||
+                tare < 0 ||
                 Math.Abs(gross - net - tare) > Math.Max(1, Math.Abs(gross)) * 1e-10)
             {
                 return ServiceResult.Create(StatusCodes.BadInvalidArgument, "The acquisition has invalid weight or identity.");
@@ -706,8 +728,11 @@ namespace Opc.Ua.Scales.Server.Runtime
             }
             foreach (ScaleItemMeasurement? dimension in new[] { report.Height, report.Length, report.Width, report.Volume })
             {
-                if (dimension != null && (!Finite(dimension.Value) || dimension.Value < 0 ||
-                    dimension.Unit == null || dimension.Timestamp == default))
+                if (dimension != null &&
+                    (!Finite(dimension.Value) ||
+                    dimension.Value < 0 ||
+                        dimension.Unit == null ||
+                    dimension.Timestamp == default))
                 {
                     return ServiceResult.Create(StatusCodes.BadInvalidArgument, "A measured dimension is invalid.");
                 }
@@ -948,7 +973,8 @@ namespace Opc.Ua.Scales.Server.Runtime
             variable?.GetChildren(context, children);
             foreach (BaseInstanceState child in children)
             {
-                if (child is BaseVariableState property && child.BrowseName.Name == BrowseNames.CurrencyUnit &&
+                if (child is BaseVariableState property &&
+                    child.BrowseName.Name == BrowseNames.CurrencyUnit &&
                     property.WrappedValue.TryGetValue(out ExtensionObject extension) &&
                     extension.TryGetValue(out CurrencyUnitType? currency))
                 {
@@ -963,7 +989,8 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         internal static bool SameCurrency(CurrencyUnitType left, CurrencyUnitType right)
         {
-            return left.NumericCode == right.NumericCode && left.Exponent == right.Exponent &&
+            return left.NumericCode == right.NumericCode &&
+                left.Exponent == right.Exponent &&
                 string.Equals(left.AlphabeticCode, right.AlphabeticCode, StringComparison.Ordinal);
         }
 
@@ -980,9 +1007,12 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         internal static bool ValidCurrency(CurrencyUnitType currency)
         {
-            return currency != null && currency.AlphabeticCode is { Length: 3 } code &&
-                code[0] is >= 'A' and <= 'Z' && code[1] is >= 'A' and <= 'Z' &&
-                code[2] is >= 'A' and <= 'Z' && currency.NumericCode is >= 0 and <= 999;
+            return currency != null &&
+                currency.AlphabeticCode is { Length: 3 } code &&
+                code[0] is >= 'A' and <= 'Z' &&
+                code[1] is >= 'A' and <= 'Z' &&
+                code[2] is >= 'A' and <= 'Z' &&
+                currency.NumericCode is >= 0 and <= 999;
         }
 
         /// <summary>

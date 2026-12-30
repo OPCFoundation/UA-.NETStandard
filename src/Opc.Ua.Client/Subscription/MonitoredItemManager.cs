@@ -2186,7 +2186,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
         private readonly IMonitoredItemManagerContext m_context;
         private readonly List<MonitoredItem> m_deletedItems = [];
-        // Items in m_deletedItems whose delete already failed at least once.
+
+        /// <summary>
+        /// Items in m_deletedItems whose delete already failed at least once.
+        /// </summary>
         private readonly HashSet<MonitoredItem> m_failedDeletes = [];
         private readonly Lock m_monitoredItemsLock = new();
         private SubscriptionValueRefresh? m_valueRefresh;

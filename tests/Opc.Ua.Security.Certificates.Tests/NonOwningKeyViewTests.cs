@@ -174,7 +174,7 @@ namespace Opc.Ua.Security.Certificates.Tests
         [Test]
         public void ViewOverANonExtractableKeyStillRefusesPrivateExport()
         {
-            using RSA softwareKey = RSA.Create(2048);
+            using var softwareKey = RSA.Create(2048);
             var request = new CertificateRequest(
                 "CN=NonOwningHardware",
                 softwareKey,
@@ -186,7 +186,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             var hardwareKey = new Opc.Ua.Core.TestFramework.NonExportableRsa(
                 softwareKey, ownsKey: false);
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             using Certificate certificate = publicOnly.CopyWithDetachedPrivateKey(hardwareKey);
 
             using RSA view = certificate.GetRSAPrivateKey()!;
@@ -225,7 +225,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             using Certificate certificate = CreateDetachedRsa(out RSA deviceKey);
             using RSA view = certificate.GetRSAPrivateKey()!;
 
-            using RSA replacement = RSA.Create(2048);
+            using var replacement = RSA.Create(2048);
             RSAParameters parameters = replacement.ExportParameters(true);
 
             view!.ImportParameters(parameters);
@@ -242,7 +242,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             using Certificate certificate = CreateDetachedEcdsa(out ECDsa deviceKey);
             using ECDsa view = certificate.GetECDsaPrivateKey()!;
 
-            using ECDsa replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var replacement = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             view!.ImportParameters(replacement.ExportParameters(true));
 
             Assert.That(
@@ -351,7 +351,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
 
             // ownsPrivateKey: false keeps the caller's handle valid for the test.
             return publicOnly.CopyWithDetachedPrivateKey(deviceKey, ownsPrivateKey: false);
@@ -365,7 +365,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
 
             return publicOnly.CopyWithDetachedPrivateKey(deviceKey, ownsPrivateKey: false);
         }

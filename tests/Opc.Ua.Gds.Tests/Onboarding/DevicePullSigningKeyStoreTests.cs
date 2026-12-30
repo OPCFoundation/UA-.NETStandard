@@ -78,10 +78,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RestartRetiresUndispatchedKeyBeforePreparingAnother()
         {
             ByteString firstCertificate;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 ByteString request = await keys.CreateSigningRequestAsync(s_applicationId, s_profile)
                     .ConfigureAwait(false);
@@ -90,9 +90,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(await ContainsKeyAsync(firstCertificate).ConfigureAwait(false), Is.True);
             }
 
-            using var reopenedFiles = OpenFiles();
+            using PushRegistrarCheckpointFiles reopenedFiles = OpenFiles();
             DevicePullJournal reopenedJournal = CreateJournal(reopenedFiles);
-            using var reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
             await reopenedKeys.ReconcileStagedAsync().ConfigureAwait(false);
             Assert.That(await ContainsKeyAsync(firstCertificate).ConfigureAwait(false), Is.False);
             using IDisposable nextReservation = await reopenedJournal.ReserveDispatchAsync().ConfigureAwait(false);
@@ -112,13 +112,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             string publicPath;
             string privatePath;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
-                using Certificate staged = Certificate.FromRawData(binding.SigningKeyCertificate);
+                using var staged = Certificate.FromRawData(binding.SigningKeyCertificate);
                 using (var store = (DirectoryCertificateStore)m_resolver.OpenCertificateStore(
                     Path.Combine(m_directory, "signing-keys"), CertificateStoreType.Directory, noPrivateKeys: false))
                 {
@@ -130,9 +130,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 File.Delete(publicPath);
             }
 
-            using var reopenedFiles = OpenFiles();
+            using PushRegistrarCheckpointFiles reopenedFiles = OpenFiles();
             DevicePullJournal reopenedJournal = CreateJournal(reopenedFiles);
-            using var reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
             await reopenedKeys.ReconcileStagedAsync().ConfigureAwait(false);
             Assert.That(File.Exists(publicPath), Is.False);
             Assert.That(File.Exists(privatePath), Is.False);
@@ -145,18 +145,18 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RestartPreservesDispatchUnknownAndItsFreshKey()
         {
             PullDcaSigningBinding binding;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
                 await journal.RecordDispatchAsync(binding with { RequestId = NodeId.Null }).ConfigureAwait(false);
             }
 
-            using var reopenedFiles = OpenFiles();
+            using PushRegistrarCheckpointFiles reopenedFiles = OpenFiles();
             DevicePullJournal reopenedJournal = CreateJournal(reopenedFiles);
-            using var reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
             await reopenedKeys.ReconcileStagedAsync().ConfigureAwait(false);
             DevicePullJournalCheckpoint? checkpoint = await reopenedJournal.ReadAsync().ConfigureAwait(false);
             Assert.That(checkpoint!.Stage, Is.EqualTo(DevicePullJournalStage.DispatchUnknown));
@@ -176,18 +176,18 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             PullDcaSigningBinding binding;
             PullDcaCredentials credentials;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
                 credentials = await RecordReceivedAsync(journal, binding).ConfigureAwait(false);
             }
 
-            using var reopenedFiles = OpenFiles();
+            using PushRegistrarCheckpointFiles reopenedFiles = OpenFiles();
             DevicePullJournal reopenedJournal = CreateJournal(reopenedFiles);
-            using var reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
             await reopenedKeys.ReconcileStagedAsync().ConfigureAwait(false);
             DevicePullJournalCheckpoint remapped = await reopenedJournal.ReadForSessionAsync(
                 [Namespaces.OpcUa, "urn:other", "urn:pull-key-test"]).ConfigureAwait(false);
@@ -197,7 +197,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 binding.AttemptId, credentials.Certificate).ConfigureAwait(false);
             using Certificate? second = await reopenedKeys.GetSigningKeyAsync(
                 binding.AttemptId, credentials.Certificate).ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(credentials.Certificate);
+            using var issued = Certificate.FromRawData(credentials.Certificate);
             Assert.That(first, Is.Not.Null);
             Assert.That(second, Is.Not.Null);
             Assert.That(first!.HasPrivateKey, Is.True);
@@ -226,10 +226,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             PullDcaSigningBinding binding;
             PullDcaCredentials credentials;
-            using (var files = OpenFiles())
+            using (PushRegistrarCheckpointFiles files = OpenFiles())
             {
                 DevicePullJournal journal = CreateJournal(files);
-                using var keys = CreateKeys(files, journal);
+                using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
                 using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
                 binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
                 credentials = await RecordReceivedAsync(journal, binding).ConfigureAwait(false);
@@ -238,9 +238,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(await ContainsKeyAsync(binding.SigningKeyCertificate).ConfigureAwait(false), Is.True);
             }
 
-            using var reopenedFiles = OpenFiles();
+            using PushRegistrarCheckpointFiles reopenedFiles = OpenFiles();
             DevicePullJournal reopenedJournal = CreateJournal(reopenedFiles);
-            using var reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
+            using DevicePullSigningKeyStore reopenedKeys = CreateKeys(reopenedFiles, reopenedJournal);
             var adapter = new DevicePullInstallationJournal(reopenedJournal, reopenedKeys);
             await adapter.RecordInstalledAsync(
                 binding.AttemptId,
@@ -257,9 +257,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ResetRetiresOldKeyWithoutDeletingTheNewGeneration()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             var adapter = new DevicePullInstallationJournal(journal, keys);
             ByteString oldCertificate;
             using (IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false))
@@ -291,9 +291,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task OlderInstalledCheckpointCannotRetireAnUnrelatedNewKey()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             var adapter = new DevicePullInstallationJournal(journal, keys);
             PullDcaSigningBinding old;
             byte[] installed;
@@ -336,7 +336,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new PushRegistrarCheckpointFiles(
                 Path.Combine(m_directory, "checkpoints"), fileSystem.Object);
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             var adapter = new DevicePullInstallationJournal(journal, keys);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
@@ -373,7 +373,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ResetWaitsForStagingAndFencesItsDispatch()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
             using ICertificateStore actual = m_resolver.OpenCertificateStore(
                 Path.Combine(m_directory, "signing-keys"), CertificateStoreType.Directory, noPrivateKeys: false);
@@ -406,7 +406,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             resolver.Setup(value => value.OpenCertificateStore(
                     It.IsAny<string>(), CertificateStoreType.Directory, false))
                 .Returns(blocked.Object);
-            using var keys = CreateKeys(files, journal, resolver.Object);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal, resolver.Object);
             var adapter = new DevicePullInstallationJournal(journal, keys);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             Task<ByteString> preparing = keys.CreateSigningRequestAsync(s_applicationId, s_profile).AsTask();
@@ -467,9 +467,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task AttemptCleanupOnlyRemovesAnUndispatchedKey(bool dispatchRecorded)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             if (dispatchRecorded)
@@ -491,9 +491,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task MismatchedAttemptReceiptAndProfileAreRejectedWithoutKeyLoss()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             PullDcaCredentials credentials = await RecordReceivedAsync(journal, binding).ConfigureAwait(false);
@@ -517,9 +517,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ReceiptWithDifferentPublicKeyCannotBePublished()
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             using IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false);
             PullDcaSigningBinding binding = await PrepareBindingAsync(keys).ConfigureAwait(false);
             await journal.RecordDispatchAsync(binding with { RequestId = NodeId.Null }).ConfigureAwait(false);
@@ -723,9 +723,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Func<CancellationToken, ValueTask> reset,
             Func<ProvisionableDeviceSecurity, DevicePullJournal, PullDcaSigningBinding, PullDcaCredentials, Task> test)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             PullDcaSigningBinding binding;
             PullDcaCredentials issued;
             using (IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false))
@@ -772,9 +772,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private async Task ExerciseInstalledContinuationAsync(bool alreadyInstalled, string? mismatch)
         {
-            using var files = OpenFiles();
+            using PushRegistrarCheckpointFiles files = OpenFiles();
             DevicePullJournal journal = CreateJournal(files);
-            using var keys = CreateKeys(files, journal);
+            using DevicePullSigningKeyStore keys = CreateKeys(files, journal);
             PullDcaSigningBinding binding;
             PullDcaCredentials issued;
             using (IDisposable reservation = await journal.ReserveDispatchAsync().ConfigureAwait(false))
@@ -1103,7 +1103,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private async ValueTask<bool> ContainsKeyAsync(ByteString certificate)
         {
-            using Certificate expected = Certificate.FromRawData(certificate);
+            using var expected = Certificate.FromRawData(certificate);
             using ICertificateStore store = m_resolver.OpenCertificateStore(
                 Path.Combine(m_directory, "signing-keys"), CertificateStoreType.Directory, noPrivateKeys: false);
             using CertificateCollection matches = await store.FindByThumbprintAsync(expected.Thumbprint)

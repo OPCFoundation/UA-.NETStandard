@@ -98,6 +98,9 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// Creates a <see cref="FileRuntimeNodeSetSource"/> for an older
         /// NodeSet2 file that does not declare a <c>Models</c> section.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="filePath"/> is <see langword="null"/>.
+        /// </exception>
         public static FileRuntimeNodeSetSource FromFile(
             string filePath,
             ArrayOf<string> modelNamespaceUris)
@@ -366,12 +369,12 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// Initializes the source with the supplied stream factory and
         /// declared model namespace URIs.
         /// </summary>
+        /// <param name="name">
+        /// Human-readable source name used in diagnostics.
+        /// </param>
         /// <param name="openStream">
         /// Delegate that opens and returns a fresh, positioned stream
         /// containing a NodeSet2 XML document.
-        /// </param>
-        /// <param name="name">
-        /// Human-readable source name used in diagnostics.
         /// </param>
         /// <param name="modelNamespaceUris">
         /// The model namespace URIs owned by this source.

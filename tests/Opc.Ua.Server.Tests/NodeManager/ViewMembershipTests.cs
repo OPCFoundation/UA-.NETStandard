@@ -468,6 +468,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public const string FirstUri = DeterministicServerMock.TestNamespaceUri;
             private const string kSecondUri = "urn:opcfoundation:server:tests:viewmembership";
 
+            /// <summary>
+            /// Creates the view test fixture with an optional replacement node.
+            /// </summary>
             /// <param name="overridden">The Node of the first node manager that the second one replaces.</param>
             public Harness(NodeId overridden = default)
             {

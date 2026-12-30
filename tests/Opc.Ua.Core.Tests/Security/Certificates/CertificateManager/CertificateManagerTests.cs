@@ -342,8 +342,11 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             const string applicationUri = "urn:scoped:rotated";
             var identifier = new CertificateIdentifier
             {
-                StorePath = "scoped-key:rotation", StoreType = null, Thumbprint = "stale-thumbprint",
-                SubjectName = "CN=Previous", CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
+                StorePath = "scoped-key:rotation",
+                StoreType = null,
+                Thumbprint = "stale-thumbprint",
+                SubjectName = "CN=Previous",
+                CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
             };
             char[] password = [];
             var passwords = new Mock<ICertificatePasswordProvider>(MockBehavior.Strict);
@@ -374,7 +377,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             {
                 await manager.LoadApplicationCertificatesAsync(new SecurityConfiguration
                 {
-                    ApplicationCertificates = [identifier], CertificatePasswordProvider = passwords.Object
+                    ApplicationCertificates = [identifier],
+                    CertificatePasswordProvider = passwords.Object
                 }, applicationUri, cancellation.Token).ConfigureAwait(false);
                 using CertificateEntry loaded = manager.AcquireApplicationCertificateByType(identifier.CertificateType)!;
                 Assert.That(loaded!.Certificate.Thumbprint, Is.EqualTo(certificate.Thumbprint));
@@ -394,8 +398,11 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using var cancellation = new CancellationTokenSource();
             var identifier = new CertificateIdentifier
             {
-                StoreType = "ScopedFailure", StorePath = "scoped-key:failure", Thumbprint = "test-thumbprint",
-                SubjectName = "CN=Failure", CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
+                StoreType = "ScopedFailure",
+                StorePath = "scoped-key:failure",
+                Thumbprint = "test-thumbprint",
+                SubjectName = "CN=Failure",
+                CertificateType = ObjectTypeIds.RsaSha256ApplicationCertificateType
             };
             var store = new Mock<ICertificateStore>(MockBehavior.Strict);
             store.Setup(instance => instance.Dispose());
@@ -935,7 +942,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 TrustListMasks.TrustedCertificates).ConfigureAwait(false);
 
             Assert.That(received, Has.Some.Matches<CertificateChangeEvent>(
-                evt => evt is not null && evt.Kind == CertificateChangeKind.TrustListUpdated &&
+
+                evt => evt is not null &&
+                    evt.Kind == CertificateChangeKind.TrustListUpdated &&
                     evt.TrustList == TrustListIdentifier.Peers));
             Assert.That(received, Has.None.Matches<CertificateChangeEvent>(
                 evt => evt is not null && evt.Kind == CertificateChangeKind.CrlUpdated));
@@ -1200,7 +1209,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             }
 
             Assert.That(received, Has.Some.Matches<CertificateChangeEvent>(
-                evt => evt is not null && evt.Kind == CertificateChangeKind.TrustListUpdated &&
+
+                evt => evt is not null &&
+                    evt.Kind == CertificateChangeKind.TrustListUpdated &&
                     evt.TrustList == TrustListIdentifier.Peers));
         }
 

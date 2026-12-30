@@ -992,7 +992,7 @@ namespace Opc.Ua.Bindings
             // OPC 10000-6 §6.7.2.2: OpenSecureChannel and CloseSecureChannel
             // messages are always a single final chunk.
             if ((TcpMessageType.IsType(messageType, TcpMessageType.Open) ||
-                    TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
+                TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
                 !TcpMessageType.IsFinal(messageType))
             {
                 using (await Gate.EnterAsync(ct).ConfigureAwait(false))
@@ -2169,6 +2169,9 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Binds the response decoder to this use of the wire request id.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> compares equal to <see langword="null"/>.
+        /// </exception>
 #if NET6_0_OR_GREATER
         [System.Runtime.CompilerServices.AsyncMethodBuilder(
             typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
@@ -2514,8 +2517,11 @@ namespace Opc.Ua.Bindings
         private ITimer? m_timeoutTimer;
         private long m_nextTimeoutScan = long.MaxValue;
         private bool m_reconnecting;
-        // reconnects stay disabled before ConnectAsync, e.g. while a reverse
-        // channel already receives.
+
+        /// <summary>
+        /// reconnects stay disabled before ConnectAsync, e.g. while a reverse
+        /// channel already receives.
+        /// </summary>
         private int m_waitBetweenReconnects = Timeout.Infinite;
         private readonly IUaSCByteTransportFactory m_transportFactory;
         private int m_transportReceiveBufferSize;

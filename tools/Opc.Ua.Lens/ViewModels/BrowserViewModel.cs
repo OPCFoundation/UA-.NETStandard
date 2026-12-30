@@ -404,16 +404,19 @@ internal sealed partial class BrowserViewModel : ObservableObject
         return current;
     }
 
-    private static bool CanContain(BrowseViewKind viewKind, NodeClass nodeClass) => viewKind switch
+    private static bool CanContain(BrowseViewKind viewKind, NodeClass nodeClass)
     {
-        BrowseViewKind.Objects => true,
-        BrowseViewKind.ObjectTypes => nodeClass == NodeClass.ObjectType,
-        BrowseViewKind.VariableTypes => nodeClass == NodeClass.VariableType,
-        BrowseViewKind.DataTypes => nodeClass == NodeClass.DataType,
-        BrowseViewKind.ReferenceTypes => nodeClass == NodeClass.ReferenceType,
-        BrowseViewKind.Views => nodeClass == NodeClass.View,
-        _ => false
-    };
+        return viewKind switch
+        {
+            BrowseViewKind.Objects => true,
+            BrowseViewKind.ObjectTypes => nodeClass == NodeClass.ObjectType,
+            BrowseViewKind.VariableTypes => nodeClass == NodeClass.VariableType,
+            BrowseViewKind.DataTypes => nodeClass == NodeClass.DataType,
+            BrowseViewKind.ReferenceTypes => nodeClass == NodeClass.ReferenceType,
+            BrowseViewKind.Views => nodeClass == NodeClass.View,
+            _ => false
+        };
+    }
 
     private async Task EnsureChildrenLoadedAsync(NodeViewModel node, CancellationToken ct)
     {
@@ -521,7 +524,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                 {
                     if (!reference.NodeId.IsNull && reference.NodeId.ServerIndex == 0)
                     {
-                        NodeId parent = ExpandedNodeId.ToNodeId(reference.NodeId, namespaceUris);
+                        var parent = ExpandedNodeId.ToNodeId(reference.NodeId, namespaceUris);
                         if (!parent.IsNull)
                         {
                             parents.Add(parent);
@@ -540,16 +543,19 @@ internal sealed partial class BrowserViewModel : ObservableObject
     /// Maps a <see cref="BrowseViewKind"/> to its root NodeId and the
     /// human-readable label shown at the top of the tree.
     /// </summary>
-    private static (NodeId RootId, string Label) GetRootSpec(BrowseViewKind kind) => kind switch
+    private static (NodeId RootId, string Label) GetRootSpec(BrowseViewKind kind)
     {
-        BrowseViewKind.Objects => (ObjectIds.RootFolder, "Root"),
-        BrowseViewKind.ObjectTypes => (ObjectIds.ObjectTypesFolder, "ObjectTypes"),
-        BrowseViewKind.VariableTypes => (ObjectIds.VariableTypesFolder, "VariableTypes"),
-        BrowseViewKind.DataTypes => (ObjectIds.DataTypesFolder, "DataTypes"),
-        BrowseViewKind.ReferenceTypes => (ObjectIds.ReferenceTypesFolder, "ReferenceTypes"),
-        BrowseViewKind.Views => (ObjectIds.ViewsFolder, "Views"),
-        _ => (ObjectIds.ObjectsFolder, "Objects"),
-    };
+        return kind switch
+        {
+            BrowseViewKind.Objects => (ObjectIds.RootFolder, "Root"),
+            BrowseViewKind.ObjectTypes => (ObjectIds.ObjectTypesFolder, "ObjectTypes"),
+            BrowseViewKind.VariableTypes => (ObjectIds.VariableTypesFolder, "VariableTypes"),
+            BrowseViewKind.DataTypes => (ObjectIds.DataTypesFolder, "DataTypes"),
+            BrowseViewKind.ReferenceTypes => (ObjectIds.ReferenceTypesFolder, "ReferenceTypes"),
+            BrowseViewKind.Views => (ObjectIds.ViewsFolder, "Views"),
+            _ => (ObjectIds.ObjectsFolder, "Objects")
+        };
+    }
 
     internal async Task LoadChildrenAsync(NodeViewModel node)
     {
@@ -742,8 +748,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                 // duplicates on event-emitting servers.
                 return new BrowseDescription[]
                 {
-                    new BrowseDescription
-                    {
+                    new() {
                         NodeId = nodeId,
                         BrowseDirection = BrowseDirection.Forward,
                         ReferenceTypeId = ReferenceTypeIds.Aggregates,
@@ -751,8 +756,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                         NodeClassMask = 0,
                         ResultMask = (uint)BrowseResultMask.All
                     },
-                    new BrowseDescription
-                    {
+                    new() {
                         NodeId = nodeId,
                         BrowseDirection = BrowseDirection.Forward,
                         ReferenceTypeId = ReferenceTypeIds.Organizes,
@@ -760,8 +764,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                         NodeClassMask = 0,
                         ResultMask = (uint)BrowseResultMask.All
                     },
-                    new BrowseDescription
-                    {
+                    new() {
                         NodeId = nodeId,
                         BrowseDirection = BrowseDirection.Forward,
                         ReferenceTypeId = ReferenceTypeIds.HasSubtype,
@@ -773,11 +776,11 @@ internal sealed partial class BrowserViewModel : ObservableObject
         }
     }
 
-    private static ArrayOf<BrowseDescription> BuildSubtypeDescriptions(NodeId nodeId, NodeClass nodeClass) =>
-        new BrowseDescription[]
+    private static ArrayOf<BrowseDescription> BuildSubtypeDescriptions(NodeId nodeId, NodeClass nodeClass)
+    {
+        return new BrowseDescription[]
         {
-            new BrowseDescription
-            {
+            new() {
                 NodeId = nodeId,
                 BrowseDirection = BrowseDirection.Forward,
                 ReferenceTypeId = ReferenceTypeIds.HasSubtype,
@@ -786,6 +789,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                 ResultMask = (uint)BrowseResultMask.All
             }
         };
+    }
 
     /// <summary>
     /// Browses a node's HasComponent (no subtypes — explicitly excludes
@@ -803,8 +807,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
         {
             ArrayOf<BrowseDescription> descriptions = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = parent,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.HasComponent,
@@ -842,7 +845,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                 {
                     continue;
                 }
-                NodeId child = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
+                var child = ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris);
                 if (child.IsNull || !seen.Add(child))
                 {
                     continue;
@@ -957,7 +960,7 @@ internal sealed partial class BrowserViewModel : ObservableObject
                 {
                     foreach (BrowsePathTarget t in tgts)
                     {
-                        NodeId mapped = ExpandedNodeId.ToNodeId(t.TargetId, session.NamespaceUris);
+                        var mapped = ExpandedNodeId.ToNodeId(t.TargetId, session.NamespaceUris);
                         if (!mapped.IsNull)
                         {
                             matches.Add(mapped);
@@ -979,7 +982,6 @@ internal sealed partial class BrowserViewModel : ObservableObject
         }
         return rows;
     }
-
 
     /// <summary>
     /// Marshals an action onto the Avalonia UI thread when an
@@ -1044,18 +1046,21 @@ internal sealed partial class BrowserViewModel : ObservableObject
     /// 🟦 Object · 🧩 ObjectType · 🟢 Variable · 🟣 VariableType · ⚙️ Method
     /// 🔗 ReferenceType · 🧮 DataType · 👁️ View
     /// </summary>
-    private static string Glyph(NodeClass cls) => cls switch
+    private static string Glyph(NodeClass cls)
     {
-        NodeClass.Object => "🟦",
-        NodeClass.ObjectType => "🧩",
-        NodeClass.Variable => "🟢",
-        NodeClass.VariableType => "🟣",
-        NodeClass.Method => "⚙️",
-        NodeClass.ReferenceType => "🔗",
-        NodeClass.DataType => "🧮",
-        NodeClass.View => "👁️",
-        _ => "•"
-    };
+        return cls switch
+        {
+            NodeClass.Object => "🟦",
+            NodeClass.ObjectType => "🧩",
+            NodeClass.Variable => "🟢",
+            NodeClass.VariableType => "🟣",
+            NodeClass.Method => "⚙️",
+            NodeClass.ReferenceType => "🔗",
+            NodeClass.DataType => "🧮",
+            NodeClass.View => "👁️",
+            _ => "•"
+        };
+    }
 
     private NamespaceTable? m_namespaceTable;
 }
@@ -1134,7 +1139,10 @@ internal sealed partial class NodeViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task RetryAsync() => m_owner.LoadChildrenAsync(this);
+    private Task RetryAsync()
+    {
+        return m_owner.LoadChildrenAsync(this);
+    }
 
     internal void EnsureRetryPlaceholder()
     {

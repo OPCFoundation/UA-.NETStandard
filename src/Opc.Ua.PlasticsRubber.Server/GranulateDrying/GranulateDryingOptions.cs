@@ -128,7 +128,8 @@ namespace Opc.Ua.GranulateDrying.Server
             }
             foreach (GranulateDryingBedOptions bed in DesiccantBeds)
             {
-                if (bed == null || bed.Features == GranulateDryingBedFeatures.None ||
+                if (bed == null ||
+                    bed.Features == GranulateDryingBedFeatures.None ||
                     (bed.Features & ~GranulateDryingBedFeatures.All) != 0)
                 {
                     throw new ArgumentException("Every selected desiccant bed needs at least one valid capability.");
@@ -137,7 +138,8 @@ namespace Opc.Ua.GranulateDrying.Server
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (GranulateDryingMaintenanceOptions maintenance in Maintenance)
             {
-                if (maintenance == null || string.IsNullOrWhiteSpace(maintenance.Id) ||
+                if (maintenance == null ||
+                    string.IsNullOrWhiteSpace(maintenance.Id) ||
                     string.IsNullOrWhiteSpace(maintenance.DisplayName.Text) ||
                     !ids.Add(maintenance.Id))
                 {
@@ -154,7 +156,8 @@ namespace Opc.Ua.GranulateDrying.Server
             }
             foreach (GranulateDryingAnalogMetadata metadata in AnalogMetadata)
             {
-                if (metadata == null || metadata.EngineeringUnits == null ||
+                if (metadata == null ||
+                    metadata.EngineeringUnits == null ||
                     string.IsNullOrWhiteSpace(metadata.EngineeringUnits.NamespaceUri) ||
                     metadata.EngineeringRange == null ||
                     double.IsNaN(metadata.EngineeringRange.Low) ||

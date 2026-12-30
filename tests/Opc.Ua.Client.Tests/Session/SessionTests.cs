@@ -2808,7 +2808,7 @@ namespace Opc.Ua.Client.Tests
             sut.BindManagedChannel(Mock.Of<IClientChannelManager>(), lease.Object);
             Mock<ITransportChannel> recovery = CreateReconnectChannelMock(sut, endpoint);
             recovery.SetupGet(c => c.ClientChannelCertificate).Returns([2]);
-            NodeId newToken = NodeId.Parse("s=new-auth");
+            var newToken = NodeId.Parse("s=new-auth");
             ConfigureSuccessfulOpenResponses(recovery, [endpoint], [5, 6, 7, 8], newToken);
 
             await ((IChannelRecoveryParticipant)sut).RecreateAsync(lease.Object, recovery.Object, default)

@@ -105,14 +105,14 @@ namespace Opc.Ua.Gds.Fdo
             }
             byte[] intent = CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest);
             intent[1] = IssuanceStarted;
-            ByteString expected = ByteString.From(intent);
+            var expected = ByteString.From(intent);
             await m_receipts.CreateAsync(_ => ValueTask.FromResult(ByteString.From(expected.Span)), ct)
                 .ConfigureAwait(false);
 
             using Certificate issued = await m_issuer.SigningRequestForAuthenticatedEvidenceAsync(
                 global::Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType, m_subjectName, m_applicationUri,
                 m_productInstanceUri, [], [], certificateSigningRequest, ct).ConfigureAwait(false);
-            ByteString certificate = ByteString.From(issued.RawData.AsSpan());
+            var certificate = ByteString.From(issued.RawData.AsSpan());
             byte[] receipt =
                 CreateReceipt(runId, deviceGuid, attestationCertificate, certificateSigningRequest, certificate);
             if (!await m_receipts.TryReplaceAsync(expected, ByteString.From(receipt), ct).ConfigureAwait(false))
@@ -140,7 +140,9 @@ namespace Opc.Ua.Gds.Fdo
             while (true)
             {
                 byte[]? current = await ReadReceiptAsync(ct).ConfigureAwait(false);
-                if (current == null || current[1] == IssuanceStarted || !MatchesDeviceApproval(current) ||
+                if (current == null ||
+                    current[1] == IssuanceStarted ||
+                    !MatchesDeviceApproval(current) ||
                     !CryptographicOperations.FixedTimeEquals(current.AsSpan(2), expected.AsSpan(2)))
                 {
                     throw new ServiceResultException(
@@ -148,7 +150,8 @@ namespace Opc.Ua.Gds.Fdo
                         "Enrollment does not match the retained issuance. Reconcile the receipt before another run.");
                 }
                 expected[1] = Committed;
-                if (current[1] == Committed || await m_receipts.TryReplaceAsync(
+                if (current[1] == Committed ||
+                    await m_receipts.TryReplaceAsync(
                         ByteString.From(current), ByteString.From(expected), ct).ConfigureAwait(false))
                 {
                     return;
@@ -163,8 +166,11 @@ namespace Opc.Ua.Gds.Fdo
             CancellationToken cancellationToken = default)
         {
             byte[]? receipt = await ReadReceiptAsync(cancellationToken).ConfigureAwait(false);
-            if (receipt == null || receipt[1] != Committed || !MatchesDeviceApproval(receipt) ||
-                !certificateUris.Contains(m_productInstanceUri) || !certificateUris.Contains(m_applicationUri) ||
+            if (receipt == null ||
+                receipt[1] != Committed ||
+                !MatchesDeviceApproval(receipt) ||
+                !certificateUris.Contains(m_productInstanceUri) ||
+                !certificateUris.Contains(m_applicationUri) ||
                 !CryptographicOperations.FixedTimeEquals(
                     receipt.AsSpan(CertificateDigestOffset), SHA256.HashData(certificate.Span)))
             {
@@ -219,7 +225,8 @@ namespace Opc.Ua.Gds.Fdo
             ByteString stored = await m_receipts.ReadAsync(ct).ConfigureAwait(false);
             byte[]? receipt = stored.IsNull ? null : stored.Span.ToArray();
             if (receipt != null &&
-                (receipt.Length != ReceiptSize || receipt[0] != Version ||
+                (receipt.Length != ReceiptSize ||
+                    receipt[0] != Version ||
                     receipt[1] is not (Pending or Committed or IssuanceStarted)))
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "The enrollment receipt is invalid.");
@@ -276,7 +283,9 @@ namespace Opc.Ua.Gds.Fdo
             ByteString attestationCertificate,
             ByteString certificateSigningRequest)
         {
-            if (runId == Guid.Empty || deviceGuid.Length != DeviceGuidSize || attestationCertificate.IsEmpty ||
+            if (runId == Guid.Empty ||
+                deviceGuid.Length != DeviceGuidSize ||
+                attestationCertificate.IsEmpty ||
                 certificateSigningRequest.IsEmpty)
             {
                 throw new ServiceResultException(

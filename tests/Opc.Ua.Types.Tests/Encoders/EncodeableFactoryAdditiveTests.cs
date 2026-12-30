@@ -86,13 +86,13 @@ namespace Opc.Ua.Types.Tests.Encoders
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var ordinaryReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var additiveReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            Task ordinaryCommit = Task.Run(async () =>
+            var ordinaryCommit = Task.Run(async () =>
             {
                 ordinaryReady.SetResult(true);
                 await start.Task.ConfigureAwait(false);
                 ordinary.Commit();
             });
-            Task additiveCommit = Task.Run(async () =>
+            var additiveCommit = Task.Run(async () =>
             {
                 additiveReady.SetResult(true);
                 await start.Task.ConfigureAwait(false);

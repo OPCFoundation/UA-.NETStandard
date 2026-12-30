@@ -229,6 +229,5 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(properties, Has.Count.EqualTo(1));
             return properties[0];
         }
-
     }
 }

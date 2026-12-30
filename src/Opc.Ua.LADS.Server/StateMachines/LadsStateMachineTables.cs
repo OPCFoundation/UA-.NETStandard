@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 using CoverIds = global::Opc.Ua.LADS.CoverStateMachineTypeIds;
-using FunctionalIds = global::Opc.Ua.LADS.FunctionalStateMachineTypeIds;
 using DeviceIds = global::Opc.Ua.LADS.LADSDeviceStateMachineTypeIds;
-using RunningIds = global::Opc.Ua.LADS.RunningStateMachineTypeIds;
-using MaintenanceIds = global::Opc.Ua.AMB.MaintenanceEventStateMachineTypeIds;
+using FunctionalIds = global::Opc.Ua.LADS.FunctionalStateMachineTypeIds;
 using ItemStateIds = global::Opc.Ua.Machinery.MachineryItemState_StateMachineTypeIds;
+using MaintenanceIds = global::Opc.Ua.AMB.MaintenanceEventStateMachineTypeIds;
 using OperationModeIds = global::Opc.Ua.Machinery.MachineryOperationModeStateMachineTypeIds;
+using RunningIds = global::Opc.Ua.LADS.RunningStateMachineTypeIds;
 
 namespace Opc.Ua.LADS.Server.StateMachines
 {
@@ -30,7 +30,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(CoverIds.StateIds.Locking, "Locking", CoverIds.StateNumbers.Locking),
                 new(CoverIds.StateIds.Opened, "Opened", CoverIds.StateNumbers.Opened),
                 new(CoverIds.StateIds.Opening, "Opening", CoverIds.StateNumbers.Opening),
-                new(CoverIds.StateIds.Unlocking, "Unlocking", CoverIds.StateNumbers.Unlocking),
+                new(CoverIds.StateIds.Unlocking, "Unlocking", CoverIds.StateNumbers.Unlocking)
             ],
             [
                 new(
@@ -122,7 +122,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "UnlockingToClosed",
                     CoverIds.TransitionNumbers.UnlockingToClosed,
                     CoverIds.StateIds.Unlocking,
-                    CoverIds.StateIds.Closed),
+                    CoverIds.StateIds.Closed)
             ]);
 
         /// <summary>
@@ -136,7 +136,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(FunctionalIds.StateIds.Clearing, "Clearing", FunctionalIds.StateNumbers.Clearing),
                 new(FunctionalIds.StateIds.Running, "Running", FunctionalIds.StateNumbers.Running),
                 new(FunctionalIds.StateIds.Stopped, "Stopped", FunctionalIds.StateNumbers.Stopped),
-                new(FunctionalIds.StateIds.Stopping, "Stopping", FunctionalIds.StateNumbers.Stopping),
+                new(FunctionalIds.StateIds.Stopping, "Stopping", FunctionalIds.StateNumbers.Stopping)
             ],
             [
                 new(
@@ -180,7 +180,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "StoppingToStopped",
                     FunctionalIds.TransitionNumbers.StoppingToStopped,
                     FunctionalIds.StateIds.Stopping,
-                    FunctionalIds.StateIds.Stopped),
+                    FunctionalIds.StateIds.Stopped)
             ]);
 
         /// <summary>
@@ -192,7 +192,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(DeviceIds.StateIds.Initialization, "Initialization", DeviceIds.StateNumbers.Initialization),
                 new(DeviceIds.StateIds.Operate, "Operate", DeviceIds.StateNumbers.Operate),
                 new(DeviceIds.StateIds.Shutdown, "Shutdown", DeviceIds.StateNumbers.Shutdown),
-                new(DeviceIds.StateIds.Sleep, "Sleep", DeviceIds.StateNumbers.Sleep),
+                new(DeviceIds.StateIds.Sleep, "Sleep", DeviceIds.StateNumbers.Sleep)
             ],
             [
                 new(
@@ -218,7 +218,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "SleepToOperate",
                     DeviceIds.TransitionNumbers.SleepToOperate,
                     DeviceIds.StateIds.Sleep,
-                    DeviceIds.StateIds.Operate),
+                    DeviceIds.StateIds.Operate)
             ]);
 
         /// <summary>
@@ -238,7 +238,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(RunningIds.StateIds.Suspended, "Suspended", RunningIds.StateNumbers.Suspended),
                 new(RunningIds.StateIds.Suspending, "Suspending", RunningIds.StateNumbers.Suspending),
                 new(RunningIds.StateIds.Unholding, "Unholding", RunningIds.StateNumbers.Unholding),
-                new(RunningIds.StateIds.Unsuspending, "Unsuspending", RunningIds.StateNumbers.Unsuspending),
+                new(RunningIds.StateIds.Unsuspending, "Unsuspending", RunningIds.StateNumbers.Unsuspending)
             ],
             [
                 new(
@@ -354,7 +354,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "UnsuspendingToHolding",
                     RunningIds.TransitionNumbers.UnsuspendingToHolding,
                     RunningIds.StateIds.Unsuspending,
-                    RunningIds.StateIds.Holding),
+                    RunningIds.StateIds.Holding)
             ]);
 
         /// <summary>
@@ -365,7 +365,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
             [
                 new(MaintenanceIds.StateIds.Executing, "Executing", MaintenanceIds.StateNumbers.Executing),
                 new(MaintenanceIds.StateIds.Finished, "Finished", MaintenanceIds.StateNumbers.Finished),
-                new(MaintenanceIds.StateIds.Planned, "Planned", MaintenanceIds.StateNumbers.Planned),
+                new(MaintenanceIds.StateIds.Planned, "Planned", MaintenanceIds.StateNumbers.Planned)
             ],
             [
                 new(
@@ -385,7 +385,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "FromPlannedToExecuting",
                     MaintenanceIds.TransitionNumbers.FromPlannedToExecuting,
                     MaintenanceIds.StateIds.Planned,
-                    MaintenanceIds.StateIds.Executing),
+                    MaintenanceIds.StateIds.Executing)
             ]);
 
         /// <summary>
@@ -397,7 +397,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(ItemStateIds.StateIds.Executing, "Executing", ItemStateIds.StateNumbers.Executing),
                 new(ItemStateIds.StateIds.NotAvailable, "NotAvailable", ItemStateIds.StateNumbers.NotAvailable),
                 new(ItemStateIds.StateIds.NotExecuting, "NotExecuting", ItemStateIds.StateNumbers.NotExecuting),
-                new(ItemStateIds.StateIds.OutOfService, "OutOfService", ItemStateIds.StateNumbers.OutOfService),
+                new(ItemStateIds.StateIds.OutOfService, "OutOfService", ItemStateIds.StateNumbers.OutOfService)
             ],
             [
                 new(
@@ -495,7 +495,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "FromOutOfServiceToOutOfService",
                     ItemStateIds.TransitionNumbers.FromOutOfServiceToOutOfService,
                     ItemStateIds.StateIds.OutOfService,
-                    ItemStateIds.StateIds.OutOfService),
+                    ItemStateIds.StateIds.OutOfService)
             ]);
 
         /// <summary>
@@ -507,7 +507,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                 new(OperationModeIds.StateIds.Maintenance, "Maintenance", OperationModeIds.StateNumbers.Maintenance),
                 new(OperationModeIds.StateIds.None, "None", OperationModeIds.StateNumbers.None),
                 new(OperationModeIds.StateIds.Processing, "Processing", OperationModeIds.StateNumbers.Processing),
-                new(OperationModeIds.StateIds.Setup, "Setup", OperationModeIds.StateNumbers.Setup),
+                new(OperationModeIds.StateIds.Setup, "Setup", OperationModeIds.StateNumbers.Setup)
             ],
             [
                 new(
@@ -605,7 +605,7 @@ namespace Opc.Ua.LADS.Server.StateMachines
                     "FromSetupToSetup",
                     OperationModeIds.TransitionNumbers.FromSetupToSetup,
                     OperationModeIds.StateIds.Setup,
-                    OperationModeIds.StateIds.Setup),
+                    OperationModeIds.StateIds.Setup)
             ]);
     }
 }

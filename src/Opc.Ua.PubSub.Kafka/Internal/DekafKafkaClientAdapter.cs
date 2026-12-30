@@ -53,6 +53,11 @@ namespace Opc.Ua.PubSub.Kafka.Internal
         /// </summary>
         /// <param name="telemetry">Telemetry context.</param>
         /// <param name="timeProvider">Clock for receive-time stamps.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="telemetry"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>.
+        /// </exception>
         public DekafKafkaClientAdapter(ITelemetryContext telemetry, TimeProvider timeProvider)
         {
             if (telemetry is null)
@@ -405,7 +410,8 @@ namespace Opc.Ua.PubSub.Kafka.Internal
         /// options and the group id resolved for the current connection.
         /// </summary>
         internal Func<KafkaConnectionOptions, string, CancellationToken, ValueTask<IKafkaConsumer<byte[], byte[]>>>?
-            ConsumerFactory { get; set; }
+            ConsumerFactory
+        { get; set; }
 
         /// <summary>
         /// Test hook for the back-off before a failed consumer is rebuilt.

@@ -57,14 +57,16 @@ namespace Opc.Ua.MachineTool.Server
         /// Any returned resource becomes owned by this module.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, CancellationToken,
-            ValueTask<MachineToolProductionNode<ProductionJobState>>>? CreateJobAsync { get; init; }
+            ValueTask<MachineToolProductionNode<ProductionJobState>>>? CreateJobAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the optional typed part factory. The returned unpublished node can be a generated GMSPart subtype.
         /// Any returned resource becomes owned by this module.
         /// </summary>
         public Func<ISystemContext, NodeState, QualifiedName, CancellationToken,
-            ValueTask<MachineToolProductionNode<ProductionPartState>>>? CreatePartAsync { get; init; }
+            ValueTask<MachineToolProductionNode<ProductionPartState>>>? CreatePartAsync
+        { get; init; }
 
         /// <summary>
         /// Gets the required delivery barrier for dynamic removal. It must complete only after the final

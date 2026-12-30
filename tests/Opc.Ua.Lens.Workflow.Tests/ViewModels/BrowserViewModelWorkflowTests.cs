@@ -16,7 +16,6 @@ namespace UaLens.Tests.ViewModels;
 [NonParallelizable]
 public sealed partial class BrowserViewModelWorkflowTests
 {
-
     [Test]
     [Platform("Win,Linux")]
     [Category("LensDesktopWorkflow")]

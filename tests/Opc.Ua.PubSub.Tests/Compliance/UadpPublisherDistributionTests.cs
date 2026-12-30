@@ -28,7 +28,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
     [Parallelizable(ParallelScope.All)]
     public sealed class UadpPublisherDistributionTests
     {
-        // DataSets whose DataSetMessage does not fit a 64 byte NetworkMessage.
+        /// <summary>
+        /// DataSets whose DataSetMessage does not fit a 64 byte NetworkMessage.
+        /// </summary>
         private static readonly string[] s_chunkedDataSets = ["Strings", "MixedDataTypes"];
 
         [Test]
@@ -87,7 +89,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
 
             IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
 
-            List<UadpPrefixInfo> prefixes = frames.Select(ReadPrefix).ToList();
+            var prefixes = frames.Select(ReadPrefix).ToList();
             Assert.That(prefixes.All(p => p.ChunkMessage), Is.True);
             Assert.That(
                 prefixes.Select(p => p.ChunkDataSetWriterId!.Value).Distinct(),
@@ -178,7 +180,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             // The chunk payload starts with the MessageSequenceNumber (Table 159).
             // Every DataSetMessage has one number in all its chunks, and no
             // number is used again in the batch or in the next cycle.
-            List<ushort> numbers = frames
+            var numbers = frames
                 .Select(f => BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(ReadPrefix(f).PrefixLength)))
                 .Distinct()
                 .ToList();
@@ -204,7 +206,7 @@ namespace Opc.Ua.PubSub.Tests.Compliance
             IReadOnlyList<byte[]> frames = await harness.CollectAsync(1).ConfigureAwait(false);
 
             Assert.That(frames.Max(f => f.Length), Is.LessThanOrEqualTo(1400));
-            List<UadpPrefixInfo> prefixes = frames.Select(ReadPrefix).ToList();
+            var prefixes = frames.Select(ReadPrefix).ToList();
             // Writers 1 to 3 fit one NetworkMessage, writer 4 is chunked, writer 5 follows.
             Assert.That(prefixes[0].ChunkMessage, Is.False);
             Assert.That(prefixes[0].PayloadCount, Is.EqualTo(3));

@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests
 
             (ArrayOf<DataValue> exact, _) = await ReadManyAsync(
                 dispatcher, session, DiagnosticsMasks.None, CreatePooledReadRequest(nodeId)).ConfigureAwait(false);
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
+            var buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
             using var context = new OperationContext(session, DiagnosticsMasks.None);
             (ArrayOf<DataValue> pooled, ArrayOf<DiagnosticInfo> diagnostics) = await dispatcher.ReadPooledAsync(
                 context, 0, TimestampsToReturn.Neither, nodesToRead, buffer).ConfigureAwait(false);
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId = await AddPermissionVariableAsync(
                 manager, "PooledReadTooLarge", 22, PermissionType.Browse | PermissionType.Read).ConfigureAwait(false);
             ReadValueId[] nodesToRead = CreatePooledReadRequest(nodeId);
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
+            var buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
             DataValue[] values = buffer.Values;
             using var context = new OperationContext(session, DiagnosticsMasks.None);
             context.Execution.StartResponseBudget(1);
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId = await AddPermissionVariableAsync(
                 manager, "PooledReadRejected", 23, PermissionType.Browse | PermissionType.Read).ConfigureAwait(false);
             ReadValueId[] nodesToRead = CreatePooledReadRequest(nodeId);
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length + extraEntries);
+            var buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length + extraEntries);
             using var context = new OperationContext(session, DiagnosticsMasks.None);
 
             Exception? error = null;
@@ -159,7 +159,7 @@ namespace Opc.Ua.Server.Tests
             NodeId nodeId = await AddPermissionVariableAsync(
                 manager, "PooledReadCancelled", 24, PermissionType.Browse | PermissionType.Read).ConfigureAwait(false);
             ReadValueId[] nodesToRead = CreatePooledReadRequest(nodeId);
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
+            var buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
             DataValue[] values = buffer.Values;
             using var context = new OperationContext(session, DiagnosticsMasks.None);
             using var cts = new CancellationTokenSource();

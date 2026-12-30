@@ -22,7 +22,7 @@ public sealed class ProviderSessionFactoryTests
     public async Task EngineSpecializationKeepsTheIdentityProviderAndDoesNotModifyTheOriginalFactory()
     {
         (ApplicationConfiguration configuration, ConfiguredEndpoint endpoint, ConnectionProfile profile) = Setup();
-        var telemetry = DefaultTelemetry.Create(static _ => { });
+        ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
         var originalEngine = new Mock<ISubscriptionEngineFactory>();
         var selectedEngine = new Mock<ISubscriptionEngineFactory>();
         var original = new DefaultSessionFactory(telemetry) { SubscriptionEngineFactory = originalEngine.Object };
@@ -186,8 +186,8 @@ public sealed class ProviderSessionFactoryTests
         var provider = new Mock<IClientIdentityProvider>(MockBehavior.Strict);
         var inner = new Mock<ISessionFactory>(MockBehavior.Strict);
         var specialized = new Mock<ISessionFactory>(MockBehavior.Strict);
-        var originalEngine = Mock.Of<ISubscriptionEngineFactory>();
-        var requestedEngine = Mock.Of<ISubscriptionEngineFactory>();
+        ISubscriptionEngineFactory originalEngine = Mock.Of<ISubscriptionEngineFactory>();
+        ISubscriptionEngineFactory requestedEngine = Mock.Of<ISubscriptionEngineFactory>();
         inner.SetupGet(value => value.SubscriptionEngineFactory).Returns(originalEngine);
         specialized.SetupGet(value => value.SubscriptionEngineFactory).Returns(requestedEngine);
         inner.Setup(value => value.WithSubscriptionEngine(requestedEngine, TimeProvider.System))

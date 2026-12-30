@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
                     RuntimeNodeSetSource.FromStream(
                         "CoverageTestSecondary",
                         _ => new ValueTask<Stream>(OpenStream(kSecondaryResourceName)),
-                        [SecondaryNamespaceUri]),
+                        [SecondaryNamespaceUri])
                 ],
                 DefaultNamespaceUri = NamespaceUri
             };

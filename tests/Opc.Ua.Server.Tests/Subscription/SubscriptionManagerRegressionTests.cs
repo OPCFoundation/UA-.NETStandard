@@ -433,7 +433,7 @@ namespace Opc.Ua.Server.Tests
             Subscription subscription = await CreateSubscriptionAsync(manager, owner).ConfigureAwait(false);
             owner.Diagnostics.CurrentMonitoredItemsCount = 4;
             SetMonitoredItemCount(subscription, 3);
-            using OperationContext context = OperationContext.CreateServerInitiated();
+            using var context = OperationContext.CreateServerInitiated();
 
             StatusCode result = await manager.DeleteSubscriptionAsync(context, subscription.Id).ConfigureAwait(false);
 

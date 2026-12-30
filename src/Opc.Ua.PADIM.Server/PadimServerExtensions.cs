@@ -19,6 +19,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Creates any standard device or analyser family using its compiled model factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ValueTask<IDeviceBuilder<PADIMState>> CreatePadimDeviceAsync(
             this DiNodeManager manager,
             QualifiedName browseName,
@@ -41,6 +44,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Creates a base PA-DIM device with generated mandatory nameplate and health members.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ValueTask<IDeviceBuilder<PADIMState>> CreatePadimDeviceAsync(
             this DiNodeManager manager,
             QualifiedName browseName,
@@ -63,6 +69,11 @@ namespace Opc.Ua.PADIM.Server
         /// Creates an analyser or vendor subtype using its generated, AOT-compatible instance factory.
         /// </summary>
         /// <typeparam name="TDevice">The generated device state type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="factory"/> compares equal to <see langword="null"/>;
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ValueTask<IDeviceBuilder<TDevice>> CreatePadimDeviceAsync<TDevice>(
             this DiNodeManager manager,
             QualifiedName browseName,
@@ -81,8 +92,8 @@ namespace Opc.Ua.PADIM.Server
                 throw new ArgumentNullException(nameof(factory));
             }
             ServerSystemContext context = manager.SystemContext;
-            NodeId typeDefinition = ExpandedNodeId.ToNodeId(typeId, context.NamespaceUris);
-            NodeId padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, context.NamespaceUris);
+            var typeDefinition = ExpandedNodeId.ToNodeId(typeId, context.NamespaceUris);
+            var padimType = ExpandedNodeId.ToNodeId(ObjectTypeIds.PADIMType, context.NamespaceUris);
             if (!context.TypeTable.IsTypeOf(typeDefinition, padimType))
             {
                 throw new ArgumentException("The selected type must derive from PADIMType.", nameof(typeId));
@@ -99,6 +110,9 @@ namespace Opc.Ua.PADIM.Server
         /// Binds an existing generated device without requiring a standalone server or Machinery.
         /// </summary>
         /// <typeparam name="TDevice">The generated device state type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static PadimDevice BindPadim<TDevice>(this IDeviceBuilder<TDevice> builder)
             where TDevice : ComponentState
         {

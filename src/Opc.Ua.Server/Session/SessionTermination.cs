@@ -166,6 +166,5 @@ namespace Opc.Ua.Server
             await server.CloseSessionAsync(null!, session.Id, deleteSubscriptions, cancellationToken)
                 .ConfigureAwait(false);
         }
-
     }
 }

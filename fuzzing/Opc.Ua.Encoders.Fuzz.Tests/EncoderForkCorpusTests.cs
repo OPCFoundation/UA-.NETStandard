@@ -89,7 +89,7 @@ namespace Opc.Ua.Fuzzing
         {
             byte[] input = await ReadOriginalAsync("Xml", messageName).ConfigureAwait(false);
             using var stream = new MemoryStream(input, writable: false);
-            XDocument document = XDocument.Load(stream);
+            var document = XDocument.Load(stream);
             XNamespace ns = Namespaces.OpcUaXsd;
             XElement matrix = document.Descendants(ns + "Matrix").First();
 
@@ -145,7 +145,7 @@ namespace Opc.Ua.Fuzzing
         {
             byte[] input = await ReadOriginalAsync(wire, messageName).ConfigureAwait(false);
             string json = Encoding.UTF8.GetString(input);
-            using JsonDocument document = JsonDocument.Parse(input);
+            using var document = JsonDocument.Parse(input);
             JsonElement root = document.RootElement;
             int typeId = messageName switch
             {
@@ -173,7 +173,8 @@ namespace Opc.Ua.Fuzzing
                 $"GAP: {messageName}.json, unsupported TypeId/Body legacy envelope; " +
                 "strict decoder throws ServiceResultException, BadDecodingError (0x80070000). " +
                 "All 14 applicable JSON callbacks remain without positive original-byte coverage.\n" +
-                "Input: " + json);
+                "Input: " +
+                json);
         }
 
         private static IEnumerable<TestCaseData> OriginalCases()
@@ -232,7 +233,9 @@ namespace Opc.Ua.Fuzzing
                 {
                     if (wire != "Json" || mode != "Verbose")
                     {
-                        yield return route + wire + (wire == "Json" ? "Encoder" : "JsonEncoder") +
+                        yield return route +
+                            wire +
+                            (wire == "Json" ? "Encoder" : "JsonEncoder") +
                             (mode == "Verbose" ? string.Empty : mode);
                     }
                 }
@@ -254,7 +257,7 @@ namespace Opc.Ua.Fuzzing
                 "ForkMessages",
                 wire,
                 messageName.ToLowerInvariant() + "." + extension);
-            using var source = File.OpenRead(path);
+            using FileStream source = File.OpenRead(path);
             using var buffer = new MemoryStream();
             await source.CopyToAsync(buffer).ConfigureAwait(false);
             byte[] input = buffer.ToArray();
@@ -301,7 +304,7 @@ namespace Opc.Ua.Fuzzing
                 _ => throw new ArgumentException("Unknown original message.", nameof(messageName))
             };
             var original = s_originals.Single(item => item.Wire == wire && item.Message == messageName);
-            DateTimeUtc timestamp = DateTimeUtc.Parse(original.Timestamp, CultureInfo.InvariantCulture);
+            var timestamp = DateTimeUtc.Parse(original.Timestamp, CultureInfo.InvariantCulture);
             Assert.That(decoded, Is.TypeOf(expectedType), "A tolerated rejection is not a compatible source decode.");
 
             switch (decoded)
@@ -694,18 +697,23 @@ namespace Opc.Ua.Fuzzing
         private static readonly float[] s_singles = [1.1f, 2.2f, 3.3f];
         private static readonly double[] s_doubles = [1.1, 2.2, 3.3];
         private static readonly string[] s_strings = ["one", "two", "three"];
+
         private static readonly StatusCode[] s_serviceDiagnostics =
         [
             StatusCodes.BadAggregateConfigurationRejected, StatusCodes.BadIndexRangeInvalid,
             StatusCodes.BadSecureChannelIdInvalid, StatusCodes.BadAlreadyExists
         ];
+
         private static readonly StatusCode[] s_nestedDiagnostics =
             [StatusCodes.BadCertificateHostNameInvalid, StatusCodes.BadNodeIdUnknown];
+
         private static readonly string[] s_jsonModes =
             ["Verbose", "Compact", "RawData", "LegacyReversible", "LegacyNonReversible"];
 
-        // SHA-256 and lengths were captured from the fork's Testcases.{Binary,Json,Xml} files.
-        // Dates and GUIDs deliberately differ between encodings; no generator is consulted.
+        /// <summary>
+        /// SHA-256 and lengths were captured from the fork's Testcases.{Binary,Json,Xml} files.
+        /// Dates and GUIDs deliberately differ between encodings; no generator is consulted.
+        /// </summary>
         private static readonly (string Wire, string Message, int Length, string Sha256, string Timestamp)[]
             s_originals =
         [

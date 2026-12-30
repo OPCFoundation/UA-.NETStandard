@@ -157,5 +157,4 @@ namespace Opc.Ua.PubSub.Pcap
             Message = "PubSub capture observer threw; ignoring.")]
         public static partial void PubSubCaptureObserverThrew(this ILogger logger, Exception exception);
     }
-
 }

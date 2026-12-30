@@ -272,7 +272,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private static EndpointConfiguration CreateConfiguration(int channelLifetime)
         {
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 60000;
             configuration.MaxMessageSize = kMaxMessageSize;
             configuration.MaxBufferSize = 65535;
@@ -330,6 +330,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// </summary>
         private sealed class LargeResponseCallback : ITransportListenerCallback
         {
+            /// <summary>
+            /// Creates a callback that returns responses with the requested payload size.
+            /// </summary>
             /// <param name="responseBytes">The size of the ByteString in each response.</param>
             /// <param name="holdResponses">Whether responses wait for <see cref="ReleaseResponses"/>,
             /// as the handlers of held Publish requests or slow reads complete after their
@@ -398,8 +401,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             private readonly ByteString m_payload;
             private readonly bool m_holdResponses;
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_requestCount;
         }
 

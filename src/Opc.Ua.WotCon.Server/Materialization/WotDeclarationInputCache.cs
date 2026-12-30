@@ -65,27 +65,29 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     WotResourceVersion? version = member.DefaultVersion;
-                    if (version is null || !contents.TryGetValue(version.DigestHex, out ByteString content) ||
+                    if (version is null ||
+                        !contents.TryGetValue(version.DigestHex, out ByteString content) ||
                         !indexed.Add(version.DigestHex))
                     {
                         continue;
                     }
                     bytes = checked(bytes + content.Length);
-                    if (indexed.Count > options.MaxResolverDocuments || bytes > options.MaxResolverTotalBytes ||
+                    if (indexed.Count > options.MaxResolverDocuments ||
+                        bytes > options.MaxResolverTotalBytes ||
                         content.Length > options.MaxJsonDocumentSize)
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                             "The captured sibling documents exceed the resolver budget.");
                     }
                     if (member.Xid == source.Xid ||
-                        version.Dependencies is { } metadata && metadata.DataTypeDefinitionIds.IsEmpty)
+                        (version.Dependencies is { } metadata && metadata.DataTypeDefinitionIds.IsEmpty))
                     {
                         continue;
                     }
-                    var key = (version.DigestHex, options.MaxJsonDepth);
+                    (string DigestHex, int MaxJsonDepth) key = (version.DigestHex, options.MaxJsonDepth);
                     if (!m_parsed.TryGetValue(key, out ParsedDeclarations? parsed))
                     {
-                        WotDocument document = WotDocument.Parse(content.Memory, options);
+                        var document = WotDocument.Parse(content.Memory, options);
                         try
                         {
                             parsed = new ParsedDeclarations(

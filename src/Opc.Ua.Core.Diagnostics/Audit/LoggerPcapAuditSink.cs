@@ -70,7 +70,6 @@ namespace Opc.Ua.Pcap.Audit
                 s_lastFrameCapturedAudit[key] = auditEvent.Timestamp;
                 return true;
             }
-
         }
     }
 
@@ -88,5 +87,4 @@ namespace Opc.Ua.Pcap.Audit
             [FilePath] string? resourcePath,
             [NetworkAddress] string? remoteEndpoint);
     }
-
 }

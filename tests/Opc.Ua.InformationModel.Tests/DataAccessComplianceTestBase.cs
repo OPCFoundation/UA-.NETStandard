@@ -374,7 +374,7 @@ namespace Opc.Ua.InformationModel.Tests
             ReferenceDescription? property = refs.Find(r => r.BrowseName.Name == browseName);
             Assert.That(property, Is.Not.Null,
                 $"Type {typeId} must declare the Property {browseName}.");
-            NodeId propertyId = ExpandedNodeId.ToNodeId(property!.NodeId, Session.NamespaceUris);
+            var propertyId = ExpandedNodeId.ToNodeId(property!.NodeId, Session.NamespaceUris);
             Assert.That(property.NodeClass, Is.EqualTo(NodeClass.Variable));
             Assert.That(
                 ExpandedNodeId.ToNodeId(property.TypeDefinition, Session.NamespaceUris),
@@ -422,7 +422,7 @@ namespace Opc.Ua.InformationModel.Tests
                     {
                         continue;
                     }
-                    NodeId child = ExpandedNodeId.ToNodeId(rd.NodeId, Session.NamespaceUris);
+                    var child = ExpandedNodeId.ToNodeId(rd.NodeId, Session.NamespaceUris);
                     if (!visited.Add(child))
                     {
                         continue;

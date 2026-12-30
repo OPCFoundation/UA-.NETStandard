@@ -5,18 +5,19 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests;
-
-/// <summary>
-/// Drains the lazily started desktop dispatcher after the selected desktop fixtures.
-/// Ordinary unit selections do not initialize Avalonia.
-/// </summary>
-[SetUpFixture]
-public sealed class DesktopTestLifetime
+namespace UaLens.Tests
 {
-    [OneTimeTearDown]
-    public async Task StopDesktopAsync()
+    /// <summary>
+    /// Drains the lazily started desktop dispatcher after the selected desktop fixtures.
+    /// Ordinary unit selections do not initialize Avalonia.
+    /// </summary>
+    [SetUpFixture]
+    public sealed class DesktopTestLifetime
     {
-        await DesktopApplication.StopAsync().ConfigureAwait(false);
+        [OneTimeTearDown]
+        public async Task StopDesktopAsync()
+        {
+            await DesktopApplication.StopAsync().ConfigureAwait(false);
+        }
     }
 }

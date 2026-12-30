@@ -146,7 +146,7 @@ namespace Opc.Ua.Core.Tests
                 configuration.SetBorrowedCertificateManager(oldManager);
             }
             configuration.AcquireCertificateManagers();
-            Task validation = Task.Run(() => configuration.ValidateAsync(ApplicationType.Client));
+            var validation = Task.Run(() => configuration.ValidateAsync(ApplicationType.Client));
             bool leaseHeld = true;
             try
             {

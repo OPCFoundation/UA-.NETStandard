@@ -66,7 +66,7 @@ public sealed class ConnectedHistorianTests
             Assert.That(plugin.Status, Does.Contain("2 rows"));
             if ((HistorianReadMode)mode == HistorianReadMode.Raw)
             {
-                var details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(sent);
+                ReadRawModifiedDetails details = WorkflowAssertions.GetEncodeable<ReadRawModifiedDetails>(sent);
                 Assert.That(details.StartTime, Is.EqualTo((DateTimeUtc)s_start));
                 Assert.That(details.EndTime, Is.EqualTo((DateTimeUtc)s_start.AddHours(1)));
                 Assert.That(details.NumValuesPerNode, Is.EqualTo(12));
@@ -75,13 +75,13 @@ public sealed class ConnectedHistorianTests
             }
             else if ((HistorianReadMode)mode == HistorianReadMode.Processed)
             {
-                var details = WorkflowAssertions.GetEncodeable<ReadProcessedDetails>(sent);
+                ReadProcessedDetails details = WorkflowAssertions.GetEncodeable<ReadProcessedDetails>(sent);
                 Assert.That(details.ProcessingInterval, Is.EqualTo(250));
                 Assert.That(details.AggregateType[0], Is.EqualTo(ObjectIds.AggregateFunction_Average));
             }
             else
             {
-                var details = WorkflowAssertions.GetEncodeable<ReadAtTimeDetails>(sent);
+                ReadAtTimeDetails details = WorkflowAssertions.GetEncodeable<ReadAtTimeDetails>(sent);
                 Assert.That(details.ReqTimes.Count, Is.EqualTo(1));
                 Assert.That(details.ReqTimes[0], Is.EqualTo((DateTimeUtc)s_start));
             }
@@ -203,7 +203,7 @@ public sealed class ConnectedHistorianTests
             }
             else
             {
-                var atTime = WorkflowAssertions.GetEncodeable<DeleteAtTimeDetails>(updates[0]);
+                DeleteAtTimeDetails atTime = WorkflowAssertions.GetEncodeable<DeleteAtTimeDetails>(updates[0]);
                 Assert.That(atTime.NodeId, Is.EqualTo(s_node));
                 Assert.That(atTime.ReqTimes[0], Is.EqualTo((DateTimeUtc)s_start));
             }
@@ -365,6 +365,7 @@ public sealed class ConnectedHistorianTests
     private static readonly NodeId s_node = new("Temperature", 2);
     private static readonly DateTime s_start = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
     private static readonly double?[] s_numbers = [11, 22];
+
     private static readonly DataValue[] s_values =
     [
         new(Variant.From(11), StatusCodes.Good, s_start, s_start),

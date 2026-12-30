@@ -241,7 +241,8 @@ namespace Opc.Ua.Tools.Tests
                     report[0].ActualValue = -99;
                     ArrayOf<WMTPOutputDataType> repeated = DecodeRecords(Success(
                         await CallAsync("wmtp_report_records", Records(dataset, query)).ConfigureAwait(false)));
-                    Assert.That(repeated[0].ActualValue, Is.EqualTo(indices[0] + 0.5 +
+                    Assert.That(repeated[0].ActualValue, Is.EqualTo(indices[0] +
+                        0.5 +
                         (dataset == "work" ? 0 : 100)));
                 }
                 Assert.That(await CountAsync(dataset).ConfigureAwait(false), Is.EqualTo(3));
@@ -723,16 +724,16 @@ namespace Opc.Ua.Tools.Tests
         [TestCase(true, false)]
         public async Task LocalCancellationAndTimeoutNeverAbortUnrelatedOperations(bool timeout, bool delayDelivery)
         {
-            var deliverCancellation = NewSignal();
+            TaskCompletionSource<bool> deliverCancellation = NewSignal();
             if (delayDelivery)
             {
                 m_mcp.CancellationDelivery = deliverCancellation.Task;
             }
-            var foreignEntered = NewSignal();
-            var ownEntered = NewSignal();
-            var release = NewSignal();
-            var foreignFinished = NewSignal();
-            var ownFinished = NewSignal();
+            TaskCompletionSource<bool> foreignEntered = NewSignal();
+            TaskCompletionSource<bool> ownEntered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
+            TaskCompletionSource<bool> foreignFinished = NewSignal();
+            TaskCompletionSource<bool> ownFinished = NewSignal();
             CancellationToken foreignToken = default;
             m_fixture.WorkProvider.Setup(provider => provider.ReadAsync(
                     It.IsAny<WmtpRecordQuery>(), It.IsAny<CancellationToken>()))
@@ -835,8 +836,8 @@ namespace Opc.Ua.Tools.Tests
         [Test]
         public async Task ExplicitWireAbortHonorsOwnerPolicyAndCancelsOnlyTheSelectedPeripheral()
         {
-            var entered = NewSignal();
-            var release = NewSignal();
+            TaskCompletionSource<bool> entered = NewSignal();
+            TaskCompletionSource<bool> release = NewSignal();
             CancellationToken activeToken = default;
             m_fixture.WorkProvider.Setup(provider => provider.ReadAsync(
                     It.IsAny<WmtpRecordQuery>(), It.IsAny<CancellationToken>()))

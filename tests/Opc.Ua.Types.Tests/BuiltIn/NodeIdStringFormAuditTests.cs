@@ -89,7 +89,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [Test]
         public void QualifiedNameParserKeepsNonDigitPrefixInTheName()
         {
-            QualifiedName name = QualifiedName.Parse(" 2:Name");
+            var name = QualifiedName.Parse(" 2:Name");
 
             Assert.Multiple(() =>
             {
@@ -106,8 +106,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             ServiceMessageContext context = CreateContext();
             const string text = "nsu=urn:%C3%A4;i=1";
 
-            ExpandedNodeId plain = ExpandedNodeId.Parse(text);
-            ExpandedNodeId withContext = ExpandedNodeId.Parse(context, text);
+            var plain = ExpandedNodeId.Parse(text);
+            var withContext = ExpandedNodeId.Parse(context, text);
 
             Assert.Multiple(() =>
             {
@@ -158,7 +158,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             ServiceMessageContext context = CreateContext();
             context.NamespaceUris.Append("urn:ä");
 
-            QualifiedName name = QualifiedName.Parse(context, "nsu=urn:%C3%A4;Name", false);
+            var name = QualifiedName.Parse(context, "nsu=urn:%C3%A4;Name", false);
 
             Assert.That(name.NamespaceIndex, Is.EqualTo(3));
         }

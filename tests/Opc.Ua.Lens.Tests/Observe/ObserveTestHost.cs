@@ -56,6 +56,8 @@ internal sealed class ObserveTestHost : IAsyncDisposable
             PluginKind kind,
             EndpointDescription? discoveryEndpoint = null,
             CancellationToken cancellationToken = default)
-            => throw new NotSupportedException("The Observe document tests do not open cooperating tools.");
+        {
+            throw new NotSupportedException("The Observe document tests do not open cooperating tools.");
+        }
     }
 }

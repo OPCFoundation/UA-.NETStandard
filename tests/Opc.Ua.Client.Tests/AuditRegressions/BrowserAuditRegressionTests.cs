@@ -35,7 +35,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseRetryWritesErrorsIntoTheOriginalSlotAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             NodeId nodeA = new("A", 2);
             NodeId nodeB = new("B", 2);
@@ -90,7 +90,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseGivesUpOnEndlessContinuationPointErrorsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             session.Channel
                 .Setup(c => c.SendRequestAsync(
@@ -137,7 +137,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseKeepsGoingWhileNodesCompleteAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             // The server answers the first node of every request and has no
             // continuation point left for the rest.
@@ -194,7 +194,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseRidesOutAStarvationRunAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             // Ten passes during which the competing browse holds the quota,
             // then the point is free and the node completes.
@@ -240,7 +240,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task FetchReferencesSurfacesTheBrowseError()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             session.Channel
                 .Setup(c => c.SendRequestAsync(
@@ -274,7 +274,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseHandlesMaxNodesPerBrowseAboveInt32Async()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
 
             session.Channel
                 .Setup(c => c.SendRequestAsync(
@@ -311,7 +311,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseGivesUpOnEndlessEmptyPagesAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             List<BrowseNextRequest> browseNexts = SetupEmptyPages(session, int.MaxValue);
 
             var browser = new Browser(session);
@@ -338,7 +338,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task ManagedBrowseFollowsEmptyPagesOfASlowServerAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             SetupEmptyPages(session, 3);
 
             var browser = new Browser(session);
@@ -358,7 +358,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task SingleNodeBrowseFollowsEmptyPagesOfASlowServerAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             SetupEmptyPages(session, 3);
 
             var browser = new Browser(session) { ContinueUntilDone = true };
@@ -376,7 +376,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task SingleNodeBrowseGivesUpOnEndlessEmptyPagesAndReleases()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             List<BrowseNextRequest> browseNexts = SetupEmptyPages(session, int.MaxValue);
 
             var browser = new Browser(session) { ContinueUntilDone = true };
@@ -394,7 +394,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task BrowseStreamFollowsEmptyPagesOfASlowServerAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             SetupEmptyPages(session, 3);
 
             var browser = new Browser(session);
@@ -417,7 +417,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task BrowseStreamGivesUpOnEndlessEmptyPagesAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             List<BrowseNextRequest> browseNexts = SetupEmptyPages(session, int.MaxValue);
 
             var browser = new Browser(session);
@@ -443,7 +443,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task BrowseStreamReleasesAllPointsOfThePageOnEarlyExitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var cpA = new ByteString(new byte[] { 0x0A });
             var cpB = new ByteString(new byte[] { 0x0B });
 

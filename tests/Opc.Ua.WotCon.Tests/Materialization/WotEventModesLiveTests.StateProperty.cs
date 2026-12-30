@@ -57,8 +57,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeConditionEvents events = await NativeConditionEvents.OpenAsync(
                     destination.Session, ct, selection: nativeSelection).ConfigureAwait(false);
-                var context = source.Server.CurrentInstance.DefaultSystemContext;
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xC7, 0x01 });
+                Ua.Server.ServerSystemContext context = source.Server.CurrentInstance.DefaultSystemContext;
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xC7, 0x01 });
                 LimitAlarmState alarm = WotRetainedConditionRefreshTests.CreateAlarm(
                     context,
                     ExpandedNodeId.Parse("nsu=" + SourceNamespace + ";s=ConditionEventType", context.NamespaceUris),

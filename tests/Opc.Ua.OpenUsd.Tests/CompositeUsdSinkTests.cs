@@ -243,21 +243,29 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             public bool FailOnScopeDispose { get; init; }
 
-            public void SetAttribute(string primPath, string propertyName, Variant value) =>
+            public void SetAttribute(string primPath, string propertyName, Variant value)
+            {
                 throw new InvalidOperationException(Message);
+            }
 
             public void SetTimeSample(
-                string primPath, string propertyName, DateTime time, Variant value) =>
+                string primPath, string propertyName, DateTime time, Variant value)
+            {
                 throw new InvalidOperationException(Message);
+            }
 
             public void ComposePrim(
-                string primPath, OpenUsdCompositionArc arc, string? assetReference, bool active) =>
+                string primPath, OpenUsdCompositionArc arc, string? assetReference, bool active)
+            {
                 throw new InvalidOperationException(Message);
+            }
 
-            public IDisposable BeginBatch() =>
-                FailOnBatch
+            public IDisposable BeginBatch()
+            {
+                return FailOnBatch
                     ? throw new InvalidOperationException(Message)
                     : FailOnScopeDispose ? new ThrowingScope(Message) : new NoOpScope();
+            }
 
             private sealed class NoOpScope : IDisposable
             {
@@ -275,7 +283,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     m_message = message;
                 }
 
-                public void Dispose() => throw new InvalidOperationException(m_message);
+                public void Dispose()
+                {
+                    throw new InvalidOperationException(m_message);
+                }
             }
         }
     }

@@ -290,7 +290,7 @@ internal sealed class ContinuityTimeline
         {
             return;
         }
-        var key = (subscriptionId, partitionId);
+        (long subscriptionId, uint partitionId) key = (subscriptionId, partitionId);
         if (m_sequences.TryGetValue(key, out uint previous))
         {
             if (sequence == previous)
@@ -326,7 +326,7 @@ internal sealed class ContinuityTimeline
             m_nonNumeric++;
             return;
         }
-        var key = (subscriptionId, itemKey);
+        (long subscriptionId, string itemKey) key = (subscriptionId, itemKey);
         if (m_samples.TryGetValue(key, out decimal previous))
         {
             if (numeric != previous && numeric - previous != 1)

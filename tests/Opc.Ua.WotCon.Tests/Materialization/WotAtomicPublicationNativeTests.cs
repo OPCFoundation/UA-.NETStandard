@@ -234,7 +234,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotMaterializationEventArgs[] active = [.. m_events.Where(change =>
                 change.Kind == WotMaterializationEventKind.Resource && change.LoadState == WoTLoadStateEnum.Active)];
             Assert.That(active, Has.Length.EqualTo(2));
-            Assert.That(active.All(change => change.Generation == 1 && change.VersionId == "v1" &&
+            Assert.That(active.All(change => change.Generation == 1 &&
+                change.VersionId == "v1" &&
                 change.RequestId == "registry-committed"), Is.True);
             if (durabilityWarning)
             {
@@ -457,6 +458,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             return PreparedWotTestRuntime.StartAsync(telemetry => new StandardServer(telemetry));
         }
+
         private NodeId Root(WotResource resource)
         {
             return new NodeId(5000u, (ushort)m_server.CurrentInstance.NamespaceUris.GetIndex(ModelUri(resource)));
@@ -492,9 +494,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private StandardServer m_server = null!;
         private FakeWotDocumentConverter m_converter = null!;
         private WotMaterializationCoordinator m_coordinator = null!;
+
         [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
             Justification = "The client is shared by every case and disposed in DisposeSharedClientAsync.")]
         private ClientFixture m_client = null!;
+
         private Opc.Ua.Client.ISession m_session = null!;
         private bool m_failDecision;
         private bool m_committedWarning;

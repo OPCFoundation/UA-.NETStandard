@@ -62,9 +62,11 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
                 .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
         }
 
-        // The .NET Framework directory also holds native DLLs whose names start with
-        // System (System.EnterpriseServices.Wrapper / .Thunk); referencing them fails
-        // the compilation with CS0009 / CS1509.
+        /// <summary>
+        /// The .NET Framework directory also holds native DLLs whose names start with
+        /// System (System.EnterpriseServices.Wrapper / .Thunk); referencing them fails
+        /// the compilation with CS0009 / CS1509.
+        /// </summary>
         private static bool IsAssemblyFile(string path)
         {
             try

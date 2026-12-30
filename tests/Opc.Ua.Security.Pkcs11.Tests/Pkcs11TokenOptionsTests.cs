@@ -23,7 +23,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseReadsTokenAndModulePath()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:token=opcua;object=server?module-path=/usr/lib/libsofthsm2.so");
 
             Assert.Multiple(() =>
@@ -37,7 +37,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseReadsSerialAndSlotId()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:serial=0123456789;slot-id=42?module-path=/tmp/m.so");
 
             Assert.Multiple(() =>
@@ -50,7 +50,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseDecodesPercentEncodedObjectId()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:id=%01%A2%ff?module-path=/tmp/m.so");
 
             Assert.That(options.ObjectId.ToArray(), Is.EqualTo(new byte[] { 0x01, 0xA2, 0xFF }));
@@ -59,7 +59,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseDecodesPercentEncodedLabel()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:token=my%20token?module-path=/tmp/m.so");
 
             Assert.That(options.TokenLabel, Is.EqualTo("my token"));
@@ -68,7 +68,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseReadsPinValue()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:token=t?module-path=/tmp/m.so&pin-value=1234");
 
             Assert.That(options.GetPin(), Is.EqualTo("1234"));
@@ -77,7 +77,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseIgnoresUnknownAttributes()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse(
+            var options = Pkcs11TokenOptions.Parse(
                 "pkcs11:token=t;model=whatever;manufacturer=acme?module-path=/tmp/m.so");
 
             Assert.That(options.TokenLabel, Is.EqualTo("t"));
@@ -86,7 +86,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         [Test]
         public void ParseWithoutQueryLeavesModulePathUnset()
         {
-            Pkcs11TokenOptions options = Pkcs11TokenOptions.Parse("pkcs11:token=t");
+            var options = Pkcs11TokenOptions.Parse("pkcs11:token=t");
 
             Assert.Multiple(() =>
             {

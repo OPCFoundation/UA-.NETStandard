@@ -78,7 +78,7 @@ namespace Opc.Ua.LADS.Server
             Runtime.Bind(node.StartTask, (_, ct) => StartAsync(ct));
             Runtime.Bind(node.StopTask, (inputs, ct) =>
             {
-                var result = MaintenanceTaskResultEnum.Undetermined;
+                MaintenanceTaskResultEnum result = MaintenanceTaskResultEnum.Undetermined;
                 if (inputs.Count > 0 && inputs[0].TryGetValue(out int code))
                 {
                     if (!Enum.IsDefined(typeof(MaintenanceTaskResultEnum), code))
@@ -232,7 +232,8 @@ namespace Opc.Ua.LADS.Server
                 void RecordPlannedDate(LadsMaintenanceStateValue state)
                 {
                     if (state == LadsMaintenanceStateValue.Planned &&
-                        m_options.RecurrencePeriod is TimeSpan recurrence && Node.PlannedDate != null)
+                        m_options.RecurrencePeriod is TimeSpan recurrence &&
+                        Node.PlannedDate != null)
                     {
                         DateTime next = LastExecutionDate.ToDateTime() + recurrence;
                         LadsRuntime.AssignValue(Node.PlannedDate, Variant.From((DateTimeUtc)next));

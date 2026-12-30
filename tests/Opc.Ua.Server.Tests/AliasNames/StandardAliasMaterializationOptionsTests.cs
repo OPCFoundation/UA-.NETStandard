@@ -233,7 +233,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             var namespaces = new NamespaceTable();
             namespaces.Append("urn:opcfoundation.org:tests:standard-alias-materialization");
             var serverUris = new StringTable();
-            var factory = EncodeableFactory.Create();
+            IEncodeableFactory factory = EncodeableFactory.Create();
             var server = new Mock<IServerInternal>();
             server.As<IAliasNameStoreRegistryProvider>()
                 .Setup(provider => provider.AliasNameStoreRegistry)

@@ -142,7 +142,7 @@ namespace Opc.Ua.Security.Pkcs11.Tests
         /// <returns>The configured registry.</returns>
         private static ICryptoProviderRegistry ApplyConfiguration(ServiceProvider serviceProvider)
         {
-            var registry = serviceProvider.GetRequiredService<ICryptoProviderRegistry>();
+            ICryptoProviderRegistry registry = serviceProvider.GetRequiredService<ICryptoProviderRegistry>();
 
             foreach (CryptoProviderConfiguration configuration in
                 serviceProvider.GetServices<CryptoProviderConfiguration>())

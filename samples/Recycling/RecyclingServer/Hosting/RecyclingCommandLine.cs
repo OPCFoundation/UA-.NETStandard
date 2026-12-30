@@ -27,8 +27,10 @@ namespace Opc.Ua.Recycling
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int i = 0; i < arguments.Count; i += 2)
             {
-                if (i + 1 >= arguments.Count || !arguments[i].StartsWith("--", StringComparison.Ordinal) ||
-                    !s_options.Contains(arguments[i]) || !values.TryAdd(arguments[i], arguments[i + 1]))
+                if (i + 1 >= arguments.Count ||
+                    !arguments[i].StartsWith("--", StringComparison.Ordinal) ||
+                    !s_options.Contains(arguments[i]) ||
+                    !values.TryAdd(arguments[i], arguments[i + 1]))
                 {
                     throw new ArgumentException("Unknown, duplicate or incomplete command-line option.");
                 }

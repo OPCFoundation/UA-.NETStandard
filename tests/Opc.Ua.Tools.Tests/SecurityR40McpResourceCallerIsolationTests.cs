@@ -132,7 +132,7 @@ namespace Opc.Ua.Tools.Tests.SecurityRegression
                 RegisteredListResourcesFilter(provider);
             McpRequestFilter<ReadResourceRequestParams, ReadResourceResult> readFilter =
                 RegisteredReadResourceFilter(provider);
-            var server = provider.GetRequiredService<McpServer>();
+            McpServer server = provider.GetRequiredService<McpServer>();
 
             string? listForCaller = null;
             RequestContext<ListResourcesRequestParams> authorizedList = ListRequest(server, provider, caller);
@@ -141,7 +141,7 @@ namespace Opc.Ua.Tools.Tests.SecurityRegression
                 listForCaller = SessionResources.ListSessions(manager);
                 return ValueTask.FromResult(new ListResourcesResult());
             })(authorizedList, CancellationToken.None).ConfigureAwait(false);
-            using JsonDocument callerSessions = JsonDocument.Parse(listForCaller!);
+            using var callerSessions = JsonDocument.Parse(listForCaller!);
             Assert.That(callerSessions.RootElement.GetProperty("sessionCount").GetInt32(), Is.EqualTo(1));
             Assert.That(callerSessions.RootElement.GetProperty("sessions")[0].GetProperty("name").GetString(),
                 Is.EqualTo("visible"));
@@ -153,7 +153,7 @@ namespace Opc.Ua.Tools.Tests.SecurityRegression
                 listForOutsider = SessionResources.ListSessions(manager);
                 return ValueTask.FromResult(new ListResourcesResult());
             })(deniedList, CancellationToken.None).ConfigureAwait(false);
-            using JsonDocument outsiderSessions = JsonDocument.Parse(listForOutsider!);
+            using var outsiderSessions = JsonDocument.Parse(listForOutsider!);
             Assert.That(outsiderSessions.RootElement.GetProperty("sessionCount").GetInt32(), Is.Zero);
             Assert.That(outsiderSessions.RootElement.GetProperty("sessions").GetArrayLength(), Is.Zero);
             Assert.That(listForOutsider, Does.Not.Contain("opc.tcp://"));
@@ -165,7 +165,7 @@ namespace Opc.Ua.Tools.Tests.SecurityRegression
                 visibleDetails = SessionResources.GetSession(manager, "visible");
                 return ValueTask.FromResult(new ReadResourceResult());
             })(authorizedRead, CancellationToken.None).ConfigureAwait(false);
-            using JsonDocument details = JsonDocument.Parse(visibleDetails!);
+            using var details = JsonDocument.Parse(visibleDetails!);
             Assert.That(details.RootElement.GetProperty("name").GetString(), Is.EqualTo("visible"));
 
             RequestContext<ReadResourceRequestParams> deniedRead = ReadRequest(server, provider, deniedCaller);
@@ -190,7 +190,7 @@ namespace Opc.Ua.Tools.Tests.SecurityRegression
                 anonymousSessions = SessionResources.ListSessions(manager);
                 return ValueTask.FromResult(new ListResourcesResult());
             })(anonymousList, CancellationToken.None).ConfigureAwait(false);
-            using JsonDocument anonymous = JsonDocument.Parse(anonymousSessions!);
+            using var anonymous = JsonDocument.Parse(anonymousSessions!);
             Assert.That(anonymous.RootElement.GetProperty("sessionCount").GetInt32(), Is.Zero);
             Assert.That(anonymous.RootElement.GetProperty("sessions").GetArrayLength(), Is.Zero);
         }

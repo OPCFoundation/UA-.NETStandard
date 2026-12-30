@@ -202,9 +202,10 @@ namespace UaLens.ViewModels
             Title = title ?? throw new ArgumentNullException(nameof(title));
             m_adapter = adapter;
             m_log = log ?? throw new ArgumentNullException(nameof(log));
-            m_dispatcher = dispatcher ?? (Avalonia.Application.Current is null
-                ? InlineWorkspaceDispatcher.Instance
-                : new AvaloniaWorkspaceDispatcher());
+            m_dispatcher = dispatcher ??
+                (Avalonia.Application.Current is null
+                    ? InlineWorkspaceDispatcher.Instance
+                    : new AvaloniaWorkspaceDispatcher());
             if (adapter is not null)
             {
                 foreach (MonitoredItemConfig item in adapter.Items)

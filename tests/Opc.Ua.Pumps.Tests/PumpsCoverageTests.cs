@@ -513,7 +513,7 @@ namespace Opc.Ua.Pumps.Tests
             namespaceUris.GetIndexOrAppend(Namespaces.Pumps);
             session.SetupGet(s => s.NamespaceUris).Returns(namespaceUris);
 
-            ServiceMessageContext context = ServiceMessageContext.Create(
+            var context = ServiceMessageContext.Create(
                 NUnitTelemetryContext.Create());
             context.NamespaceUris = namespaceUris;
             session.SetupGet(s => s.MessageContext).Returns(context);

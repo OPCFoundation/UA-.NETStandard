@@ -142,7 +142,7 @@ public sealed class ConnectedEventViewTests
         ushort severity,
         string message)
     {
-        Variant[] fields = new Variant[filter.SelectClauses.Count];
+        var fields = new Variant[filter.SelectClauses.Count];
         for (int i = 0; i < fields.Length; i++)
         {
             string? name = filter.SelectClauses[i].BrowsePath.Count == 0

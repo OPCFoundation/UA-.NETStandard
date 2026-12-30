@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.Di.Server;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.PADIM;
 using Opc.Ua.PADIM.Server;

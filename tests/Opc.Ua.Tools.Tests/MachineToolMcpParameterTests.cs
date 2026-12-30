@@ -31,7 +31,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Assert.That(result.IsError, Is.True);
             string text = result.Content.OfType<TextContentBlock>().Single().Text;
             Assert.That(Encoding.UTF8.GetByteCount(text), Is.LessThanOrEqualTo(1024));
-            using JsonDocument json = JsonDocument.Parse(text);
+            using var json = JsonDocument.Parse(text);
             Assert.That(json.RootElement.GetProperty("statusCode").GetString(),
                 Does.Contain("BadNodeIdInvalid"));
         }
@@ -46,7 +46,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             CallToolResult result = await MachineToolTools.ListDevicesAsync(
                 null!, maximumResults: maximumResults).ConfigureAwait(false);
             Assert.That(result.IsError, Is.True);
-            using JsonDocument json = JsonDocument.Parse(result.Content.OfType<TextContentBlock>().Single().Text);
+            using var json = JsonDocument.Parse(result.Content.OfType<TextContentBlock>().Single().Text);
             Assert.That(json.RootElement.GetProperty("statusCode").GetString(), Does.Contain("BadOutOfRange"));
         }
 
@@ -69,7 +69,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 _ => await MachineToolTools.ObserveEventsAsync(null!, "i=0").ConfigureAwait(false)
             };
             Assert.That(result.IsError, Is.True);
-            using JsonDocument json = JsonDocument.Parse(result.Content.OfType<TextContentBlock>().Single().Text);
+            using var json = JsonDocument.Parse(result.Content.OfType<TextContentBlock>().Single().Text);
             Assert.That(json.RootElement.GetProperty("statusCode").GetString(), Does.Contain("BadInvalidArgument"));
         }
     }

@@ -175,7 +175,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("rehydrated-native", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString original = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v1"));
+            var original = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v1"));
             await first.Proxy.UploadAsync(original, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("rehydrated-native", "v2", ct)
                 .ConfigureAwait(false);
@@ -185,7 +185,7 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryResourceClient logical = await group.OpenResourceAsync(resource.ResourceId, ct)
                 .ConfigureAwait(false);
             await WaitForDefaultVersionAsync(logical.ResourceNodeId, "v1", ct).ConfigureAwait(false);
-            ByteString updated = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "written-v1"));
+            var updated = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "written-v1"));
             uint exactHandle = 0;
             uint logicalHandle = await logical.Proxy.OpenAsync(writer ? (byte)6 : (byte)1, ct).ConfigureAwait(false);
             IWotRegistryVersionLease? peer = null;
@@ -235,7 +235,7 @@ namespace Opc.Ua.WotCon.Tests
                 }
                 (WotRegistryResourceClient third, _) = await group.CreateResourceAsync("rehydrated-native", "v3", ct)
                     .ConfigureAwait(false);
-                ByteString thirdBytes = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v3"));
+                var thirdBytes = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v3"));
                 await third.Proxy.UploadAsync(thirdBytes, ct: ct).ConfigureAwait(false);
                 WotResource after = FindResource();
                 WotResource stored = (await ReadStoredSnapshotAsync(ct).ConfigureAwait(false))
@@ -276,8 +276,8 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryGroupClient group = await client.CreateThingDescriptionGroupAsync(ct).ConfigureAwait(false);
             (WotRegistryResourceClient first, _) = await group.CreateResourceAsync("rehydrated-native", "v1", ct)
                 .ConfigureAwait(false);
-            ByteString original = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v1"));
-            ByteString secondBytes = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v2"));
+            var original = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v1"));
+            var secondBytes = ByteString.From(TestMaterialization.Td("urn:rehydrated-native", "v2"));
             await first.Proxy.UploadAsync(original, ct: ct).ConfigureAwait(false);
             (WotRegistryResourceClient second, _) = await group.CreateResourceAsync("rehydrated-native", "v2", ct)
                 .ConfigureAwait(false);
@@ -408,7 +408,7 @@ namespace Opc.Ua.WotCon.Tests
                 }.ToArrayOf(),
                 ct).ConfigureAwait(false);
             Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            NodeId node = ExpandedNodeId.ToNodeId(response.Results[0].Targets[0].TargetId, m_session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(response.Results[0].Targets[0].TargetId, m_session.NamespaceUris);
             await Assert.ThatAsync(async () =>
             {
                 DataValue value = await m_session.ReadValueAsync(node, ct).ConfigureAwait(false);

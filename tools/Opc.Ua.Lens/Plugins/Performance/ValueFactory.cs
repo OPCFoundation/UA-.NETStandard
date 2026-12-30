@@ -52,7 +52,7 @@ internal static class ValueFactory
             return BuiltInType.Int32;
         }
 
-        BuiltInType bi = (BuiltInType)id;
+        var bi = (BuiltInType)id;
         return Enum.IsDefined(bi) ? bi : BuiltInType.Int32;
     }
 
@@ -126,27 +126,33 @@ internal static class ValueFactory
         }
     }
 
-    private static int Pick(ValueGenerator gen, long idx, Func<int> randFunc) =>
-        gen switch
+    private static int Pick(ValueGenerator gen, long idx, Func<int> randFunc)
+    {
+        return gen switch
         {
             ValueGenerator.Random => randFunc(),
             ValueGenerator.Sequential => unchecked((int)idx),
             _ => 42
         };
+    }
 
-    private static long PickLong(ValueGenerator gen, long idx, Func<long> randFunc) =>
-        gen switch
+    private static long PickLong(ValueGenerator gen, long idx, Func<long> randFunc)
+    {
+        return gen switch
         {
             ValueGenerator.Random => randFunc(),
             ValueGenerator.Sequential => idx,
             _ => 42L
         };
+    }
 
-    private static double PickDouble(ValueGenerator gen, long idx, Func<double> randFunc) =>
-        gen switch
+    private static double PickDouble(ValueGenerator gen, long idx, Func<double> randFunc)
+    {
+        return gen switch
         {
             ValueGenerator.Random => randFunc(),
             ValueGenerator.Sequential => idx,
             _ => 1.0
         };
+    }
 }

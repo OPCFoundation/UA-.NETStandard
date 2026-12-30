@@ -294,8 +294,9 @@ namespace Opc.Ua.LADS.Server
         {
             m_lockable = options.Lockable;
             m_controllable = options.Controllable;
-            if (!m_lockable && options.InitialState is LadsCoverStateValue.Locked or
-                LadsCoverStateValue.Locking or LadsCoverStateValue.Unlocking)
+            if (!m_lockable &&
+                options.InitialState is LadsCoverStateValue.Locked or
+                    LadsCoverStateValue.Locking or LadsCoverStateValue.Unlocking)
             {
                 throw new ArgumentException("A cover that cannot be locked cannot start locked.", nameof(options));
             }
@@ -439,8 +440,9 @@ namespace Opc.Ua.LADS.Server
             {
                 throw new ArgumentOutOfRangeException(nameof(state));
             }
-            if (!m_lockable && state is LadsCoverStateValue.Locked or
-                LadsCoverStateValue.Locking or LadsCoverStateValue.Unlocking)
+            if (!m_lockable &&
+                state is LadsCoverStateValue.Locked or
+                    LadsCoverStateValue.Locking or LadsCoverStateValue.Unlocking)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadNotSupported, "The cover '{0}' cannot be locked.", Path);

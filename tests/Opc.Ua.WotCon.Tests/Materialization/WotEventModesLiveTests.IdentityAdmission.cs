@@ -56,7 +56,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x01, 0x01 });
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x01, 0x01 });
                 await first.ReportAsync(sourceId, ct).ConfigureAwait(false);
                 ProjectionObservation accepted = await publisher.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(accepted.Status, Is.EqualTo(StatusCodes.Good));
@@ -142,7 +142,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString eventId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x02, 0x01 });
+                var eventId = ByteString.From(new byte[] { 0xD3, 0xC3, 0x02, 0x01 });
                 if (forwardedFirst)
                 {
                     await source.ReportAsync(eventId, ct).ConfigureAwait(false);
