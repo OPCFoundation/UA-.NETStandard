@@ -949,6 +949,208 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             Assert.That(handlerFailovers, Is.Zero);
         }
 
+        /// <summary>
+        /// A requested failover abandons the backoff or the attempt of a reconnect
+        /// in progress instead of waiting for the reconnect policy to give up.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RequestedFailoverInterruptsReconnectAsync(bool duringBackoff)
+        {
+            var policy = new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = duringBackoff ? TimeSpan.FromHours(1) : TimeSpan.Zero,
+                MaxDelay = TimeSpan.FromHours(1),
+                JitterFactor = 0.0
+            };
+            await using ConnectionStateMachine sm = CreateMachine(policy);
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            var attemptStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reconnects = 0;
+            sm.ReconnectAsync = async ct =>
+            {
+                Interlocked.Increment(ref reconnects);
+                attemptStarted.TrySetResult(true);
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return ServiceResult.Good;
+            };
+            StateTransitionRecorder recorder = AttachRecorder(sm);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token);
+            sm.TriggerReconnect();
+            if (!duringBackoff)
+            {
+                await attemptStarted.Task.WaitAsync(timeout.Token);
+            }
+
+            Assert.That(sm.State, Is.EqualTo(ConnectionState.Reconnecting));
+            Assert.That(
+                sm.RequestFailover((_, _) => Task.FromResult(ServiceResult.Good)),
+                Is.False,
+                "Only a caller that opts in interrupts a reconnect.");
+            var outcome = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool? interruptedReconnect = null;
+            Assert.That(
+                sm.RequestFailover(
+                    (_, _) =>
+                    {
+                        interruptedReconnect = sm.FailoverInterruptedReconnect;
+                        return Task.FromResult(ServiceResult.Good);
+                    },
+                    outcome,
+                    interruptReconnect: true),
+                Is.True);
+            ServiceResult result = await outcome.Task.WaitAsync(timeout.Token);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(interruptedReconnect, Is.True);
+
+            Assert.That(sm.RequestFailover((_, _) =>
+            {
+                interruptedReconnect = sm.FailoverInterruptedReconnect;
+                return Task.FromResult(ServiceResult.Good);
+            }), Is.True);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(interruptedReconnect, Is.False, "The session was connected.");
+
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(sm.State, Is.EqualTo(ConnectionState.Connected));
+            Assert.That(sm.AreServicesAvailable, Is.True);
+            Assert.That(reconnects, Is.EqualTo(duringBackoff ? 0 : 1));
+            Assert.That(recorder.HasVisited(ConnectionState.Disconnected), Is.False);
+        }
+
+        /// <summary>
+        /// The caller of a manual reconnect learns that a failover replaced it, whether
+        /// or not its operation had started.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RequestedFailoverReportsSupersededManualReconnectAsync(bool duringBackoff)
+        {
+            var policy = new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = duringBackoff ? TimeSpan.FromHours(1) : TimeSpan.Zero,
+                MaxDelay = TimeSpan.FromHours(1),
+                JitterFactor = 0.0
+            };
+            await using ConnectionStateMachine sm = CreateMachine(policy);
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token);
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var superseded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Assert.That(sm.RequestReconnect(
+                async (_, ct) =>
+                {
+                    started.TrySetResult(true);
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return ServiceResult.Good;
+                },
+                superseded: superseded), Is.True);
+            if (!duringBackoff)
+            {
+                await started.Task.WaitAsync(timeout.Token);
+            }
+            Assert.That(superseded.Task.IsCompleted, Is.False);
+
+            Assert.That(
+                sm.RequestFailover((_, _) => Task.FromResult(ServiceResult.Good), interruptReconnect: true),
+                Is.True);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(superseded.Task.IsCompleted, Is.True);
+            Assert.That(started.Task.IsCompleted, Is.EqualTo(!duringBackoff));
+        }
+
+        /// <summary>
+        /// The attempt a requested failover abandons can neither admit services,
+        /// suspend the recovery nor end the failover that replaces it.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task AbandonedReconnectDoesNotReplaceRequestedFailoverAsync(bool attemptSucceeds)
+        {
+            var policy = new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = TimeSpan.Zero,
+                JitterFactor = 0.0
+            };
+            await using ConnectionStateMachine sm = CreateMachine(policy);
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            int recoveries = 0;
+            sm.CompleteRecoveryAsync = _ =>
+            {
+                Interlocked.Increment(ref recoveries);
+                return Task.FromResult(ServiceResult.Good);
+            };
+            bool? suspended = null;
+            bool requested = false;
+            var outcome = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            sm.ReconnectAsync = _ =>
+            {
+                // Ignores the cancellation, as an attempt that is about to complete does.
+                requested = sm.RequestFailover(
+                    (_, _) => Task.FromResult(ServiceResult.Good), outcome, interruptReconnect: true);
+                if (attemptSucceeds)
+                {
+                    return Task.FromResult(ServiceResult.Good);
+                }
+                var error = new ServiceResult(StatusCodes.BadServerHalted);
+                suspended = sm.SuspendRecoveryUntil(DateTime.UtcNow.AddHours(1), error);
+                return Task.FromResult(error);
+            };
+            StateTransitionRecorder recorder = AttachRecorder(sm);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token);
+            int recoveriesOnConnect = Volatile.Read(ref recoveries);
+            sm.TriggerReconnect();
+            ServiceResult result = await outcome.Task.WaitAsync(timeout.Token);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(requested, Is.True);
+            Assert.That(ServiceResult.IsGood(result), Is.True);
+            Assert.That(suspended, Is.EqualTo(attemptSucceeds ? null : (bool?)false));
+            Assert.That(recoveries, Is.EqualTo(recoveriesOnConnect + 1), "Only the failover completes a recovery.");
+            Assert.That(recorder.HasVisited(ConnectionState.Disconnected), Is.False);
+        }
+
+        /// <summary>
+        /// A failover cannot be requested before the session was established.
+        /// </summary>
+        [Test]
+        public async Task RequestedFailoverIsRefusedWhileInitialConnectRetriesAsync()
+        {
+            var policy = new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = TimeSpan.FromHours(1),
+                MaxDelay = TimeSpan.FromHours(1),
+                JitterFactor = 0.0
+            };
+            await using ConnectionStateMachine sm = CreateMachine(policy);
+            sm.ConnectAsync = _ => Task.FromResult(new ServiceResult(StatusCodes.BadNotConnected));
+            StateTransitionRecorder recorder = AttachRecorder(sm);
+            sm.Start();
+            sm.RequestConnect();
+            await recorder.WaitForStateAsync(ConnectionState.Reconnecting, 5000);
+
+            Assert.That(
+                sm.RequestFailover((_, _) => Task.FromResult(ServiceResult.Good), interruptReconnect: true),
+                Is.False);
+            Assert.That(sm.State, Is.EqualTo(ConnectionState.Reconnecting));
+        }
+
         [Test]
         public async Task FailedRequestedFailoverReconnectsWithoutDisconnectAsync()
         {
@@ -980,6 +1182,44 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             Assert.That(reconnects, Is.EqualTo(1));
             Assert.That(recorder.HasVisited(ConnectionState.Disconnected), Is.False);
             Assert.That(sm.State, Is.EqualTo(ConnectionState.Connected));
+        }
+
+        /// <summary>
+        /// The caller of a failover can act on its outcome at once, for example request another
+        /// failover, so the machine must have left the Failover state by then.
+        /// </summary>
+        [TestCase(false, ConnectionState.Reconnecting)]
+        [TestCase(true, ConnectionState.Connected)]
+        public async Task RequestedFailoverOutcomeIsReportedAfterStateChangeAsync(
+            bool succeeds,
+            ConnectionState expected)
+        {
+            await using ConnectionStateMachine sm = CreateMachine(new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = TimeSpan.FromMilliseconds(5),
+                JitterFactor = 0.0
+            });
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.ReconnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token).ConfigureAwait(false);
+
+            // The continuation runs on the worker of the machine, before it can go on.
+            var outcome = new TaskCompletionSource<ServiceResult>();
+            Task<ConnectionState> reported = outcome.Task.ContinueWith(
+                _ => sm.State,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            ServiceResult result = succeeds
+                ? ServiceResult.Good
+                : new ServiceResult(StatusCodes.BadServerHalted);
+            Assert.That(sm.RequestFailover((_, _) => Task.FromResult(result), outcome), Is.True);
+
+            Assert.That(await reported.WaitAsync(timeout.Token).ConfigureAwait(false), Is.EqualTo(expected));
         }
 
         [Test]

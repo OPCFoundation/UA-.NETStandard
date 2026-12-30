@@ -87,6 +87,9 @@ Notes:
 - **Offline / restricted networks.** `NuGetAudit` is enabled and fails the build with `NU1900` when it cannot reach the audit service. If you build offline, pass `-p:NuGetAudit=false`.
 - **Native runtime output.** RID-less builds keep only native package assets compatible with the build host's SDK RID fallback chain and omit native `.pdb` files. This is enabled locally and in CI to avoid copying every platform's OpenUSD, SkiaSharp, and other native libraries into each output directory. RID-specific managed assemblies and builds/publishes with an explicit `RuntimeIdentifier` are unchanged. For portable multi-RID output (including native symbols), pass `-p:KeepAllNativeRuntimes=true`. Clean existing output directories once to remove foreign native assets left by earlier builds. The OpenUSD packages still copy host libraries flat into the output root and materialize aliases; this filtering does not remove that package-owned duplication.
 - **Source generators are consumed as project references.** Projects that use the in-repo generators reference `tools/Opc.Ua.SourceGeneration[.Stack]` with `OutputItemType=Analyzer`. MSBuild only hands the compiler the generator assembly itself, so `Directory.Build.targets` adds the generator's runtime closure (its output directory, minus the Roslyn host assemblies) as `Analyzer` items — the same payload the generator NuGet packages ship under `analyzers/dotnet/<roslyn>/cs`. Without it the generators cannot resolve their dependencies and fail to initialise with `CS8784`.
+- **Session services use the stack generator.** `Opc.Ua.Core` selects `StackSourceGeneratorMode=Stack` for the
+  service contracts and base clients. `Opc.Ua.Client` selects `Client` for the session partials. Both use
+  `ClientApiGenerator` and the standard service model. `All` combines `Stack` and `Models` only.
 - **Client member extensions are opt-in.** A client library can set `ModelSourceGeneratorClientAccessorsOnly` to generate typed variable accessors and placeholder enumerators over a referenced model, without checking in generated C# or duplicating model types. See [optional client member accessors](../tools/Opc.Ua.SourceGeneration/readme.md#optional-client-member-accessors) for the inputs and configuration.
 - **Analyzers and generators are shipped under a Roslyn-versioned analyzer folder.** `roslyn.props` pins the Roslyn API version, and each generator has a `*.Pack` project that ships it under `analyzers/dotnet/roslyn<major>.<minor>/cs`. See [Repository layout](#repository-layout) and the [support matrix](#supported-analyzer-and-source-generator-hosts). Because the repository's own projects consume that same build, **building this repository requires a Roslyn 5.x host** (the .NET 10 SDK or Visual Studio 2026).
 
@@ -525,6 +528,11 @@ The stack uses [`LoggerMessageAttribute`](https://learn.microsoft.com/dotnet/cor
 Each project owns exactly one event-id class, named `<AssemblyToken>EventIds`, in `namespace Opc.Ua`, in a file `EventIds.cs` at the project root. `<AssemblyToken>` is the assembly name with the `Opc.Ua.` prefix removed and dots dropped — for example `Opc.Ua.Core` → `CoreEventIds`, `Opc.Ua.Core.Types` → `CoreTypesEventIds`, `Opc.Ua.Client` → `ClientEventIds`.
 
 The token prefix is required because the stack uses `InternalsVisibleTo`: two `internal` classes with the same name in the same namespace collide across an IVT boundary (`CS0436`). The class holds one `public const int` offset per log class. Offsets are assigned in class-alphabetical order starting at 0; each block reserves at least five spare slots for future messages and is then rounded up to the next multiple of ten, so ids stay documented and managed in one place. Every log method sets `EventId = <AssemblyToken>EventIds.<Class> + <zero-based message index within that class>`.
+
+If adding a message would leave fewer than five spare IDs in an existing block, preserve the
+published IDs. Append a new `<Class>Continued` offset for the same log class, starting at index
+zero within the new block. Allocate new blocks alphabetically within the change. For example,
+`SubscriptionManagerContinued` extends `SubscriptionManager` without renumbering later classes.
 
 ##### Narrow exception: retained EventSource-compatibility ids
 

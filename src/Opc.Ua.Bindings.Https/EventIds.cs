@@ -27,5 +27,6 @@ namespace Opc.Ua
         public const int WssJsonTransportChannel = 80;
         public const int KestrelTcpChannelLifetime = 90;
         public const int WssChannelLifetime = 100;
+        public const int HttpsCertificateRotation = 110;
     }
 }

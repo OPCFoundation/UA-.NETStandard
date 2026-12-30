@@ -220,6 +220,7 @@ namespace Opc.Ua.Scales.Client
                 .SubscribeDataChangesAsync(report, null, cancellationToken).ConfigureAwait(false))
             {
                 DataValue data = change.Value;
+                ExtensionObjectResolution.RequireTypedValue(data.WrappedValue);
                 bool valid = data.WrappedValue.TryGetStructure(
                     Session.MessageContext, out ArrayOf<RecipeReportElementType> entries);
                 yield return Field(data, valid, entries);

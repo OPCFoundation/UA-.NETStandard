@@ -190,25 +190,34 @@ namespace Opc.Ua.AI.Client
         private async ValueTask<ArrayOf<CapabilityDataType>> GetCapabilitiesCoreAsync(
             CancellationToken cancellationToken)
         {
+            ISessionClient target = await ObjectTypeClient.RequireTypedOutputsAsync(
+                m_operations.Session, cancellationToken).ConfigureAwait(false);
             try
             {
                 return await m_proxy.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadMethodInvalid)
             {
-                ArrayOf<Variant> outputs = await m_operations.CallAsync(
+                CallResponse response = await m_operations.CallForResponseAsync(
                     DeploymentNodeId,
                     BrowseNames.GetCapabilities,
                     ArrayOf<Variant>.Empty,
-                    cancellationToken).ConfigureAwait(false);
-                if (outputs.Count > 0 &&
-                    outputs[0].TryGetValue(
-                        out ArrayOf<CapabilityDataType> capabilities,
-                        m_operations.Session.MessageContext))
-                {
-                    return capabilities;
-                }
-                return ArrayOf<CapabilityDataType>.Empty;
+                    target, cancellationToken).ConfigureAwait(false);
+                return ProjectOutput(response, target, static (outputs, context) =>
+                    GetStructureArray<CapabilityDataType>(outputs, 0, context));
+            }
+        }
+
+        private static T ProjectOutput<T>(CallResponse response, ISessionClient target,
+            Func<ArrayOf<Variant>, IServiceMessageContext, T> project)
+        {
+            try
+            {
+                return project(response.Results[0].OutputArguments, target.MessageContext);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw new MethodOutputException(response, error);
             }
         }
 
@@ -242,6 +251,18 @@ namespace Opc.Ua.AI.Client
                     cancellationToken).ConfigureAwait(false);
                 return TryGetNodeId(outputs, 0, out NodeId job) ? job : NodeId.Null;
             }
+        }
+
+        private static ArrayOf<T> GetStructureArray<T>(
+            ArrayOf<Variant> outputs, int index, IServiceMessageContext context)
+            where T : class, IEncodeable
+        {
+            if (index >= outputs.Count || outputs[index].IsNull)
+            {
+                return ArrayOf<T>.Empty;
+            }
+            return outputs[index].TryGetValue(out ArrayOf<T> result, context) ? result :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "Invalid structure array output.");
         }
 
         private static bool TryGetNodeId(ArrayOf<Variant> outputs, int index, out NodeId value)

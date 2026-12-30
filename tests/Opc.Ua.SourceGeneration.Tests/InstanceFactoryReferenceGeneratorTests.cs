@@ -38,7 +38,7 @@ namespace Opc.Ua.SourceGeneration
         public void InstanceFactoryRetainsReferencesNeededForOptionalChildCreation(
             string referenceType, params string[] expectedFactories)
         {
-            GeneratorDriver driver = GenerateModel(out Compilation output);
+            GeneratorDriver driver = GenerateModel(out Compilation output, "Code");
 
             output.GetDiagnostics().Check(TestContext.Out, out int errors, out _);
             Assert.That(errors, Is.Zero);
@@ -53,10 +53,11 @@ namespace Opc.Ua.SourceGeneration
         /// <summary>
         /// Verifies that adding an optional subtree rebases a retained type reference to its mandatory child.
         /// </summary>
-        [Test]
-        public void AddingOptionalSubtreeRebasesTheRetainedReference()
+        [TestCase("Table")]
+        [TestCase("Code")]
+        public void AddingOptionalSubtreeRebasesTheRetainedReference(string format)
         {
-            GeneratorDriver driver = GenerateModel(out Compilation output);
+            GeneratorDriver driver = GenerateModel(out Compilation output, format);
             output.GetDiagnostics().Check(TestContext.Out, out int errors, out _);
             Assert.That(errors, Is.Zero);
 
@@ -140,11 +141,15 @@ namespace Opc.Ua.SourceGeneration
         /// Dictionary classifications accumulate through type inheritance and declaration
         /// overrides without copying dictionary objects, type interfaces or inverse references.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public void InheritedSemanticReferencesSurviveDeclarationOverridesAndNamespaceRemapping(bool initialize)
+        [TestCase(false, "Table")]
+        [TestCase(true, "Table")]
+        [TestCase(false, "Code")]
+        [TestCase(true, "Code")]
+        public void InheritedSemanticReferencesSurviveDeclarationOverridesAndNamespaceRemapping(
+            bool initialize,
+            string format)
         {
-            GenerateModel(out Compilation output, kSemanticModel);
+            GenerateModel(out Compilation output, format, kSemanticModel);
             output.GetDiagnostics().Check(TestContext.Out, out int errors, out _);
             Assert.That(errors, Is.Zero);
             output = output.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
@@ -267,7 +272,10 @@ namespace Opc.Ua.SourceGeneration
             Assert.That(result, Is.Empty);
         }
 
-        private static GeneratorDriver GenerateModel(out Compilation output, string model = kModel)
+        private static GeneratorDriver GenerateModel(
+            out Compilation output,
+            string format,
+            string model = kModel)
         {
             CSharpCompilation compilation = OptimizationLevel.Release.CreateCompilation()
                 .AddCode(new Dictionary<string, string>
@@ -291,6 +299,7 @@ namespace Opc.Ua.SourceGeneration
                 }.WithOpcUaGeneratedStack(), LanguageVersion.CSharp11);
             var options = new AnalyzerOptionsProvider(new Dictionary<string, string>
             {
+                ["build_property.ModelSourceGeneratorNodeStateFormat"] = format,
                 ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
                 ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
             });

@@ -152,6 +152,7 @@ namespace Opc.Ua.Client.Historian
                     : null;
             ISession session = requestContext?.Session ?? Session;
             ILogger? logger = null;
+            ComplexTypeDeliveryException? deliveryFailure = null;
 
             // The nodes of the current batch that the next request reads. Each holds the
             // continuation point the server returned for it, which the server keeps until
@@ -193,18 +194,33 @@ namespace Opc.Ua.Client.Historian
                         {
                             nodesToRead[i] = new HistoryReadValueId
                             {
+                                Handle = s_cursorOwner,
                                 NodeId = open[i].NodeId,
                                 ContinuationPoint = open[i].ContinuationPoint
                             };
                         }
 
-                        HistoryReadResponse response = await session.HistoryReadAsync(
-                            null,
-                            historyReadDetails,
-                            timestampsToReturn,
-                            releaseContinuationPoints: false,
-                            nodesToRead.ToArrayOf(),
-                            cancellationToken).ConfigureAwait(false);
+                        HistoryReadResponse response;
+                        try
+                        {
+                            response = await session.HistoryReadAsync(
+                                null,
+                                historyReadDetails,
+                                timestampsToReturn,
+                                releaseContinuationPoints: false,
+                                nodesToRead.ToArrayOf(),
+                                cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (ComplexTypeDeliveryException ex) when (ex.Response is HistoryReadResponse received)
+                        {
+                            deliveryFailure = ex;
+                            for (int i = 0; i < open.Count; i++)
+                            {
+                                open[i].ContinuationPoint = GetUndeliveredPoint(
+                                    ex, received, i, open[i].ContinuationPoint);
+                            }
+                            throw;
+                        }
 
                         if (response.ResponseHeader != null &&
                             StatusCode.IsBad(response.ResponseHeader.ServiceResult))
@@ -279,7 +295,7 @@ namespace Opc.Ua.Client.Historian
                 try
                 {
                     await ReleasePagedNodesAsync(
-                        session, historyReadDetails, timestampsToReturn, open, abandoned, logger)
+                        session, historyReadDetails, timestampsToReturn, open, abandoned, logger, deliveryFailure)
                         .ConfigureAwait(false);
                 }
                 finally
@@ -302,7 +318,8 @@ namespace Opc.Ua.Client.Historian
             TimestampsToReturn timestampsToReturn,
             List<PagedNode> open,
             List<PagedNode> abandoned,
-            ILogger? logger)
+            ILogger? logger,
+            ComplexTypeDeliveryException? deliveryFailure)
         {
             var nodesToRelease = new List<HistoryReadValueId>(open.Count + abandoned.Count);
             foreach (PagedNode node in open)
@@ -333,7 +350,8 @@ namespace Opc.Ua.Client.Historian
                 historyReadDetails,
                 timestampsToReturn,
                 nodesToRelease.ToArrayOf(),
-                logger);
+                logger,
+                deliveryFailure);
         }
 
         /// <summary>

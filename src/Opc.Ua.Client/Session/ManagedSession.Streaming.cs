@@ -18,7 +18,7 @@ namespace Opc.Ua.Client
     /// invalidates the session's <see cref="INodeCache"/> when the server
     /// reports address-space changes.
     /// </summary>
-    public partial class ManagedSession
+    public partial class ManagedSession : ITypeMetadataInvalidator
     {
         private IStreamingSubscription? m_defaultStreaming;
         private IModelChangeTracker? m_modelChangeTracker;
@@ -156,6 +156,14 @@ namespace Opc.Ua.Client
             {
                 await tracker.StopTrackingAsync(ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Drops discovered definitions on the current physical session without retiring its handles.
+        /// </summary>
+        void ITypeMetadataInvalidator.InvalidateTypeMetadata()
+        {
+            m_session?.InvalidateTypeMetadata();
         }
 
         /// <summary>

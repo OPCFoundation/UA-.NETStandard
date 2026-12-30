@@ -96,6 +96,110 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
+        /// Extensions with the nodes in a table
+        /// </summary>
+        public static readonly TemplateString Extensions_File_Table = TemplateString.Parse(
+            $$"""
+            {{Tokens.CodeHeader}}
+
+            {{Tokens.ListOfImports}}
+
+            namespace {{Tokens.NamespacePrefix}}
+            {
+                /// <summary>
+                /// Extensions that add functionality from the {{Tokens.NamespaceUri}} namespace.
+                /// </summary>
+                public static partial class {{Tokens.Namespace}}Extensions
+                {
+                    /// <summary>
+                    /// Creates and returns all node states for the {{Tokens.NamespaceUri}} namespace.
+                    /// </summary>
+                    /// <param name="nodes">The collection to add the node states to.</param>
+                    /// <param name="context">The system context to use for initialization.</param>
+                    /// <returns>Original collection with node states added.</returns>
+                    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                    [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                    public static global::Opc.Ua.NodeStateCollection Add{{Tokens.Namespace}}(
+                        this global::Opc.Ua.NodeStateCollection nodes,
+                        global::Opc.Ua.ISystemContext context)
+                    {
+                        {{Tokens.Namespace}}NodeStateTable.Instance.AddNodes(nodes, context);
+                        return nodes;
+                    }
+
+                    /// <summary>
+                    /// Adds all nodestate activators of the {{Tokens.NamespaceUri}}
+                    /// namespace to a INodeStateFactoryBuilder.
+                    /// </summary>
+                    /// <param name="builder">The node state factory builder.</param>
+                    /// <returns>The builder passed as parameter for chaining.</returns>
+                    [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                    [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                    public static global::Opc.Ua.INodeStateFactoryBuilder Add{{Tokens.Namespace}}(
+                        this global::Opc.Ua.INodeStateFactoryBuilder builder)
+                    {
+                        {{Tokens.ListOfActivatorRegistrations}}
+                        return builder;
+                    }
+
+                    {{Tokens.ListOfNodeStateFactories}}
+                }
+
+                /// <summary>
+                /// The nodes of the {{Tokens.NamespaceUri}} namespace.
+                /// </summary>
+                [global::System.CodeDom.Compiler.GeneratedCodeAttribute("{{Tokens.Tool}}", "{{Tokens.Version}}")]
+                [global::System.Diagnostics.CodeAnalysis.ExcludeFromCodeCoverageAttribute()]
+                internal sealed class {{Tokens.Namespace}}NodeStateTable : global::Opc.Ua.NodeStateTable
+                {
+                    /// <summary>
+                    /// The only instance of the table.
+                    /// </summary>
+                    public static readonly {{Tokens.Namespace}}NodeStateTable Instance
+                        = new {{Tokens.Namespace}}NodeStateTable();
+
+                    /// <inheritdoc/>
+                    protected override global::System.ReadOnlySpan<byte> Data =>
+                        {{Tokens.TableData}};
+
+                    /// <inheritdoc/>
+                    protected override global::Opc.Ua.NodeState CreateState(
+                        int index,
+                        global::Opc.Ua.NodeState parent)
+                    {
+                        switch (index / 32)
+                        {
+                            {{Tokens.ListOfStateClassCases}}
+                            default:
+                                throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                        }
+                    }
+
+                    /// <inheritdoc/>
+                    protected override global::Opc.Ua.Variant CreateValue(
+                        int index,
+                        global::Opc.Ua.ISystemContext context)
+                    {
+                        switch (index / 32)
+                        {
+                            {{Tokens.ListOfValueCases}}
+                            default:
+                                throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                        }
+                    }
+
+                    {{Tokens.SetChildMethod}}
+
+                    {{Tokens.ListOfStateClassMethods}}
+
+                    {{Tokens.ListOfValueMethods}}
+
+                    {{Tokens.ListOfValueFactories}}
+                }
+            }
+            """);
+
+        /// <summary>
         /// Object Type node state
         /// </summary>
         public static readonly TemplateString ObjectType_Class = TemplateString.Parse(
@@ -1425,6 +1529,210 @@ namespace Opc.Ua.SourceGeneration
             builder = builder.RegisterType(
                 {{Tokens.NodeClass}}Ids.{{Tokens.SymbolicId}},
                 {{Tokens.StateClassName}}Activator.Instance);
+            """);
+
+        /// <summary>
+        /// Template for the factory of a node without a parent
+        /// </summary>
+        public static readonly TemplateString Table_Create = TemplateString.Parse(
+            $$"""
+            /// <summary>
+            /// Creates the {{Tokens.SymbolicName}} {{Tokens.NodeClass}} node state.
+            /// </summary>
+            internal static {{Tokens.StateClassName}} Create{{Tokens.SymbolicId}}(
+                this global::Opc.Ua.ISystemContext context,
+                bool forInstance = {{Tokens.DefaultValue}})
+            {
+                return ({{Tokens.StateClassName}}){{Tokens.Namespace}}NodeStateTable.Instance.Create(
+                    context, {{Tokens.Index}}, null, forInstance);
+            }
+
+            """);
+
+        /// <summary>
+        /// Template for the factory of a child
+        /// </summary>
+        public static readonly TemplateString Table_CreateChild = TemplateString.Parse(
+            $$"""
+            /// <summary>
+            /// Creates the {{Tokens.SymbolicName}} {{Tokens.NodeClass}} node state.
+            /// </summary>
+            internal static {{Tokens.StateClassName}} Create{{Tokens.SymbolicId}}(
+                this global::Opc.Ua.ISystemContext context,
+                global::Opc.Ua.NodeState parent,
+                bool forInstance = false)
+            {
+                return ({{Tokens.StateClassName}}){{Tokens.Namespace}}NodeStateTable.Instance.Create(
+                    context, {{Tokens.Index}}, parent, forInstance);
+            }
+
+            """);
+
+        /// <summary>
+        /// Template for the factory of a node that fills a placeholder
+        /// </summary>
+        public static readonly TemplateString Table_CreatePlaceholder = TemplateString.Parse(
+            $$"""
+            /// <summary>
+            /// Creates the {{Tokens.SymbolicName}} {{Tokens.NodeClass}} node state.
+            /// </summary>
+            internal static {{Tokens.StateClassName}} Create{{Tokens.SymbolicId}}(
+                this global::Opc.Ua.ISystemContext context,
+                global::Opc.Ua.NodeState parent,
+                global::Opc.Ua.QualifiedName browseName = default,
+                bool forInstance = false)
+            {
+                return ({{Tokens.StateClassName}}){{Tokens.Namespace}}NodeStateTable.Instance.Create(
+                    context, {{Tokens.Index}}, parent, forInstance, browseName);
+            }
+
+            """);
+
+        /// <summary>
+        /// Template for the factory of an instance of a type
+        /// </summary>
+        public static readonly TemplateString Table_CreateInstance = TemplateString.Parse(
+            $$"""
+            /// <summary>
+            /// Creates an instance of the {{Tokens.SymbolicName}} {{Tokens.NodeClass}} type.
+            /// </summary>
+            /// <remarks>
+            /// The returned node graph has not completed its create lifecycle.
+            /// Node manager registration completes it automatically. Call
+            /// <see cref="global::Opc.Ua.NodeState.CreateAsPredefinedNode(global::Opc.Ua.ISystemContext)"/>
+            /// before registration when configuration depends on
+            /// <c>OnBeforeCreate</c> or <c>OnAfterCreate</c>.
+            /// </remarks>
+            public static {{Tokens.StateClassName}} Create{{Tokens.SymbolicId}}(
+                this global::Opc.Ua.ISystemContext context,
+                global::Opc.Ua.NodeState parent = null,
+                global::Opc.Ua.QualifiedName browseName = default)
+            {
+                return ({{Tokens.StateClassName}}){{Tokens.Namespace}}NodeStateTable.Instance.Create(
+                    context, {{Tokens.Index}}, parent, true, browseName);
+            }
+
+            """);
+
+        /// <summary>
+        /// Calls the part of the switch that constructs the state classes
+        /// </summary>
+        public static readonly TemplateString Table_StatePartCase = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                return CreateState{{Tokens.Index}}(index, parent);
+            """);
+
+        /// <summary>
+        /// Calls the part of the switch that creates the values
+        /// </summary>
+        public static readonly TemplateString Table_ValuePartCase = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                return CreateValues{{Tokens.Index}}(index, context);
+            """);
+
+        /// <summary>
+        /// Part of the switch that constructs the state classes
+        /// </summary>
+        public static readonly TemplateString Table_CreateState = TemplateString.Parse(
+            $$"""
+            private static global::Opc.Ua.NodeState CreateState{{Tokens.Index}}(
+                int index,
+                global::Opc.Ua.NodeState parent)
+            {
+                switch (index)
+                {
+                    {{Tokens.ListOfStateClasses}}
+                    default:
+                        throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                }
+            }
+
+            """);
+
+        /// <summary>
+        /// Constructs a state class
+        /// </summary>
+        public static readonly TemplateString Table_StateClass = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                return {{Tokens.StateClassFactory}}(parent);
+            """);
+
+        /// <summary>
+        /// Part of the switch that creates the values
+        /// </summary>
+        public static readonly TemplateString Table_CreateValue = TemplateString.Parse(
+            $$"""
+            private static global::Opc.Ua.Variant CreateValues{{Tokens.Index}}(
+                int index,
+                global::Opc.Ua.ISystemContext context)
+            {
+                switch (index)
+                {
+                    {{Tokens.ListOfValues}}
+                    default:
+                        throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                }
+            }
+
+            """);
+
+        /// <summary>
+        /// Calls the method that creates a value
+        /// </summary>
+        public static readonly TemplateString Table_ValueCase = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                return CreateValue{{Tokens.Index}}(context);
+            """);
+
+        /// <summary>
+        /// Creates a value that the table does not store. Each one has a method
+        /// of its own, which is compiled only if the value is used.
+        /// </summary>
+        public static readonly TemplateString Table_Value = TemplateString.Parse(
+            $$"""
+            private static global::Opc.Ua.Variant CreateValue{{Tokens.Index}}(
+                global::Opc.Ua.ISystemContext context)
+            {
+                return {{Tokens.ValueCode}};
+            }
+
+            """);
+
+        /// <summary>
+        /// Stores the children that the state class of the parent does not find
+        /// by their browse name. Few models have such children.
+        /// </summary>
+        public static readonly TemplateString Table_SetChild = TemplateString.Parse(
+            $$"""
+            /// <inheritdoc/>
+            protected override void SetChild(
+                int index,
+                global::Opc.Ua.ISystemContext context,
+                global::Opc.Ua.NodeState parent,
+                global::Opc.Ua.BaseInstanceState child)
+            {
+                switch (index)
+                {
+                    {{Tokens.ListOfChildSetters}}
+                    default:
+                        throw new global::System.ArgumentOutOfRangeException(nameof(index));
+                }
+            }
+
+            """);
+
+        /// <summary>
+        /// Stores a child in the typed property of its parent
+        /// </summary>
+        public static readonly TemplateString Table_ChildSetter = TemplateString.Parse(
+            $$"""
+            case {{Tokens.Index}}:
+                {{Tokens.ChildSetterCode}}
+                break;
             """);
 
         /// <summary>

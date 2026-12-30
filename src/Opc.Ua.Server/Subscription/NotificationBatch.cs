@@ -141,16 +141,16 @@ namespace Opc.Ua.Server
                     notificationLimit = (uint)Math.Min(notificationLimit, remaining);
                 }
 
-                // the item fills the queues for its kind.
+                // A native facet alone does not authorize bypassing the wrapper's Publish callback.
                 bool hasMoreValuesToPublish;
-                ISampledDataChangeMonitoredItem? sampled = monitoredItem.DataChangeItem ??
-                    monitoredItem as ISampledDataChangeMonitoredItem;
-                if (MonitoredItemFastPath.TryGetNative(sampled, out DataChangeMonitoredItem? native))
+                if (MonitoredItemFastPath.TryGetNative(
+                    monitoredItem as ISampledDataChangeMonitoredItem, out DataChangeMonitoredItem? native))
                 {
                     hasMoreValuesToPublish = native.PublishBatch(
                         context, m_dataChanges, m_dataChangeDiagnostics, notificationLimit, this);
                 }
-                else if (sampled is IOptionalDataChangeMonitoredItem { AttributeId: Attributes.Value } custom)
+                else if ((monitoredItem.DataChangeItem ?? monitoredItem) is
+                    IOptionalDataChangeMonitoredItem { AttributeId: Attributes.Value } custom)
                 {
                     int previousCount = m_dataChanges.Count;
                     hasMoreValuesToPublish = custom.PublishWithOmissionPolicy(

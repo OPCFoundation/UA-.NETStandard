@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.FileSystem;
 using Opc.Ua.Redundancy;
 using Opc.Ua.Redundancy.Client;
 using Opc.Ua.Tests;
@@ -37,6 +38,194 @@ namespace Opc.Ua.Client.Redundancy.Tests
         public void SetUp()
         {
             m_telemetry = NUnitTelemetryContext.Create();
+        }
+
+        /// <summary>
+        /// Typed output support follows the current leader rather than the session active when the proxy was created.
+        /// </summary>
+        [Test]
+        public async Task TypedProxyGuardFollowsTheActiveLeaderAsync()
+        {
+            var leader = new Mock<ISession>();
+            leader.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            ISession current = leader.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            Assert.That(() => ObjectTypeClient.RequireTypedOutputs(facade), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            current = Mock.Of<ISession>();
+            facade.RefreshActiveSessionForTesting();
+            Assert.That(ObjectTypeClient.RequireTypedOutputs(facade), Is.SameAs(current));
+        }
+
+        /// <summary>
+        /// A call made before promotion waits for the selected leader and checks its delivery policy before dispatch.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TypedProxyWaitsForLeaderBeforeCheckingDeliveryAsync(bool requiresExplicitResolution)
+        {
+            ISession? current = null;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            var proxy = new LogObjectTypeClient(facade, new NodeId(1234), m_telemetry);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task<(LogRecordsDataType, ByteString)> call = proxy
+                .GetRecordsAsync(default, default, 0, 0, 0, default, cts.Token).AsTask();
+            Assert.That(call.IsCompleted, Is.False);
+
+            var leader = new Mock<ISession>();
+            if (requiresExplicitResolution)
+            {
+                leader.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession)
+                    .Returns((ISessionClient?)null);
+            }
+            var output = new LogRecordsDataType { LogRecordArray = [new LogRecord()] };
+            leader.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            leader.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), cts.Token))
+                .Callback(() =>
+                {
+                    // A completed call must still project through its issuing session after demotion.
+                    current = null;
+                    facade.RefreshActiveSessionForTesting();
+                })
+                .ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult
+                    {
+                        OutputArguments = [Variant.FromStructure(output), Variant.From(ByteString.Empty)]
+                    }]
+                });
+            current = leader.Object;
+            facade.RefreshActiveSessionForTesting();
+
+            if (requiresExplicitResolution)
+            {
+                await Assert.ThatAsync(() => call,
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+                leader.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                    It.IsAny<CancellationToken>()), Times.Never);
+            }
+            else
+            {
+                (LogRecordsDataType records, _) = await call.ConfigureAwait(false);
+                Assert.That(records, Is.EqualTo(output));
+                leader.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), cts.Token), Times.Once);
+            }
+        }
+
+        /// <summary>
+        /// A file open before promotion waits for the owner and sends exactly one Open to that leader.
+        /// </summary>
+        [Test]
+        public async Task FileOpenWaitsForLeaderAsync()
+        {
+            ISession? current = null;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var file = new FileTypeClient(facade, new NodeId(42), m_telemetry);
+            Task<uint> opening = file.OpenOwnedAsync(1, timeout.Token).AsTask();
+            Assert.That(opening.IsCompleted, Is.False);
+            var leader = new Mock<ISession>();
+            leader.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            leader.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), timeout.Token))
+                .ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult { OutputArguments = [Variant.From(7u)] }]
+                });
+            current = leader.Object;
+            facade.RefreshActiveSessionForTesting();
+            Assert.That(await opening.ConfigureAwait(false), Is.EqualTo(7u));
+            leader.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), timeout.Token), Times.Once);
+        }
+
+        /// <summary>
+        /// Cancelling a typed method before promotion must not leave a pending dispatch behind.
+        /// </summary>
+        [Test]
+        public async Task TypedProxyCancelsWhileWaitingForLeaderAsync()
+        {
+            ISession? current = null;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            var proxy = new LogObjectTypeClient(facade, new NodeId(1234), m_telemetry);
+            using var cts = new CancellationTokenSource();
+            Task<(LogRecordsDataType, ByteString)> call = proxy
+                .GetRecordsAsync(default, default, 0, 0, 0, default, cts.Token).AsTask();
+            Assert.That(call.IsCompleted, Is.False);
+            cts.Cancel();
+            await Assert.ThatAsync(() => call.WaitAsync(TimeSpan.FromSeconds(10)),
+                Throws.InstanceOf<OperationCanceledException>());
+
+            var leader = new Mock<ISession>();
+            current = leader.Object;
+            facade.RefreshActiveSessionForTesting();
+            leader.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// Method fallback stops before dispatch if leadership passes to a session that requires explicit resolution.
+        /// </summary>
+        [Test]
+        public async Task TypedFallbackCannotSwitchToExplicitLeaderAsync()
+        {
+            var first = new Mock<ISession>();
+            var second = new Mock<ISession>();
+            second.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            ISession current = first.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            first.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            first.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
+                });
+            first.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .Callback(() =>
+                {
+                    current = second.Object;
+                    facade.RefreshActiveSessionForTesting();
+                })
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = new NodeId(12345),
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            var proxy = new LogObjectTypeClient(facade, new NodeId(1234), m_telemetry);
+            await Assert.ThatAsync(
+                async () => await proxy.GetRecordsAsync(default, default, 0, 0, 0, default).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            first.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+            second.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

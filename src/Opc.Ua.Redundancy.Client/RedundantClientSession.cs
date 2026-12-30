@@ -7,6 +7,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Client;
+using Opc.Ua.Client.ModelChange;
 using Opc.Ua.Client.Redundancy;
 
 namespace Opc.Ua.Redundancy.Client
@@ -14,7 +15,8 @@ namespace Opc.Ua.Redundancy.Client
     /// <summary>
     /// Transparent redundant-client session facade that exposes one stable <see cref="ISession"/> handle.
     /// </summary>
-    public sealed class RedundantClientSession : ISession
+    public sealed class RedundantClientSession :
+        ISession, IAsyncApplicationValueDelivery, IActiveSessionSource, INamespaceTableRefresher
     {
         /// <summary>
         /// Initializes a new redundant client session facade.
@@ -49,6 +51,29 @@ namespace Opc.Ua.Redundancy.Client
         /// Gets the current leader session for this replica, if one is active.
         /// </summary>
         public ISession? Current => GetCurrentSession();
+
+        /// <inheritdoc/>
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession
+        {
+            get
+            {
+                ISession leader = RequireCurrentSession();
+                return leader is IApplicationValueDelivery delivery ? delivery.TypedOutputSession : leader;
+            }
+        }
+
+        /// <inheritdoc/>
+        async ValueTask<ISessionClient?> IAsyncApplicationValueDelivery.GetTypedOutputSessionAsync(CancellationToken ct)
+        {
+            ISession leader = await GetActiveAsync(ct).ConfigureAwait(false);
+            return leader is IApplicationValueDelivery delivery ? delivery.TypedOutputSession : leader;
+        }
+
+        /// <inheritdoc/>
+        ValueTask<ISession> IActiveSessionSource.GetActiveAsync(CancellationToken ct)
+        {
+            return GetActiveAsync(ct);
+        }
 
         /// <inheritdoc/>
         public ISessionFactory SessionFactory => RequireCurrentSession().SessionFactory;

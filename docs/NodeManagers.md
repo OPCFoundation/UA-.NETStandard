@@ -358,7 +358,10 @@ manager can opt in to a smaller representation for optional inline data:
   the same order. Record that flag when queuing each sample, not from the
   current source at Publish time. Never mark a required final observation
   optional. Without explicit, aligned flags the server keeps all the item's
-  payloads. A wrapper can expose the implementation through `DataChangeItem`.
+  payloads. A wrapper can expose `IOptionalDataChangeMonitoredItem` through
+  `DataChangeItem` to use that facet's `PublishWithOmissionPolicy` instead of
+  the wrapper's `Publish`. Exposing a built-in item alone keeps the wrapper's
+  `Publish` callback and does not opt its notifications into omission.
   An encoding error during fitting leaves the original message for normal
   delivery and transport checks.
 - Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
@@ -3046,6 +3049,15 @@ The base source generator already emits, for each model design:
   collection.
 - `Add{Ns}(INodeStateFactoryBuilder)` — registers strongly-typed activators.
 - `Add{Ns}DataTypes(IEncodeableFactoryBuilder)` — registers encodeables.
+
+The nodes themselves are written as a compact table (`{Ns}NodeStateTable`)
+that a loader in `Opc.Ua.Types` reads, both for `Add{Ns}` and for the
+`CreateInstanceOf<Type>` factories. A server therefore compiles almost no
+code to create its address space. To debug how a node is created, set
+`ModelSourceGeneratorNodeStateFormat` to `Code`: the generator then writes
+one method for each node, which creates the same nodes. The loader checks the
+version of the table format, so build a model with the generator of the same
+version as the stack packages.
 
 When `ModelSourceGeneratorGenerateNodeManager=true` is set **or** a
 class is annotated with `[Opc.Ua.Server.Fluent.NodeManagerAttribute]`,

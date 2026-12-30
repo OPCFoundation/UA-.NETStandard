@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Opc.Ua.Client.Subscriptions.MonitoredItems;
 
 namespace Opc.Ua.Client
 {
     /// <summary>
     /// The current status of monitored item.
     /// </summary>
-    public sealed record class MonitoredItemStatus
+    public sealed record class MonitoredItemStatus : IMonitoredItemFilterResult
     {
         /// <summary>
         /// The identifier assigned by the server.
@@ -19,6 +20,12 @@ namespace Opc.Ua.Client
         /// Whether the item has been created on the server.
         /// </summary>
         public bool Created => Id != 0;
+
+        /// <inheritdoc/>
+        public ExtensionObject RawFilterResult { get; private set; }
+
+        /// <inheritdoc/>
+        public ComplexTypeDeliveryException? FilterResultError { get; internal set; }
 
         /// <summary>
         /// Whether a create request has been sent to the server but not yet completed.
@@ -72,9 +79,14 @@ namespace Opc.Ua.Client
         public MonitoringFilter? Filter { get; private set; }
 
         /// <summary>
-        /// The result of applying the filter
+        /// The current filter result or the last accepted result after an empty rejection.
+        /// A local delivery error is reported separately instead of exposing a stale value.
         /// </summary>
-        public MonitoringFilterResult? FilterResult { get; private set; }
+        public MonitoringFilterResult? FilterResult
+        {
+            get => FilterResultError == null ? field : null;
+            private set;
+        }
 
         /// <summary>
         /// The length of the queue used to buffer values.
@@ -139,7 +151,8 @@ namespace Opc.Ua.Client
             QueueSize = request.RequestedParameters.QueueSize;
             DiscardOldest = request.RequestedParameters.DiscardOldest;
             Filter = null;
-            FilterResult = null;
+            SetFilterResult(result.FilterResult);
+            m_acceptedFilterResult = ServiceResult.IsGood(error) ? FilterResult : null;
             Error = error;
 
             if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
@@ -152,11 +165,6 @@ namespace Opc.Ua.Client
                 Id = result.MonitoredItemId;
                 SamplingInterval = result.RevisedSamplingInterval;
                 QueueSize = result.RevisedQueueSize;
-
-                if (result.FilterResult.TryGetValue(out MonitoringFilterResult? filterResult))
-                {
-                    FilterResult = CoreUtils.Clone(filterResult);
-                }
             }
 
             // Clear the Creating flag now that the create operation is complete
@@ -185,6 +193,9 @@ namespace Opc.Ua.Client
             DiscardOldest = monitoredItem.DiscardOldest;
             Filter = null;
             FilterResult = null;
+            m_acceptedFilterResult = null;
+            RawFilterResult = default;
+            FilterResultError = null;
 
             if (monitoredItem.Filter != null)
             {
@@ -213,15 +224,25 @@ namespace Opc.Ua.Client
 
             Error = error;
 
+            if (ServiceResult.IsGood(error) || !result.FilterResult.IsNull)
+            {
+                SetFilterResult(result.FilterResult);
+            }
+            else
+            {
+                // No new result: retain the accepted filter but discard prior response diagnostics.
+                FilterResult = m_acceptedFilterResult;
+                RawFilterResult = default;
+                FilterResultError = null;
+            }
             if (ServiceResult.IsGood(error))
             {
+                m_acceptedFilterResult = FilterResult;
                 ClientHandle = request.RequestedParameters.ClientHandle;
                 SamplingInterval = request.RequestedParameters.SamplingInterval;
                 QueueSize = request.RequestedParameters.QueueSize;
                 DiscardOldest = request.RequestedParameters.DiscardOldest;
                 Filter = null;
-                FilterResult = null;
-
                 if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
                 {
                     Filter = CoreUtils.Clone(filter);
@@ -229,11 +250,6 @@ namespace Opc.Ua.Client
 
                 SamplingInterval = result.RevisedSamplingInterval;
                 QueueSize = result.RevisedQueueSize;
-
-                if (result.FilterResult.TryGetValue(out MonitoringFilterResult? filterResult))
-                {
-                    FilterResult = CoreUtils.Clone(filterResult);
-                }
             }
         }
 
@@ -246,6 +262,10 @@ namespace Opc.Ua.Client
             {
                 Id = 0;
                 NodeId = NodeId.Null;
+                m_acceptedFilterResult = null;
+                FilterResult = null;
+                RawFilterResult = default;
+                FilterResultError = null;
             }
             Error = error;
         }
@@ -257,5 +277,15 @@ namespace Opc.Ua.Client
         {
             Error = error;
         }
+
+        private void SetFilterResult(ExtensionObject result)
+        {
+            FilterResultError = null;
+            FilterResult = result.TryGetValue(out MonitoringFilterResult? filterResult)
+                ? CoreUtils.Clone(filterResult) : null;
+            RawFilterResult = FilterResult == null ? result : default;
+        }
+
+        private MonitoringFilterResult? m_acceptedFilterResult;
     }
 }
