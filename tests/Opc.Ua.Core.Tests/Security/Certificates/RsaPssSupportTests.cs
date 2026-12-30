@@ -44,13 +44,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         private static bool CanSignAndVerify()
         {
             byte[] data = [1, 2, 3, 4];
-#if NETFRAMEWORK
-            using var rsa = new RSACng(2048);
-#else
-            using var rsa = RSA.Create(2048);
-#endif
             try
             {
+#if NETFRAMEWORK
+                using var rsa = new RSACng(2048);
+#else
+                using var rsa = RSA.Create(2048);
+#endif
                 byte[] signature = rsa.SignData(data, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
                 return rsa.VerifyData(data, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
             }

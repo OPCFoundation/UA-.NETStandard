@@ -18,7 +18,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     internal sealed class StandardNodePreload
     {
-        private StandardNodePreload(Task<NodeStateCollection?>? nodes)
+        internal StandardNodePreload(Task<NodeStateCollection?>? nodes)
         {
             m_nodes = nodes;
         }
@@ -65,11 +65,7 @@ namespace Opc.Ua.Server
         {
             try
             {
-                return new NodeStateCollection().AddOpcUa(new SystemContext(telemetry)
-                {
-                    NamespaceUris = new NamespaceTable(),
-                    ServerUris = new StringTable()
-                });
+                return new NodeStateCollection().AddOpcUa(CreateContext(telemetry));
             }
             catch (Exception)
             {
@@ -77,6 +73,19 @@ namespace Opc.Ua.Server
                 // failure of the server start.
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Creates the context for the nodes.
+        /// </summary>
+        /// <param name="telemetry">The telemetry context for the loggers of the nodes.</param>
+        internal static ISystemContext CreateContext(ITelemetryContext telemetry)
+        {
+            return new NodeContext(telemetry)
+            {
+                NamespaceUris = new NamespaceTable(),
+                ServerUris = new StringTable()
+            };
         }
 
         /// <summary>
@@ -115,6 +124,24 @@ namespace Opc.Ua.Server
                 // the next caller loads the types again and gets the failure.
                 return false;
             }
+        }
+
+        /// <summary>
+        /// A context that waits for the encodeable types when a node has a structured value. Without
+        /// the types such a value would stay undecoded.
+        /// </summary>
+        private sealed class NodeContext : SystemContext, ISystemContext
+        {
+            public NodeContext(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+            }
+
+            /// <inheritdoc/>
+            IEncodeableFactory ISystemContext.EncodeableFactory =>
+                m_factory ??= Opc.Ua.EncodeableFactory.Create();
+
+            private IEncodeableFactory? m_factory;
         }
 
         private Task<NodeStateCollection?>? m_nodes;

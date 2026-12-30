@@ -44,6 +44,20 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The thread that loads the types can be slower. Structured values need them.
+        /// </summary>
+        [Test]
+        public void ContextOfTheNodesHasTheEncodeableTypes()
+        {
+            ISystemContext context = StandardNodePreload.CreateContext(NUnitTelemetryContext.Create(isServer: true));
+
+            Assert.That(context.EncodeableFactory, Is.Not.Null);
+            Assert.That(
+                context.EncodeableFactory.TryGetEncodeableType(DataTypeIds.EUInformation, out _),
+                Is.True);
+        }
+
+        /// <summary>
         /// Node states are mutable and must not end up in two servers.
         /// </summary>
         [Test]
@@ -117,13 +131,13 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void CancelledServerStartDoesNotWait()
         {
-            Assume.That(Environment.ProcessorCount, Is.GreaterThan(1));
-            StandardNodePreload? preload = StandardNodePreload.Start(NUnitTelemetryContext.Create(isServer: true));
+            var pending = new TaskCompletionSource<NodeStateCollection?>();
+            var preload = new StandardNodePreload(pending.Task);
             using var stopping = new CancellationTokenSource();
             stopping.Cancel();
 
             Assert.That(
-                async () => await preload!.TakeAsync(stopping.Token).ConfigureAwait(false),
+                async () => await preload.TakeAsync(stopping.Token).ConfigureAwait(false),
                 Throws.InstanceOf<OperationCanceledException>());
         }
 

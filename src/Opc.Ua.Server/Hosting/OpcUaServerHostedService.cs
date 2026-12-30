@@ -149,6 +149,11 @@ namespace Opc.Ua.Server.Hosting
             }
         }
 
+        /// <summary>
+        /// The nodes of namespace 0 that are created in advance, until the server has started or failed.
+        /// </summary>
+        internal StandardNodePreload? StandardNodes => m_standardNodes;
+
         /// <inheritdoc/>
         bool IServerStartupHost.OwnsApplication => m_ownsApplication;
 
@@ -302,9 +307,7 @@ namespace Opc.Ua.Server.Hosting
         async ValueTask IServerStartupHost.OnServerStartedAsync(CancellationToken ct)
         {
             StandardServer server = m_server!;
-            server.StandardNodes = null;
-            m_standardNodes?.Discard();
-            m_standardNodes = null;
+            ReleaseStandardNodes();
             await BindKeyCredentialPushAsync(server.CurrentInstance, m_keyCredentialPushSubjects, ct)
                 .ConfigureAwait(false);
             await ServerStartupTaskRunner
@@ -772,6 +775,8 @@ namespace Opc.Ua.Server.Hosting
         {
             lock (m_serverDisposalLock)
             {
+                // A start that failed or was cancelled can leave the nodes behind.
+                ReleaseStandardNodes();
                 if (m_server is null)
                 {
                     return;
@@ -790,6 +795,19 @@ namespace Opc.Ua.Server.Hosting
                     m_nodeManagerLifecycle.Detach(lifecycle, disposed);
                 }
             }
+        }
+
+        /// <summary>
+        /// Releases the namespace 0 nodes that the server did not take.
+        /// </summary>
+        private void ReleaseStandardNodes()
+        {
+            if (m_server is { } server)
+            {
+                server.StandardNodes = null;
+            }
+            m_standardNodes?.Discard();
+            m_standardNodes = null;
         }
 
         /// <summary>
