@@ -375,9 +375,10 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The dispatcher checks the permissions of the user, but not the AccessLevel: the Value of
-        /// a variable that is not readable does not reach the provider. An attribute the provider
-        /// leaves unanswered is read from the metadata of the node.
+        /// The dispatcher checks the permissions of the user, but not the AccessLevel, and the permissions can
+        /// end while it routes the rest of the request: a read that the last answer of the provider does not
+        /// allow does not reach it. An attribute the provider leaves unanswered is read from the metadata of
+        /// the node.
         /// </remarks>
         public ValueTask ReadAsync(
             OperationContext context,
@@ -420,27 +421,27 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < operations.Length; ii++)
             {
                 ReadOperation operation = operations.Span[ii];
-                if (operation.Request.AttributeId != Attributes.Value)
-                {
-                    operation.SetError(s_unanswered);
-                    readsMetadata = true;
-                    allowed?.Add(operation);
-                    continue;
-                }
-                ServiceResult access;
+                uint attributeId = operation.Request.AttributeId;
+                bool isValue = attributeId == Attributes.Value;
+                ServiceResult access = ServiceResult.Good;
                 try
                 {
-                    access = admitReads == null
-                        ? await ValidateAccessAsync(
+                    if (admitReads == null && (isValue || NodeManagerServiceDispatcher.IsClientRequest(context)))
+                    {
+                        access = await ValidateAccessAsync(
                             context,
                             operation.Handle,
-                            Attributes.Value,
+                            attributeId,
                             AccessLevels.CurrentRead,
                             writeDetails: 0,
-                            cancellationToken).ConfigureAwait(false)
-                        : (await CheckReadAsync(
-                            context, operation.Handle, Attributes.Value, default, null, cancellationToken)
-                            .ConfigureAwait(false)).Access;
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    else if (isValue)
+                    {
+                        (access, _) = await CheckReadAsync(
+                            context, operation.Handle, attributeId, default, null, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
                 }
                 catch (Exception exception) when (reportsFailures && IsProviderFailure(exception, cancellationToken))
                 {
@@ -450,11 +451,14 @@ namespace Opc.Ua.Server
                 {
                     operation.SetError(access);
                     allowed ??= Take(operations, ii);
+                    continue;
                 }
-                else
+                if (!isValue)
                 {
-                    allowed?.Add(operation);
+                    operation.SetError(s_unanswered);
+                    readsMetadata = true;
                 }
+                allowed?.Add(operation);
             }
             ReadOnlyMemory<ReadOperation> reads = allowed?.ToArray() ?? operations;
             try
@@ -798,9 +802,11 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         /// <remarks>
-        /// The method can be a node of another node manager, so its attributes are read, handlers
-        /// included, as the in-memory tier does before it runs a method. The host audits the calls
-        /// it refuses, without the input arguments: only the provider knows which of them are secret.
+        /// The permissions on the object and the method are checked again: they can end while the dispatcher
+        /// routes the rest of the request. The method can be a node of another node manager, so its
+        /// attributes are read, handlers included, as the in-memory tier does before it runs a method. The
+        /// host audits the calls it refuses, without the input arguments: only the provider knows which of
+        /// them are secret.
         /// </remarks>
         public async ValueTask CallAsync(
             OperationContext context,
@@ -817,8 +823,8 @@ namespace Opc.Ua.Server
                     ? StatusCodes.BadNotImplemented
                     : operation.Method == null
                         ? StatusCodes.BadMethodInvalid
-                        : await ValidateExecutableAsync(context, operation.Method, cancellationToken)
-                            .ConfigureAwait(false);
+                        : await ValidateCallAsync(
+                            context, operation.Handle, operation.Method, cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(access))
                 {
                     operation.SetError(access);
@@ -911,7 +917,8 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadViewIdUnknown);
                 }
                 browsed = new BrowsedReferences(await GetReferencesAsync(
-                    context, continuationPoint.NodeToBrowse, cancellationToken).ConfigureAwait(false));
+                    context, continuationPoint.NodeToBrowse, isBrowse: true, cancellationToken)
+                    .ConfigureAwait(false));
                 continuationPoint.Data = browsed;
                 continuationPoint.Index = 0;
             }
@@ -970,15 +977,32 @@ namespace Opc.Ua.Server
         /// the request may cost, before any of them is looked at.
         /// </remarks>
         /// <exception cref="ServiceResultException">
-        /// The request has more references to go through than it may.
+        /// The request has more references to go through than it may, or the user may not browse the node.
         /// </exception>
-        public async ValueTask TranslateBrowsePathAsync(
+        public ValueTask TranslateBrowsePathAsync(
             OperationContext context,
             NodeHandle sourceHandle,
             RelativePathElement relativePath,
             IList<ExpandedNodeId> targetIds,
             IList<NodeId> unresolvedTargetIds,
             CancellationToken cancellationToken = default)
+        {
+            return TranslateBrowsePathAsync(
+                context, sourceHandle, relativePath, targetIds, unresolvedTargetIds, isBrowse: true, cancellationToken);
+        }
+
+        /// <summary>
+        /// Finds the targets of one element of a path. A user who may call a method may not have to be able to
+        /// browse the type that declares it, so <paramref name="isBrowse"/> says whether the user asks.
+        /// </summary>
+        private async ValueTask TranslateBrowsePathAsync(
+            OperationContext context,
+            NodeHandle sourceHandle,
+            RelativePathElement relativePath,
+            IList<ExpandedNodeId> targetIds,
+            IList<NodeId> unresolvedTargetIds,
+            bool isBrowse,
+            CancellationToken cancellationToken)
         {
             if (sourceHandle == null)
             {
@@ -994,7 +1018,7 @@ namespace Opc.Ua.Server
             }
 
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
-                context, sourceHandle, cancellationToken).ConfigureAwait(false);
+                context, sourceHandle, isBrowse, cancellationToken).ConfigureAwait(false);
             if (context?.Execution.TranslateBudget?.TryCharge(references.Count) == false)
             {
                 throw new ServiceResultException(StatusCodes.BadQueryTooComplex);
@@ -1288,7 +1312,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
-                context, parent, cancellationToken).ConfigureAwait(false);
+                context, parent, isBrowse: false, cancellationToken).ConfigureAwait(false);
             var isProperty = new ReferenceFilter(
                 this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
             for (int ii = 0; ii < references.Count; ii++)
@@ -2487,6 +2511,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Asks the provider about a node and checks a permission of the user of a client request with the
+        /// answer.
+        /// </summary>
+        /// <returns>The result of the check, and the metadata unless the provider has no such node.</returns>
+        private async ValueTask<(ServiceResult Result, NodeMetadata? Node)> ValidateNodeAsync(
+            OperationContext context,
+            NodeHandle? handle,
+            PermissionType permission,
+            CancellationToken cancellationToken)
+        {
+            if (!NodeManagerServiceDispatcher.IsClientRequest(context))
+            {
+                return await GetProviderMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
+            }
+            (ServiceResult result, NodeMetadata? node) = await GetEffectiveMetadataAsync(
+                context, handle, cancellationToken).ConfigureAwait(false);
+            return node == null ? (result, null) : (ValidatePermissions(context, node, permission), node);
+        }
+
+        /// <summary>
         /// Whether the user may see what a monitored item reports, and what of it. The provider can change the
         /// access while it reads the attribute, so its last answer decides about the permissions, the
         /// AccessLevel of a Value, and the limits of an attribute of the user, all at once.
@@ -2607,6 +2651,27 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether the user may call the method on the object now. The method is checked last.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateCallAsync(
+            OperationContext context,
+            NodeHandle? objectHandle,
+            MethodState method,
+            CancellationToken cancellationToken)
+        {
+            if (NodeManagerServiceDispatcher.IsClientRequest(context))
+            {
+                (ServiceResult result, _) = await ValidateNodeAsync(
+                    context, objectHandle, PermissionType.Call, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(result))
+                {
+                    return result;
+                }
+            }
+            return await ValidateExecutableAsync(context, method, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Whether the user may run the method, as the in-memory tier checks it.
         /// </summary>
         /// <remarks>
@@ -2618,13 +2683,19 @@ namespace Opc.Ua.Server
             MethodState method,
             CancellationToken cancellationToken)
         {
+            ServiceResult permission = ServiceResult.Good;
             if (method is MethodProxy proxy)
             {
-                ServiceResult update = await UpdateAsync(proxy, context, cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsBad(update))
-                {
-                    return update;
-                }
+                permission = await UpdateAsync(proxy, context, cancellationToken).ConfigureAwait(false);
+            }
+            else if (NodeManagerServiceDispatcher.IsClientRequest(context))
+            {
+                permission = await ValidateRolePermissionsAsync(
+                    context, method.NodeId, PermissionType.Call, cancellationToken).ConfigureAwait(false);
+            }
+            if (ServiceResult.IsBad(permission))
+            {
+                return permission;
             }
             ServerSystemContext systemContext = GetSystemContext(context);
             ServiceResult ofUser = await ReadFlagAsync(Attributes.UserExecutable, StatusCodes.BadUserAccessDenied)
@@ -2813,7 +2884,7 @@ namespace Opc.Ua.Server
             var isProperty = new ReferenceFilter(
                 this, context, BrowseDirection.Forward, ReferenceTypeIds.HasProperty, includeSubtypes: true);
             ArrayOf<ProviderReference> references = await GetReferencesAsync(
-                context, parent, cancellationToken).ConfigureAwait(false);
+                context, parent, isBrowse: false, cancellationToken).ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
             {
                 ProviderReference reference = ToLocal(references[ii]);
@@ -2881,10 +2952,20 @@ namespace Opc.Ua.Server
                 {
                     var targetIds = new List<ExpandedNodeId>();
                     var foreignIds = new List<NodeId>();
-                    await owner
-                        .TranslateBrowsePathAsync(
-                            context, handle, element, targetIds, foreignIds, cancellationToken)
-                        .ConfigureAwait(false);
+                    if (owner is NodeProviderNodeManager host)
+                    {
+                        await host
+                            .TranslateBrowsePathAsync(
+                                context, handle, element, targetIds, foreignIds, isBrowse: false, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await owner
+                            .TranslateBrowsePathAsync(
+                                context, handle, element, targetIds, foreignIds, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
                     if (foreignIds.Contains(method.NodeId) || targetIds.Contains(method.NodeId))
                     {
                         return true;
@@ -2899,7 +2980,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Finds a method with the routes of the operation: the <see cref="MethodState"/> of its
-        /// owner, or a <see cref="MethodProxy"/> made of the metadata when the owner has none.
+        /// owner, or a <see cref="MethodProxy"/> made of the metadata when the owner has none. A node that a
+        /// raw provider keeps in its handle is its own business: what it tells about the method counts.
         /// </summary>
         private async ValueTask<(MethodState? Method, NodeId ModellingRule)> ResolveMethodAsync(
             OperationContext context, NodeId methodId, CancellationToken cancellationToken)
@@ -2907,7 +2989,7 @@ namespace Opc.Ua.Server
             (NodeHandle? handle, IAsyncNodeManager? owner, NodeState? node) = await m_context.GetServer().NodeManager
                 .ResolveNodeAsync(context, methodId, cancellationToken)
                 .ConfigureAwait(false);
-            if ((node ?? handle?.Node) is MethodState method)
+            if (owner is not NodeProviderNodeManager && (node ?? handle?.Node) is MethodState method)
             {
                 return (method, method.ModellingRuleId);
             }
@@ -2985,16 +3067,29 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The references of a node as the provider returns them; read each with
-        /// <see cref="ToLocal(ProviderReference)"/>.
+        /// <see cref="ToLocal(ProviderReference)"/>. With <paramref name="isBrowse"/> the user must be allowed
+        /// to browse the node, also when that ended after the dispatcher checked it.
         /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The provider does not have the node, or the user may not browse it.
+        /// </exception>
         private async ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
             OperationContext? context,
             NodeHandle handle,
+            bool isBrowse,
             CancellationToken cancellationToken)
         {
-            NodeMetadata? metadata = await GetOwnMetadataAsync(context, handle, cancellationToken)
-                .ConfigureAwait(false);
-            if (metadata == null)
+            if (isBrowse && context != null)
+            {
+                (ServiceResult result, _) = await ValidateNodeAsync(
+                    context, handle, PermissionType.Browse, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(result))
+                {
+                    throw new ServiceResultException(result);
+                }
+            }
+            else if (await GetOwnMetadataAsync(context, handle, cancellationToken)
+                .ConfigureAwait(false) == null)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }

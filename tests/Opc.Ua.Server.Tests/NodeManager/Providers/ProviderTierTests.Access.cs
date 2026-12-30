@@ -321,6 +321,117 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// What a request does with a node.
+        /// </summary>
+        public enum NodeUse
+        {
+            /// <summary>Reads an attribute other than the Value.</summary>
+            ReadName,
+
+            /// <summary>Returns the references of the node.</summary>
+            Browse,
+
+            /// <summary>Follows a path from the node.</summary>
+            Translate,
+
+            /// <summary>Calls a method on the object.</summary>
+            CallOnObject
+        }
+
+        /// <summary>
+        /// The permission or the access restrictions of a node can also change between the lookups of a request
+        /// that does not depend on the access level of the node.
+        /// </summary>
+        [Test]
+        public async Task PermissionThatEndsDuringARequestIsDeniedAsync([Values] NodeUse use, [Values] bool isRestriction)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            string path = use == NodeUse.CallOnObject ? "Tools" : "Plant.Line.Station";
+            int lookups = 0;
+            int first = int.MaxValue;
+            raw.Overlays[path] = metadata =>
+            {
+                if (++lookups < first)
+                {
+                    return;
+                }
+                if (isRestriction)
+                {
+                    metadata.AccessRestrictions =
+                        AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse;
+                }
+                else
+                {
+                    metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                }
+            };
+            try
+            {
+                (StatusCode status, int results) = await RequestAsync().ConfigureAwait(false);
+                Assert.That(status, Is.EqualTo(StatusCodes.Good));
+                Assert.That(results, Is.Positive);
+                int count = lookups;
+                // one lookup of the dispatcher and one of the host, and one to find the methods of an object.
+                Assert.That(count, Is.EqualTo(use == NodeUse.CallOnObject ? 3 : 2));
+
+                for (first = 1; first <= count; first++)
+                {
+                    lookups = 0;
+                    raw.ForgetReceived();
+                    (status, results) = await RequestAsync().ConfigureAwait(false);
+                    Assert.That(
+                        status,
+                        Is.EqualTo(isRestriction
+                            ? StatusCodes.BadSecurityModeInsufficient
+                            : StatusCodes.BadUserAccessDenied),
+                        $"Lookup {first}");
+                    Assert.That(results, Is.Zero);
+                    Assert.That(raw.Received, Is.Empty);
+                }
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+
+            async Task<(StatusCode Status, int Results)> RequestAsync()
+            {
+                NodeId nodeId = raw.Id(path);
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                switch (use)
+                {
+                    case NodeUse.ReadName:
+                        ReadResponse read = await m_server.ReadAsync(
+                            m_secureChannelContext,
+                            m_requestHeader,
+                            0,
+                            TimestampsToReturn.Neither,
+                            [new ReadValueId { NodeId = nodeId, AttributeId = Attributes.DisplayName }],
+                            RequestLifetime.None).ConfigureAwait(false);
+                        return (read.Results[0].StatusCode, read.Results[0].WrappedValue.IsNull ? 0 : 1);
+                    case NodeUse.Browse:
+                        BrowseResponse browse = await m_server.BrowseAsync(
+                            m_secureChannelContext,
+                            m_requestHeader,
+                            null,
+                            0,
+                            [Describe(nodeId, BrowseDirection.Forward)],
+                            RequestLifetime.None).ConfigureAwait(false);
+                        return (browse.Results[0].StatusCode, browse.Results[0].References.Count);
+                    case NodeUse.Translate:
+                        BrowsePathResult translated = await TranslateAsync(
+                            nodeId, Element(ReferenceTypeIds.HasComponent, "Speed", raw.NamespaceIndex))
+                            .ConfigureAwait(false);
+                        return (translated.StatusCode, translated.Targets.Count);
+                    default:
+                        CallMethodResult call = await CallAsync(nodeId, raw.Id("Tools.Echo"), Variant.From(7))
+                            .ConfigureAwait(false);
+                        return (call.StatusCode, call.OutputArguments.Count);
+                }
+            }
+        }
+
+        /// <summary>
         /// The references a provider returns count towards the work of a translation, also when their
         /// type or direction does not match or no target has the name.
         /// </summary>
@@ -382,13 +493,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The metadata a provider returns also holds what the user of the request may do.
+        /// The metadata a provider returns also holds what the user of the request may do. A node that the
+        /// provider keeps in its handle does not answer for it.
         /// </summary>
         [Test]
-        public async Task HostEnforcesTheAccessOfTheUserAsync()
+        public async Task HostEnforcesTheAccessOfTheUserAsync([Values] bool hasNode)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId speed = raw.Id("Plant.Line.Station.Speed");
+            var node = new MethodState(null)
+            {
+                NodeId = raw.Id("Tools.Echo"),
+                Executable = true,
+                UserExecutable = true
+            };
+            raw.HandleNode = hasNode ? node : null;
             try
             {
                 raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
@@ -415,6 +534,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
+                raw.HandleNode = null;
                 raw.Overlays.Clear();
             }
         }
@@ -486,6 +606,66 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 method.OnReadUserExecutable = null;
                 method.Executable = true;
+                await raw.RemoveReferenceAsync(tools, ReferenceTypeIds.HasComponent, false, add, default)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The permission to call a method of another node manager can end while the server looks for the nodes
+        /// of the request. The provider does not get the call then.
+        /// </summary>
+        [Test]
+        public async Task ForeignMethodThatIsNoLongerPermittedIsRefusedAsync([Values] bool isRestriction)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId add = CallbackId("Add");
+            var method = (MethodState)(await m_server.CurrentInstance.NodeManager
+                .FindNodeInAddressSpaceAsync(add).ConfigureAwait(false))!;
+            ArrayOf<RolePermissionType> permissions = method.RolePermissions;
+            AccessRestrictionType? restrictions = method.AccessRestrictions;
+            raw.Refer("Tools", ReferenceTypeIds.HasComponent, add);
+            int lookups = 0;
+            int last = int.MaxValue;
+            raw.Overlays["Tools"] = _ =>
+            {
+                if (++lookups < last)
+                {
+                    return;
+                }
+                if (isRestriction)
+                {
+                    method.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                }
+                else
+                {
+                    method.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                }
+            };
+            raw.ForgetReceived();
+            try
+            {
+                await CallAsync(tools, add).ConfigureAwait(false);
+                Assert.That(raw.Received, Has.Count.EqualTo(1));
+
+                // the host asks about the object after the dispatcher has checked the method.
+                last = lookups;
+                lookups = 0;
+                raw.ForgetReceived();
+                CallMethodResult refused = await CallAsync(tools, add).ConfigureAwait(false);
+                Assert.That(
+                    refused.StatusCode,
+                    Is.EqualTo(isRestriction
+                        ? StatusCodes.BadSecurityModeInsufficient
+                        : StatusCodes.BadUserAccessDenied));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+                method.RolePermissions = permissions;
+                method.AccessRestrictions = restrictions;
                 await raw.RemoveReferenceAsync(tools, ReferenceTypeIds.HasComponent, false, add, default)
                     .ConfigureAwait(false);
             }
@@ -600,14 +780,18 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The type of an object inherits the declarations of its supertypes, also when a provider owns
-        /// the types.
+        /// the types. The user does not have to be able to browse them.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task CallOfADeclarationFollowsTheTypesOfTheProviderAsync(bool foreign)
+        [Test]
+        public async Task CallOfADeclarationFollowsTheTypesOfTheProviderAsync([Values] bool foreign, [Values] bool hidden)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             raw.Overlays["Tools"] = metadata => metadata.TypeDefinition = raw.Id("SpecialToolsType");
+            if (hidden)
+            {
+                raw.Overlays["ToolsType"] = raw.Overlays["SpecialToolsType"] =
+                    metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+            }
             if (foreign)
             {
                 raw.Overlays["Tools.Echo"] = metadata => metadata.BrowseName = new QualifiedName(BrowseNames.Open);

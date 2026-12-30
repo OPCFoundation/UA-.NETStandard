@@ -664,6 +664,16 @@ namespace Opc.Ua.Server.Tests
             await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
             Assert.That(reported, Is.EquivalentTo(changing));
 
+            // the caller learns of both failures.
+            Change();
+            await UpdateAsync().ConfigureAwait(false);
+            failing.Add(changing[0]);
+            Change();
+            AggregateException? both = await Assert.ThrowsAsync<AggregateException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(both!.InnerExceptions, Has.Count.EqualTo(2));
+            Assert.That(both.InnerExceptions[0].Message, Is.EqualTo("The historian is busy."));
+            Assert.That(both.InnerExceptions[1].Message, Is.EqualTo("The observer is busy."));
+
             void Change()
             {
                 if (!registry.UnregisterForNode(ObjectIds.Server))

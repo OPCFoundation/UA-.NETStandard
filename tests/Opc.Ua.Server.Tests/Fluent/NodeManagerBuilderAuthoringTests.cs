@@ -3,12 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -342,17 +344,43 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         /// <summary>
+        /// How a variable was saved before a test uses it.
+        /// </summary>
+        public enum SavedAs
+        {
+            /// <summary>It was not saved.</summary>
+            Nothing,
+
+            /// <summary>In the binary format.</summary>
+            Binary,
+
+            /// <summary>In the XML format.</summary>
+            Xml
+        }
+
+        /// <summary>
         /// A status the application has assigned stays when a read handler is added, also when it is the one a
-        /// new variable has by itself.
+        /// new variable has by itself. That also holds for a variable that was saved and loaded.
         /// </summary>
         [Test]
-        public void ReadHandlerKeepsAnAssignedStatus([Values] bool isWaiting, [Values] bool isProperty)
+        public void ReadHandlerKeepsAnAssignedStatus(
+            [Values] bool isWaiting, [Values] bool isProperty, [Values] SavedAs format, [Values] bool hasValue)
         {
             StatusCode assigned = isWaiting ? StatusCodes.BadWaitingForInitialData : StatusCodes.UncertainInitialValue;
             BaseVariableState variable = Create();
             BaseVariableState untouched = Create();
-            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
+            if (hasValue)
+            {
+                variable.Value = Variant.From(7);
+            }
             variable.StatusCode = assigned;
+            variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
+            variable = Reload(variable);
+            untouched = Reload(untouched);
+            Assert.That(variable.StatusCode, Is.EqualTo(assigned));
+            Assert.That(variable.AccessLevel, Is.EqualTo(AccessLevels.CurrentReadOrWrite));
+            Assert.That(variable.Value.IsNull, Is.Not.EqualTo(hasValue));
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
 
             FluentValueSlots.AddCallback(variable, ReadAsync, null);
             FluentValueSlots.AddCallback(untouched, ReadAsync, null);
@@ -364,6 +392,37 @@ namespace Opc.Ua.Server.Tests.Fluent
             {
                 var parent = new BaseObjectState(null);
                 return isProperty ? new PropertyState(parent) : new BaseDataVariableState(parent);
+            }
+
+            BaseVariableState Reload(BaseVariableState saved)
+            {
+                if (format == SavedAs.Nothing)
+                {
+                    return saved;
+                }
+                saved.NodeId = new NodeId("Variable", 1);
+                saved.BrowseName = new QualifiedName("Variable", 1);
+                saved.SymbolicName = "Variable";
+                var context = new SystemContext(NUnitTelemetryContext.Create())
+                {
+                    NamespaceUris = new NamespaceTable(["http://opcfoundation.org/UA/", "urn:test"]),
+                    ServerUris = new StringTable()
+                };
+                BaseVariableState loaded = Create();
+                using var stream = new MemoryStream();
+                if (format == SavedAs.Binary)
+                {
+                    saved.SaveAsBinary(context, stream);
+                    stream.Position = 0;
+                    loaded.LoadAsBinary(context, stream);
+                }
+                else
+                {
+                    saved.SaveAsXml(context, stream);
+                    using var written = new MemoryStream(stream.ToArray());
+                    loaded.LoadFromXml(context, written);
+                }
+                return loaded;
             }
 
             static ValueTask<ValueReadResult> ReadAsync(

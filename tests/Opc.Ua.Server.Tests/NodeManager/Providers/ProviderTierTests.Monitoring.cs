@@ -436,6 +436,36 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A user who may read a variable and its EURange does not have to be able to browse the variable. The host
+        /// looks for the property, and not the user.
+        /// </summary>
+        [Test]
+        public async Task PercentDeadbandNeedsNoPermissionToBrowseAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            raw.Overlays[LevelPath] = metadata => metadata.RolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)PermissionType.Read
+                }
+            ];
+            try
+            {
+                MonitoredItemCreateResult item = await client
+                    .MonitorAsync(raw.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
+                Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        /// <summary>
         /// A deadband in percent would reveal the EURange to a user who may not read it.
         /// </summary>
         [Test]

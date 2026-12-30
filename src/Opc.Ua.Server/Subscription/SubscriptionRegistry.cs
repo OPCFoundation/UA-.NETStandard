@@ -172,7 +172,7 @@ namespace Opc.Ua.Server
         public Notification EnterNotification(Transfer transfer)
         {
             Notification? outer = m_notification.Value;
-            var notification = new Notification(this, transfer, outer);
+            var notification = new Notification(m_notification, transfer, outer);
             transfer.SetNotifying();
             m_notification.Value = notification;
             return notification;
@@ -459,11 +459,11 @@ namespace Opc.Ua.Server
         /// The time in which a transfer tells its observers, in the flow that calls them.
         /// </summary>
         /// <remarks>
-        /// Work that an observer leaves behind keeps this object for as long as it runs, but not the
-        /// registry with all of its subscriptions.
+        /// Work that an observer leaves behind keeps this object for as long as it runs, so it does not
+        /// refer to the registry with all of its subscriptions.
         /// </remarks>
         internal sealed class Notification(
-            SubscriptionRegistry registry,
+            AsyncLocal<Notification?> current,
             Transfer transfer,
             Notification? outer) : IDisposable
         {
@@ -480,13 +480,8 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref m_registry, null) is { } registry)
-                {
-                    registry.m_notification.Value = Outer;
-                }
+                current.Value = Outer;
             }
-
-            private SubscriptionRegistry? m_registry = registry;
         }
 
         private readonly SemaphoreSlim m_gate = new(1, 1);
