@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -1237,6 +1238,7 @@ namespace Opc.Ua
                 ConditionOccurrence ended = m_occurrence;
                 ended.Ended = current;
                 ended.Branched = branched;
+                branch.KeptOccurrence = ended;
                 m_occurrence = new ConditionOccurrence();
 
                 if (m_reportedEventIds == null || m_reportedEventIdOrder == null)
@@ -1244,8 +1246,8 @@ namespace Opc.Ua
                     return;
                 }
 
-                Queue<ByteString> eventIds = m_reportedEventIdOrder;
-                m_reportedEventIdOrder = new Queue<ByteString>();
+                List<ByteString> eventIds = m_reportedEventIdOrder;
+                m_reportedEventIdOrder = [];
                 foreach (ByteString eventId in eventIds)
                 {
                     // the current EventId is the one of an earlier occurrence if the new one was not reported.
@@ -1293,10 +1295,12 @@ namespace Opc.Ua
                         WasAcknowledged = changed.WasAcknowledged || existing.WasAcknowledged,
                         WasConfirmed = changed.WasConfirmed || existing.WasConfirmed
                     };
+                    if (existing.EndedOccurrence is { } ended)
+                    {
+                        // an event that was captured before the branch was created may be published much later.
+                        target = ended.SetMethodTarget(eventId, target, existing.Redirect);
+                    }
                     root.m_reportedEventIds[eventId] = target;
-
-                    // an event that was captured before the branch was created may be published much later.
-                    existing.EndedOccurrence?.SetMethodTarget(eventId, target);
                     UntrackEventId(existing.Owner, eventId);
                     root.TrackEventId(this, eventId);
                 }
@@ -1370,26 +1374,40 @@ namespace Opc.Ua
         {
             if (owner.m_reportedEventIdOrder == null)
             {
-                owner.m_reportedEventIdOrder = new Queue<ByteString>();
+                owner.m_reportedEventIdOrder = [];
                 if (!ReferenceEquals(owner, this))
                 {
                     (m_reportingBranches ??= []).Add(owner);
                 }
             }
 
-            owner.m_reportedEventIdOrder.Enqueue(eventId);
-            while (owner.m_reportedEventIdOrder.Count > kMaxReportedEventIds)
+            List<ByteString> eventIds = owner.m_reportedEventIdOrder;
+            eventIds.Add(eventId);
+            while (eventIds.Count > kMaxReportedEventIds && ForgetOldestEventId(eventIds, owner.m_currentEventId))
             {
-                ByteString oldest = owner.m_reportedEventIdOrder.Dequeue();
-                if (oldest == m_currentEventId || oldest == owner.m_currentEventId)
+            }
+        }
+
+        /// <summary>
+        /// Forgets the oldest EventId that is not current. A current EventId keeps its place, so it is the next
+        /// one to be forgotten once it is superseded. Caller holds the EventId lock.
+        /// </summary>
+        /// <param name="eventIds">The EventIds of an owner, the oldest first.</param>
+        /// <param name="ownerEventId">The current EventId of the owner, or null if it may be forgotten.</param>
+        /// <returns>False if there is no EventId to forget.</returns>
+        private bool ForgetOldestEventId(List<ByteString> eventIds, ByteString ownerEventId = default)
+        {
+            for (int ii = 0; ii < eventIds.Count; ii++)
+            {
+                ByteString oldest = eventIds[ii];
+                if (oldest != m_currentEventId && (ownerEventId.IsNull || oldest != ownerEventId))
                 {
-                    owner.m_reportedEventIdOrder.Enqueue(oldest);
-                }
-                else
-                {
+                    eventIds.RemoveAt(ii);
                     m_reportedEventIds!.Remove(oldest);
+                    return true;
                 }
             }
+            return false;
         }
 
         /// <summary>
@@ -1397,10 +1415,7 @@ namespace Opc.Ua
         /// </summary>
         private static void UntrackEventId(ConditionState owner, ByteString eventId)
         {
-            if (owner.m_reportedEventIdOrder is { } eventIds)
-            {
-                owner.m_reportedEventIdOrder = new Queue<ByteString>(eventIds.Where(id => id != eventId));
-            }
+            owner.m_reportedEventIdOrder?.Remove(eventId);
         }
 
         /// <summary>
@@ -1430,16 +1445,9 @@ namespace Opc.Ua
                     int excess = branches.Sum(branch => branch.m_reportedEventIdOrder!.Count) - kMaxReportedEventIds;
                     foreach (ConditionState branch in branches)
                     {
-                        Queue<ByteString> eventIds = branch.m_reportedEventIdOrder!;
-                        for (int count = eventIds.Count; excess > 0 && count > 0; count--)
+                        List<ByteString> eventIds = branch.m_reportedEventIdOrder!;
+                        while (excess > 0 && ForgetOldestEventId(eventIds))
                         {
-                            ByteString oldest = eventIds.Dequeue();
-                            if (oldest == m_currentEventId)
-                            {
-                                eventIds.Enqueue(oldest);
-                                continue;
-                            }
-                            m_reportedEventIds!.Remove(oldest);
                             excess--;
                         }
                         if (eventIds.Count == 0)
@@ -1543,6 +1551,7 @@ namespace Opc.Ua
         /// <param name="WasConfirmed">Whether the captured state was already confirmed.</param>
         /// <param name="Occurrence">The occurrence of the owner that the EventId was reported for.</param>
         /// <param name="EndedOccurrence">The occurrence of the condition that the owner, a branch, keeps.</param>
+        /// <param name="Redirect">What Acknowledge or Confirm used the EventId for last, if it was redirected.</param>
         internal sealed record class ReportedConditionEvent(
             ConditionState Owner,
             bool IsCurrent,
@@ -1552,7 +1561,8 @@ namespace Opc.Ua
             bool WasAcknowledged = false,
             bool WasConfirmed = false,
             ConditionOccurrence? Occurrence = null,
-            ConditionOccurrence? EndedOccurrence = null)
+            ConditionOccurrence? EndedOccurrence = null,
+            MethodTarget? Redirect = null)
         {
             /// <summary>
             /// True if the captured state was acknowledged or the owner was acknowledged after capture.
@@ -1577,7 +1587,8 @@ namespace Opc.Ua
                 {
                     WasAcknowledged = WasAcknowledged || AcknowledgeCount != ended.Ended!.AcknowledgeCount,
                     WasConfirmed = WasConfirmed || ConfirmCount != ended.Ended!.ConfirmCount,
-                    EndedOccurrence = ended
+                    EndedOccurrence = ended,
+                    Redirect = Redirect
                 };
             }
         }
@@ -1596,22 +1607,40 @@ namespace Opc.Ua
             /// <summary>
             /// The state of the branch when it was created, or null without a branch.
             /// </summary>
-            public ReportedConditionEvent? Branched { get; set; }
+            public ReportedConditionEvent? Branched
+            {
+                get => m_branched;
+                set
+                {
+                    m_branched = value;
+                    HasBranch.Value = value != null;
+                }
+            }
+
+            /// <summary>
+            /// Tells if a branch keeps this occurrence, also after the occurrence itself is gone.
+            /// </summary>
+            public StrongBox<bool> HasBranch { get; } = new();
 
             /// <summary>
             /// Remembers that Acknowledge or Confirm used an EventId of this occurrence for the condition,
             /// after the branch was created. This can only be the EventId that was current at that time.
             /// </summary>
-            /// <remarks>
-            /// The occurrence of the target is referenced weakly. Otherwise an EventId of an old branch keeps all
-            /// later occurrences alive, and with them the branches that were removed since. The records of the
-            /// EventIds keep the occurrence as long as one of its EventIds is known.
-            /// </remarks>
-            public void SetMethodTarget(ByteString eventId, ReportedConditionEvent target)
+            /// <param name="eventId">The EventId that the method used.</param>
+            /// <param name="target">The state that the method changed.</param>
+            /// <param name="redirect">
+            /// The redirect that led to this occurrence, or null. All occurrences that the EventId was used for
+            /// share it, so none of them depends on the branch of a later one.
+            /// </param>
+            /// <returns>The target together with its redirect.</returns>
+            public ReportedConditionEvent SetMethodTarget(
+                ByteString eventId,
+                ReportedConditionEvent target,
+                MethodTarget? redirect)
             {
-                m_targetEventId = eventId;
-                m_target = target with { Occurrence = null };
-                m_targetOccurrence = new WeakReference<ConditionOccurrence>(target.Occurrence!);
+                m_methodTarget = redirect ?? new MethodTarget(eventId);
+                m_methodTarget.Set(target);
+                return target with { Redirect = m_methodTarget };
             }
 
             /// <summary>
@@ -1622,22 +1651,76 @@ namespace Opc.Ua
             /// <returns>True if a method used the EventId for the condition.</returns>
             public bool TryGetMethodTarget(ByteString eventId, out ReportedConditionEvent? target)
             {
-                target = null;
-                if (m_target == null || m_targetEventId != eventId)
+                if (m_methodTarget == null || m_methodTarget.EventId != eventId)
                 {
+                    target = null;
                     return false;
                 }
-                if (m_targetOccurrence!.TryGetTarget(out ConditionOccurrence? occurrence))
-                {
-                    target = m_target with { Occurrence = occurrence };
-                }
+                target = m_methodTarget.Get();
                 return true;
             }
 
-            private ByteString m_targetEventId;
-            private ReportedConditionEvent? m_target;
-            private WeakReference<ConditionOccurrence>? m_targetOccurrence;
+            private ReportedConditionEvent? m_branched;
+            private MethodTarget? m_methodTarget;
         }
+
+        /// <summary>
+        /// The state that Acknowledge or Confirm changed last with an EventId of an ended occurrence.
+        /// </summary>
+        /// <remarks>
+        /// The occurrence of the target is referenced weakly. Otherwise an EventId of an old branch keeps all
+        /// later occurrences alive, and with them the branches that were removed since. The condition keeps its
+        /// current occurrence, and each branch the one it was created for, see <see cref="KeptOccurrence"/>.
+        /// </remarks>
+        internal sealed class MethodTarget
+        {
+            /// <summary>
+            /// Creates the redirect of an EventId.
+            /// </summary>
+            public MethodTarget(ByteString eventId)
+            {
+                EventId = eventId;
+            }
+
+            /// <summary>
+            /// The EventId that the method used.
+            /// </summary>
+            public ByteString EventId { get; }
+
+            /// <summary>
+            /// Sets the state that the method changed.
+            /// </summary>
+            public void Set(ReportedConditionEvent target)
+            {
+                m_target = target with { Occurrence = null };
+                m_occurrence = new WeakReference<ConditionOccurrence>(target.Occurrence!);
+                m_hasBranch = target.Occurrence!.HasBranch;
+            }
+
+            /// <summary>
+            /// Gets the state that the method changed, or null if it is forgotten together with its branch.
+            /// </summary>
+            public ReportedConditionEvent? Get()
+            {
+                if (m_occurrence!.TryGetTarget(out ConditionOccurrence? occurrence))
+                {
+                    return m_target! with { Occurrence = occurrence, Redirect = this };
+                }
+
+                // an occurrence that ended without a branch stays with the condition.
+                return m_hasBranch!.Value ? null : m_target! with { Redirect = this };
+            }
+
+            private ReportedConditionEvent? m_target;
+            private WeakReference<ConditionOccurrence>? m_occurrence;
+            private StrongBox<bool>? m_hasBranch;
+        }
+
+        /// <summary>
+        /// The occurrence of the condition that this branch was created for, or null for the condition itself.
+        /// It lives as long as the branch, whatever EventIds of the branch are forgotten.
+        /// </summary>
+        internal ConditionOccurrence? KeptOccurrence { get; private set; }
 
         /// <summary>
         /// Branches
@@ -1670,7 +1753,7 @@ namespace Opc.Ua
         private const int kMaxReportedEventIds = 64;
         private readonly Lock m_reportedEventIdsLock = new();
         private Dictionary<ByteString, ReportedConditionEvent>? m_reportedEventIds;
-        private Queue<ByteString>? m_reportedEventIdOrder;
+        private List<ByteString>? m_reportedEventIdOrder;
         private List<ConditionState>? m_reportingBranches;
 
         /// <summary>

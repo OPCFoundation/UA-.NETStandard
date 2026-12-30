@@ -825,11 +825,42 @@ namespace Opc.Ua.Core.Tests.Stack.State
             Report(alarm);
 
             Assert.That(branchEventId, Is.Not.EqualTo(current));
+
+            // once it is superseded, it is older than the last 64 published events.
             Assert.That(
                 alarm.CallAcknowledge(m_context, current).StatusCode,
-                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyAcked));
+                Is.EqualTo(StatusCodes.BadEventIdUnknown));
             Assert.That(branch.AckedState!.Id!.Value, Is.False);
             AssertAcknowledgesBranch(alarm, branch, branchEventId);
+        }
+
+        /// <summary>
+        /// The current EventId is not forgotten, but it keeps its place: once it is superseded, it is forgotten
+        /// before the EventIds that were published after it.
+        /// </summary>
+        [Test]
+        public void SupersededEventIdIsForgottenBeforeTheEventIdsPublishedAfterIt()
+        {
+            TestAlarm alarm = CreateAlarm();
+            MonitorEvents(alarm);
+            alarm.SetAcknowledgedState(m_context, false);
+            var late = new List<InstanceStateSnapshot>();
+            for (int ii = 0; ii < 64; ii++)
+            {
+                late.Add(Capture(alarm, out _));
+            }
+            ByteString superseded = Report(alarm);
+            late.ForEach(snapshot => alarm.ReportEvent(m_context, snapshot));
+            Assert.That(alarm.GetReportedCondition(superseded), Is.SameAs(alarm));
+
+            ByteString current = Report(alarm);
+
+            Assert.That(alarm.GetReportedCondition(superseded), Is.Null);
+            Assert.That(alarm.GetReportedCondition(late[0].ConditionEventId), Is.Null);
+            Assert.That(
+                late.Skip(1).Count(snapshot => alarm.GetReportedCondition(snapshot.ConditionEventId) == alarm),
+                Is.EqualTo(63));
+            Assert.That(alarm.GetReportedCondition(current), Is.SameAs(alarm));
         }
 
         /// <summary>
@@ -1155,6 +1186,81 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 }
             }
             return first!;
+        }
+
+        /// <summary>
+        /// An event that is published late identifies the state that a method used its EventId for last, also
+        /// when the EventIds of this state were forgotten and earlier states of the EventId were removed.
+        /// </summary>
+        /// <param name="uses">How often a method used the EventId, each time after another branch.</param>
+        /// <param name="endWithBranch">If a branch keeps the state that the method used the EventId for last.</param>
+        [Test]
+        public void EventPublishedLateIdentifiesTheLastStateOfItsEventId(
+            [Values(1, 2)] int uses,
+            [Values] bool endWithBranch)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.ConfirmedState = new TwoStateVariableState(alarm);
+            alarm.ConfirmedState.Create(
+                m_context, default, QualifiedName.From(BrowseNames.ConfirmedState), default, false);
+            alarm.SetAcknowledgedState(m_context, true);
+            InstanceStateSnapshot late = Capture(alarm, out ByteString used);
+            var removed = new List<WeakReference>();
+
+            ConditionState? last = UseEventIdAfterBranches(alarm, used, uses, endWithBranch, removed);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.That(removed.Count(branch => branch.IsAlive), Is.Zero);
+            Assert.That(alarm.GetReportedCondition(used), Is.Null);
+            alarm.ReportEvent(m_context, late);
+
+            Assert.That(alarm.GetReportedCondition(used), Is.SameAs(last ?? alarm));
+            Assert.That(
+                alarm.CallConfirm(m_context, used).StatusCode,
+                Is.EqualTo(StatusCodes.BadConditionBranchAlreadyConfirmed));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private ConditionState? UseEventIdAfterBranches(
+            TestAlarm alarm,
+            ByteString used,
+            int uses,
+            bool endWithBranch,
+            List<WeakReference> removed)
+        {
+            // the first branch stays, it keeps the state that the event was captured for.
+            alarm.CreateBranch(m_context, new NodeId(1));
+            ConditionState? last = null;
+            for (int ii = 1; ii <= uses; ii++)
+            {
+                ServiceResult confirm = alarm.CallConfirm(m_context, used);
+                Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
+                alarm.SetConfirmedState(m_context, false);
+                if (ii < uses)
+                {
+                    ConditionState branch = alarm.CreateBranch(m_context, new NodeId((uint)ii + 1))!;
+                    removed.Add(new WeakReference(branch));
+                    alarm.RemoveBranch(branch);
+                }
+            }
+            if (endWithBranch)
+            {
+                last = alarm.CreateBranch(m_context, new NodeId(100))!;
+            }
+            else
+            {
+                alarm.BeginOccurrence();
+            }
+
+            // the EventIds of all these states are forgotten.
+            CreateBranches(alarm, 100, remove: true);
+            for (int ii = 0; ii < 100; ii++)
+            {
+                Report(last ?? alarm);
+            }
+            Report(alarm);
+            return last;
         }
 
         /// <summary>
