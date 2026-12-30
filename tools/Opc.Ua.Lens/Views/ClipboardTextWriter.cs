@@ -15,6 +15,11 @@ namespace UaLens.Views;
 /// </summary>
 internal static class ClipboardTextWriter
 {
+    /// <summary>
+    /// Message of the exception thrown when another process keeps the clipboard open.
+    /// </summary>
+    internal const string OpenFailedMessage = "Could not open the clipboard.";
+
     private const uint CfUnicodeText = 13;
     private const uint GmemMoveable = 0x0002;
     private const uint GmemZeroInit = 0x0040;
@@ -98,7 +103,7 @@ internal static class ClipboardTextWriter
                 Thread.Sleep(OpenRetryDelayMilliseconds);
             }
         }
-        throw WindowsError("Could not open the clipboard.");
+        throw WindowsError(OpenFailedMessage);
     }
 
     private static Win32Exception WindowsError(string message)

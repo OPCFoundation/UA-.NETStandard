@@ -31,7 +31,8 @@ public sealed class NodeAttributesViewWorkflowTests
         string expected = $"UaLens attribute clipboard {Guid.NewGuid():N}";
 
         // Retry the write while another process holds the clipboard, and report
-        // inconclusive only when the contention outlasts the whole deadline.
+        // inconclusive only when the contention outlasts the whole deadline. Any
+        // failure after the clipboard was opened fails the test.
         var deadline = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
@@ -43,6 +44,7 @@ public sealed class NodeAttributesViewWorkflowTests
                 break;
             }
             catch (System.ComponentModel.Win32Exception ex)
+                when (ex.Message == ClipboardTextWriter.OpenFailedMessage)
             {
                 if (deadline.Elapsed >= ClipboardWriteDeadline)
                 {
