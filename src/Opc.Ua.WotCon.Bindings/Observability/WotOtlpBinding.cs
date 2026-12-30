@@ -3,6 +3,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Net.Http;
 using System.Text.Json;
 using Opc.Ua.Wot;
 
@@ -49,6 +51,84 @@ namespace Opc.Ua.WotCon.Bindings.Observability
         int MaxRetries);
 
     /// <summary>
+    /// An operator-configured OTLP/HTTP receiver. Credentials are supplied separately
+    /// for each request by the approved credential provider.
+    /// </summary>
+    public sealed class WotOtlpReceiver
+    {
+        /// <summary>
+        /// Captures an exact receiver revision and a local bearer credential reference.
+        /// </summary>
+        public WotOtlpReceiver(
+            string name,
+            string revision,
+            string address,
+            bool isBase,
+            string credentialReference,
+            ArrayOf<KeyValuePair<string, string>> headers = default)
+        {
+            Name = !string.IsNullOrEmpty(name) ? name : throw new ArgumentException("Missing name.", nameof(name));
+            Revision = !string.IsNullOrEmpty(revision) ? revision :
+                throw new ArgumentException("Missing receiver revision.", nameof(revision));
+            CredentialReference = !string.IsNullOrWhiteSpace(credentialReference) ? credentialReference :
+                throw new ArgumentException("Missing credential reference.", nameof(credentialReference));
+            Address = address ?? throw new ArgumentNullException(nameof(address));
+            IsBase = isBase;
+            var captured = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!headers.IsEmpty)
+            {
+                using var validation = new HttpRequestMessage();
+                foreach (KeyValuePair<string, string> header in headers)
+                {
+                    if (string.IsNullOrEmpty(header.Key) || header.Value == null ||
+                        header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+                        header.Key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
+                        header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
+                        header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                        header.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
+                        header.Value.IndexOfAny(['\r', '\n', '\0']) >= 0 || captured.ContainsKey(header.Key))
+                    {
+                        throw new FormatException($"Invalid additional request header on receiver '{Name}'.");
+                    }
+                    validation.Headers.Add(header.Key, header.Value);
+                    captured.Add(header.Key, header.Value);
+                }
+            }
+            Headers = captured.ToImmutable();
+        }
+
+        /// <summary>
+        /// Gets the exact local receiver name.
+        /// </summary>
+        public string Name { get; }
+
+        /// <summary>
+        /// Gets the operator's configuration revision for policy revalidation.
+        /// </summary>
+        public string Revision { get; }
+
+        /// <summary>
+        /// Gets the operator's HTTPS base or single-service address.
+        /// </summary>
+        public string Address { get; }
+
+        /// <summary>
+        /// Gets whether the service path must be appended.
+        /// </summary>
+        public bool IsBase { get; }
+
+        /// <summary>
+        /// Gets the local reference, never the bearer credential itself.
+        /// </summary>
+        public string CredentialReference { get; }
+
+        /// <summary>
+        /// Gets validated non-credential headers.
+        /// </summary>
+        internal ImmutableDictionary<string, string> Headers { get; }
+    }
+
+    /// <summary>
     /// An immutable live OTLP/HTTP JSON declaration extracted from a resolved view.
     /// Reading a declaration neither authorizes it nor opens a connection.
     /// </summary>
@@ -60,7 +140,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             Uri address,
             bool isBase,
             bool gzip,
-            WotSecurityDefinition security,
+            WotOtlpReceiver receiver,
             WotOtlpLimits limits)
         {
             Name = name;
@@ -68,7 +148,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             m_address = address;
             m_isBase = isBase;
             Gzip = gzip;
-            Security = security;
+            Receiver = receiver;
             Limits = limits;
         }
 
@@ -88,9 +168,9 @@ namespace Opc.Ua.WotCon.Bindings.Observability
         public bool Gzip { get; }
 
         /// <summary>
-        /// Gets the qualified plan-owner security definition.
+        /// Gets the operator configuration selected for this binding.
         /// </summary>
-        public WotSecurityDefinition Security { get; }
+        public WotOtlpReceiver Receiver { get; }
 
         /// <summary>
         /// Gets the effective limits after applying view and binding overrides.
@@ -98,10 +178,14 @@ namespace Opc.Ua.WotCon.Bindings.Observability
         public WotOtlpLimits Limits { get; }
 
         /// <summary>
-        /// Reads a resolved, single-receiver delivery declaration. The caller selects routes.
+        /// Resolves a delivery declaration against the approved HTTP receivers for this owner.
+        /// The host must recheck approval for this exact revision before activation and dispatch.
         /// </summary>
         /// <exception cref="FormatException">The requested declaration is absent, invalid or unsupported.</exception>
-        public static WotOtlpBinding FromView(WotDocument view, string name)
+        public static WotOtlpBinding FromView(
+            WotDocument view,
+            string name,
+            ArrayOf<WotOtlpReceiver> approvedReceivers)
         {
             if (view is null)
             {
@@ -141,13 +225,29 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 _ => throw new FormatException("Unsupported OTLP compression.")
             };
             WotOtlpSignal signals = ReadSignals(Get(selected, "signals"));
-            bool isBase = selected.TryGetValue("base", out JsonElement address);
-            bool exact = selected.TryGetValue("endpoint", out JsonElement endpoint);
-            if (isBase == exact || (exact && !IsSingleSignal(signals)))
+            string receiverName = Text(Get(selected, "receiver"));
+            WotOtlpReceiver? receiver = null;
+            foreach (WotOtlpReceiver candidate in approvedReceivers)
             {
-                throw new FormatException("Expected one base or one single-service endpoint.");
+                if (candidate == null)
+                {
+                    throw new ArgumentException("Null receiver configuration.", nameof(approvedReceivers));
+                }
+                if (candidate.Name == receiverName)
+                {
+                    receiver = receiver == null ? candidate :
+                        throw new FormatException($"Ambiguous OTLP/HTTP receiver '{receiverName}'.");
+                }
             }
-            string url = Text(isBase ? address : endpoint);
+            if (receiver == null)
+            {
+                throw new FormatException($"No approved OTLP/HTTP receiver '{receiverName}'.");
+            }
+            if (!receiver.IsBase && !IsSingleSignal(signals))
+            {
+                throw new FormatException($"Receiver '{receiverName}' requires one signal for an exact endpoint.");
+            }
+            string url = receiver.Address;
             if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                 url.IndexOfAny(['?', '#', '{', '}', '\\']) >= 0 ||
                 !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) ||
@@ -157,7 +257,6 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             {
                 throw new FormatException("Expected an HTTPS address without user information or parameters.");
             }
-            WotSecurityDefinition security = ReadSecurity(view, Get(selected, "security"));
             Dictionary<string, JsonElement> settings = root.TryGetValue("settings", out JsonElement global)
                 ? Members(view, global)
                 : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -175,8 +274,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 {
                     settings[entry.Key] = entry.Value;
                 }
-                else if (entry.Key is not ("@type" or "name" or "signals" or "security" or
-                    "base" or "endpoint" or "encoding" or "compression" or "replayOnly"))
+                else if (entry.Key is not ("@type" or "name" or "signals" or "receiver" or "encoding" or "compression"))
                 {
                     throw new FormatException("Unknown OTLP binding member.");
                 }
@@ -199,7 +297,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 Limit(settings, "batchDelayMs", 1000),
                 Limit(settings, "timeoutMs", 10000),
                 Limit(settings, "maxRetries", 3));
-            return new WotOtlpBinding(name, signals, uri, isBase, gzip, security, limits);
+            return new WotOtlpBinding(name, signals, uri, receiver.IsBase, gzip, receiver, limits);
         }
 
         /// <summary>
@@ -223,33 +321,6 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             };
             string url = m_address.AbsoluteUri;
             return new Uri(url + (url.EndsWith('/', StringComparison.Ordinal) ? string.Empty : "/") + path);
-        }
-
-        private static WotSecurityDefinition ReadSecurity(WotDocument view, JsonElement schemes)
-        {
-            if (schemes.ValueKind != JsonValueKind.Array || schemes.GetArrayLength() != 1)
-            {
-                throw new FormatException("Expected one export security scheme.");
-            }
-            string qualified = "q:p:" + Uri.EscapeDataString(Text(schemes[0]));
-            if (!view.SecurityDefinitions.TryGetValue(qualified, out JsonElement definition) ||
-                definition.ValueKind != JsonValueKind.Object)
-            {
-                throw new FormatException("Missing plan-owner security definition.");
-            }
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (JsonProperty member in definition.EnumerateObject())
-            {
-                if (!seen.Add(member.Name) || member.Name is not ("scheme" or "in") ||
-                    (member.Name == "in" && Text(member.Value) != "header"))
-                {
-                    throw new FormatException("Unsupported export security parameter.");
-                }
-            }
-            WotSecurityDefinition security = WotSecurityDefinition.Parse(qualified, definition);
-            return security.Scheme == WotSecurityScheme.Bearer
-                ? security
-                : throw new FormatException("Only bearer authentication is supported.");
         }
 
         private static bool IsSingleSignal(WotOtlpSignal signal)

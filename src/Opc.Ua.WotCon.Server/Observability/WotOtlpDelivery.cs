@@ -320,7 +320,7 @@ namespace Opc.Ua.WotCon.Server.Observability
                 return;
             }
             using HttpRequestMessage request = WotOtlpHttp.CreateRequest(
-                endpoint, auth!, batch.ConvertAll(entry => entry.Record), Binding.Gzip);
+                endpoint, auth!, batch.ConvertAll(entry => entry.Record), Binding);
             int prepared = batch.Count;
             if (!Filter(batch, Approved()) || batch.Count != prepared)
             {

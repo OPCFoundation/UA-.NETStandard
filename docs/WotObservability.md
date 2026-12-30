@@ -37,7 +37,9 @@ var registry = servicesProvider.GetRequiredService<IWotRegistryService>();
 var active = registry.Current.FindResource(groupId, resourceId)
     ?? throw new InvalidOperationException("Unknown TD");
 var publication = new WotOtlpPublication("factory-registry", active, verifiedViewRevision);
-var binding = WotOtlpBinding.FromView(resolvedView, "telemetry");
+var receiver = new WotOtlpReceiver(
+    "plant", "r1", "https://collector.example.org", true, "outbound");
+var binding = WotOtlpBinding.FromView(resolvedView, "telemetry", [receiver]);
 await using var route = host.Activate(publication, binding);
 
 // resource and metric are JsonElement values from the trusted mapper.
@@ -50,8 +52,10 @@ WotOtlpDiagnostics counters = route.Inspect();
 `resolvedView` is a resolved TD in the `http://opcfoundation.org/UA/WoT-Observability/Export`
 scenario. Bind `obs` to `http://opcfoundation.org/UA/WoT-Observability/` and declare
 `"obs:mode": "delivery"` at the root. A nested acquisition mode does not activate delivery.
-`FromView` requires one live OTLP/HTTP JSON binding and the qualified plan-owner security
-definition. It rejects mapping-only views, plans, templates, recording, replay and multiple
+`FromView` requires one live OTLP/HTTP JSON binding with an `obs:receiver` name.
+Supply the operator-approved HTTP configurations for this owner, not addresses or security
+definitions from the document. Exactly one name must match, including case. The sender
+rejects inline targets, mapping-only views, plans, templates, recording, replay and multiple
 bindings. Each queue is in memory; restarting the host discards pending records.
 The caller verifies the committed
 inputs, supplies the exact view revision and checks the complete output and
@@ -62,9 +66,9 @@ version, digest, incarnation and projection generation. A change to a desired
 version alone is not a request to switch receivers.
 
 `Authorize` must check the registry, publication and view revision, required
-fields, binding, service paths, security definition and operator grant. It
+fields, binding, service paths, receiver name, exact configuration revision and operator grant. It
 returns a stable **export-only** `IWotCredentialProvider` scoped to that
-approval and credential revision. Resolve only the qualified `q:p:` scheme,
+approval and credential revision. Resolve only the configured credential reference,
 the observability `OtlpHttp` binding URI and the approved effective endpoint.
 The provider returns a bearer `WotCredential` with just an `Authorization`
 header. Each attempt resolves it anew. Return null to revoke access. A
@@ -77,15 +81,20 @@ operator's permissions and return only sanitized receiver text from
 
 ## Supported delivery profile
 
-- Live OTLP/HTTP with explicit `json` encoding, HTTPS, one plan-owner bearer
-  scheme (header only), and `none` or `gzip` compression. A base can serve
+- Live OTLP/HTTP with explicit `json` encoding, HTTPS, one locally approved bearer
+  scheme (header only), and `none` or `gzip` compression. Additional headers cannot set
+  credentials, cookies or the request authority. A base can serve
   metrics, logs and traces; an exact endpoint serves one signal. Redirects
   and cookies are disabled. Both a nonempty WoT host allow-list and a
   route-specific grant are required. As with `WotEndpointValidator`, address
   range filters apply to literals, not DNS results.
 - One item is an OTLP `Metric` containing a single gauge, sum or histogram
   point, a `LogRecord` or a `Span`. The mapper supplies identifiers, time,
-  resource and attributes. The sender adds the WoT scope and combines
+  resource and attributes. Provide `service.name`, the stable operator-managed
+  `service.instance.id` and `org.opcfoundation.wot.subject` on the resource.
+  Repeat the exact subject on each metric point. Put `org.opcfoundation.wot.source`
+  on every point, log or span with the original TD identifier and affordance pointer.
+  The sender adds the WoT scope and combines
   adjacent items with identical encoded envelopes. For multiple selected
   routes, offer the same immutable item once to each handle. One owner cannot
   activate two routes to the same effective URL for the same service.

@@ -56,6 +56,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             writer.WriteEndObject();
             writer.WriteStartArray(items);
             JsonElement value = signal == WotOtlpSignal.Metrics ? StartMetric(writer, Item) : Item;
+            ValidateIdentity(Resource, value, signal);
             writer.Flush();
             m_offset = checked((int)stream.Length);
             value.WriteTo(writer);
@@ -183,6 +184,63 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             }
             writer.WriteStartArray("dataPoints");
             return points[0];
+        }
+
+        private static void ValidateIdentity(JsonElement resource, JsonElement item, WotOtlpSignal signal)
+        {
+            const string subjectKey = "org.opcfoundation.wot.subject";
+            const string sourceKey = "org.opcfoundation.wot.source";
+            Dictionary<string, JsonElement> owner = Attributes(resource);
+            Dictionary<string, JsonElement> observation = Attributes(item);
+            _ = Required(owner, "service.name");
+            _ = Required(owner, "service.instance.id");
+            string subject = Required(owner, subjectKey);
+            if (!Uri.IsWellFormedUriString(subject, UriKind.Absolute) ||
+                (signal == WotOtlpSignal.Metrics && Required(observation, subjectKey) != subject))
+            {
+                throw new ArgumentException("Invalid or inconsistent resource and metric subject.", nameof(item));
+            }
+            string source = Required(observation, sourceKey);
+            int fragment = source.IndexOf('#', StringComparison.Ordinal);
+            if (fragment < 1 || fragment + 1 == source.Length || source[fragment + 1] != '/' ||
+                !Uri.IsWellFormedUriString(source, UriKind.Absolute))
+            {
+                throw new ArgumentException("Expected a source IRI with an affordance pointer.", nameof(item));
+            }
+
+            static Dictionary<string, JsonElement> Attributes(JsonElement node)
+            {
+                if (!node.TryGetProperty("attributes", out JsonElement attributes) ||
+                    attributes.ValueKind != JsonValueKind.Array)
+                {
+                    throw new ArgumentException("Missing OTLP attributes.", nameof(node));
+                }
+                var result = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                foreach (JsonElement attribute in attributes.EnumerateArray())
+                {
+                    if (attribute.ValueKind != JsonValueKind.Object ||
+                        !attribute.TryGetProperty("key", out JsonElement key) ||
+                        key.ValueKind != JsonValueKind.String || key.GetString() is not { Length: > 0 } name ||
+                        !attribute.TryGetProperty("value", out JsonElement value) ||
+                        value.ValueKind != JsonValueKind.Object || result.ContainsKey(name))
+                    {
+                        throw new ArgumentException("Invalid or duplicate OTLP attribute.", nameof(node));
+                    }
+                    result.Add(name, value);
+                }
+                return result;
+            }
+
+            static string Required(Dictionary<string, JsonElement> fields, string key)
+            {
+                if (!fields.TryGetValue(key, out JsonElement value) ||
+                    !value.TryGetProperty("stringValue", out JsonElement text) ||
+                    text.ValueKind != JsonValueKind.String || text.GetString() is not { Length: > 0 } result)
+                {
+                    throw new ArgumentException($"Missing or invalid OTLP identity '{key}'.", nameof(fields));
+                }
+                return result;
+            }
         }
 
         private static void ValidateMembers(JsonElement node)

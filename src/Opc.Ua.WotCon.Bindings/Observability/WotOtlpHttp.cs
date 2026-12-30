@@ -64,8 +64,9 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             Uri endpoint,
             CancellationToken cancellationToken)
         {
-            WotCredentialReference reference = WotCredentialReference.FromDefinition(
-                binding.Security, WotOtlpBinding.Vocabulary + "OtlpHttp", endpoint.AbsoluteUri);
+            var reference = new WotCredentialReference(
+                binding.Receiver.CredentialReference, WotSecurityScheme.Bearer,
+                WotOtlpBinding.Vocabulary + "OtlpHttp", endpoint.AbsoluteUri, "header", null);
             WotCredential? credential = await provider.ResolveAsync(reference, cancellationToken)
                 .ConfigureAwait(false);
             if (credential is null || credential.Scheme != WotSecurityScheme.Bearer ||
@@ -89,10 +90,10 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             Uri endpoint,
             AuthenticationHeaderValue authorization,
             List<WotOtlpRecord> batch,
-            bool gzip)
+            WotOtlpBinding binding)
         {
             byte[] bytes = WotOtlpRecord.Encode(batch);
-            if (gzip)
+            if (binding.Gzip)
             {
                 using var compressed = new MemoryStream();
                 using (var compressor = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
@@ -106,8 +107,12 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 Content = new ByteArrayContent(bytes)
             };
             request.Headers.Authorization = authorization;
+            foreach (KeyValuePair<string, string> header in binding.Receiver.Headers)
+            {
+                request.Headers.Add(header.Key, header.Value);
+            }
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            if (gzip)
+            if (binding.Gzip)
             {
                 request.Content.Headers.ContentEncoding.Add("gzip");
             }
