@@ -71,11 +71,14 @@ def table_cases(lines):
             case["negative"] = True
         if key.startswith("CTT-"):
             case["units"] = [section or key[4:].rsplit("-", 1)[0]]
-        elif section.startswith("XREG-"):
-            case["units"] = [section]
+            if key in ("CTT-AI-Transfer-01", "CTT-AI-Transfer-05", "CTT-AI-Transfer-10"):
+                case["units"].append("AI-Invoke")
         elif key.startswith("CIT-"):
             case["roles"] = ["Consumer"]
-            case["units"] = ["VIS-Interop-RobotIntent"]
+            # Supplementary consumer observations do not qualify the Server facet.
+            case["units"] = []
+        elif section.startswith("XREG-"):
+            case["units"] = [section]
         elif key == "XREG-CTT-216":
             case["units"] = ["XREG-DocumentLocator"]
         elif key == "XREG-CTT-217":
@@ -111,7 +114,8 @@ def wot_cases(lines):
         for index in range(start + 1, end):
             row = cells(lines[index])
             if row and row[0] in ("Identifier", "Role", "Conformance units", "Initial state", "Fixture",
-                                  "Cleanup", "Applies when", "Split from", "Server contract"):
+                                  "Cleanup", "Applies when", "Split from", "Server contract",
+                                  "Client contract", "Consumer contract", "Purpose"):
                 require(len(row) == 2 and row[1] and row[0] not in fields, f"Bad metadata at {index + 1}")
                 fields[row[0]] = (index + 1, row[1])
         required = {"Identifier", "Role", "Conformance units", "Fixture", "Initial state", "Cleanup"}
@@ -130,13 +134,19 @@ def wot_cases(lines):
         roles = [entry.strip() for entry in fields["Role"][1].split(",")]
         require(all(re.fullmatch(r"[\w:.-]+", name) for name in units), f"{key}: unexpected CU")
         require(all(re.fullmatch(r"[A-Za-z ]+", role) for role in roles), f"{key}: unexpected role")
-        yield {
+        case = {
             "id": key, "line": line, "sha256": digest("\n".join(section).strip().encode()),
             "units": [] if units == ["None"] else units, "roles": roles,
             "fields": {name: value[0] for name, value in fields.items()
                        if name not in ("Identifier", "Conformance units", "Role")},
             "procedureLines": steps, "expectedLines": results, "results": len(results),
         }
+        if "Split from" in fields:
+            origins = re.findall(r"\[([^]]+)\]\(", fields["Split from"][1])
+            require(origins and all(CASE.fullmatch(origin) and origin != key for origin in origins),
+                    f"{key}: invalid split reference")
+            case["splitFrom"] = origins
+        yield case
 
 
 def extract(source, data):
@@ -153,9 +163,24 @@ def extract(source, data):
             f'{source["path"]}: missing, duplicate or unexpected IDs')
     for key, anchors in source.get("supplements", {}).items():
         case = next((c for c in cases if c["id"] == key), None)
-        require(case and all(0 < n <= len(lines) and lines[n - 1].strip() for n in anchors),
+        require(case and anchors and anchors == sorted(set(anchors)) and
+                all(0 < n <= len(lines) and lines[n - 1].strip() for n in anchors),
                 f"{key}: invalid supplementary observation")
         case["supplementLines"] = anchors
+        # The row alone is insufficient when independently asserted outcomes live outside it.
+        case["sha256"] = digest(json.dumps(
+            [case["sha256"], [(n, lines[n - 1]) for n in anchors]], ensure_ascii=False).encode())
+    by_id = {case["id"]: case for case in cases}
+    for control in source.get("controls", []):
+        first, last = control["lines"]
+        require(0 < first <= last <= len(lines) and lines[first - 1].strip() and lines[last - 1].strip(),
+                f'{source["path"]}: invalid control range {first}-{last}')
+        require(control["cases"], f'{source["path"]}: unassigned control at {first}')
+        for key in control["cases"]:
+            require(key in by_id, f"{key}: unknown control case")
+            ranges = by_id[key].setdefault("controls", [])
+            require(control["lines"] not in ranges, f"{key}: duplicate control range at {first}")
+            ranges.append(control["lines"])
     return cases
 
 

@@ -32,6 +32,8 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(rows[0]["rawId"], "CTT-OU-WoTPubSub-*Renderer*-01")
         self.assertTrue(rows[1]["negative"])
         self.assertEqual(rows[2]["columns"], 5)
+        self.assertEqual(rows[2]["units"], [])
+        self.assertEqual(rows[2]["roles"], ["Consumer"])
         with self.assertRaisesRegex(ValueError, "Malformed"):
             list(catalog.table_cases(lines + ["| CTT-Unexpected-01 | reference | trial | observed |"]))
 
@@ -58,6 +60,40 @@ class CatalogTests(unittest.TestCase):
             catalog.json.loads(data, object_pairs_hook=catalog.unique_keys)
         with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
             catalog.extract({"path": "fixture", "sha256": catalog.digest(data)}, data + b" ")
+
+    def test_split_case_has_independent_role_contracts_and_unequal_step_counts(self):
+        lines = [
+            "#### Example", "| Identifier | `CTT-WOTB-EXAMPLE-003` |", "| Role | Client, Consumer |",
+            "| Conformance units | None |", "| Fixture | pump |", "| Initial state | empty |",
+            "| Client contract | first |", "| Consumer contract | second |",
+            "| Split from | [CTT-WOTB-EXAMPLE-001](#one) and [CTT-WOTB-EXAMPLE-002](#two) |",
+            "| Cleanup | remove |", "Procedure:", "1. Prepare", "2. Read", "Expected results:", "1. Value",
+        ]
+        case, = catalog.wot_cases(lines)
+        self.assertEqual(case["splitFrom"], ["CTT-WOTB-EXAMPLE-001", "CTT-WOTB-EXAMPLE-002"])
+        self.assertEqual(case["fields"]["Client contract"], 7)
+        self.assertEqual(case["fields"]["Consumer contract"], 8)
+        self.assertEqual(case["procedureLines"], [12, 13])
+        self.assertEqual(case["expectedLines"], [15])
+        lines[8] = "| Split from | [CTT-WOTB-EXAMPLE-003](#self) |"
+        with self.assertRaisesRegex(ValueError, "split reference"):
+            list(catalog.wot_cases(lines))
+
+    def test_shared_controls_do_not_inflate_observation_counts(self):
+        data = (b"Setup and independent control\n"
+                b"| Test case | Requirement | Steps | Expected result |\n"
+                b"| CTT-AI-Transfer-05 | target | invoke | observed |\n")
+        control = {"lines": [1, 1], "cases": ["CTT-AI-Transfer-05"]}
+        source = {"sha256": catalog.digest(data), "path": "test.md", "controls": [control], "count": 1}
+        with patch.object(catalog.subprocess, "check_output", return_value=b"blob"):
+            source["blob"] = "blob"
+            case, = catalog.extract(source, data)
+            self.assertEqual(case["units"], ["AI-Transfer", "AI-Invoke"])
+            self.assertEqual(case["controls"], [[1, 1]])
+            self.assertEqual(ledger.observations(case), {"E1"})
+            control["cases"].append("CTT-AI-Transfer-06")
+            with self.assertRaisesRegex(ValueError, "unknown control case"):
+                catalog.extract(source, data)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -128,6 +164,45 @@ class EvidenceTests(unittest.TestCase):
                 reduced["A"]["tests"][0][key].pop()
                 ledger.compare(self.entries, reduced)
 
+    def test_edition_transition_is_bound_to_both_manifests_and_preserves_variant_execution(self):
+        previous = catalog.json.dumps({"cases": self.entries}).encode()
+        old, new = b"old manifest", b"new manifest"
+        transition = {"fromSources": catalog.digest(old), "toSources": catalog.digest(new),
+                  "fromEvidence": catalog.digest(previous), "revised": ["A"], "introduced": ["B"]}
+        changed = copy.deepcopy(self.entries)
+        changed["A"].update(source="changed", status="partial", gap="Recheck the new receipt.")
+        changed["A"]["tests"][0]["observations"] = []
+        changed["B"] = {"source": "added", "status": "missing", "gap": "Add the control."}
+        ledger.compare_editions(previous, old, new, changed, transition)
+        for args in ((previous, old, b"other"), (previous, b"other", new), (previous + b" ", old, new)):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "baseline review"):
+                ledger.compare_editions(*args, changed, transition)
+        for field in ("revised", "introduced"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Unreviewed"):
+                ledger.compare_editions(previous, old, new, changed, {**transition, field: []})
+        with self.assertRaisesRegex(ValueError, "source drift"):
+            ledger.compare_editions(previous, new, new, changed, transition)
+        changed["A"]["tests"][0]["method"] = "Example.Fixture.ReadRevised"
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+        transition["replacements"] = {"A": {"Example.Fixture.Read": "Example.Fixture.ReadRevised"}}
+        ledger.compare_editions(previous, old, new, changed, transition)
+        changed["A"]["tests"][0]["variants"].pop()
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+
+    def test_specification_blocker_requires_an_owner_issue(self):
+        with self.assertRaisesRegex(ValueError, "blocker classification"):
+            ledger.check_gap("A", {"status": "blocked"})
+        entry = {"status": "blocked", "gapType": "specification"}
+        with self.assertRaisesRegex(ValueError, "missing specification issue"):
+            ledger.check_gap("A", entry)
+        entry["issue"] = "https://github.com/OPCF-Members/OPC10100-WoT/issues/236"
+        ledger.check_gap("A", entry)
+        entry["gapType"] = "automation"
+        with self.assertRaisesRegex(ValueError, "unexpected specification issue"):
+            ledger.check_gap("A", entry)
+
     def test_fixture_parameters_are_part_of_each_required_execution(self):
         test = self.entries["A"]["tests"][0]
         test["fixtures"] = ["Example.Fixture(True)", "Example.Fixture(False)"]
@@ -161,6 +236,8 @@ class EvidenceTests(unittest.TestCase):
 
     def test_strict_requires_complete_implementation_and_fresh_results(self):
         ledger.accept(self.entries, 2)
+        with self.assertRaisesRegex(ValueError, "unaligned model"):
+            ledger.accept(self.entries, 2, ["model.xml"])
         with self.assertRaisesRegex(ValueError, "execution evidence"):
             ledger.accept(self.entries, 0)
         for state in ("unreviewed", "partial", "missing", "blocked"):
@@ -184,6 +261,18 @@ class EvidenceTests(unittest.TestCase):
                         [dict(empty, shard=None)], [dict(empty, tests=[[*key[:2], "Read(False)", "Passed"]])]):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 ledger.reconcile([mapped, *invalid], expected, "sha", "run.1", shards)
+
+    def test_local_reconciliation_cannot_substitute_for_other_lanes(self):
+        key = ("opc.ua.types.tests", "Example.Fixture", "Read(True)")
+        expected = {"linux-net11.0": {key}, "windows-net11.0": {key}}
+        receipt = {"revision": "head", "run": "local", "lane": "linux-net11.0", "tests": [[*key, "Passed"]]}
+        self.assertEqual(ledger.reconcile([receipt], expected, "head", "local", only_lane="linux-net11.0"), 1)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            ledger.reconcile([receipt], expected, "head", "local")
+        with self.assertRaisesRegex(ValueError, "one nonempty"):
+            ledger.reconcile([receipt], expected, "head", "local", only_lane="windows-net11.0")
+        with self.assertRaisesRegex(ValueError, "missing"):
+            ledger.reconcile([dict(receipt, tests=[])], expected, "head", "local", only_lane="linux-net11.0")
 
     def test_ambiguous_trx_display_cannot_satisfy_a_parameterized_case(self):
         with tempfile.TemporaryDirectory() as directory:

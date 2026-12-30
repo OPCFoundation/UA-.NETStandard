@@ -737,6 +737,22 @@ Do not check in the original text, private test vectors, or runner logs.
 A new edition requires explicit review of the model pins, changed procedures
 and their evidence, not just a regenerated inventory.
 
+The 15 catalogs use canonical case IDs across parts. Projection cases moved to
+Model Mapping; NodeSet conversion and archival cases moved to Model Exchange.
+`splitFrom` records the cited predecessor IDs, not proof that a predecessor's
+assertions cover a new trial. Inspect `controls` ranges, role-specific contracts,
+conditional steps and continuations. Do not pair action and result numbers by
+position or count supplementary consumer cases as Server conformance units.
+
+`transition.json` binds the reviewed prior source manifest and evidence to the
+new manifest by SHA-256. Check the transition with `ledger.py --base <old-head>`
+even when the PR base predates the ledger. Review every revised or introduced
+ID and any replacement test. A changed expected result can invalidate its old
+ordinal without retiring the test, fixtures, variants, roles or execution lanes.
+When both manifests match, the normal per-observation regression checks apply.
+`models` pins the actual SDK build. A different `targetModels` entry records
+an outstanding model change and prevents strict acceptance.
+
 Review the fixture, preconditions, every action and observable result,
 conditional trials, roles and cleanup. Record the case in
 [`evidence.json`](../tests/Conformance/evidence.json). Use the
@@ -791,6 +807,13 @@ shard inventory. `--execution-report ctt-execution.json` produces the same
 two lists as the `ctt-execution-<attempt>` CI artifact. Each implemented
 case lists its passing variants by platform. Open cases retain their gap
 and owner even if all their supporting tests passed.
+
+For local feedback, use `--receipts` with `--lane linux-net11.0` and the
+corresponding receipts only. This checks all mapped variants on that lane,
+not other lanes. It cannot produce a combined report or pass `--strict`.
+Classify outstanding work in `gapType` as `implementation`, `automation`,
+`external`, `human`, `specification` or `specification-cost`. For the last two,
+record the owning specification issue URL in `issue`.
 
 Add `--strict` for final acceptance: every case must be implemented and
 all mapped tests must have passed. The interim regression check allows
