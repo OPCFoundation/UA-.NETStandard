@@ -43,9 +43,7 @@ namespace Opc.Ua.Server.Historian
                 throw new ArgumentNullException(nameof(capabilities));
             m_options = options ?? new HistorianCaptureOptions();
             BoundedChannelOptions channelOptions = HistorianCaptureSink.CreateChannelOptions(m_options);
-            m_timeProvider = timeProvider ??
-                (server as ITimeProviderProvider)?.TimeProvider ??
-                TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
             m_cleanupStarted = cleanupStarted;
             m_logger = server.Telemetry.CreateLogger<HistorianEventCapture>();
             m_fields = BuildCaptureFields(

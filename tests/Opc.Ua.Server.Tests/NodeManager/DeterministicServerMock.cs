@@ -25,16 +25,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             TimeProvider? timeProvider = null,
             ArrayOf<RolePermissionType> namespaceDefaultRolePermissions = default)
         {
-            var mockServer = new Mock<IServerInternal>();
+            Mock<IServerInternal> mockServer = new Mock<IServerInternal>().WithServerDefaults(timeProvider);
             if (!namespaceDefaultRolePermissions.IsEmpty)
             {
                 mockServer.As<IServerNamespaceDefaultPermissionsProvider>()
                     .SetupGet(server => server.NamespaceDefaultRolePermissions)
                     .Returns(namespaceDefaultRolePermissions);
-            }
-            if (timeProvider != null)
-            {
-                mockServer.As<ITimeProviderProvider>().SetupGet(server => server.TimeProvider).Returns(timeProvider);
             }
             var mockMasterNodeManager = new Mock<IMasterNodeManager>();
             var mockServerNodeManager = new Mock<IServerNodeManager>();
@@ -165,11 +161,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             var server = new Mock<IServerInternal>(MockBehavior.Strict);
-            if (template is ITimeProviderProvider timeProvider)
-            {
-                server.As<ITimeProviderProvider>()
-                    .SetupGet(s => s.TimeProvider).Returns(timeProvider.TimeProvider);
-            }
+            server.SetupGet(s => s.TimeProvider).Returns(template.TimeProvider);
+            server.SetupGet(s => s.NodeIdFactory).Returns(template.NodeIdFactory);
+            server.SetupGet(s => s.DetectNodeIdCollisions).Returns(template.DetectNodeIdCollisions);
+            server.SetupGet(s => s.HistorianRegistry).Returns(template.HistorianRegistry);
+            server.SetupGet(s => s.AliasNameStoreRegistry).Returns(template.AliasNameStoreRegistry);
             MasterNodeManager? manager = null;
             EncodeableFactory isolatedFactory = factory.Fork();
             TypeTable isolatedTypes = template.TypeTree.CaptureSnapshot(out _, out _);

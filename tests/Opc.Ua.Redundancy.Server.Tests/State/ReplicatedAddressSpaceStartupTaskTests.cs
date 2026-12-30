@@ -60,7 +60,7 @@ namespace Opc.Ua.Redundancy.Server.Tests
                 .Returns([optedIn.Object, notOptedIn.Object]);
 
             var server = new Mock<IServerInternal>();
-            server.As<INodeIdFactoryProvider>().Setup(s => s.NodeIdFactory).Returns(identity);
+            server.Setup(s => s.NodeIdFactory).Returns(identity);
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messageContext);
             server.Setup(s => s.NamespaceUris).Returns(messageContext.NamespaceUris);

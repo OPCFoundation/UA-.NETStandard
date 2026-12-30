@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Tests
             masterNodeManagerMock.Setup(m => m.RemoveReferencesAsync(It.IsAny<List<LocalReference>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
 
-            m_serverMock = new Mock<IServerInternal>();
+            m_serverMock = new Mock<IServerInternal>().WithServerDefaults();
             m_serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             m_serverMock.Setup(s => s.NamespaceUris).Returns(namespaces);
             m_serverMock.Setup(s => s.ServerUris).Returns(serverUris);

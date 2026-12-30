@@ -239,7 +239,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
 
             if (registry != null)
             {
-                mock.As<IAliasNameStoreRegistryProvider>()
+                mock
                     .Setup(p => p.AliasNameStoreRegistry)
                     .Returns(registry);
             }

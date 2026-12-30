@@ -12,6 +12,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.Tests;
 
 namespace Opc.Ua.Subscriptions.Tests
 {
@@ -169,7 +170,7 @@ namespace Opc.Ua.Subscriptions.Tests
             out Mock<IServerInternal> server)
         {
             var telemetry = new TestTelemetryContext();
-            server = new Mock<IServerInternal>(MockBehavior.Loose);
+            server = new Mock<IServerInternal>(MockBehavior.Loose).WithServerDefaults();
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
 
             server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());

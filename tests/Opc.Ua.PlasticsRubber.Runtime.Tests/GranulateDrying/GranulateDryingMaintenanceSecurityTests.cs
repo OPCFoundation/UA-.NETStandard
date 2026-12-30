@@ -12,6 +12,7 @@ using Opc.Ua.GranulateDrying.Server;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.PlasticsRubber;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.GranulateDrying.Tests
@@ -206,7 +207,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
             message.NamespaceUris.GetIndexOrAppend("urn:gdd-security:instances");
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var master = new Mock<IMasterNodeManager>();
             master.SetupGet(value => value.AsyncNodeManagers).Returns([]);
             server.SetupGet(value => value.NamespaceUris).Returns(message.NamespaceUris);

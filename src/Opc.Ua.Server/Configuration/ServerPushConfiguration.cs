@@ -66,9 +66,7 @@ namespace Opc.Ua.Server
             Configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             Logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_systemContext = systemContext ?? throw new ArgumentNullException(nameof(systemContext));
-            TimeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            TimeProvider = timeProvider ?? server.TimeProvider;
             Coordinator = coordinator
                 ?? new PushConfigurationTransactionCoordinator(server.Telemetry, TimeProvider);
             PendingKeyStore = pendingKeyStore ?? new DirectoryPendingCertificateKeyStore();

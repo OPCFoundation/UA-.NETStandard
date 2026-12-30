@@ -224,7 +224,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var nsTable = new NamespaceTable();
             nsTable.Append("urn:test:advanced");
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));

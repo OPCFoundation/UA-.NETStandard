@@ -28,8 +28,7 @@ namespace Opc.Ua.Server
         /// <param name="server">The server context.</param>
         /// <param name="timeProvider">The time provider used to schedule the
         /// request-expiry timer and to evaluate request deadlines, or
-        /// <c>null</c> to use the time provider exposed by the server (or
-        /// <see cref="TimeProvider.System"/> as a fallback).</param>
+        /// <c>null</c> to use the time provider exposed by the server.</param>
         /// <exception cref="ArgumentNullException"><paramref name="server"/>
         /// is <c>null</c>.</exception>
         public RequestManager(IServerInternal server, TimeProvider? timeProvider)
@@ -38,9 +37,7 @@ namespace Opc.Ua.Server
             m_logger = server.Telemetry.CreateLogger<RequestManager>();
             m_requests = new RequestTable<OperationContext>();
             m_requestTimer = null;
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
         }
 
         /// <summary>

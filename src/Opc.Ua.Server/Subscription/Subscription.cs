@@ -367,9 +367,7 @@ namespace Opc.Ua.Server
 
         private static TimeProvider GetTimeProvider(IServerInternal server, TimeProvider? timeProvider)
         {
-            return timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            return timeProvider ?? server.TimeProvider;
         }
 
         /// <summary>

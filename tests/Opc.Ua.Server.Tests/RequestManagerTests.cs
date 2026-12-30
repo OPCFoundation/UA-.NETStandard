@@ -21,7 +21,7 @@ namespace Opc.Ua.Server.Tests
         [SetUp]
         public void SetUp()
         {
-            m_mockServer = new Mock<IServerInternal>();
+            m_mockServer = new Mock<IServerInternal>().WithServerDefaults();
             m_mockServer.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_requestManager = new RequestManager(m_mockServer.Object);
         }
@@ -414,7 +414,7 @@ namespace Opc.Ua.Server.Tests
         private static ServerSystemContext CreateAuditContext()
         {
             NamespaceTable namespaceUris = new();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(new StringTable());
             server.Setup(s => s.TypeTree).Returns(new TypeTable(namespaceUris));

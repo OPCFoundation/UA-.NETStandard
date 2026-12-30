@@ -246,7 +246,7 @@ namespace Opc.Ua.Server.Tests
             object subscriptionLock,
             ManualResetEventSlim publishingIntervalRead)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
@@ -300,7 +300,7 @@ namespace Opc.Ua.Server.Tests
             {
                 m_telemetry = NUnitTelemetryContext.Create();
                 m_queueFactory = new MonitoredItemQueueFactory(m_telemetry);
-                m_server = new Mock<IServerInternal>();
+                m_server = new Mock<IServerInternal>().WithServerDefaults();
                 m_session = new Mock<ISession>();
                 m_nodeManager = new Mock<IMasterNodeManager>();
                 var diagnostics = new Mock<IServerDiagnostics>();

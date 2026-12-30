@@ -525,7 +525,7 @@ namespace Opc.Ua.Server.Tests
                         ClientCertificate.RawData, ServerCertificate.RawData, new byte[32]);
                     Context = new OperationContext(
                         new RequestHeader(), channel, RequestType.ActivateSession, RequestLifetime.None);
-                    var server = new Mock<IServerInternal>();
+                    var server = new Mock<IServerInternal>().WithServerDefaults();
                     server.SetupGet(value => value.Telemetry).Returns(telemetry);
                     server.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());
                     server.SetupGet(value => value.MessageContext).Returns(MessageContext);

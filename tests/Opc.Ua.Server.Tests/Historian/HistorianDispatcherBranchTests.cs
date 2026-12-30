@@ -66,7 +66,7 @@ namespace Opc.Ua.Server.Tests.Historian
             mockRegistry.Setup(r => r.Resolve(nodeId)).Returns(sentinel);
 
             var mockServer = new Mock<IServerInternal>(MockBehavior.Loose);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(mockRegistry.Object);
 
             var node = new BaseDataVariableState(null)
@@ -82,10 +82,10 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
-        /// Verifies that provider resolution returns null when neither an override nor a registry is available.
+        /// Verifies that provider resolution returns null when there is no override and nothing is registered.
         /// </summary>
         [Test]
-        public void ResolveProviderReturnsNullWhenNoRegistryAndNoOverride()
+        public void ResolveProviderReturnsNullWhenNothingIsRegisteredAndNoOverride()
         {
             HarnessFixture h = CreateHarness();
             var node = new BaseDataVariableState(null)
@@ -1652,7 +1652,7 @@ namespace Opc.Ua.Server.Tests.Historian
                     () => NodeId.Null, maxBrowse: 10, maxHistory: 10, store: null);
                 mockSession.Setup(s => s.ContinuationPoints).Returns(continuationPoints);
 
-                MockServer = new Mock<IServerInternal>();
+                MockServer = new Mock<IServerInternal>().WithServerDefaults();
                 MockServer.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
                 MockServer.Setup(s => s.ServerUris).Returns(new StringTable());
                 MockServer.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

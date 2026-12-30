@@ -247,7 +247,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
 
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(namespaces);
             server.Setup(s => s.ServerUris).Returns(serverUris);

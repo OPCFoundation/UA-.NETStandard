@@ -576,7 +576,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         private static SessionManager CreateTestSessionManager()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
             server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             return new SessionManager(

@@ -114,8 +114,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_mockServer = new Mock<IServerInternal>();
             m_timeProvider = new FakeTimeProvider();
-            m_mockServer.As<ITimeProviderProvider>()
-                .Setup(value => value.TimeProvider)
+            m_mockServer.Setup(value => value.TimeProvider)
                 .Returns(m_timeProvider);
             m_mockLogger = new Mock<ILogger>();
             m_mockMasterNodeManager = new Mock<IMasterNodeManager>();
@@ -139,7 +138,7 @@ namespace Opc.Ua.Server.Tests
             var mockTelemetry = new Mock<ITelemetryContext>();
             m_mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             m_historianRegistry = new HistorianProviderRegistry(m_namespaceTable);
-            m_mockServer.As<IHistorianRegistryProvider>()
+            m_mockServer
                 .Setup(value => value.HistorianRegistry)
                 .Returns(m_historianRegistry);
 

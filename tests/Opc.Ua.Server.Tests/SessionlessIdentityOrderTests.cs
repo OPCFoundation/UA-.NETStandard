@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests
         [SetUp]
         public void SetUp()
         {
-            m_serverMock = new Mock<IServerInternal>();
+            m_serverMock = new Mock<IServerInternal>().WithServerDefaults();
             m_serverMock.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             m_serverMock.Setup(s => s.IdentityRegistry).Returns(new ServerIdentityRegistry());

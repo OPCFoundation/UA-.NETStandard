@@ -215,7 +215,7 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServerNodeManager.Setup(m => m.Capabilities).Returns(mockCapabilities.Object);
             mockServer.Setup(s => s.Diagnostics).Returns(mockDiagnostics.Object);
             mockServer.Setup(s => s.Capabilities).Returns(mockCapabilities.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
             var serverSystemContext = new ServerSystemContext(mockServer.Object);
@@ -267,7 +267,7 @@ namespace Opc.Ua.Server.Tests.Historian
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
             mockServer.Setup(s => s.MainNodeManagerFactory).Returns(mockMainFactory.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
             SetupEmptyNodeManager(mockServerNodeManager.As<IAsyncNodeManager>());

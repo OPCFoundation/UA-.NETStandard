@@ -1760,7 +1760,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool providerSetUnchanged = false;
             IAsyncNodeManagerFactory factory = Factory(candidate, server =>
             {
-                var staged = ((Opc.Ua.Server.Historian.IHistorianRegistryProvider)server).HistorianRegistry;
+                var staged = server.HistorianRegistry;
                 Register(staged, firstProvider.Object);
                 Assert.That(staged.Resolve(node), Is.SameAs(firstProvider.Object));
                 ArrayOf<Opc.Ua.Server.Historian.IHistorianProvider> firstSnapshot = staged.Providers;

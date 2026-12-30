@@ -85,8 +85,7 @@ namespace Opc.Ua.Redundancy.Server
             {
                 if (!m_disposed && !cancellationToken.IsCancellationRequested)
                 {
-                    TimeProvider timeProvider = m_timeProvider ??
-                        (server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+                    TimeProvider timeProvider = m_timeProvider ?? server.TimeProvider;
                     m_timer = timeProvider.CreateTimer(_ => RefreshOnTick(), null, s_refreshInterval, s_refreshInterval);
                 }
             }

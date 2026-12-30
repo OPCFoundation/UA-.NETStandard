@@ -348,7 +348,7 @@ namespace Opc.Ua.Server.Tests.Historian
         {
             // Build a minimal HistorianOperationContext directly — for read-side counting only.
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
@@ -402,13 +402,13 @@ namespace Opc.Ua.Server.Tests.Historian
                 var mockTelemetry = new Mock<ITelemetryContext>();
                 var registry = new HistorianProviderRegistry(nsTable);
 
-                var mockServer = new Mock<IServerInternal>();
+                var mockServer = new Mock<IServerInternal>().WithServerDefaults();
                 mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
                 mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
                 mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
                 mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
                 mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-                mockServer.As<IHistorianRegistryProvider>()
+                mockServer
                     .Setup(p => p.HistorianRegistry).Returns(registry);
 
                 IServerInternal server = mockServer.Object;
@@ -689,13 +689,13 @@ namespace Opc.Ua.Server.Tests.Historian
             namespaceUris.Append("urn:test:builder-disposal");
             var registry = new HistorianProviderRegistry(namespaceUris);
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(server => server.NamespaceUris).Returns(namespaceUris);
             mockServer.Setup(server => server.ServerUris).Returns(new StringTable());
             mockServer.Setup(server => server.TypeTree).Returns(new TypeTable(namespaceUris));
             mockServer.Setup(server => server.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(server => server.Telemetry).Returns(mockTelemetry.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(server => server.HistorianRegistry)
                 .Returns(registry);
 

@@ -46,7 +46,9 @@ namespace Opc.Ua.Server
         IServerNamespaceDefaultPermissionsProvider,
         IConformanceUnitsManagerProvider,
         IAsyncDisposable,
+#pragma warning disable CS0618 // Kept for callers that still cast to the obsolete interface.
         ITimeProviderProvider,
+#pragma warning restore CS0618
         ISecurityPolicyRegistryProvider,
         ICertificateValidatorProvider,
         INodeIdFactoryProvider,
@@ -452,11 +454,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The server-wide registry of OPC UA Part 17 alias-name stores.
-        /// Surfaces through the optional
-        /// <see cref="AliasNames.IAliasNameStoreRegistryProvider"/>
-        /// interface so consumers can discover it without any change to
-        /// <see cref="IServerInternal"/>; never <c>null</c>.
+        /// The server-wide registry of OPC UA Part 17 alias-name stores; never <c>null</c>.
         /// </summary>
         public AliasNames.IAliasNameStoreRegistry AliasNameStoreRegistry { get; }
             = new AliasNames.AliasNameStoreRegistry();
@@ -524,20 +522,13 @@ namespace Opc.Ua.Server
         public ArrayOf<RolePermissionType> NamespaceDefaultRolePermissions { get; init; }
 
         /// <summary>
-        /// The server-wide registry of Part 11 historian providers.
-        /// Surfaces through the optional
-        /// <see cref="Historian.IHistorianRegistryProvider"/> interface so
-        /// consumers can discover it without any change to
-        /// <see cref="IServerInternal"/>; never <c>null</c>.
+        /// The server-wide registry of Part 11 historian providers; never <c>null</c>.
         /// </summary>
         public Historian.IHistorianProviderRegistry HistorianRegistry { get; }
 
         /// <summary>
         /// The time provider used for all time / duration calculations
-        /// performed by the server. Surfaces through the optional
-        /// <see cref="ITimeProviderProvider"/> interface so consumers can
-        /// discover it without any change to <see cref="IServerInternal"/>;
-        /// never <c>null</c>.
+        /// performed by the server; never <c>null</c>.
         /// </summary>
         public TimeProvider TimeProvider { get; }
 

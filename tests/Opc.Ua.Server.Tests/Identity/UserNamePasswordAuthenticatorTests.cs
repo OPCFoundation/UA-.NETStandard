@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.Tests.Identity
 
             Assert.That(result.Outcome, Is.EqualTo(AuthenticationOutcome.Accepted));
 
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.UserManagement).Returns(userManagement);

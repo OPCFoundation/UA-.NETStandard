@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void DefaultSupportsSessionRestoreIsFalse()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
 
             using var manager = new DefaultSessionManagerAccessor(server.Object, CreateConfiguration());

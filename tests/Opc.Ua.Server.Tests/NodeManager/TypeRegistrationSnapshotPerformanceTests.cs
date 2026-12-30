@@ -195,7 +195,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> Server,
             Mock<IDynamicNodeManagerHost> Host) CreateRevisionCapture(TypeTable types)
         {
-            var server = new Mock<IServerInternal>();
+            Mock<IServerInternal> server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
             ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;

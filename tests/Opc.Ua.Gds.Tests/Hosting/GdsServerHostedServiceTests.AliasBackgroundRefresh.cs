@@ -10,6 +10,7 @@ using Opc.Ua.Gds.Server;
 using Opc.Ua.Gds.Server.Database;
 using Opc.Ua.Server;
 using Opc.Ua.Server.AliasNames;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Gds.Tests.Hosting
@@ -24,9 +25,9 @@ namespace Opc.Ua.Gds.Tests.Hosting
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var registry = new Mock<IAliasNameStoreRegistry>(MockBehavior.Strict);
-            server.As<IAliasNameStoreRegistryProvider>()
+            server
                 .SetupGet(value => value.AliasNameStoreRegistry).Returns(registry.Object);
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
             server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);

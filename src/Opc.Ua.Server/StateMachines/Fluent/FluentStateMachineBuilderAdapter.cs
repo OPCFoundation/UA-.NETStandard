@@ -206,7 +206,7 @@ namespace Opc.Ua.Server.StateMachines
             {
                 ISystemContext context = m_nodeBuilder.Builder.Context;
                 TimeProvider timeProvider =
-                    ((context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider
+                    (context as ServerSystemContext)?.Server.TimeProvider
                     ?? TimeProvider.System;
                 m_timedCauses = new PolledTimedCauseScheduler<TState>(
                     StateMachine,

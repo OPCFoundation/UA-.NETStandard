@@ -860,7 +860,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ushort namespaceIndex)
         {
-            if (server is INodeIdFactoryProvider { NodeIdFactory: { } configured })
+            if (server.NodeIdFactory is { } configured)
             {
                 return ApplyCollisionDetection(
                     server,
@@ -883,11 +883,11 @@ namespace Opc.Ua.Server
             IServerInternal server,
             IRebasableNodeIdFactory factory)
         {
-            if (server is INodeIdFactoryProvider { DetectNodeIdCollisions: { } detect })
+            if (server.DetectNodeIdCollisions is { } detect)
             {
                 factory = factory.WithCollisionDetection(detect);
             }
-            return server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy }
+            return server.NodeIdFactory is INodeIdFactoryPolicy policy
                 ? policy.Apply(factory)
                 : factory;
         }
@@ -3071,7 +3071,7 @@ namespace Opc.Ua.Server
             List<MonitoredItemSourceRelease> monitoredItems,
             CancellationToken cancellationToken)
         {
-            TimeProvider clock = (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            TimeProvider clock = Server.TimeProvider;
             List<Exception>? failures = null;
             for (int ii = monitoredItems.Count - 1; ii >= 0; ii--)
             {
@@ -4232,7 +4232,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         private void IndexPredefinedNode(NodeState activeNode, NodeId reservedNodeId)
         {
-            if (Server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy })
+            if (Server.NodeIdFactory is INodeIdFactoryPolicy policy)
             {
                 policy.ValidateRegistration(
                     SystemContext, activeNode, this is IServerNodeManager);
@@ -9957,7 +9957,7 @@ namespace Opc.Ua.Server
             MonitoredNode2 monitoredNode,
             bool unsubscribe)
         {
-            TimeProvider clock = (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            TimeProvider clock = Server.TimeProvider;
             using CancellationTokenSource cleanup = clock.CreateCancellationTokenSource(TimeSpan.FromSeconds(5));
             await OnSubscribeToEventsAsync(context, monitoredNode, unsubscribe, cleanup.Token).ConfigureAwait(false);
         }
@@ -11084,8 +11084,7 @@ namespace Opc.Ua.Server
                     context, handle, monitoredItem, cancellationToken).ConfigureAwait(false);
             }
 
-            DateTimeUtc utcNow = ((Server as ITimeProviderProvider)?.TimeProvider ??
-                TimeProvider.System).GetUtcNow().UtcDateTime;
+            DateTimeUtc utcNow = Server.TimeProvider.GetUtcNow().UtcDateTime;
             if (aggregateFilter.StartTime >= utcNow ||
                 context.OperationContext == null)
             {
@@ -11328,7 +11327,7 @@ namespace Opc.Ua.Server
                 Variant.Null,
                 StatusCodes.BadWaitingForInitialData,
                 DateTimeUtc.MinValue,
-                ((Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+                Server.TimeProvider.GetUtcNow().UtcDateTime);
             cancellationToken.ThrowIfCancellationRequested();
             (ServiceResult error, DataValue value) = await handle.Node.ReadAttributeAsync(
                 context,
@@ -11827,8 +11826,7 @@ namespace Opc.Ua.Server
                 Server.AggregateManager.MinimumProcessingInterval,
                 providerInterval);
 
-            DateTimeUtc utcNow = ((Server as ITimeProviderProvider)?.TimeProvider ??
-                TimeProvider.System).GetUtcNow().UtcDateTime;
+            DateTimeUtc utcNow = Server.TimeProvider.GetUtcNow().UtcDateTime;
             filterToUse.ReviseStartTime(utcNow, queueSize);
 
             return StatusCodes.Good;
@@ -12148,9 +12146,7 @@ namespace Opc.Ua.Server
             ServiceResult completion = monitoredItem.CompleteInitialValue();
             if (ServiceResult.IsBad(completion))
             {
-                DateTimeUtc utcNow =
-                    ((Server as ITimeProviderProvider)?.TimeProvider ??
-                        TimeProvider.System).GetUtcNow().UtcDateTime;
+                DateTimeUtc utcNow = Server.TimeProvider.GetUtcNow().UtcDateTime;
                 QueueInitialHistoryFailure(
                     monitoredItem,
                     utcNow,

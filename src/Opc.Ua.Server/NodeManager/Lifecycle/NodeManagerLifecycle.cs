@@ -1197,7 +1197,7 @@ namespace Opc.Ua.Server
 
         private static ValueTask RebindIdentityAsync(IServerInternal server, CancellationToken cancellationToken)
         {
-            return server is INodeIdFactoryProvider { NodeIdFactory: INodeIdFactoryPolicy policy }
+            return server.NodeIdFactory is INodeIdFactoryPolicy policy
                 ? policy.OnNodeManagersChangedAsync(server, cancellationToken)
                 : default;
         }
@@ -2161,8 +2161,7 @@ namespace Opc.Ua.Server
                             stagingServer?.Dispose();
                         }
                     }
-                    if (server is INodeIdFactoryProvider
-                        { NodeIdFactory: INodeIdFactoryPolicy policy })
+                    if (server.NodeIdFactory is INodeIdFactoryPolicy policy)
                     {
                         foreach (BatchEntry entry in entries)
                         {

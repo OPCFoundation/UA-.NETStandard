@@ -334,7 +334,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         private static ServerSystemContext CreateTimedContext(TimeProvider clock)
         {
             var server = new Mock<IServerInternal>();
-            server.As<ITimeProviderProvider>().SetupGet(value => value.TimeProvider).Returns(clock);
+            server.SetupGet(value => value.TimeProvider).Returns(clock);
             var namespaces = new NamespaceTable();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());

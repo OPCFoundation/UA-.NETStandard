@@ -129,8 +129,7 @@ namespace Opc.Ua.Server.Historian
                 envelope.Id == Guid.Empty ||
                 envelope.OwnerSessionId.IsNull ||
                 envelope.Payload.IsEmpty ||
-                envelope.Payload.Length > kMaxPayloadSize ||
-                m_server is not IHistorianRegistryProvider registry)
+                envelope.Payload.Length > kMaxPayloadSize)
             {
                 return null;
             }
@@ -190,7 +189,7 @@ namespace Opc.Ua.Server.Historian
                 }
 
                 IHistorianProvider? provider =
-                    registry.HistorianRegistry.Resolve(providerNodeId);
+                    m_server.HistorianRegistry.Resolve(providerNodeId);
                 if (provider is not IHistorianProviderIdentity identity ||
                     !string.Equals(identity.ProviderId, providerId, StringComparison.Ordinal))
                 {

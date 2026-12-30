@@ -294,7 +294,7 @@ namespace Opc.Ua.Server.Tests
                     .GetMethod("RegisterIdentityAuthenticators", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(Reference, [m_data]);
 
-                var server = new Mock<IServerInternal>();
+                var server = new Mock<IServerInternal>().WithServerDefaults();
                 server.SetupGet(value => value.Telemetry).Returns(telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(m_data.NamespaceUris);
                 server.SetupGet(value => value.MessageContext).Returns(m_data.MessageContext);

@@ -385,7 +385,7 @@ namespace Opc.Ua.Server.Tests
             IMonitoredItemQueueFactory queueFactory,
             ISubscriptionStore subscriptionStore)
         {
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             serverMock.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             serverMock.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
@@ -408,7 +408,7 @@ namespace Opc.Ua.Server.Tests
                 await fixture.StartAsync().ConfigureAwait(false);
                 telemetry = new TestTelemetryContext(loggerFactory);
                 NamespaceTable namespaces = fixture.Server.CurrentInstance.NamespaceUris;
-                var serverMock = new Mock<IServerInternal>();
+                var serverMock = new Mock<IServerInternal>().WithServerDefaults();
                 serverMock.Setup(s => s.Telemetry).Returns(telemetry);
                 serverMock.Setup(s => s.NamespaceUris).Returns(namespaces);
                 serverMock.Setup(s => s.TypeTree).Returns(new TypeTable(namespaces));

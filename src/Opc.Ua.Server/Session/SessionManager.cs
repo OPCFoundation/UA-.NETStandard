@@ -44,8 +44,7 @@ namespace Opc.Ua.Server
         /// Optional <see cref="TimeProvider"/> used for monotonic timeout
         /// calculations and client-lockout windows. When <c>null</c>, the
         /// time provider exposed by the server (via
-        /// <see cref="ITimeProviderProvider"/>) is used, falling back to
-        /// <see cref="TimeProvider.System"/>.
+        /// <see cref="IServerContext.TimeProvider"/>) is used.
         /// </param>
         public SessionManager(
             IServerInternal server,
@@ -70,9 +69,7 @@ namespace Opc.Ua.Server
             }
 
             m_server = server ?? throw new ArgumentNullException(nameof(server));
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_timeProvider = timeProvider ?? server.TimeProvider;
             m_logger = server.Telemetry.CreateLogger<SessionManager>();
             m_sessionMonitorWorkerDecorator = sessionMonitorWorkerDecorator;
 

@@ -264,13 +264,12 @@ namespace Opc.Ua.Gds.Server
                 return;
             }
 
-            IAliasNameStoreRegistry? registry =
-                (Server as IAliasNameStoreRegistryProvider)?.AliasNameStoreRegistry;
+            IAliasNameStoreRegistry registry = Server.AliasNameStoreRegistry;
             var aggregator = new AliasNameAggregator(
                 ApplicationsNamespaceIndex,
                 Server.NamespaceUris,
                 Server.ServerUris);
-            registry?.RegisterContributor(aggregator);
+            registry.RegisterContributor(aggregator);
             m_aliasRegistry = registry;
             m_aliasAggregator = aggregator;
 

@@ -133,7 +133,7 @@ namespace Opc.Ua.Server.Tests.Historian
             builder.RegisterForNode(nodeId);
 
             IHistorianProvider resolved =
-                ((IHistorianRegistryProvider)server).HistorianRegistry.Resolve(nodeId)!;
+                server.HistorianRegistry.Resolve(nodeId)!;
             Assert.That(resolved, Is.SameAs(provider));
         }
 
@@ -147,21 +147,9 @@ namespace Opc.Ua.Server.Tests.Historian
             builder.RegisterAsDefault();
 
             IHistorianProvider resolved =
-                ((IHistorianRegistryProvider)server).HistorianRegistry.Resolve(
+                server.HistorianRegistry.Resolve(
                     new NodeId("unknown", 7))!;
             Assert.That(resolved, Is.SameAs(provider));
-        }
-
-        [Test]
-        public void HistorianBuilderThrowsWhenServerLacksRegistry()
-        {
-            // A plain mock IServerInternal does not implement IHistorianRegistryProvider.
-            var server = new Mock<IServerInternal>();
-            server.Setup(s => s.Telemetry).Returns(new Mock<ITelemetryContext>().Object);
-
-            Assert.That(
-                () => new HistorianBuilder(server.Object),
-                Throws.TypeOf<InvalidOperationException>());
         }
 
         private static IServerInternal CreateServerWithRegistry()
@@ -172,13 +160,13 @@ namespace Opc.Ua.Server.Tests.Historian
             var mockTelemetry = new Mock<ITelemetryContext>();
             var registry = new HistorianProviderRegistry(nsTable);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
             return mockServer.Object;
@@ -194,7 +182,7 @@ namespace Opc.Ua.Server.Tests.Historian
         private static HistorianOperationContext CreateContext()
         {
             var mockTelemetry = new Mock<ITelemetryContext>();
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

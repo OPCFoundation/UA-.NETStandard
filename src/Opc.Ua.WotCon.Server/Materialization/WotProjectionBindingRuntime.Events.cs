@@ -73,9 +73,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     {
                         source.RequireConditionFields(m_builder.Context.TypeTable, eventTypeId);
                     }
-                    TimeProvider timeProvider = m_builder.NodeManager is AsyncCustomNodeManager manager &&
-                        manager.Server is ITimeProviderProvider provider
-                        ? provider.TimeProvider : TimeProvider.System;
+                    TimeProvider timeProvider = m_builder.NodeManager is AsyncCustomNodeManager manager
+                        ? manager.Server.TimeProvider : TimeProvider.System;
                     bool nativePublisher = m_eventPublisher is IWotNativeProjectionEventPublisher;
                     var binding = new WotProjectedEventBinding(
                         m_builder.Context, source, notifier, eventTypeId, condition,

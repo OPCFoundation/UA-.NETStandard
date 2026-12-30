@@ -10,6 +10,7 @@ using NUnit.Framework;
 using Opc.Ua.ECM;
 using Opc.Ua.ECM.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 using static Opc.Ua.ECM.Server.EcmModelNodes;
 
@@ -482,7 +483,7 @@ namespace Opc.Ua.ECM.Tests
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queues)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddOpcUaECM().Commit();

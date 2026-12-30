@@ -306,7 +306,10 @@ namespace Opc.Ua.Server
         /// Candidate-specific server facade. Metadata handles are stable even when copied into a system context.
         /// </summary>
         internal sealed class StagingServer :
-            IServerInternal, INodeIdFactoryProvider, ITimeProviderProvider,
+            IServerInternal, INodeIdFactoryProvider,
+#pragma warning disable CS0618 // Kept for callers that still cast to the obsolete interface.
+            ITimeProviderProvider,
+#pragma warning restore CS0618
             IHistorianRegistryProvider, IHistorianBuilderRegistry,
             AliasNames.IAliasNameStoreRegistryProvider, AliasNames.IAliasNameStoreRegistrationValidator,
             IConformanceUnitsManagerProvider, IServerEndpointRegistryProvider, ITransportListenerRegistryProvider,
@@ -351,12 +354,8 @@ namespace Opc.Ua.Server
                     MaxEncodingNestingLevels = m_server.MessageContext.MaxEncodingNestingLevels,
                     MaxDecoderRecoveries = m_server.MessageContext.MaxDecoderRecoveries
                 };
-                m_historianRegistry = m_server is IHistorianRegistryProvider historianRegistryProvider
-                    ? new StagedHistorianProviderRegistry(
-                        NamespaceUris,
-                        historianRegistryProvider.HistorianRegistry,
-                        this)
-                    : null;
+                m_historianRegistry = new StagedHistorianProviderRegistry(
+                    NamespaceUris, m_server.HistorianRegistry, this);
             }
 
             /// <summary>
@@ -383,7 +382,7 @@ namespace Opc.Ua.Server
             public IServiceMessageContext MessageContext { get; }
 
             /// <inheritdoc/>
-            public TimeProvider TimeProvider => (m_server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            public TimeProvider TimeProvider => m_server.TimeProvider;
 
             /// <inheritdoc/>
             public ArrayOf<RolePermissionType> NamespaceDefaultRolePermissions =>
@@ -392,10 +391,10 @@ namespace Opc.Ua.Server
                     : default;
 
             /// <inheritdoc/>
-            public IRebasableNodeIdFactory? NodeIdFactory => (m_server as INodeIdFactoryProvider)?.NodeIdFactory;
+            public IRebasableNodeIdFactory? NodeIdFactory => m_server.NodeIdFactory;
 
             /// <inheritdoc/>
-            public bool? DetectNodeIdCollisions => (m_server as INodeIdFactoryProvider)?.DetectNodeIdCollisions;
+            public bool? DetectNodeIdCollisions => m_server.DetectNodeIdCollisions;
 
             /// <summary>
             /// The serving server's authorization policy. Request contexts of a published node manager
@@ -479,14 +478,7 @@ namespace Opc.Ua.Server
             public UserManagement.IUserManagement? UserManagement => m_server.UserManagement;
 
             /// <inheritdoc/>
-            public IHistorianProviderRegistry HistorianRegistry
-            {
-                get
-                {
-                    return m_historianRegistry ??
-                        throw new NotSupportedException("The server does not provide a historian registry.");
-                }
-            }
+            public IHistorianProviderRegistry HistorianRegistry => m_historianRegistry;
 
             /// <inheritdoc/>
             void IHistorianBuilderRegistry.RegisterHistorianBuilder(HistorianBuilder builder)
@@ -502,7 +494,7 @@ namespace Opc.Ua.Server
                         throw new ObjectDisposedException(nameof(StagingServer));
                     }
                     if (m_server is not IHistorianBuilderRegistry ||
-                        m_historianRegistry?.SupportsOwnedRegistrations != true)
+                        !m_historianRegistry.SupportsOwnedRegistrations)
                     {
                         throw new NotSupportedException(
                             "The serving server cannot manage candidate historian builder lifetimes.");
@@ -533,9 +525,7 @@ namespace Opc.Ua.Server
                 get
                 {
                     EnsurePublishedRegistryAccess();
-                    return m_server is AliasNames.IAliasNameStoreRegistryProvider provider
-                        ? provider.AliasNameStoreRegistry
-                        : throw new NotSupportedException("The server does not provide an alias-name registry.");
+                    return m_server.AliasNameStoreRegistry;
                 }
             }
 
@@ -543,11 +533,8 @@ namespace Opc.Ua.Server
             public void ValidateAliasNameStoreRegistration(
                 AliasNames.IAliasNameStore store, bool replacesRegisteredStore)
             {
-                if (m_server is AliasNames.IAliasNameStoreRegistryProvider provider)
-                {
-                    AliasNames.AliasNameNodeManager.ValidateRegistryRegistration(
-                        provider.AliasNameStoreRegistry, store, replacesRegisteredStore);
-                }
+                AliasNames.AliasNameNodeManager.ValidateRegistryRegistration(
+                    m_server.AliasNameStoreRegistry, store, replacesRegisteredStore);
             }
 
             /// <inheritdoc/>
@@ -622,13 +609,13 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets whether preparation recorded candidate-owned historian bindings that require readiness.
             /// </summary>
-            internal bool HasPendingHistorianState => m_historianRegistry?.RequiresReadiness == true;
+            internal bool HasPendingHistorianState => m_historianRegistry.RequiresReadiness;
 
             /// <summary>
             /// Gets whether the serving historian registry supports owner-scoped publication.
             /// </summary>
             internal bool CanPublishHistorianRegistrations =>
-                m_historianRegistry?.SupportsOwnedRegistrations == true;
+                m_historianRegistry.SupportsOwnedRegistrations;
 
             /// <summary>
             /// Publishes candidate historian bindings and transfers builder tracking to the server.
@@ -646,7 +633,7 @@ namespace Opc.Ua.Server
                     throw new NotSupportedException("The server does not manage historian builder lifetimes.");
                 }
 
-                m_historianRegistry?.Publish();
+                m_historianRegistry.Publish();
                 if (m_server is IHistorianBuilderRegistry registry)
                 {
                     foreach (HistorianBuilder builder in builders)
@@ -654,7 +641,7 @@ namespace Opc.Ua.Server
                         registry.RegisterHistorianBuilder(builder);
                     }
                 }
-                return m_historianRegistry?.HasRegistrations == true;
+                return m_historianRegistry.HasRegistrations;
             }
 
             /// <summary>
@@ -662,7 +649,7 @@ namespace Opc.Ua.Server
             /// </summary>
             internal bool RetireHistorianRegistrations(List<Action>? rollbacks = null)
             {
-                return m_historianRegistry?.Retire(rollbacks) == true;
+                return m_historianRegistry.Retire(rollbacks);
             }
 
             /// <summary>
@@ -742,7 +729,7 @@ namespace Opc.Ua.Server
                 }
                 try
                 {
-                    m_historianRegistry?.Dispose();
+                    m_historianRegistry.Dispose();
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
@@ -1479,7 +1466,7 @@ namespace Opc.Ua.Server
             private readonly StringTable m_servingServerUris;
             private readonly TypeTable m_servingTypes;
             private readonly EncodeableFactory m_servingFactory;
-            private readonly StagedHistorianProviderRegistry? m_historianRegistry;
+            private readonly StagedHistorianProviderRegistry m_historianRegistry;
             private readonly Lock m_historianBuildersLock = new();
             private readonly List<HistorianBuilder> m_historianBuilders = [];
 

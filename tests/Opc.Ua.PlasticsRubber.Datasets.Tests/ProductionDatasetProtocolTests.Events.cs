@@ -20,6 +20,7 @@ using Opc.Ua.PlasticsRubber.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 using ISubscription = Opc.Ua.Server.ISubscription;
 using ISubscriptionManager = Opc.Ua.Client.Subscriptions.ISubscriptionManager;
@@ -534,7 +535,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 Ua.ObjectTypeIds.BaseEventType);
             types.AddSubtype(new NodeId(ObjectTypes.RequestProductionDatasetWriteEventType, modelNamespace),
                 Ua.ObjectTypeIds.BaseEventType);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(new StringTable());
             server.SetupGet(value => value.TypeTree).Returns(types);

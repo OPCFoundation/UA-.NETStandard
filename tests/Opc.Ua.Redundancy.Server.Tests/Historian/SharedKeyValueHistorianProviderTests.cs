@@ -2102,7 +2102,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Historian
                 .Returns(EncodeableFactory.Create());
             internalServer.Setup(value => value.Telemetry)
                 .Returns(Mock.Of<ITelemetryContext>());
-            internalServer.As<IHistorianRegistryProvider>()
+            internalServer
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             var systemContext = new ServerSystemContext(

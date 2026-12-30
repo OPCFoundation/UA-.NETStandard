@@ -26,6 +26,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Common\ServerMockDefaultsExtensions.cs" />
     <ProjectReference Include="..\..\src\Opc.Ua.GMS\Opc.Ua.GMS.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.GMS.Server\Opc.Ua.GMS.Server.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.GMS.Client\Opc.Ua.GMS.Client.csproj" />

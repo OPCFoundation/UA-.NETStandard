@@ -93,9 +93,7 @@ namespace Opc.Ua.Redundancy.Server
             m_fastReconnectEnabled = m_options.EnableFastReconnect;
             m_telemetry = server.Telemetry;
             m_logger = server.Telemetry.CreateLogger<DistributedSessionManager>();
-            m_restoreTimeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_restoreTimeProvider = timeProvider ?? server.TimeProvider;
             m_replicaId = Guid.NewGuid().ToString("N");
         }
 

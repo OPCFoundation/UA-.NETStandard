@@ -57,7 +57,7 @@ namespace Opc.Ua.Server.Tests
             m_queueFactory = new MonitoredItemQueueFactory(m_telemetry);
             m_disposables = [];
 
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(m_telemetry);
             server.Setup(s => s.NamespaceUris).Returns(m_systemContext.NamespaceUris);
             server.Setup(s => s.TypeTree).Returns(typeTable);

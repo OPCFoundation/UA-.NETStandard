@@ -24,7 +24,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_telemetry = NUnitTelemetryContext.Create();
             m_queueFactory = new MonitoredItemQueueFactory(m_telemetry);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(s => s.Telemetry).Returns(m_telemetry);
             server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.SetupGet(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

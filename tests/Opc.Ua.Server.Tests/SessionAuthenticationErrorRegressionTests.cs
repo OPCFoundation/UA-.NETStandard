@@ -266,7 +266,7 @@ namespace Opc.Ua.Server.Tests
             bool verifyLockout = false)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(value => value.Telemetry).Returns(telemetry);
             server.Setup(value => value.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(value => value.MessageContext).Returns(ServiceMessageContext.CreateEmpty(telemetry));

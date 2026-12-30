@@ -64,7 +64,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var nodeInNs = new NodeId("node.in.ns", nsIndex);
             var nodeOutsideNs = new NodeId("node.outside", 0);
             IHistorianProviderRegistry registry =
-                ((IHistorianRegistryProvider)server).HistorianRegistry;
+                server.HistorianRegistry;
 
             Assert.That(registry.Resolve(nodeInNs), Is.SameAs(provider),
                 "Node in the registered namespace should resolve to the provider.");
@@ -248,13 +248,13 @@ namespace Opc.Ua.Server.Tests.Historian
             var mockTelemetry = new Mock<ITelemetryContext>();
             var registry = new HistorianProviderRegistry(nsTable);
 
-            var mockServer = new Mock<IServerInternal>();
+            var mockServer = new Mock<IServerInternal>().WithServerDefaults();
             mockServer.Setup(s => s.NamespaceUris).Returns(nsTable);
             mockServer.Setup(s => s.ServerUris).Returns(new StringTable());
             mockServer.Setup(s => s.TypeTree).Returns(new TypeTable(nsTable));
             mockServer.Setup(s => s.Factory).Returns(EncodeableFactory.Create());
             mockServer.Setup(s => s.Telemetry).Returns(mockTelemetry.Object);
-            mockServer.As<IHistorianRegistryProvider>()
+            mockServer
                 .Setup(p => p.HistorianRegistry).Returns(registry);
 
             return mockServer.Object;

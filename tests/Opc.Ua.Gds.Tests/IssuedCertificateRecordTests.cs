@@ -10,6 +10,7 @@ using Opc.Ua.Gds.Server;
 using Opc.Ua.Gds.Server.Database.Linq;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Gds.Tests
@@ -34,7 +35,7 @@ namespace Opc.Ua.Gds.Tests
             m_path = Path.Combine(Path.GetTempPath(), "OPC", "GDS", "IssuedRecord-" + Guid.NewGuid().ToString("N"));
             m_telemetry = NUnitTelemetryContext.Create();
             var messageContext = ServiceMessageContext.Create(m_telemetry);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.Telemetry).Returns(m_telemetry);
             server.SetupGet(value => value.NamespaceUris).Returns(messageContext.NamespaceUris);
             server.SetupGet(value => value.ServerUris).Returns(messageContext.ServerUris);

@@ -15,6 +15,7 @@ using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.AutoID.Tests
@@ -204,7 +205,7 @@ namespace Opc.Ua.AutoID.Tests
 
         private static Mock<IServerInternal> CreateOfflineServer()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var namespaces = new NamespaceTable();
             var master = new Mock<IMasterNodeManager>();
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

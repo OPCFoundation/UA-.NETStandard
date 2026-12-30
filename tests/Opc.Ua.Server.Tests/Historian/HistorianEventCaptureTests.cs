@@ -29,12 +29,12 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             var context = new ServerSystemContext(server.Object);
@@ -121,12 +121,12 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             var context = new ServerSystemContext(server.Object);
@@ -185,12 +185,12 @@ namespace Opc.Ua.Server.Tests.Historian
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append("urn:test:event-capture");
             var registry = new HistorianProviderRegistry(namespaceUris);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(value => value.TypeTree)
                 .Returns(new TypeTable(namespaceUris));
             server.SetupGet(value => value.Telemetry).Returns(telemetry);
-            server.As<IHistorianRegistryProvider>()
+            server
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(registry);
             var context = new ServerSystemContext(server.Object);

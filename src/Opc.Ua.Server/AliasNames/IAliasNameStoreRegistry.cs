@@ -181,12 +181,12 @@ namespace Opc.Ua.Server.AliasNames
     }
 
     /// <summary>
-    /// Optional opt-in interface that hosts a server's
-    /// <see cref="IAliasNameStoreRegistry"/>. <c>ServerInternalData</c>
-    /// implements this so node managers can resolve the registry without
-    /// any <c>IServerInternal</c> surface change; external/mocked
-    /// <c>IServerInternal</c> implementations remain unaffected.
+    /// Hands a server's <see cref="IAliasNameStoreRegistry"/> to a node manager, which
+    /// resolves this interface through <see cref="IServerServices.GetService{T}"/>.
     /// </summary>
+    /// <remarks>
+    /// Code that has the server reads <see cref="IServerInternal.AliasNameStoreRegistry"/>.
+    /// </remarks>
     public interface IAliasNameStoreRegistryProvider
     {
         /// <summary>

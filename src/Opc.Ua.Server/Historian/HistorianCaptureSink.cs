@@ -64,8 +64,7 @@ namespace Opc.Ua.Server.Historian
         /// <param name="timeProvider">
         /// Optional <see cref="TimeProvider"/> used for timeout
         /// scheduling. When <c>null</c>, the server-wide provider exposed
-        /// via <see cref="ITimeProviderProvider"/> is used, falling back
-        /// to <see cref="TimeProvider.System"/>.
+        /// via <see cref="IServerContext.TimeProvider"/> is used.
         /// </param>
         /// <param name="cleanupStarted">
         /// Invoked when the provider consumer exceeds the shutdown deadline and remains active.
@@ -88,10 +87,8 @@ namespace Opc.Ua.Server.Historian
             m_systemContext = systemContext ?? throw new ArgumentNullException(nameof(systemContext));
             m_options = options ?? new HistorianCaptureOptions();
             BoundedChannelOptions channelOptions = CreateChannelOptions(m_options);
-            m_logger = systemContext.Server?.Telemetry?.CreateLogger<HistorianCaptureSink>();
-            m_timeProvider = timeProvider
-                ?? (systemContext.Server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            m_logger = systemContext.Server.Telemetry?.CreateLogger<HistorianCaptureSink>();
+            m_timeProvider = timeProvider ?? systemContext.Server.TimeProvider;
             m_cleanupStarted = cleanupStarted;
 
             m_channel = Channel.CreateBounded<CaptureEvent>(

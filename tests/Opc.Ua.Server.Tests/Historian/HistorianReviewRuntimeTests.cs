@@ -57,7 +57,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var provider = new Mock<IHistorianProvider>();
             provider.As<IHistorianDataProvider>();
             provider.As<IHistorianEventProvider>();
-            IServerInternal server = Mock.Of<IServerInternal>();
+            IServerInternal server = new Mock<IServerInternal>().WithServerDefaults().Object;
 
             ArgumentOutOfRangeException? failure = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
             {
@@ -569,7 +569,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 factory.Setup(f => f.CreateLogger(It.IsAny<string>())).Returns(logger);
                 telemetry.SetupGet(t => t.LoggerFactory).Returns(factory.Object);
             }
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(s => s.NamespaceUris).Returns(namespaces);
             server.SetupGet(s => s.ServerUris).Returns(new StringTable());
             server.SetupGet(s => s.TypeTree).Returns(types);

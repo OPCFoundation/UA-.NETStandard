@@ -240,7 +240,7 @@ namespace Opc.Ua.Server.Tests
         public void DisposedMonitoredNodeReleasesPermissionNotificationsAndNodeCallbacks(bool eventOnly)
         {
             var configuration = new Mock<INamespaceMetadataService>();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             var node = new BaseObjectState(null) { NodeId = new NodeId(1, 1) };
             using var monitored = new MonitoredNode2(Mock.Of<IAsyncNodeManager>(), server.Object, node);
@@ -283,7 +283,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback<EventHandler>(handler => handlers += handler);
             configuration.SetupRemove(value => value.DefaultPermissionsChanged -= It.IsAny<EventHandler>())
                 .Callback<EventHandler>(handler => handlers -= handler);
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             IAsyncNodeManager nodeManager = Mock.Of<IAsyncNodeManager>();
             ISampledDataChangeMonitoredItem probe = CreateDataChangeMonitoredItemMock(uint.MaxValue, Attributes.Value).Object;
@@ -357,7 +357,7 @@ namespace Opc.Ua.Server.Tests
                     release.Wait(TimeSpan.FromSeconds(10));
                     handlers += handler;
                 });
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.SetupGet(value => value.NamespaceMetadata).Returns(configuration.Object);
             DefaultPermissionsVersion? firstCache = null;
             DefaultPermissionsVersion? secondCache = null;
@@ -781,7 +781,7 @@ namespace Opc.Ua.Server.Tests
         {
             var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
             await using var monitored = new MonitoredNode2(
-                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().Object, node);
+                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().WithServerDefaults().Object, node);
             monitored.Add(CreateEventMonitoredItemMock(1).Object);
             IEventMonitoredItem[] shared = monitored.GetEventItems();
             Assert.That(monitored.GetEventItems(), Is.SameAs(shared));
@@ -806,7 +806,7 @@ namespace Opc.Ua.Server.Tests
         {
             var node = new BaseObjectState(null) { NodeId = ObjectIds.Server };
             await using var monitored = new MonitoredNode2(
-                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().Object, node);
+                Mock.Of<IAsyncNodeManager>(), new Mock<IServerInternal>().WithServerDefaults().Object, node);
             Mock<IEventMonitoredItem> removed = CreateEventMonitoredItemMock(1);
             monitored.Add(removed.Object);
             var rebindLock = (Lock)typeof(MonitoredNode2)
@@ -1414,7 +1414,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1466,7 +1466,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1530,7 +1530,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1592,7 +1592,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied)));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1725,7 +1725,7 @@ namespace Opc.Ua.Server.Tests
                 .SetupAdd(m => m.DefaultPermissionsChanged += It.IsAny<EventHandler>())
                 .Callback<EventHandler>(h => capturedHandler = h);
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
             serverMock.Setup(s => s.NamespaceMetadata).Returns(configNodeManagerMock.Object);
 
@@ -1808,7 +1808,7 @@ namespace Opc.Ua.Server.Tests
                                 TaskScheduler.Default));
                     });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1899,7 +1899,7 @@ namespace Opc.Ua.Server.Tests
                                 TaskScheduler.Default));
                     });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -1962,7 +1962,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
@@ -2028,7 +2028,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> item1Mock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -2082,7 +2082,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
@@ -2141,7 +2141,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(new ValueTask<ServiceResult>(
                     new ServiceResult(StatusCodes.BadUserAccessDenied)));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
@@ -2202,7 +2202,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock =
@@ -2289,7 +2289,7 @@ namespace Opc.Ua.Server.Tests
                         return new ValueTask<ServiceResult>(ServiceResult.Good);
                     });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<ISampledDataChangeMonitoredItem> monitoredItemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
@@ -2357,7 +2357,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> eventItemMock = CreateEventMonitoredItemMock(1u);
@@ -2420,7 +2420,7 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> eventItemMock = CreateEventMonitoredItemMock(1u);
@@ -2494,7 +2494,7 @@ namespace Opc.Ua.Server.Tests
             // Capture the IFilterTarget that reaches QueueEvent so we can inspect cloned values.
             IFilterTarget? deliveredTarget = null;
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> eventItemMock = CreateEventMonitoredItemMock(1u);
@@ -2567,7 +2567,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied)));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> eventItemMock = CreateEventMonitoredItemMock(1u);
@@ -2611,7 +2611,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
             // Auditing is DISABLED on the server
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> eventItemMock = CreateEventMonitoredItemMock(1u);
@@ -2753,7 +2753,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> item1Mock = CreateEventMonitoredItemMock(1u);
@@ -2788,7 +2788,7 @@ namespace Opc.Ua.Server.Tests
             owner.Setup(value => value.ValidateEventRolePermissionsAsync(
                     It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var source = new BaseObjectState(null) { NodeId = new NodeId("EventIsolation", 1) };
             using var monitored = new MonitoredNode2(owner.Object, server.Object, source);
             monitored.Add(CreateEventMonitoredItemMock(1).Object);
@@ -2826,7 +2826,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var sessionAId = new NodeId("sessionA", 1);
@@ -2893,7 +2893,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var delivered = new AsyncSignal();
@@ -2969,7 +2969,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var delivered = new AsyncSignal();
@@ -3030,7 +3030,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             var delivered = new AsyncSignal();
@@ -3077,7 +3077,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<IFilterTarget>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             var unknown = new Mock<ISession>();
             unknown.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
             var eventItemMock = new Mock<IEventMonitoredItem>();
@@ -3114,7 +3114,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<PermissionType>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             Mock<ISampledDataChangeMonitoredItem> itemMock = CreateDataChangeMonitoredItemMock(1u, Attributes.Value);
             var unknown = new Mock<ISession>();
             unknown.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
@@ -3241,7 +3241,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             // Signal when QueueValue is called — this guarantees the cache has been populated.
@@ -3305,7 +3305,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             // Signal when QueueValue is called — this guarantees the cache has been populated.
@@ -3393,7 +3393,7 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.FindNodeInAddressSpaceAsync(
@@ -3461,7 +3461,7 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.FindNodeInAddressSpaceAsync(
@@ -3540,7 +3540,7 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             // Create multiple event monitored items
@@ -3610,7 +3610,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> item1Mock = CreateEventMonitoredItemMock(1u);
@@ -3673,7 +3673,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<ServiceResult>(ServiceResult.Good));
 
-            var serverMock = new Mock<IServerInternal>();
+            var serverMock = new Mock<IServerInternal>().WithServerDefaults();
             serverMock.Setup(s => s.Auditing).Returns(false);
 
             Mock<IEventMonitoredItem> item1Mock = CreateEventMonitoredItemMock(1u);

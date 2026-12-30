@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Identity;
+using Opc.Ua.Server.AliasNames;
+using Opc.Ua.Server.Historian;
 
 namespace Opc.Ua.Server
 {
@@ -167,6 +169,28 @@ namespace Opc.Ua.Server
         /// The store to persist and retrieve subscriptions
         /// </summary>
         ISubscriptionStore SubscriptionStore { get; }
+
+        /// <summary>
+        /// The factory the server was configured with to mint the NodeIds of nodes created at
+        /// runtime, or <see langword="null"/> to let each node manager use its own default.
+        /// </summary>
+        IRebasableNodeIdFactory? NodeIdFactory { get; }
+
+        /// <summary>
+        /// Whether the node managers refuse to mint a NodeId they already gave a different
+        /// browse path, or <see langword="null"/> to leave each factory on its own default.
+        /// </summary>
+        bool? DetectNodeIdCollisions { get; }
+
+        /// <summary>
+        /// The server-wide registry of Part 11 historian providers; never <see langword="null"/>.
+        /// </summary>
+        IHistorianProviderRegistry HistorianRegistry { get; }
+
+        /// <summary>
+        /// The server-wide registry of Part 17 alias-name stores; never <see langword="null"/>.
+        /// </summary>
+        IAliasNameStoreRegistry AliasNameStoreRegistry { get; }
 
         /// <summary>
         /// The server's telemetry context

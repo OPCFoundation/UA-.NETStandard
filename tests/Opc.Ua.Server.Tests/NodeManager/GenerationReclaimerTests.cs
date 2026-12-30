@@ -495,7 +495,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             context.Server.SetupGet(value => value.DefaultSystemContext)
                 .Returns(() => new ServerSystemContext(context.Server.Object));
-            context.Server.As<IHistorianRegistryProvider>()
+            context.Server
                 .SetupGet(value => value.HistorianRegistry).Returns(servingRegistry);
 
             int stagedCleanupAttempts = 0;
@@ -591,7 +591,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             context.Server.SetupGet(value => value.DefaultSystemContext)
                 .Returns(() => new ServerSystemContext(context.Server.Object));
-            context.Server.As<IHistorianRegistryProvider>()
+            context.Server
                 .SetupGet(value => value.HistorianRegistry).Returns(servingRegistry);
             context.Server.As<IHistorianBuilderRegistry>()
                 .Setup(value => value.RegisterHistorianBuilder(It.IsAny<HistorianBuilder>()));
@@ -2112,7 +2112,6 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             internal ReclamationContext()
             {
-                _ = m_server.As<IHistorianRegistryProvider>();
                 _ = m_server.As<IHistorianBuilderRegistry>();
                 var sessions = new Mock<ISessionManager>();
                 sessions.Setup(value => value.GetSessions()).Returns([]);
@@ -2161,7 +2160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>The owning server mock.</summary>
-            private readonly Mock<IServerInternal> m_server = new();
+            private readonly Mock<IServerInternal> m_server = new Mock<IServerInternal>().WithServerDefaults();
 
             /// <summary>The host's master-node-manager interface.</summary>
             private readonly Mock<IMasterNodeManager> m_master = new();

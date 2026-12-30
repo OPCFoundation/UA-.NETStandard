@@ -15,7 +15,7 @@ SPDX-License-Identifier: MIT
   - [Fluent builder (`server.UseHistorian()…`)](#fluent-builder-serverusehistorian)
   - [Fluent server API integration (`builder.Variable<T>(...).Historize()`)](#fluent-server-api-integration-buildervariablethistorize)
   - [Per-NodeManager `GetHistorianProvider` override](#per-nodemanager-gethistorianprovider-override)
-  - [Server-wide registry (`IHistorianRegistryProvider`)](#server-wide-registry-ihistorianregistryprovider)
+  - [Server-wide registry (`IServerInternal.HistorianRegistry`)](#server-wide-registry-iserverinternalhistorianregistry)
   - [Provider resolution order](#provider-resolution-order)
   - [Startup advertisement reconciliation](#startup-advertisement-reconciliation)
   - [Annotations](#annotations)
@@ -384,26 +384,23 @@ protected override IHistorianProvider? GetHistorianProvider(NodeState node)
 
 Returning `null` lets the dispatcher fall through to the server-wide registry; returning non-null short-circuits the registry lookup for that node.
 
-### Server-wide registry (`IHistorianRegistryProvider`)
+### Server-wide registry (`IServerInternal.HistorianRegistry`)
 
-`ServerInternalData` exposes the historian registry via the optional side-door interface `IHistorianRegistryProvider`:
+Every server has a historian registry:
 
 ```csharp
-if (server is IHistorianRegistryProvider registryProvider)
-{
-    IHistorianProviderRegistry registry = registryProvider.HistorianRegistry;
-    registry.RegisterDefault(_historian);
-    registry.RegisterForNamespace("urn:my-app:vars", _vendorTsdb);
-    registry.RegisterForNode(myNodeId, _archive);
+IHistorianProviderRegistry registry = server.HistorianRegistry;
+registry.RegisterDefault(_historian);
+registry.RegisterForNamespace("urn:my-app:vars", _vendorTsdb);
+registry.RegisterForNode(myNodeId, _archive);
 
-    // Unregister is supported too:
-    registry.UnregisterForNamespace("urn:my-app:vars");
-    registry.UnregisterForNode(myNodeId);
-    registry.ClearDefault();
-}
+// Unregister is supported too:
+registry.UnregisterForNamespace("urn:my-app:vars");
+registry.UnregisterForNode(myNodeId);
+registry.ClearDefault();
 ```
 
-The interface lives next to the historian types in `Opc.Ua.Server.Historian` so that mocks of `IServerInternal` don't need to implement it; production servers built on `ServerInternalData` always satisfy the check.
+A node manager has no server. It gets the registry with `Context.Services.GetService<IHistorianRegistryProvider>()`.
 
 Components that detach their own capture can use the optional
 `IHistorianNodeBindingRegistry.TryRegisterForNode` contract. The default registry

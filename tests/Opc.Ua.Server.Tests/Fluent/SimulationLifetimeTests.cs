@@ -187,8 +187,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
                 // The manager reads its clock through this optional interface. Moq
                 // requires every As<T>() before the first Object access.
-                mock.As<ITimeProviderProvider>()
-                    .SetupGet(m => m.TimeProvider)
+                mock.SetupGet(m => m.TimeProvider)
                     .Returns(clock);
 
                 mock.SetupGet(m => m.DefaultSystemContext).Returns(

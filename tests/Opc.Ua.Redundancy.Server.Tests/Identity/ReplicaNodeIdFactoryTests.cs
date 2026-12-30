@@ -307,7 +307,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
             ITelemetryContext telemetry)
         {
             var server = new Mock<IServerInternal>();
-            server.As<INodeIdFactoryProvider>().Setup(s => s.NodeIdFactory).Returns(identity);
+            server.Setup(s => s.NodeIdFactory).Returns(identity);
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.MessageContext).Returns(messages);
             server.Setup(s => s.NamespaceUris).Returns(messages.NamespaceUris);

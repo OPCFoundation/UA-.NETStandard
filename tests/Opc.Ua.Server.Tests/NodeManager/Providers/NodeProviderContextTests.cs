@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(context.Factory, Is.SameAs(server.Factory));
                 Assert.That(context.MessageContext, Is.SameAs(server.MessageContext));
                 Assert.That(context.Telemetry, Is.SameAs(server.Telemetry));
-                Assert.That(context.TimeProvider, Is.SameAs(((ITimeProviderProvider)server).TimeProvider));
+                Assert.That(context.TimeProvider, Is.SameAs(server.TimeProvider));
                 Assert.That(context.DefaultSystemContext, Is.SameAs(server.DefaultSystemContext));
                 Assert.That(context.ServerObject, Is.SameAs(server.ServerObject));
                 Assert.That(context.IsRunning, Is.EqualTo(server.IsRunning));
@@ -134,13 +134,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Assert.That(context.Services.GetService<ServerInternalData>(), Is.Null);
                 Assert.That(context, Is.Not.InstanceOf<IServerInternal>());
             });
-        }
-
-        [Test]
-        public void TimeProviderFallsBackToTheSystemClock()
-        {
-            INodeProviderContext context = new Mock<IServerInternal>().Object.AsNodeProviderContext();
-            Assert.That(context.TimeProvider, Is.SameAs(TimeProvider.System));
         }
 
         [Test]

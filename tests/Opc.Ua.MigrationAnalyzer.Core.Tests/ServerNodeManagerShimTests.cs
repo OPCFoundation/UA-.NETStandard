@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.MigrationAnalyzer.Core.Tests
@@ -21,7 +22,7 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         public void AccessorsReturnTheServerNodeManager()
         {
             var serverNodeManager = new Mock<IServerNodeManager>();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.ServerNodeManager).Returns(serverNodeManager.Object);
             var master = new Mock<IMasterNodeManager>();
             master.Setup(m => m.ServerNodeManager).Returns(serverNodeManager.Object);
@@ -203,7 +204,7 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var namespaceUris = new NamespaceTable();
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
             server.Setup(s => s.ServerUris).Returns(new StringTable());

@@ -108,8 +108,7 @@ namespace Opc.Ua.Server
             filter.HistorianCapabilities = null;
             filter.HistorianKeySelector = TimestampStructuredDataKeySelector.Instance;
             filter.ReviseProcessingInterval(samplingInterval, server.AggregateManager.MinimumProcessingInterval);
-            DateTimeUtc currentTime = ((server as ITimeProviderProvider)?.TimeProvider ??
-                TimeProvider.System).GetUtcNow().UtcDateTime;
+            DateTimeUtc currentTime = server.TimeProvider.GetUtcNow().UtcDateTime;
             filter.ReviseStartTime(currentTime, queueSize);
             if (filter.AggregateConfiguration.UseServerCapabilitiesDefaults)
             {

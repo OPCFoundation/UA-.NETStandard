@@ -65,8 +65,7 @@ namespace Boiler
                     }
 
                     m_simulationContext = context;
-                    TimeProvider timeProvider = ((context as ServerSystemContext)?.Server as
-                        ITimeProviderProvider)?.TimeProvider ??
+                    TimeProvider timeProvider = (context as ServerSystemContext)?.Server.TimeProvider ??
                         TimeProvider.System;
                     m_simulationTimer = timeProvider.CreateTimer(
                         DoSimulation,

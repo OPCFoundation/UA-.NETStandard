@@ -42,7 +42,7 @@ namespace Opc.Ua.Server.Tests
             m_nextItemId = 0;
             m_comparisons = 0;
             m_queueFactory = new MonitoredItemQueueFactory(telemetry);
-            m_serverMock = new Mock<IServerInternal>();
+            m_serverMock = new Mock<IServerInternal>().WithServerDefaults();
             var diagnostics = new Mock<IServerDiagnostics>();
             diagnostics
                 .Setup(d => d.CreateSubscriptionDiagnosticsAsync(

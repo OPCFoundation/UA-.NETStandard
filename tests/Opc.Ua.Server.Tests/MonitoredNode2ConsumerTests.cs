@@ -32,7 +32,7 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Tests
         {
             BaseDataVariableState node = CreateNode();
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             monitoredNode.Add(item.Object);
 
             await monitoredNode.DrainAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DisposeStopsAStartedConsumerLoopAsync()
         {
             BaseDataVariableState node = CreateNode();
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             monitoredNode.Add(CreateItem(1).Object);
             await monitoredNode.OnMonitoredNodeChangedAsync(
                 new Mock<ISystemContext>().Object, node, NodeStateChangeMasks.Value).ConfigureAwait(false);
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Tests
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             // An unknown session, such as a mock, gets no values.
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -163,7 +163,7 @@ namespace Opc.Ua.Server.Tests
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
             var monitoredNode = new MonitoredNode2(
-                nodeManager.Object, new Mock<IServerInternal>().Object, manager.Input);
+                nodeManager.Object, new Mock<IServerInternal>().WithServerDefaults().Object, manager.Input);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -233,7 +233,7 @@ namespace Opc.Ua.Server.Tests
             node.AddValueObserver(observer);
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback(() => thrown++)
                 .Throws(new InvalidOperationException("item"));
             Mock<ISampledDataChangeMonitoredItem> other = CreateItem(2);
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(failing.Object);

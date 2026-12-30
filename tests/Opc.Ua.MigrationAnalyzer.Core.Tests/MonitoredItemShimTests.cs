@@ -5,6 +5,7 @@ using System;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.MigrationAnalyzer.Core.Tests
@@ -154,7 +155,7 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             ITelemetryContext telemetry,
             MonitoredItemQueueFactory queues)
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             server.Setup(s => s.Telemetry).Returns(telemetry);
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));

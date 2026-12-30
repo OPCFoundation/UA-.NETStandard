@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 ns.Append(Ua.Namespaces.OpcUa);
 
                 var mockTelemetry = new Mock<ITelemetryContext>();
-                var mock = new Mock<IServerInternal>();
+                var mock = new Mock<IServerInternal>().WithServerDefaults();
                 mock.SetupGet(m => m.NamespaceUris).Returns(ns);
 
                 // Sealing now activates behaviors, and the simulation lifetime is one,

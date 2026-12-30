@@ -2933,7 +2933,7 @@ namespace Opc.Ua.Server.Tests
             var server = new Mock<IServerInternal>();
             if (timeProvider != null)
             {
-                server.As<ITimeProviderProvider>().Setup(s => s.TimeProvider).Returns(timeProvider);
+                server.Setup(s => s.TimeProvider).Returns(timeProvider);
             }
             server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
             server.Setup(s => s.ServerUris).Returns(new StringTable());
