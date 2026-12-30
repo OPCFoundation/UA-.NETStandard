@@ -3,12 +3,17 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
+using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
+using Opc.Ua.Server;
 using PadimBrowseNames = Opc.Ua.PADIM.BrowseNames;
 
 namespace Opc.Ua.Machinery.Tests
@@ -128,6 +133,89 @@ namespace Opc.Ua.Machinery.Tests
 
             Assert.That(handle.Signal.WrappedValue, Is.EqualTo(before));
             Assert.That(handle.Signal.Timestamp, Is.EqualTo(timestamp));
+        }
+
+        [Test]
+        public async Task CancellationAfterThePublicationDoesNotSkipTheAlarmAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync(withDeviationAlarm: false);
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            using var cancellation = new CancellationTokenSource();
+            handle.Signal.StateChanged += (_, _, _) => cancellation.Cancel();
+
+            try
+            {
+                await handle.SetValueAsync(85.0, cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Only the wait for the delivery is canceled.
+            }
+
+            Assert.That(
+                ((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value,
+                Is.True);
+            Assert.That(events, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task FirstEvaluationIsReportedToTheClientsOfTheServerAsync()
+        {
+            IProcessValueHandle? handle = null;
+            bool? hasNotifier = null;
+            await m_context!
+                .AddMachine(new QualifiedName("Press-Notifier"))
+                .WithProcessValue(
+                    new QualifiedName("OilTemperature"),
+                    processValue =>
+                    {
+                        processValue
+                            .WithSimulation(simulationValue: 100, simulationState: true)
+                            .WithLimits(lowLow: 5, low: 15, high: 65, highHigh: 80)
+                            .WithLimitAlarm()
+                            .WithValue(45)
+                            .Bind(out handle);
+                        handle.State.LimitAlarm!.OnReportEventAsync = (_, _, _, _) =>
+                        {
+                            hasNotifier = handle.State.OnReportEventAsync != null;
+                            return default;
+                        };
+                    })
+                .BuildAsync();
+
+            Assert.That(hasNotifier, Is.True, "the process value is a root notifier before the alarm is evaluated");
+        }
+
+        [Test]
+        public async Task AlarmUsesTheClockOfTheProcessValueAsync()
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2040, 1, 2, 3, 4, 5, TimeSpan.Zero));
+            var services = new Mock<IDiPostSetupContext>();
+            services.Setup(s => s.GetService<TimeProvider>()).Returns(clock);
+            var context = new MachineryBuildContext(
+                m_fixture!.Manager, m_fixture.Options, CancellationToken.None, services.Object);
+            IProcessValueHandle? handle = null;
+            await context
+                .AddMachine(new QualifiedName("Press-Clock"))
+                .WithProcessValue(
+                    new QualifiedName("OilTemperature"),
+                    processValue => processValue.WithLimits(high: 65).WithLimitAlarm().WithValue(45).Bind(out handle))
+                .BuildAsync();
+
+            await handle!.SetValueAsync(70.0);
+
+            ExclusiveLimitAlarmState alarm = handle.State.LimitAlarm!;
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            Assert.That(alarm.Time!.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
+            Assert.That(alarm.ReceiveTime!.Value, Is.EqualTo(alarm.Time.Value));
+
+            // The event has the time of the reading, not the time the server got it.
+            DateTime acquired = clock.GetUtcNow().UtcDateTime.AddSeconds(1);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await handle.SetValueAsync(new DataValue(new Variant(50.0), StatusCodes.Good, acquired));
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            Assert.That(alarm.Time.Value, Is.EqualTo((DateTimeUtc)acquired));
+            Assert.That(alarm.ReceiveTime.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
         }
 
         [TestCase("text")]
@@ -279,6 +367,273 @@ namespace Opc.Ua.Machinery.Tests
             // changing at all.
             await handle.SetSetpointAsync(55.0);
             Assert.That(alarm.ActiveState.Id.Value, Is.False);
+        }
+
+        [Test]
+        public async Task OverlappingWritesEvaluateTheirOwnValuesAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int delivered = 0;
+            handle.State.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                await release.Task.ConfigureAwait(false);
+                Interlocked.Increment(ref delivered);
+            };
+
+            // 70 exceeds both limits, 45 none: each write causes one event of each alarm.
+            Task high = handle.SetValueAsync(70.0).AsTask();
+            Assert.That(limit.ActiveState!.Id!.Value, Is.True);
+            Assert.That(deviation.ActiveState!.Id!.Value, Is.True, "evaluated with the value of this write");
+            Task normal = handle.SetValueAsync(45.0).AsTask();
+            Assert.That(normal.IsCompleted, Is.False, "the events of this write are not delivered");
+
+            release.SetResult(true);
+            await normal;
+            Assert.That(delivered, Is.EqualTo(4));
+            await high;
+            Assert.That(limit.ActiveState.Id.Value, Is.False);
+            Assert.That(deviation.ActiveState.Id.Value, Is.False);
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task EventSinkMayWriteTheProcessValueAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            int delivered = 0;
+            handle.State.OnReportEventAsync = async (_, _, _, ct) =>
+            {
+                if (delivered++ == 0)
+                {
+                    await Task.Yield();
+                    await handle.SetValueAsync(45.0, ct).ConfigureAwait(false);
+                }
+            };
+
+            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+
+            Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
+            await write;
+            Assert.That(limit.ActiveState!.Id!.Value, Is.False);
+            // The write waits for its own events, not for those of the write in the sink.
+            Assert.That(
+                () => Volatile.Read(ref delivered),
+                Is.EqualTo(4).After(10_000, 10),
+                "each write causes one event of each alarm");
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task WriteDoesNotWaitForAMonitoredItemAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            var permission = new TaskCompletionSource<ServiceResult>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var nodeManager = new Mock<IAsyncNodeManager>();
+            nodeManager
+                .Setup(m => m.ValidateRolePermissionsAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<NodeId>(),
+                    It.IsAny<PermissionType>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ServiceResult>(permission.Task));
+            var item = new Mock<ISampledDataChangeMonitoredItem>();
+            item.Setup(m => m.Id).Returns(1);
+            item.Setup(m => m.AttributeId).Returns(Attributes.Value);
+            await using var monitoredNode = new MonitoredNode2(
+                nodeManager.Object, new Mock<IServerInternal>().Object, handle.Signal);
+            monitoredNode.Add(item.Object);
+
+            await handle.SetValueAsync(70.0);
+
+            Assert.That(events, Has.Count.EqualTo(2));
+            permission.SetResult(ServiceResult.Good);
+        }
+
+        [Test]
+        public async Task ValueWhoseHandlerFailedIsEvaluatedAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            handle.Signal.StateChanged += (_, _, _) => throw new InvalidOperationException("sink");
+
+            Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
+
+            Assert.That(events, Has.Count.EqualTo(2), "a failing handler does not suppress the alarms");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.True);
+        }
+
+        [Test]
+        public async Task SetpointGetsTheTimeOfItsWriteAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            BaseVariableState setpoint = handle.State.ProcessValueSetpoint!;
+            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            DateTimeUtc before = setpoint.Timestamp;
+            Assert.That(before, Is.GreaterThan(DateTimeUtc.MinValue));
+            await Task.Delay(20);
+
+            await handle.SetSetpointAsync(0.0);
+
+            Assert.That(setpoint.Timestamp, Is.GreaterThan(before));
+            Assert.That(deviation.ActiveState!.Id!.Value, Is.True);
+            Assert.That(deviation.Time!.Value, Is.EqualTo(setpoint.Timestamp));
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task HandlerOfAReadingMayWriteTheSetpointAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            double? seen = null;
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, ct) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    await Task.Yield();
+                    await handle.SetSetpointAsync(70.0, ct).ConfigureAwait(false);
+                    seen = handle.Setpoint;
+                }
+            };
+
+            Task write = Task.Run(async () => await handle.SetValueAsync(70.0));
+
+            Assert.That(await Task.WhenAny(write, Task.Delay(10_000)), Is.SameAs(write), "deadlock");
+            await write;
+            Assert.That(seen, Is.EqualTo(70.0));
+            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(
+                ((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value,
+                Is.False,
+                "evaluated with the reading before the new setpoint and with both after it");
+            Assert.That(events, Has.Count.EqualTo(3), "the deviation alarm became active and normal again");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(30000)]
+        public async Task HandlerMayWriteTheSignalItGetsAsync(bool fails)
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            var readings = new List<Variant>();
+            handle.Signal.StateChanged += (_, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0 && handle.Value == 70.0)
+                {
+                    Assert.That(handle.SetValueAsync(45.0).AsTask().IsCompleted, Is.True);
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("handler");
+                    }
+                }
+            };
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    await Task.Yield();
+                    readings.Add(handle.Signal.WrappedValue);
+                }
+            };
+
+            if (fails)
+            {
+                Assert.That(async () => await handle.SetValueAsync(70.0), Throws.InvalidOperationException);
+            }
+            else
+            {
+                await handle.SetValueAsync(70.0);
+                Assert.That(readings, Is.EqualTo(new[] { new Variant(70.0), new Variant(45.0) }));
+            }
+            Assert.That(events, Has.Count.EqualTo(4), "each reading causes one event of each alarm");
+            Assert.That(limit.ActiveState!.Id!.Value, Is.False);
+
+            Assert.That(handle.Value, Is.EqualTo(45.0));
+            Assert.That(handle.Signal.WrappedValue, Is.EqualTo(new Variant(45.0)));
+        }
+
+        [Test]
+        public async Task ReadingThatIsNotANumberKeepsTheAlarmsAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            await handle.SetValueAsync(70.0);
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+
+            await handle.SetValueAsync(double.NaN);
+
+            Assert.That(((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(((ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!).ActiveState!.Id!.Value, Is.True);
+            Assert.That(events, Is.Empty);
+        }
+
+        [Test]
+        public async Task EventsFollowTheReadingWhenAHandlerWritesTheSetpointAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var order = new List<string>();
+            handle.State.OnReportEvent = (_, _, _) => order.Add("event");
+            handle.Signal.StateChanged += (_, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    Assert.That(handle.SetSetpointAsync(40.0).AsTask().IsCompleted, Is.True);
+                }
+            };
+            handle.Signal.OnStateChangedAsync = (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    order.Add("value");
+                }
+                return default;
+            };
+
+            await handle.SetValueAsync(70.0);
+
+            Assert.That(order, Is.Not.Empty);
+            Assert.That(order[0], Is.EqualTo("value"));
+            Assert.That(order.Count(entry => entry == "value"), Is.EqualTo(1));
+            Assert.That(order, Has.Count.GreaterThanOrEqualTo(3), "the limit and the deviation alarm");
+            Assert.That(handle.Setpoint, Is.EqualTo(40.0));
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task OverlappingWritesPublishEachReadingAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var published = new List<Variant>();
+            handle.Signal.OnStateChangedAsync = async (_, _, changes, _) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    published.Add(handle.Signal.WrappedValue);
+                    entered.TrySetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                }
+            };
+
+            // The slow handler does not block the caller.
+            Task first = handle.SetValueAsync(50.0).AsTask();
+            Assert.That(entered.Task.IsCompleted, Is.True);
+            Task second = handle.SetValueAsync(51.0).AsTask();
+            Assert.That(second.IsCompleted, Is.False);
+            release.SetResult(true);
+            await first;
+            await second;
+
+            Assert.That(published, Is.EqualTo(new[] { new Variant(50.0), new Variant(51.0) }));
         }
 
         [Test]

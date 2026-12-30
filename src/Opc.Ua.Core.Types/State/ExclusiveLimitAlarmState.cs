@@ -104,6 +104,7 @@ namespace Opc.Ua
                 return;
             }
 
+            using TransitionScope transition = EnterTransition(context);
             UpdateLimitStateForActivation(context, active);
             base.SetActiveState(context, active, clearChangeMasks, updateRetainState);
         }
@@ -137,9 +138,14 @@ namespace Opc.Ua
                 return;
             }
 
-            UpdateLimitStateForActivation(context, active);
-            await base.SetActiveStateAsync(
-                context, active, clearChangeMasks, updateRetainState, CancellationToken.None).ConfigureAwait(false);
+            await ChangeAsync(
+                context,
+                () =>
+                {
+                    UpdateLimitStateForActivation(context, active);
+                    base.SetActiveState(context, active, clearChangeMasks, updateRetainState);
+                },
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -150,6 +156,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         public virtual void SetLimitState(ISystemContext context, LimitAlarmStates limit)
         {
+            using TransitionScope transition = EnterTransition(context);
             UpdateLimitState(context, limit);
             base.SetActiveState(
                 context, limit != LimitAlarmStates.Inactive, clearChangeMasks: true, updateRetainState: true);
@@ -172,9 +179,14 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            UpdateLimitState(context, limit);
-            await base.SetActiveStateAsync(
-                context, limit != LimitAlarmStates.Inactive, clearChangeMasks: true, updateRetainState: true,
+            await ChangeAsync(
+                context,
+                () =>
+                {
+                    UpdateLimitState(context, limit);
+                    base.SetActiveState(
+                        context, limit != LimitAlarmStates.Inactive, clearChangeMasks: true, updateRetainState: true);
+                },
                 CancellationToken.None).ConfigureAwait(false);
         }
 
@@ -225,7 +237,7 @@ namespace Opc.Ua
                         $"Invalid limit state {limit} specified.");
             }
 
-            SetActiveEffectiveSubState(context, limitState.CurrentState!.Value, DateTime.UtcNow);
+            SetActiveEffectiveSubState(context, limitState.CurrentState!.Value, UtcNow.ToDateTime());
         }
     }
 }
