@@ -228,9 +228,20 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 };
             }
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
-            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
-                await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
-            Assert.That(StatusCode.IsBad(error!.StatusCode), Is.True);
+            if (response == "text")
+            {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                    await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
+                Assert.That(error!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUnexpectedError));
+                Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
+                Assert.That(error.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From("not a handle")));
+            }
+            else
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
+                Assert.That(StatusCode.IsBad(error!.StatusCode), Is.True);
+            }
             Assert.That(Directory.Exists(m_cacheDir), Is.False);
         }
 
