@@ -75,6 +75,12 @@ namespace Opc.Ua.Client
         public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
+        /// Whether the host name of a Server is also checked if the configuration has no
+        /// CertificateManager. That check is skipped otherwise.
+        /// </summary>
+        internal bool RequiresHostNameCheck { get; init; }
+
+        /// <summary>
         /// The security policy registry forwarded to created sessions, or
         /// <see langword="null"/> when <see cref="SecurityPolicies.Default"/>
         /// is used.
@@ -100,7 +106,8 @@ namespace Opc.Ua.Client
                 engineFactory ?? throw new ArgumentNullException(nameof(engineFactory)),
                 SecurityPolicyRegistry)
             {
-                ComplexTypes = ComplexTypes
+                ComplexTypes = ComplexTypes,
+                RequiresHostNameCheck = RequiresHostNameCheck
             };
         }
 
@@ -484,6 +491,10 @@ namespace Opc.Ua.Client
             if (endpoint.Description.ServerCertificate.Length > 0)
             {
                 using var certificate = Certificate.FromRawData(endpoint.Description.ServerCertificate);
+                if (checkDomain && RequiresHostNameCheck && configuration.CertificateManager == null)
+                {
+                    CertificateValidationExtensions.CheckHostName(certificate, endpoint);
+                }
                 configuration.CertificateManager.CheckServerDomain(
                     certificate,
                     endpoint,

@@ -336,31 +336,63 @@ namespace Opc.Ua.Types.Tests.Encoders
         /// A body that a policy retains has the indexes of its origin. It is refused if they would
         /// have to change, and never written with indexes that mean something else.
         /// </summary>
+        /// <remarks>
+        /// That is also so for an index without a meaning. With a mapping the message refers to
+        /// tables that can have it, whatever the size of those of the context is.
+        /// </remarks>
         [Test]
-        public void ARetainedBodyIsOnlyWrittenWithItsOwnIndexes([Values] bool sameIndexes)
+        public void ARetainedBodyIsOnlyWrittenWithItsOwnIndexes(
+            [Values(EncodingType.Binary, EncodingType.Json)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body,
+            [Values] RetainedTables tables)
         {
             ServiceMessageContext context = CreateContext();
+            context.ServerUris.Append("urn:indexmapping:server");
+            context.ServerUris.Append("urn:indexmapping:remote");
             context.Factory.AddEncodeableType(typeof(InnerSample));
-            var value = new Sample
+            byte[] sent = Encode(
+                new Sample { Node = s_node, Inner = Encoded(body, s_node, context) }, message, context);
+            context.ExtensionObjectCapturePolicy = new RetainingPolicy
             {
-                Node = s_node,
-                Inner = Encoded(ExtensionObjectEncoding.Binary, s_node, context)
-                    .WithCapturePolicy(new RetainingPolicy())
+                Namespaces = tables == RetainedTables.FewerNamespaces ? 3 : 4,
+                Servers = tables == RetainedTables.FewerServers ? 1 : 2
             };
-            using var encoder = new BinaryEncoder(context);
-
-            if (!sameIndexes)
+            Sample retained = Decode(sent, message, context);
+            context.ExtensionObjectCapturePolicy = null;
+            Assert.That(retained.Inner.CapturePolicy, Is.Not.Null);
+            ushort[]? mapping = tables switch
             {
-                ServiceResultException exception = Assert.Throws<ServiceResultException>(
-                    () => encoder.WriteFields(value, context, s_namespaces, s_noServers))!;
+                RetainedTables.Mapped => s_namespaces,
+                RetainedTables.MappedToTheSame => s_sameNamespaces,
+                _ => null
+            };
+
+            if (tables != RetainedTables.Same)
+            {
+                ServiceResultException exception = Assert.Throws<ServiceResultException>(() => Write())!;
                 Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
                 return;
             }
-
-            encoder.WriteFields(value, context, s_sameNamespaces, s_noServers);
-            Sample received = Decode(encoder.CloseAndReturnBuffer()!, EncodingType.Binary, context);
-            Assert.That(received.Inner.TryGetValue(out InnerSample? inner), Is.True);
+            Sample received = Decode(Write(), message, context);
+            Assert.That(received.Inner.TryGetValue(out InnerSample? inner, context), Is.True);
             Assert.That(inner!.Node, Is.EqualTo(s_node));
+
+            byte[] Write()
+            {
+                ushort[]? servers = mapping == null ? null : s_noServers;
+                if (message == EncodingType.Binary)
+                {
+                    using var binary = new BinaryEncoder(context);
+                    binary.WriteFields(retained, context, mapping, servers, 4, 2);
+                    return binary.CloseAndReturnBuffer()!;
+                }
+                using var stream = new MemoryStream();
+                using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+                {
+                    json.WriteFields(retained, context, mapping, servers, 4, 2);
+                }
+                return stream.ToArray();
+            }
         }
 
         /// <summary>
@@ -379,7 +411,12 @@ namespace Opc.Ua.Types.Tests.Encoders
             Sample retained = Decode(sent, EncodingType.Json, context);
             Assert.That(retained.Inner.CapturePolicy, Is.Not.Null);
 
-            string message = Encoding.UTF8.GetString(WriteFieldsAsJson(retained, context));
+            using var stream = new MemoryStream();
+            using (var json = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+            {
+                json.WriteFields(retained, context, namespaceMappings: null, serverMappings: null);
+            }
+            string message = Encoding.UTF8.GetString(stream.ToArray());
 
             Assert.That(message, Does.Contain("\"UaEncoding\":" + (int)body));
             Assert.That(message, Does.Contain("\"UaBody\":"));
@@ -607,6 +644,107 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(received.Inner?.Node, Is.EqualTo(s_node));
             Assert.That(received.Items.Count, Is.EqualTo(1));
             Assert.That(received.Items[0]?.Node, Is.EqualTo(s_node));
+        }
+
+        /// <summary>
+        /// A field that can only have one type cannot keep a body of another one. The value is lost
+        /// if the message is decoded without it, so it is not decoded at all.
+        /// </summary>
+        [Test]
+        public void AFieldOfOneTypeDoesNotLoseABody(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body,
+            [Values] TypedField field,
+            [Values] bool isKnown)
+        {
+            ServiceMessageContext context = CreateContext();
+            if (isKnown)
+            {
+                // the body is of this type, which is not that of the field
+                context.Factory.AddEncodeableType(typeof(InnerSample));
+            }
+            ExtensionObject raw = Encoded(body, s_peerNode, context);
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Transfer(
+                    new OtherTypedSample { Raw = raw, Field = field },
+                    message, context, keep: true, CreatePeerContext(), s_namespaces, s_servers))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+        }
+
+        /// <summary>
+        /// A JSON body, which only a JSON message can have, is not lost either.
+        /// </summary>
+        [Test]
+        public void AJsonFieldOfOneTypeDoesNotLoseABody([Values] TypedField field, [Values] bool isKnown)
+        {
+            ServiceMessageContext context = CreateContext();
+            if (isKnown)
+            {
+                context.Factory.AddEncodeableType(typeof(InnerSample));
+            }
+            ExtensionObject raw = Encoded(ExtensionObjectEncoding.Json, s_peerNode, context);
+
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Transfer(
+                    new OtherTypedSample { Raw = raw, Field = field },
+                    EncodingType.Json, context, keep: true, CreatePeerContext(), s_namespaces, s_servers))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+        }
+
+        /// <summary>
+        /// A field without a value has none to lose.
+        /// </summary>
+        [Test]
+        public void AFieldOfOneTypeCanBeNull(
+            [Values(EncodingType.Binary, EncodingType.Json, EncodingType.Xml)] EncodingType message)
+        {
+            ServiceMessageContext context = CreateContext();
+
+            TypedSample received = Transfer(
+                new TypedSample(), message, context, keep: true, CreatePeerContext(), s_namespaces, s_servers);
+
+            Assert.That(received.Inner, Is.Null);
+            Assert.That(received.Items.Count, Is.EqualTo(1));
+            Assert.That(received.Items[0], Is.Null);
+        }
+
+        /// <summary>
+        /// A structure with such a field stays encoded. It is not decoded, and not sent, with the
+        /// field missing. A binary message is refused if the decoder may not recover.
+        /// </summary>
+        [Test]
+        public void AStructureThatWouldLoseABodyStaysEncoded(
+            [Values(EncodingType.Binary, EncodingType.Json)] EncodingType message,
+            [Values(ExtensionObjectEncoding.Binary, ExtensionObjectEncoding.Xml)] ExtensionObjectEncoding body,
+            [Values] bool canRecover)
+        {
+            ServiceMessageContext context = CreateContext();
+            context.MaxDecoderRecoveries = canRecover ? 1 : 0;
+            context.Factory.AddEncodeableType(typeof(TypedSample));
+            var typed = new TypedSample { Raw = Encoded(body, s_peerNode, context) };
+            var sent = new ExtensionObject(
+                typed.BinaryEncodingId,
+                ByteString.From(Encode(typed, EncodingType.Binary, CreatePeerContext())));
+            if (message == EncodingType.Binary && !canRecover)
+            {
+                ServiceResultException error = Assert.Throws<ServiceResultException>(
+                    () => Transfer(new Sample { Inner = sent }, message, context, keep: true))!;
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+                return;
+            }
+
+            Sample received = Transfer(new Sample { Inner = sent }, message, context, keep: true);
+
+            Assert.That(received.Inner.Encoding, Is.EqualTo(ExtensionObjectEncoding.Binary));
+            Assert.That(received.Inner.TryGetValue(out TypedSample? _, context), Is.False);
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                () => Encode(received, message, context))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+
+            context.Factory.AddEncodeableType(typeof(InnerSample));
+            Assert.That(received.Inner.TryGetValue(out TypedSample? decoded, context), Is.True);
+            Assert.That(decoded!.Inner?.Node, Is.EqualTo(s_node));
         }
 
 #if NET
@@ -1527,10 +1665,89 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
+        /// The fields of a <see cref="OtherTypedSample"/>.
+        /// </summary>
+        public enum TypedField
+        {
+            Single,
+            Array
+        }
+
+        /// <summary>
+        /// A message with one field that can only have one type, which is not that of the body.
+        /// </summary>
+        public sealed class OtherTypedSample : IEncodeable
+        {
+            public ExtensionObject Raw { get; set; }
+
+            public TypedField Field { get; set; }
+
+            public ExpandedNodeId TypeId => new(51u, Uri);
+
+            public ExpandedNodeId BinaryEncodingId => new(52u, Uri);
+
+            public ExpandedNodeId XmlEncodingId => new(53u, Uri);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.PushNamespace(Uri);
+                bool isArray = Field == TypedField.Array;
+                encoder.WriteExtensionObject("Inner", isArray ? default : Raw);
+                encoder.WriteExtensionObjectArray("Items", isArray ? [Raw] : []);
+                encoder.PopNamespace();
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                decoder.PushNamespace(Uri);
+                decoder.ReadEncodeableAsExtensionObject<LaterSample>("Inner");
+                decoder.ReadEncodeableArrayAsExtensionObjects<LaterSample>("Items");
+                decoder.PopNamespace();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return encodeable is OtherTypedSample other && other.Raw == Raw && other.Field == Field;
+            }
+
+            public object Clone()
+            {
+                return new OtherTypedSample { Raw = Raw, Field = Field };
+            }
+        }
+
+        /// <summary>
+        /// The tables a retained body is written with, compared with those it was received with.
+        /// </summary>
+        public enum RetainedTables
+        {
+            Same,
+            FewerNamespaces,
+            FewerServers,
+            Mapped,
+            MappedToTheSame
+        }
+
+        /// <summary>
         /// Retains every body and lets it be written wherever the encoder can write it.
         /// </summary>
         private sealed class RetainingPolicy : IExtensionObjectCapturePolicy
         {
+            /// <summary>
+            /// The number of namespaces known when the body was received.
+            /// </summary>
+            public int Namespaces { get; init; } = 4;
+
+            /// <summary>
+            /// The number of servers known when the body was received.
+            /// </summary>
+            public int Servers { get; init; } = 1;
+
+            public bool HasTableSizes(int namespaceCount, int serverCount)
+            {
+                return Math.Max(namespaceCount, 1) == Namespaces && Math.Max(serverCount, 1) == Servers;
+            }
+
             public bool TrySelect(
                 IServiceMessageContext context,
                 ExpandedNodeId typeId,

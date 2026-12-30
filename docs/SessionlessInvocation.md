@@ -321,8 +321,8 @@ ISessionlessClientFactory factory = provider.GetRequiredService<ISessionlessClie
 ```
 
 The factory refuses a server whose certificate does not have the host name of the
-endpoint, because the client could send it an access token. Pass
-`checkDomain: false` to connect anyway.
+endpoint, because the client could send it an access token. It checks that also if the
+configuration has no `CertificateManager`. Pass `checkDomain: false` to connect anyway.
 
 The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
 binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,
@@ -359,6 +359,10 @@ The structure remembers the URIs of its indexes. So another client, whose tables
 can decode and send it as well if it knows the type and all namespaces and servers that
 the first client knew from the server. Otherwise `TryGetValue` with the `MessageContext` of
 that client returns `false`, and the call fails with `Bad_EncodingError`.
+A field that can only have one type and those derived from it has no place for an
+undecoded body. The client does not drop such a body: the call fails with
+`Bad_DecodingError`. With the binary encoding, `MaxDecoderRecoveries` in the transport
+quotas (0 by default) lets the structure with the field stay undecoded instead.
 An undecoded body that the caller creates has the indexes of the client, like the rest
 of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
 can have URIs that the client does not know. The client can append them to its tables
@@ -368,9 +372,12 @@ the server differs from one the caller created, and from the same body in a resp
 before the server got another namespace. Decode bodies to compare their values.
 A body that a Session retains in the mode `Explicit` (see
 [Client Complex Types](ComplexTypes.md)) has the indexes of that Session. It can only be
-sent as it is if the tables of the client and the encoding match. Otherwise the call fails
-with `Bad_EncodingError`: resolve the body and use the indexes of the client in it. The same
-is true if the client has to find the indexes in the request, see **A series of calls**.
+sent as it is if the encoding matches and the client has exactly the namespaces and servers
+that the Session had when it received the body. If the client has more of them, an index
+without a meaning in the body would get one. A request with such a body lists the URIs, also
+with `UseUrisVersion`. Otherwise the call fails with `Bad_EncodingError`: resolve the body
+and use the indexes of the client in it. The same is true if the client has to find the
+indexes in the request, see **A series of calls**.
 A server built with this stack refuses a structure of a type that it does not know with
 `Bad_DataTypeIdUnknown` if the request lists the URIs, because it cannot translate the
 indexes in it. Write such a structure with `UseUrisVersion`: the client translates the

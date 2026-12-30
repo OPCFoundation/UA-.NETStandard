@@ -1223,7 +1223,8 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true)
+                .GetTypedBody<T>(Context, m_keepsMappingsWithBodies);
         }
 
         /// <inheritdoc/>
@@ -1889,7 +1890,7 @@ namespace Opc.Ua
                 {
                     CheckArrayLength(values.Count);
                     values.Add(ReadExtensionObject("ExtensionObject", false, fieldName, typed: true)
-                        .GetTypedBody<T>(Context));
+                        .GetTypedBody<T>(Context, m_keepsMappingsWithBodies));
                 }
 
                 PopNamespace();

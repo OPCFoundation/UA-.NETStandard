@@ -27,7 +27,11 @@ namespace Opc.Ua.Client
             ITelemetryContext telemetry)
         {
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
-            m_channelFactory = new ChannelManagerSessionFactory(channelManager, telemetry);
+            m_channelFactory = new ChannelManagerSessionFactory(channelManager, telemetry)
+            {
+                // an access token must not go to another Server
+                RequiresHostNameCheck = true
+            };
         }
 
         /// <inheritdoc/>

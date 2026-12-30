@@ -56,13 +56,16 @@ namespace Opc.Ua.Client.Tests.Sessionless
 
         /// <summary>
         /// The certificate must have the host name of the endpoint, or an access token could go
-        /// to another Server. That is checked before the client gets a channel.
+        /// to another Server. That is checked before the client gets a channel, also if the
+        /// configuration has no CertificateManager.
         /// </summary>
-        [TestCase("server.test", true, false)]
-        [TestCase("other.test", true, true)]
-        [TestCase("other.test", false, false)]
-        public async Task TheCertificateMustHaveTheHostNameAsync(string domain, bool checkDomain, bool isRefused)
+        [Test]
+        public async Task TheCertificateMustHaveTheHostNameAsync(
+            [Values("server.test", "other.test")] string domain,
+            [Values] bool checkDomain,
+            [Values] bool hasCertificateManager)
         {
+            bool isRefused = checkDomain && domain == "other.test";
             using Certificate certificate = CertificateBuilder.Create("CN=Session-less Server")
                 .AddExtension(new X509SubjectAltNameExtension("urn:sessionless:server", [domain]))
                 .SetRSAKeySize(2048)
@@ -80,10 +83,11 @@ namespace Opc.Ua.Client.Tests.Sessionless
                     null,
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(channel.Object);
-            var configuration = new ApplicationConfiguration(m_telemetry)
+            var configuration = new ApplicationConfiguration(m_telemetry);
+            if (hasCertificateManager)
             {
-                CertificateManager = Mock.Of<ICertificateManager>()
-            };
+                configuration.CertificateManager = Mock.Of<ICertificateManager>();
+            }
             var factory = new SessionlessClientFactory(configuration, channelManager.Object, m_telemetry);
             // true is the default
             Task<SessionlessClient> CreateAsync()

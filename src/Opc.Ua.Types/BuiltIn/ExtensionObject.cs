@@ -619,7 +619,8 @@ namespace Opc.Ua
         /// unless <see cref="WithIndexMappings"/> kept that it is appended to the tables: a NodeId
         /// becomes a string in namespace 0 (OPC 10000-6 §5.4.2.10).
         /// A body that a policy retains is returned as it is: only the application resolves it, and
-        /// <see cref="ValidateForwarding"/> has refused it if an index in it changes.
+        /// <see cref="ValidateForwarding"/> and <see cref="ValidateTables"/> have refused it if an
+        /// index in it changes.
         /// </remarks>
         /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
         /// if the body cannot be decoded.</exception>
@@ -821,17 +822,43 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Refuses a body that a policy retains in a message with its own namespace and server
+        /// tables, if an index that has no meaning in the body can have one there.
+        /// </summary>
+        /// <param name="isMapped">Whether the message refers to tables it does not have. They can
+        /// have more indexes than anyone here knows.</param>
+        /// <param name="namespaceCount">The number of namespaces the message has.</param>
+        /// <param name="serverCount">The number of servers the message has.</param>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadEncodingError"/>
+        /// if the application has to resolve the body first.</exception>
+        internal void ValidateTables(bool isMapped, int namespaceCount, int serverCount)
+        {
+            if (CapturePolicy is { } policy && (isMapped || !policy.HasTableSizes(namespaceCount, serverCount)))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingError,
+                    "The ExtensionObject {0} was received with other namespace or server tables than those of " +
+                    "the message. Resolve the value before it is sent.",
+                    TypeId);
+            }
+        }
+
+        /// <summary>
         /// Typed-only fields cannot report a retained or unknown subtype as a successful null.
         /// </summary>
         /// <typeparam name="T">The required field type.</typeparam>
-        internal T GetTypedBody<T>(IServiceMessageContext context) where T : IEncodeable
+        /// <param name="context">The context of the decoder.</param>
+        /// <param name="keepsBodies">Whether the decoder keeps the bodies it cannot decode for
+        /// later. The field has no place for one, so it would be lost.</param>
+        internal T GetTypedBody<T>(IServiceMessageContext context, bool keepsBodies = false) where T : IEncodeable
         {
             if (TryGetValue(out T? value))
             {
                 return value;
             }
-            if (!IsNull && context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
-                ServiceMessageContext { IsRetainedDecode: true })
+            if ((keepsBodies && Encoding != ExtensionObjectEncoding.None) ||
+                (!IsNull && context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
+                    ServiceMessageContext { IsRetainedDecode: true }))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadDecodingError,

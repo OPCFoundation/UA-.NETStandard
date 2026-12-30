@@ -1267,6 +1267,13 @@ namespace Opc.Ua
         public void WriteExtensionObject(string? fieldName, ExtensionObject value)
         {
             value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            if (m_undefinedIndexesAreUnknown)
+            {
+                value.ValidateTables(
+                    isMapped: m_translatesBodies,
+                    Math.Min(m_definedNamespaces, Context.NamespaceUris.Count),
+                    Math.Min(m_definedServers, Context.ServerUris.Count));
+            }
             // check for null.
             if (value.IsNull)
             {

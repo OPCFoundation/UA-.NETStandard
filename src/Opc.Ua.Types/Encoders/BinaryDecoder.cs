@@ -2080,7 +2080,8 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true)
+                .GetTypedBody<T>(Context, m_keepsMappingsWithBodies);
         }
 
         /// <inheritdoc/>

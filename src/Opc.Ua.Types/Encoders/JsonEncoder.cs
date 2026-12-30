@@ -2792,6 +2792,13 @@ namespace Opc.Ua
                 m_writer.WriteNullValue();
                 return;
             }
+            if (m_undefinedIndexesAreUnknown)
+            {
+                value.ValidateTables(
+                    isMapped: m_translatesBodies,
+                    (int)Math.Min(m_definedNamespaces, Context.NamespaceUris.Count),
+                    (int)Math.Min(m_definedServers, Context.ServerUris.Count));
+            }
             if (!m_translatesBodies &&
                 !value.HasOtherIndexesThan(
                     Context, m_namespaceMappings, m_serverMappings, m_writtenNamespaceUris, m_writtenServerUris))
