@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
@@ -206,9 +207,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task ObserverWaitsForAnotherTransferUntilItIsCommittedAsync()
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            PushingNodeProvider pushing = m_server.PushingProvider;
             var acting = new ActingObserver();
             NodeManagerSlot slot = await AddObservedAsync([acting], timeout.Token).ConfigureAwait(false);
+            var held = new HeldManagerFactory();
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync([LifecycleChange.Add(held)], timeout.Token).ConfigureAwait(false);
+            NodeId heldVariable = NodeId.Create(
+                "Variable", HeldManagerFactory.NamespaceUri, m_server.CurrentInstance.NamespaceUris);
             await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
                 .ConfigureAwait(false);
             await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
@@ -220,7 +225,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .ConfigureAwait(false);
             await source.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
             await otherSource.MonitorAsync(ReloadVariable()).ConfigureAwait(false);
-            await otherSource.MonitorAsync(pushing.Sensor).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await otherSource.MonitorAsync(heldVariable).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
             NodeId otherSession = SubscriptionOf(otherSource)!.Session.Id;
             NodeId expectedSession = SubscriptionOf(otherDestination)!.Session.Id;
             var preparing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -243,7 +249,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await closing.ConfigureAwait(false);
                 closed.SetResult(true);
             };
-            pushing.BeforeTransfer = async () =>
+            held.BeforeTransfer = async () =>
             {
                 preparing.TrySetResult(true);
                 await prepare.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -260,11 +266,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 prepare.TrySetResult(true);
-                pushing.BeforeTransfer = null;
+                held.BeforeTransfer = null;
             }
             Assert.That(closedEarly, Is.False);
             Assert.That(transfers, Is.EqualTo(2));
             Assert.That(SubscriptionOf(otherSource)!.Session.Id, Is.EqualTo(expectedSession));
+            await RemoveStepsAsync(added.Registrations[0].Slot, timeout.Token).ConfigureAwait(false);
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
@@ -387,6 +394,63 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .DeleteSubscriptionAsync(context, subscriber.SubscriptionId, cancellationToken)
                 .ConfigureAwait(false);
             Assert.That(deleted, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Creates a node manager with one variable whose transfers can be held back while they are prepared.
+        /// </summary>
+        private sealed class HeldManagerFactory : IAsyncNodeManagerFactory
+        {
+            public const string NamespaceUri = "urn:opcfoundation.org:tests:held";
+
+            public ArrayOf<string> NamespacesUris => [NamespaceUri];
+
+            /// <summary>Runs before the manager prepares the transfer of items to another session.</summary>
+            public Func<ValueTask>? BeforeTransfer { get; set; }
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext context,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(new HeldManager(context, configuration, this));
+            }
+
+            private sealed class HeldManager : FluentNodeManagerBase
+            {
+                public HeldManager(
+                    INodeProviderContext context,
+                    ApplicationConfiguration configuration,
+                    HeldManagerFactory owner)
+                    : base(context, configuration, NamespaceUri)
+                {
+                    m_owner = owner;
+                }
+
+                public override async ValueTask TransferMonitoredItemsAsync(
+                    OperationContext context,
+                    bool sendInitialValues,
+                    ReadOnlyMemory<MonitoredItemOperation> operations,
+                    MonitoredItemTransferOptions transferOptions,
+                    CancellationToken cancellationToken = default)
+                {
+                    if (m_owner.BeforeTransfer is { } before)
+                    {
+                        await before().ConfigureAwait(false);
+                    }
+                    await base.TransferMonitoredItemsAsync(
+                        context, sendInitialValues, operations, transferOptions, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+                {
+                    base.DefineAddressSpace(definition);
+                    definition.AddNodes(context => [CreateVariable(context, NamespaceUri, 1.0)]);
+                }
+
+                private readonly HeldManagerFactory m_owner;
+            }
         }
 
         /// <summary>

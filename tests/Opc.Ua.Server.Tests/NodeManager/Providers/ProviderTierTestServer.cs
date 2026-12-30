@@ -47,10 +47,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 (context, configuration) => ReadOnlyProvider =
                     new ReadOnlyNodeProvider(new DictionaryNodeProvider(ReadOnlyNamespaceUri)),
                 ReadOnlyNamespaceUri));
-
-            AddNodeManager(NodeProviders.CreateFactory(
-                (context, configuration) => PushingProvider,
-                PushingNodeProvider.NamespaceUri));
         }
 
         /// <summary>The calls of the Reset method.</summary>
@@ -67,9 +63,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>The number of times the in-memory manager was told that the server is ready.</summary>
         public int ReadyCalls => Volatile.Read(ref m_readyCalls);
-
-        /// <summary>The raw provider that reports values to its monitored items.</summary>
-        public PushingNodeProvider PushingProvider { get; } = new();
 
         /// <summary>The raw provider without any capability.</summary>
         public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
@@ -483,18 +476,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Changes to the metadata of a node, by path.</summary>
         public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
 
-        /// <summary>
-        /// Changes to the metadata of a node for the user of a request, by path.
-        /// </summary>
-        public ConcurrentDictionary<string, Action<NodeMetadata>> UserOverlays { get; } = new();
-
-        /// <summary>Removes the changes to the metadata.</summary>
-        public void ClearOverlays()
-        {
-            Overlays.Clear();
-            UserOverlays.Clear();
-        }
-
         /// <summary>The nodes for which the host passed on references of other node managers.</summary>
         public ConcurrentQueue<NodeId> ReferenceSources { get; } = new();
 
@@ -695,11 +676,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Overlays.TryGetValue(path, out Action<NodeMetadata>? overlay))
             {
                 overlay(metadata);
-            }
-            if (context != null && path != null &&
-                UserOverlays.TryGetValue(path, out Action<NodeMetadata>? userOverlay))
-            {
-                userOverlay(metadata);
             }
             return metadata;
         }

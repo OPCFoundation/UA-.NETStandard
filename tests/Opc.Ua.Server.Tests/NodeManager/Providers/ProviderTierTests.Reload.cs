@@ -384,13 +384,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 () =>
                 {
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
-                    provider.Overlays[SpeedPath] = restricted
-                        ? metadata => metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired
-                        : DenyAccess;
-                    if (ofNode)
+                    provider.Overlays[SpeedPath] = metadata =>
                     {
-                        provider.UserOverlays[SpeedPath] = AllowAccess;
-                    }
+                        if (restricted)
+                        {
+                            metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                        }
+                        else
+                        {
+                            DenyAccess(metadata);
+                        }
+                        if (ofNode)
+                        {
+                            AllowUser(metadata);
+                        }
+                    };
                     return provider;
                 },
                 timeout.Token).ConfigureAwait(false);
@@ -914,13 +922,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     };
                     if (failure != RangeFailure.References)
                     {
-                        provider.Overlays[LevelRangePath] = failure != RangeFailure.Property
-                            ? DenyAccess
-                            : _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
-                    }
-                    if (failure == RangeFailure.DeniedByNode)
-                    {
-                        provider.UserOverlays[LevelRangePath] = AllowAccess;
+                        provider.Overlays[LevelRangePath] = failure switch
+                        {
+                            RangeFailure.Denied => DenyAccess,
+                            RangeFailure.DeniedByNode => metadata =>
+                            {
+                                DenyAccess(metadata);
+                                AllowUser(metadata);
+                            },
+                            _ => _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure)
+                        };
                     }
                     return provider;
                 },
@@ -1130,12 +1141,20 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// What a provider tells for a user it grants the access.
+        /// Only the node itself denies the access. Nothing limits the user, also not a restored subscriber,
+        /// which has no roles.
         /// </summary>
-        private static void AllowAccess(NodeMetadata metadata)
+        private static void DenyNode(NodeMetadata metadata)
         {
-            metadata.AccessRestrictions = AccessRestrictionType.None;
-            metadata.RolePermissions = metadata.UserRolePermissions =
+            metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+        }
+
+        /// <summary>
+        /// The user is granted the access, whatever the node itself allows.
+        /// </summary>
+        private static void AllowUser(NodeMetadata metadata)
+        {
+            metadata.UserRolePermissions =
             [
                 new RolePermissionType
                 {
@@ -1146,16 +1165,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         PermissionType.ReadRolePermissions)
                 }
             ];
-        }
-
-        /// <summary>
-        /// What a provider tells for a user when it grants the access to everybody, also to a restored
-        /// subscriber, which has no roles.
-        /// </summary>
-        private static void AllowEverybody(NodeMetadata metadata)
-        {
-            metadata.RolePermissions = default;
-            metadata.UserRolePermissions = default;
         }
 
         private async Task<NodeManagerSlot> AddProviderAsync(

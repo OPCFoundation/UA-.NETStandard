@@ -140,7 +140,7 @@ public interface INodeProvider : IAsyncDisposable
 // opt-in capabilities, each one routed slice:
 IWritableNodeProvider.WriteAsync, ICallableNodeProvider.CallAsync,
 IHistoryNodeProvider.HistoryReadAsync / HistoryUpdateAsync,
-IMonitoringNodeProvider (create with a factory and modify with a modifier of the host / delete / set mode / transfer slices),
+IMonitoringNodeProvider (create / modify / delete / set mode / transfer slices),
 IEventNodeProvider (event notifiers, condition refresh),
 INodeManagementNodeProvider (AddNodes / DeleteNodes / Add/DeleteReferences slices)
 ```
@@ -153,6 +153,23 @@ provider never sees an operation it did not opt into. A provider is registered
 with `server.AddNodeProvider(factory)` / `NodeProviderFactory.Create(...)`,
 which produces an `IAsyncNodeManagerFactory` so lifecycle, reload and
 namespace ownership work unchanged.
+
+**One metadata answer for the node and the user.** An earlier state of this change
+asked `GetMetadataAsync` twice per check, with the context for the user and without
+one for the node, and put the two answers together. That doubled the lookups in the
+backend, and the order of the two questions decided what happened when the access
+changed in between. `NodeMetadata` now has `UserAccessLevel`, `UserWriteMask` and
+`UserExecutable` next to the existing `UserRolePermissions`, so one answer carries
+both.
+
+**No push monitoring yet.** An earlier state of this change also had
+`IMonitoringNodeProvider`: the provider created monitored items with a factory of the
+host and reported values to them. Most of its code dealt with the access of the
+subscriber, which the host has to check between the report and the delivery of a
+value, while the order, the filter, the sampling interval and the queue behave as if
+there were no check. No provider needed it, so it was removed before release. The host
+samples a raw provider with batched `ReadAsync` instead, which needs nothing from the
+provider. A push capability can follow in its own change when a backend needs it.
 
 **InMemory tier: fluent node managers on `AsyncCustomNodeManager`.** The
 `NodeState` address space. Configured by the Option 6 definition; the
@@ -242,7 +259,7 @@ deviates:
 | Part | Status |
 | --- | --- |
 | 1. Provider context | Done in #5415. `INodeProviderContext` (an `IAuditEventServer`; event reporting is on the context itself rather than an `Events` member), `IAddressSpaceDirectory`, `IServerServices`; `NodeProviderContext.Create` / `AsNodeProviderContext()` for hosts. `IAsyncNodeManagerFactory.CreateAsync`, `AsyncCustomNodeManager`, `FluentNodeManagerBase`, the generator templates and every in-repo manager take the context; `AsyncCustomNodeManager.Server` is internal, `Context` is public. The configuration stays a separate constructor/factory parameter. First-party host code with internals access (WotCon projection host, GDS device handoff, lifecycle staging) unwraps with the internal `GetServer()`. `ServerSystemContext.Server` is still public (see open questions). |
-| 2. Raw tier | Done, with a smaller required surface than sketched: `ResolveAsync`, `GetMetadataAsync`, `GetReferencesAsync` (all references of a node) and `ReadAsync` slices; the host adapter derives Browse, BrowseNext paging and TranslateBrowsePath from the reference list, so the three always agree. The adapter leaves out Browse targets the user may not browse, because the dispatcher checks the browsed node only. A Browse with a View answers `Bad_ViewIdUnknown`. Capabilities: `IWritableNodeProvider`, `ICallableNodeProvider` (method proxies built from metadata so the Call permission is checked), `IMonitoringNodeProvider` (the routed monitored-item slices; the host binds the items and the validated filters to their operations), `IExternalReferenceTarget` (without it, references other managers add at runtime are refused). The adapter enforces `AccessLevel` (`StatusWrite` and `TimestampWrite` included), `WriteMask` and `Executable` of the metadata, which can depend on the user, applies the permission defaults of the namespace, audits writes, charges method outputs to the response budget and supports nodes other managers replace. It checks the subscriber's access before every value a provider reports, applies the requested filter (aggregates are refused; the `EURange` is read with the routes and the permissions of the user) and limits the queue size. It answers the attributes the metadata holds, and samples the nodes of a provider without `IMonitoringNodeProvider` itself (`SampledNodeProviderNodeManager`), so these items survive a reload of the provider and a restart. Items of an `IMonitoringNodeProvider` cannot do either; both are refused. History, events and node management answer with Bad status codes. |
+| 2. Raw tier | Done, with a smaller required surface than sketched: `ResolveAsync`, `GetMetadataAsync`, `GetReferencesAsync` (all references of a node) and `ReadAsync` slices; the host adapter derives Browse, BrowseNext paging and TranslateBrowsePath from the reference list, so the three always agree. The adapter leaves out Browse targets the user may not browse, because the dispatcher checks the browsed node only. A Browse with a View answers `Bad_ViewIdUnknown`. Capabilities: `IWritableNodeProvider`, `ICallableNodeProvider` (method proxies built from metadata so the Call permission is checked), `IExternalReferenceTarget` (without it, references other managers add at runtime are refused). The adapter enforces `AccessLevel` (`StatusWrite` and `TimestampWrite` included), `WriteMask` and `Executable` of the metadata and their `User` counterparts, applies the permission defaults of the namespace, audits writes, charges method outputs to the response budget and supports nodes other managers replace. It answers the attributes the metadata holds, and samples the nodes (`SampledNodeProviderNodeManager`): it checks the subscriber's access before it reports a sample, applies the requested filter (aggregates are refused; the `EURange` is read with the routes and the permissions of the user) and limits the queue size. The items survive a reload of the provider and a restart. History, events and node management answer with Bad status codes. |
 | 2. InMemory tier | Partly. `FluentNodeManagerFactory` and an `AddNodeManager` overload take a definition delegate, `definition.Observe(NodeManagerObserver)` and `definition.UseHistorian(...)`; the monitoring hooks' base implementations call the observers. `GetHistorianProvider` returns the historian of the definition by default; the server's history capabilities and stored continuation points ask the managers for it. Porting the sample managers showed the overrides that had no replacement; `AllowNodeManagement`, `ValidateMonitoringFilter`, `OnServerReady`, `OnDeactivating`, `OnDispose`, a historian per node and the observer members for attached, detached and transferred items replace them. Not done: removing `virtual` from the members nothing overrides (its own change); removing the overridden virtuals (`ValidateNodeAsync`, `GetManagerHandleAsync`, `ReadAsync`, `CallAsync`, the per-item monitoring hooks, ...) needs the ~110 subclasses ported to observers/middleware; `AsyncCustomNodeManager` (13k lines) is not split. |
 | 3. External references | In #5389: the per-manager `ExternalReferences` set with `Publisher` (`Add`, `Declared`, `Sources`, `GetReferences`) replaces the dictionary in `CreateAddressSpaceAsync` and `AddReferencesAsync`; `MasterNodeManager.GetDeclaredReferences` returns the startup and runtime declarations of a manager, and removing a reference at runtime also removes its record. Runtime references to an unowned source are ignored, as in 2.0. Not done: routing `AddReferencesAsync` by source owner (the receiver still filters the union), pending edges, and retirement of *startup* managers removing exactly their published edges. |
 | 4. Old-shape services | Not part of this change; follows in its own. The raw tier gets slice-shaped reads/writes/calls and needs no Browse/Translate implementation, but `IAsyncNodeManager.BrowseAsync` / `TranslateBrowsePathAsync` are still per node, ConditionRefresh is still a broadcast, event subscription setup and `RestoreMonitoredItemsAsync` keep their shapes, and node management is per item. |
@@ -266,8 +283,7 @@ a raw provider that another manager replaces, the answers for capabilities a raw
 provider lacks, the attributes from the metadata, and the sampled items of a raw
 provider: deadbands, refused filters, restored items and the reload of the provider.
 `ProviderTierTests.Access.cs` checks the access of the user of a request, and
-`ProviderTierTests.Delivery.cs` how the values of a monitored item reach its
-subscriber.
+`ProviderTierTests.Sampling.cs` that of the subscriber of a sampled item.
 
 ## Measurements
 
@@ -315,8 +331,8 @@ observers. That is fixed; the table shows the run after the fix.
 - `ServerSystemContext.Server` still exposes `IServerInternal` to every
   NodeState callback (six uses outside `Opc.Ua.Server`); making it internal
   closes the last route from provider code to the server.
-- Whether the raw tier should get host-provided polled monitoring (sampling by
-  batched `ReadAsync`) when it does not implement `IMonitoringNodeProvider`.
+- Whether a backend needs to push values to monitored items instead of being sampled
+  by the host with batched `ReadAsync` (see section 2).
 - Whether `IServerServices.GetService<T>` should be narrowed to a fixed list.
 - Whether `SessionManager` belongs on `IServerServices` (DI locking, Scales and
   Robotics tie state to sessions) or should become a session-lifetime callback

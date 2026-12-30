@@ -303,7 +303,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         [Test]
         public async Task ReferencesToAProviderThatKeepsNoneAreRefusedAsync()
         {
-            NodeId sensor = m_server.PushingProvider.Sensor;
+            NodeId sensor = m_server.ReadOnlyProvider.Id("Plant.Line.Station.Speed");
             NodeId speed = InMemoryId("Plant.Line.Station.Speed");
             NodeState node = (await m_server.InMemory.Context.AddressSpace.FindNodeAsync(speed).ConfigureAwait(false))!;
             node.AddReference(ReferenceTypeIds.HasEffect, true, sensor);
@@ -875,6 +875,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
                         Is.EqualTo(isExplicit ? StatusCodes.Good : StatusCodes.BadSecurityModeInsufficient));
                 }
+
+                // the defaults that apply count, also when they change while the provider is asked.
+                SetRestrictions(AccessRestrictionType.None);
+                bool isChanged = false;
+                m_server.RawProvider.Overlays["Plant.Line.Station.Speed"] = _ =>
+                {
+                    if (!isChanged)
+                    {
+                        isChanged = true;
+                        SetRestrictions(AccessRestrictionType.EncryptionRequired);
+                    }
+                };
+                Assert.That(
+                    await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
             }
             finally
             {
@@ -968,7 +983,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// Sampled monitored items ask the node manager whether the user may still read a node.
+        /// A node manager tells whether a user may access one of its nodes.
         /// </summary>
         [Test]
         public async Task HostValidatesThePermissionsOfItsNodesAsync()

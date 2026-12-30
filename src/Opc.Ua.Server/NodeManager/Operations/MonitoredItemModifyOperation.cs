@@ -31,12 +31,6 @@ namespace Opc.Ua.Server
         public int Index => m_index;
 
         /// <summary>
-        /// The storage of the request, which identifies the operation together with the
-        /// <see cref="Index"/>.
-        /// </summary>
-        internal object Batch => m_batch;
-
-        /// <summary>
         /// The modification to apply.
         /// </summary>
         public MonitoredItemModifyRequest Request => m_batch.Requests[m_index];

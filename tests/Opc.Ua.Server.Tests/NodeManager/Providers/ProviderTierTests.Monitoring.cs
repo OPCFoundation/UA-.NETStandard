@@ -172,7 +172,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -234,13 +234,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     Is.EqualTo(StatusCodes.Good));
                 Assert.That((await client.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
 
-                raw.Overlays[SpeedPath] = metadata => metadata.WriteMask = AttributeWriteMask.DisplayName;
-                raw.UserOverlays[SpeedPath] = metadata =>
+                raw.Overlays[SpeedPath] = metadata =>
                 {
-                    metadata.AccessLevel = AccessLevels.None;
-                    metadata.WriteMask = AttributeWriteMask.None;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                    metadata.UserAccessLevel = AccessLevels.None;
+                    metadata.UserWriteMask = AttributeWriteMask.None;
                 };
-                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                raw.Overlays["Tools.Echo"] = metadata => metadata.UserExecutable = false;
 
                 await ExpectAsync(speed, Attributes.AccessLevel, AccessLevels.CurrentReadOrWrite).ConfigureAwait(false);
                 await ExpectAsync(speed, Attributes.UserAccessLevel, AccessLevels.None).ConfigureAwait(false);
@@ -258,14 +258,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     metadata.AccessLevel = AccessLevels.CurrentRead;
                     metadata.WriteMask = AttributeWriteMask.DisplayName;
+                    metadata.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
+                    metadata.UserWriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
                 };
-                raw.UserOverlays[SpeedPath] = metadata =>
+                raw.Overlays["Tools.Echo"] = metadata =>
                 {
-                    metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
-                    metadata.WriteMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description;
+                    metadata.Executable = false;
+                    metadata.UserExecutable = true;
                 };
-                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
-                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = true;
 
                 await ExpectAsync(speed, Attributes.UserAccessLevel, AccessLevels.CurrentRead).ConfigureAwait(false);
                 await ExpectAsync(speed, Attributes.UserWriteMask, (uint)AttributeWriteMask.DisplayName)
@@ -274,7 +274,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
 
             async Task ExpectAsync(NodeId nodeId, uint attributeId, Variant expected)
@@ -369,6 +369,117 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        /// <summary>
+        /// The queue of an item is never larger than the server allows.
+        /// </summary>
+        [Test]
+        public async Task QueueSizeOfASampledItemFollowsTheLimitOfTheServerAsync()
+        {
+            uint limit = (uint)m_fixture.Config.ServerConfiguration!.MaxNotificationQueueSize;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+
+            MonitoredItemCreateResult item = await client
+                .MonitorAsync(m_server.RawProvider.Id(SpeedPath), queueSize: uint.MaxValue).ConfigureAwait(false);
+            Assert.That(item.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(item.RevisedQueueSize, Is.EqualTo(limit));
+
+            Assert.That(await ModifyAsync(5).ConfigureAwait(false), Is.EqualTo(5));
+            Assert.That(await ModifyAsync(uint.MaxValue).ConfigureAwait(false), Is.EqualTo(limit));
+
+            async Task<uint> ModifyAsync(uint queueSize)
+            {
+                MonitoredItemModifyResult modified = await client
+                    .ModifyItemAsync(item.MonitoredItemId, null, queueSize: queueSize).ConfigureAwait(false);
+                Assert.That(modified.StatusCode, Is.EqualTo(StatusCodes.Good));
+                return modified.RevisedQueueSize;
+            }
+        }
+
+        /// <summary>
+        /// A deadband applies to every numeric DataType, also to one of a provider, which the type tree of
+        /// the server does not know. It is refused for any other type.
+        /// </summary>
+        [Test]
+        public async Task DeadbandAppliesToTheNumericTypesOfAProviderAsync([Values] bool percent, [Values] bool modified)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            // the range of Level is 200, so both are 20 units.
+            DataChangeFilter filter = percent ? Deadband(DeadbandType.Percent, 10) : Deadband(DeadbandType.Absolute, 20);
+            try
+            {
+                foreach (string typeName in new[] { "Measurement", "Temperature", "Label", "Circular", "Unknown" })
+                {
+                    NodeId dataType = raw.Id(typeName);
+                    Assert.That(m_server.CurrentInstance.TypeTree.IsKnown(dataType), Is.False);
+                    raw.Overlays[LevelPath] = metadata => metadata.DataType = dataType;
+                    await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+                    MonitoredItemCreateResult item = await client
+                        .MonitorAsync(raw.Id(LevelPath), modified ? null : filter).ConfigureAwait(false);
+                    StatusCode status = item.StatusCode;
+                    if (modified)
+                    {
+                        Assert.That(status, Is.EqualTo(StatusCodes.Good));
+                        status = await client.ModifyAsync(item.MonitoredItemId, filter).ConfigureAwait(false);
+                    }
+                    Assert.That(
+                        status,
+                        Is.EqualTo(typeName is "Measurement" or "Temperature"
+                            ? StatusCodes.Good
+                            : StatusCodes.BadFilterNotAllowed),
+                        typeName);
+                }
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+        }
+
+        /// <summary>
+        /// A deadband in percent would reveal the EURange to a user who may not read it.
+        /// </summary>
+        [Test]
+        public async Task PercentDeadbandNeedsAnEuRangeTheUserMayReadAsync([Values] bool modified)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            DataChangeFilter filter = Deadband(DeadbandType.Percent, 10);
+            Action<NodeMetadata>[] denials =
+            [
+                DenyNode,
+                metadata => metadata.UserRolePermissions = DictionaryNodeProvider.SecretPermissions,
+                metadata => metadata.AccessLevel = AccessLevels.CurrentWrite,
+                metadata => metadata.UserAccessLevel = AccessLevels.CurrentWrite,
+                metadata => metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired
+            ];
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            uint itemId = modified
+                ? (await client.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false)).MonitoredItemId
+                : 0;
+            try
+            {
+                for (int ii = 0; ii < denials.Length; ii++)
+                {
+                    raw.Overlays[LevelRangePath] = denials[ii];
+                    Assert.That(
+                        await RequestAsync().ConfigureAwait(false),
+                        Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid),
+                        $"Denial {ii}");
+                }
+            }
+            finally
+            {
+                raw.Overlays.Clear();
+            }
+            Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+
+            async Task<StatusCode> RequestAsync()
+            {
+                return modified
+                    ? await client.ModifyAsync(itemId, filter).ConfigureAwait(false)
+                    : (await client.MonitorAsync(raw.Id(LevelPath), filter).ConfigureAwait(false)).StatusCode;
+            }
+        }
+
         [Test]
         public async Task HostRefusesItemsThatCannotBeSampledAsync()
         {
@@ -392,6 +503,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await RefusedAsync(raw.Id("Plant.Line.Secret"), Attributes.DisplayName, null, StatusCodes.BadUserAccessDenied)
                 .ConfigureAwait(false);
             await RefusedAsync(speed, Attributes.Value, aggregate, StatusCodes.BadMonitoredItemFilterUnsupported)
+                .ConfigureAwait(false);
+            await RefusedAsync(
+                speed, Attributes.DisplayName, Deadband(DeadbandType.Absolute, 5), StatusCodes.BadFilterNotAllowed)
                 .ConfigureAwait(false);
 
             MonitoredItemCreateResult item = await client.MonitorAsync(speed).ConfigureAwait(false);
@@ -478,22 +592,21 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             items[1].Dispose();
             await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
 
-            raw.Overlays["Tools.Level.EURange"] = DenyAccess;
             try
             {
                 foreach (uint id in new uint[] { 3, 4 })
                 {
+                    // what the property itself does not allow stays denied when nothing limits its user.
+                    raw.Overlays["Tools.Level.EURange"] = id == 3 ? DenyAccess : DenyNode;
                     StoredMonitoredItem denied = StoreFiltered(LevelPath, id);
                     await host.RestoreMonitoredItemsAsync([denied], items, new UserIdentity()).ConfigureAwait(false);
                     await ContinuedAsync(items[0], isServed: false).ConfigureAwait(false);
                     items[0].Dispose();
-                    // what the property itself does not allow stays denied when the user is granted it.
-                    raw.UserOverlays["Tools.Level.EURange"] = AllowEverybody;
                 }
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
 
@@ -1150,9 +1263,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             public async Task<MonitoredItemCreateResult> MonitorAsync(
                 NodeId nodeId,
                 MonitoringFilter? filter = null,
-                uint attributeId = Attributes.Value)
+                uint attributeId = Attributes.Value,
+                uint queueSize = 10)
             {
-                return (await MonitorAsync(nodeId, [attributeId], filter).ConfigureAwait(false))[0];
+                return (await MonitorAsync(nodeId, [attributeId], filter, queueSize).ConfigureAwait(false))[0];
             }
 
             /// <summary>
@@ -1161,7 +1275,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             public async Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
                 NodeId nodeId,
                 uint[] attributeIds,
-                MonitoringFilter? filter = null)
+                MonitoringFilter? filter = null,
+                uint queueSize = 10)
             {
                 CreateMonitoredItemsResponse response = await m_server.CreateMonitoredItemsAsync(
                     m_channel,
@@ -1172,7 +1287,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     {
                         ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
                         MonitoringMode = MonitoringMode.Reporting,
-                        RequestedParameters = Parameters(filter)
+                        RequestedParameters = Parameters(filter, queueSize: queueSize)
                     }).ToArrayOf(),
                     RequestLifetime.None).ConfigureAwait(false);
                 return response.Results;
@@ -1217,7 +1332,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
 
             public async Task<MonitoredItemModifyResult> ModifyItemAsync(
-                uint itemId, MonitoringFilter? filter, double samplingInterval = 50)
+                uint itemId, MonitoringFilter? filter, double samplingInterval = 50, uint queueSize = 10)
             {
                 ModifyMonitoredItemsResponse response = await m_server.ModifyMonitoredItemsAsync(
                     m_channel,
@@ -1228,7 +1343,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         new MonitoredItemModifyRequest
                         {
                             MonitoredItemId = itemId,
-                            RequestedParameters = Parameters(filter, samplingInterval)
+                            RequestedParameters = Parameters(filter, samplingInterval, queueSize)
                         }
                     ],
                     RequestLifetime.None).ConfigureAwait(false);
@@ -1299,12 +1414,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await m_server.CloseSessionAsync(m_channel, Header(), true, RequestLifetime.None).ConfigureAwait(false);
             }
 
-            private static MonitoringParameters Parameters(MonitoringFilter? filter, double samplingInterval = 50)
+            private static MonitoringParameters Parameters(
+                MonitoringFilter? filter, double samplingInterval = 50, uint queueSize = 10)
             {
                 return new MonitoringParameters
                 {
                     SamplingInterval = samplingInterval,
-                    QueueSize = 10,
+                    QueueSize = queueSize,
                     DiscardOldest = true,
                     Filter = filter == null ? default : new ExtensionObject(filter)
                 };
@@ -1342,6 +1458,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
         }
 
+        private static BaseDataVariableState CreateVariable(ISystemContext context, string namespaceUri, double value)
+        {
+            return new BaseDataVariableState(null)
+            {
+                NodeId = NodeId.Create("Variable", namespaceUri, context.NamespaceUris),
+                BrowseName = QualifiedName.From("Variable"),
+                DisplayName = LocalizedText.From("Variable"),
+                TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                DataType = DataTypeIds.Double,
+                ValueRank = ValueRanks.Scalar,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead,
+                Value = Variant.From(value)
+            };
+        }
+
         /// <summary>
         /// A fluent node manager with one variable that can be replaced at runtime.
         /// </summary>
@@ -1371,21 +1503,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 base.DefineAddressSpace(definition);
                 definition
-                    .AddNodes(context =>
-                    [
-                        new BaseDataVariableState(null)
-                        {
-                            NodeId = NodeId.Create("Variable", ReloadNamespaceUri, context.NamespaceUris),
-                            BrowseName = QualifiedName.From("Variable"),
-                            DisplayName = LocalizedText.From("Variable"),
-                            TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
-                            DataType = DataTypeIds.Double,
-                            ValueRank = ValueRanks.Scalar,
-                            AccessLevel = AccessLevels.CurrentRead,
-                            UserAccessLevel = AccessLevels.CurrentRead,
-                            Value = Variant.From(m_initialValue)
-                        }
-                    ])
+                    .AddNodes(context => [CreateVariable(context, ReloadNamespaceUri, m_initialValue)])
                     .ValidateMonitoringFilter((_, _, _, filter, _) => filter.IsNull
                         ? new ValueTask<StatusCode>(StatusCodes.Good)
                         : m_validateFilter());

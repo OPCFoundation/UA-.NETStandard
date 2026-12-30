@@ -37,10 +37,15 @@ namespace Opc.Ua.Server
     /// </para>
     /// <para>
     /// Everything else is opt-in: <see cref="IWritableNodeProvider"/>,
-    /// <see cref="ICallableNodeProvider"/>, <see cref="IMonitoringNodeProvider"/> and
-    /// <see cref="IExternalReferenceTarget"/>. The host samples the monitored items of a provider
-    /// that does not monitor its nodes itself, and answers an operation for any other capability
-    /// the provider does not implement (<c>Bad_NotWritable</c>, <c>Bad_NotImplemented</c>).
+    /// <see cref="ICallableNodeProvider"/> and <see cref="IExternalReferenceTarget"/>. An
+    /// operation for a capability the provider does not implement is answered by the host
+    /// (<c>Bad_NotWritable</c>, <c>Bad_NotImplemented</c>) and never reaches it.
+    /// </para>
+    /// <para>
+    /// The host owns the data change monitored items on the provider's nodes: it samples them with
+    /// <see cref="ReadAsync"/> at the rates of the server, applies deadbands, restores the items of
+    /// durable subscriptions after a restart and keeps the items when the provider is replaced at
+    /// runtime.
     /// </para>
     /// <para>
     /// The read and write members receive the routed operation slices of the request
@@ -99,23 +104,40 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The host enforces what the metadata says, so an attribute that is not set denies the
-        /// access: <see cref="NodeMetadata.AccessLevel"/> for the Value of a Variable,
-        /// <see cref="NodeMetadata.WriteMask"/> for writes of other attributes and
-        /// <see cref="NodeMetadata.Executable"/> for a Method. The default permissions the
-        /// namespace configures in the server apply to a node without permissions of its own;
-        /// the provider does not have to set them.
+        /// The metadata describes the node and, for a user, also what that user may do of it:
+        /// </para>
+        /// <list type="table">
+        /// <listheader>
+        /// <term>The node</term>
+        /// <description>The user of the <paramref name="context"/></description>
+        /// </listheader>
+        /// <item>
+        /// <term><see cref="NodeMetadata.AccessLevel"/>, for the Value of a Variable</term>
+        /// <description><see cref="NodeMetadata.UserAccessLevel"/></description>
+        /// </item>
+        /// <item>
+        /// <term><see cref="NodeMetadata.WriteMask"/>, for writes of other attributes</term>
+        /// <description><see cref="NodeMetadata.UserWriteMask"/></description>
+        /// </item>
+        /// <item>
+        /// <term><see cref="NodeMetadata.Executable"/>, for a Method</term>
+        /// <description><see cref="NodeMetadata.UserExecutable"/></description>
+        /// </item>
+        /// <item>
+        /// <term><see cref="NodeMetadata.RolePermissions"/></term>
+        /// <description><see cref="NodeMetadata.UserRolePermissions"/></description>
+        /// </item>
+        /// </list>
+        /// <para>
+        /// The host enforces both. An attribute of the node that is not set denies the access, except
+        /// the RolePermissions. One of the user that is not set does not limit the user any further, so
+        /// a provider that does not distinguish users leaves the second column out. The client gets
+        /// <c>Bad_UserAccessDenied</c> when the node allows the access and the user may not have it, and
+        /// for example <c>Bad_NotReadable</c> when the node does not allow it to anybody.
         /// </para>
         /// <para>
-        /// These three attributes can depend on the user: with a <paramref name="context"/> they
-        /// are the UserAccessLevel, UserWriteMask and UserExecutable of its user, and with a null
-        /// context those of the node. A provider that does not distinguish users returns the same
-        /// for both. The host asks for both, for the node last, and an access needs both: it answers
-        /// <c>Bad_UserAccessDenied</c> when only the user is denied. The same holds for the
-        /// <see cref="NodeMetadata.RolePermissions"/> and the <see cref="NodeMetadata.AccessRestrictions"/>:
-        /// a role has a permission only when both grant it, and the restrictions of both apply. A node
-        /// whose metadata for a null context has no role permissions, nor its namespace, does not limit
-        /// those for the user.
+        /// The default permissions the namespace configures in the server apply to a node without
+        /// permissions of its own; the provider does not have to set them.
         /// </para>
         /// <para>
         /// Set <see cref="NodeMetadata.AccessRestrictions"/> only when the node has restrictions of
@@ -126,6 +148,11 @@ namespace Opc.Ua.Server
         /// in a cache.
         /// </para>
         /// </remarks>
+        /// <param name="context">
+        /// The context of the user the operation runs for, or null when the server asks for itself.
+        /// </param>
+        /// <param name="handle">The handle of the node.</param>
+        /// <param name="cancellationToken">Cancels the lookup.</param>
         ValueTask<NodeMetadata?> GetMetadataAsync(
             OperationContext? context,
             NodeHandle handle,
@@ -157,8 +184,7 @@ namespace Opc.Ua.Server
         /// MinimumSamplingInterval or IsAbstract, are the provider's to answer.
         /// </para>
         /// <para>
-        /// The host also reads the values of monitored items here, unless the provider monitors its
-        /// nodes itself (<see cref="IMonitoringNodeProvider"/>). It reads the MinimumSamplingInterval
+        /// The host also reads the values of monitored items here. It reads the MinimumSamplingInterval
         /// for itself, with a context that has no Session and no user
         /// (<see cref="OperationContext.IsServerInitiated"/>).
         /// </para>
@@ -217,176 +243,6 @@ namespace Opc.Ua.Server
             OperationContext context,
             ReadOnlyMemory<CallOperation> operations,
             CancellationToken cancellationToken);
-    }
-
-    /// <summary>
-    /// A raw provider that creates the data change monitored items on its nodes itself.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Most providers do not need this. Without it the host owns the items: it samples the nodes
-    /// with <see cref="INodeProvider.ReadAsync"/> at the rates of the server, applies deadbands,
-    /// restores the items of durable subscriptions after a restart and keeps the items when the
-    /// provider is replaced at runtime. Implement it for a backend that pushes its changes or that
-    /// has to see the parameters of every item, for example to forward them to another server.
-    /// </para>
-    /// <para>
-    /// The provider creates its items with the <see cref="IProviderMonitoredItemFactory"/> of the
-    /// request and reports values with <see cref="ISampledDataChangeMonitoredItem"/>, from the
-    /// moment an item exists. The host checks the permissions and the AccessLevel for the current
-    /// user of the subscription before it queues a value. A denied item reports the status only:
-    /// an item on a Variable that is not readable is created and reports <c>Bad_NotReadable</c>
-    /// (OPC 10000-4 5.13.2.1). The result of an operation has to be the item the factory created
-    /// for it. The host refuses any other one with <c>Bad_NotSupported</c> and has the provider
-    /// delete the items of the request that are not a result, except items that belong to another
-    /// request.
-    /// </para>
-    /// <para>
-    /// The values reach the client as the provider reports them, except those of the
-    /// UserRolePermissions, UserAccessLevel, UserExecutable and UserWriteMask. These depend on the
-    /// user, whom the provider does not know when it reports a value, so for them a report only tells
-    /// that the attribute changed: the host then reads it with
-    /// <see cref="INodeProvider.ReadAsync"/> for the current user of the subscription. The provider
-    /// has to return the new value from there before it reports it. The provider applies the
-    /// <see cref="ISampledDataChangeMonitoredItem.IndexRange"/> and the
-    /// <see cref="ISampledDataChangeMonitoredItem.DataEncoding"/> of each item to its own copy of the
-    /// value before it reports it, for example with
-    /// <see cref="BaseVariableState.ApplyIndexRangeAndDataEncoding"/>, and reports the error of a
-    /// value it cannot transform, such as <c>Bad_IndexRangeNoData</c>, instead of the value.
-    /// </para>
-    /// <para>
-    /// The host checks that the node has the monitored attribute and validates the filters of the
-    /// requests, so the provider only gets valid ones. The user must be allowed to read the EURange
-    /// property for a deadband in percent. A new item applies its filter; the
-    /// <see cref="IProviderMonitoredItemModifier"/> of a request applies a changed one. The items
-    /// refuse <see cref="ISampledDataChangeMonitoredItem.ModifyAttributes"/> with
-    /// <c>Bad_NotSupported</c>, because the host did not validate its parameters. The host answers
-    /// an aggregate with <c>Bad_MonitoredItemFilterUnsupported</c>, because nothing calculates it
-    /// from the values a provider reports.
-    /// </para>
-    /// <para>
-    /// The items cannot leave the provider that created them. The host refuses items of a
-    /// durable subscription with <c>Bad_NotSupported</c>, because they could not be restored
-    /// after a restart. The server refuses to reload or remove the provider at runtime with a
-    /// <see cref="NotSupportedException"/> while clients monitor its nodes.
-    /// </para>
-    /// </remarks>
-    public interface IMonitoringNodeProvider :
-        INodeProvider,
-        IDeleteMonitoredItemsAsyncNodeManager,
-        ISetMonitoringModeAsyncNodeManager,
-        ITransferMonitoredItemsAsyncNodeManager
-    {
-        /// <summary>
-        /// Creates data change monitored items on the provider's nodes.
-        /// </summary>
-        /// <param name="context">The context of the request.</param>
-        /// <param name="items">Creates the items of the request.</param>
-        /// <param name="operations">
-        /// The items to create; set an error on those the provider does not create. The host answers an
-        /// operation the provider reports as Good without an item with <c>Bad_NotSupported</c>.
-        /// </param>
-        /// <param name="cancellationToken">Cancels the request.</param>
-        ValueTask CreateMonitoredItemsAsync(
-            OperationContext context,
-            IProviderMonitoredItemFactory items,
-            ReadOnlyMemory<MonitoredItemCreateOperation> operations,
-            CancellationToken cancellationToken);
-
-        /// <summary>
-        /// Modifies monitored items of the provider.
-        /// </summary>
-        /// <param name="context">The context of the request.</param>
-        /// <param name="items">Modifies the items of the request.</param>
-        /// <param name="operations">
-        /// The items to modify; set an error on those the provider does not modify.
-        /// </param>
-        /// <param name="cancellationToken">Cancels the request.</param>
-        ValueTask ModifyMonitoredItemsAsync(
-            OperationContext context,
-            IProviderMonitoredItemModifier items,
-            ReadOnlyMemory<MonitoredItemModifyOperation> operations,
-            CancellationToken cancellationToken);
-    }
-
-    /// <summary>
-    /// Creates the monitored items of one request for an <see cref="IMonitoringNodeProvider"/>.
-    /// </summary>
-    /// <remarks>
-    /// The items belong to the node manager that hosts the provider, also when several node
-    /// managers share its namespace, and check the access of the subscriber for every value.
-    /// </remarks>
-    public interface IProviderMonitoredItemFactory
-    {
-        /// <summary>
-        /// The subscription the items are created for.
-        /// </summary>
-        uint SubscriptionId { get; }
-
-        /// <summary>
-        /// The publishing interval of the subscription in milliseconds.
-        /// </summary>
-        double PublishingInterval { get; }
-
-        /// <summary>
-        /// The timestamps the client wants; the items apply it.
-        /// </summary>
-        TimestampsToReturn TimestampsToReturn { get; }
-
-        /// <summary>
-        /// Creates the monitored item of an operation and sets it as the result of the operation.
-        /// </summary>
-        /// <remarks>
-        /// The item applies the filter the client requests, which the host validated before.
-        /// </remarks>
-        /// <param name="operation">The operation, which holds the parameters the client requests.</param>
-        /// <param name="samplingInterval">
-        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
-        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
-        /// the node. Sample the source with the SamplingInterval of the returned item.
-        /// </param>
-        /// <param name="queueSize">
-        /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
-        /// </param>
-        /// <returns>The item the provider reports its values to.</returns>
-        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
-        /// <exception cref="InvalidOperationException">The request has completed.</exception>
-        ISampledDataChangeMonitoredItem Create(
-            MonitoredItemCreateOperation operation,
-            double samplingInterval,
-            uint queueSize);
-    }
-
-    /// <summary>
-    /// Modifies the monitored items of one request for an <see cref="IMonitoringNodeProvider"/>.
-    /// </summary>
-    public interface IProviderMonitoredItemModifier
-    {
-        /// <summary>
-        /// The timestamps the client wants; the items apply it.
-        /// </summary>
-        TimestampsToReturn TimestampsToReturn { get; }
-
-        /// <summary>
-        /// Modifies the monitored item of an operation and sets the result of the operation.
-        /// </summary>
-        /// <remarks>
-        /// The item applies the parameters the client requests, with the filter the host validated
-        /// for this operation, in one step. The host answers an operation the provider reports as
-        /// Good without this call with <c>Bad_NotSupported</c>.
-        /// </remarks>
-        /// <param name="operation">The operation, which holds the item and the requested parameters.</param>
-        /// <param name="samplingInterval">
-        /// The sampling interval in milliseconds, or a negative one for the publishing interval. The host
-        /// raises it to the MinSupportedSamplingInterval of the server and the MinimumSamplingInterval of
-        /// the node. Sample the source with the SamplingInterval the item has afterwards.
-        /// </param>
-        /// <param name="queueSize">
-        /// The revised queue size. The host reduces it to the MaxNotificationQueueSize of the server.
-        /// </param>
-        /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
-        /// <exception cref="InvalidOperationException">The request has completed.</exception>
-        void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize);
     }
 
     /// <summary>
@@ -486,8 +342,8 @@ namespace Opc.Ua.Server
         /// <param name="context">The context the host created.</param>
         /// <param name="provider">The provider.</param>
         /// <param name="configuration">
-        /// The configuration of the server, whose limits apply to the monitored items of the provider. A
-        /// node manager factory receives it together with the context.
+        /// The configuration of the server, whose limits apply to the monitored items on the nodes of the
+        /// provider. A node manager factory receives it together with the context.
         /// </param>
         /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
         public static IAsyncNodeManager Host(
@@ -495,20 +351,10 @@ namespace Opc.Ua.Server
             INodeProvider provider,
             ApplicationConfiguration configuration)
         {
-            if (context == null)
-            {
-                throw new ArgumentNullException(nameof(context));
-            }
-            if (configuration == null)
-            {
-                throw new ArgumentNullException(nameof(configuration));
-            }
-            return provider switch
-            {
-                null => throw new ArgumentNullException(nameof(provider)),
-                IMonitoringNodeProvider => new NodeProviderNodeManager(context, provider, configuration),
-                _ => new SampledNodeProviderNodeManager(context, provider, configuration)
-            };
+            return new SampledNodeProviderNodeManager(
+                context ?? throw new ArgumentNullException(nameof(context)),
+                provider ?? throw new ArgumentNullException(nameof(provider)),
+                configuration ?? throw new ArgumentNullException(nameof(configuration)));
         }
 
         private sealed class NodeProviderFactory(

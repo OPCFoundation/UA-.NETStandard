@@ -49,7 +49,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.BeforeRead = () =>
                 {
-                    (forUser ? raw.UserOverlays : raw.Overlays)[SpeedPath] = Revoke(unreadable: true);
+                    raw.Overlays[SpeedPath] = forUser
+                        ? metadata => metadata.UserAccessLevel = AccessLevels.CurrentWrite
+                        : Revoke(unreadable: true);
                     raw.SetValue(SpeedPath, Variant.From(100.0));
                     return default;
                 };
@@ -69,7 +71,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.BeforeRead = null;
                 raw.HandleNode = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
         }
@@ -116,54 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.BeforeRead = null;
                 raw.BeforeMetadata = null;
-                raw.ClearOverlays();
-                raw.SetValue(SpeedPath, Variant.From(42.0));
-            }
-        }
-
-        /// <summary>
-        /// A provider that answers slowly can change the access after its answer for the user, while the host
-        /// asks for the node: with the AccessLevel or with the permissions. The answer for the user is outdated
-        /// then, so the permissions in the one for the node count too.
-        /// </summary>
-        [Test]
-        public async Task AccessThatEndsAfterTheAnswerForTheUserHidesTheSampleAsync([Values] bool unreadable)
-        {
-            DictionaryNodeProvider raw = m_server.RawProvider;
-            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
-            await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
-            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
-            try
-            {
-                raw.BeforeRead = () =>
-                {
-                    raw.BeforeRead = null;
-                    raw.SetValue(SpeedPath, Variant.From(100.0));
-                    int answers = 0;
-                    raw.UserOverlays[SpeedPath] = _ => Interlocked.Increment(ref answers);
-                    raw.BeforeMetadata = async () =>
-                    {
-                        // the permissions of the user, and then what the user may do.
-                        bool isAnswered = Volatile.Read(ref answers) == 2;
-                        await Task.Delay(20).ConfigureAwait(false);
-                        if (isAnswered)
-                        {
-                            raw.Overlays[SpeedPath] = Revoke(unreadable);
-                        }
-                    };
-                    return default;
-                };
-
-                DataValue denied = await client.NextAsync().ConfigureAwait(false);
-
-                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
-                Assert.That(denied.WrappedValue.IsNull, Is.True);
-            }
-            finally
-            {
-                raw.BeforeRead = null;
-                raw.BeforeMetadata = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
         }
@@ -236,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.OnlyReadable = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
         }
@@ -273,7 +228,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.BeforeMetadata = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -323,7 +278,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.HandleNode = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
             }
         }
@@ -363,11 +318,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
                     await SamplingStoppedAsync(raw).ConfigureAwait(false);
                 }
-                if (ofNode)
+                raw.Overlays[SpeedPath] = metadata =>
                 {
-                    raw.UserOverlays[SpeedPath] = AllowAccess;
-                }
-                raw.Overlays[SpeedPath] = DenyAccess;
+                    DenyAccess(metadata);
+                    if (ofNode)
+                    {
+                        AllowUser(metadata);
+                    }
+                };
                 if (enabled)
                 {
                     await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
@@ -383,12 +341,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await Task.Delay(300).ConfigureAwait(false);
                 Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
 
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -428,13 +386,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 raw.BeforeRead = null;
                 raw.BeforeMetadata = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
         /// <summary>
         /// The permissions of the node also count for the samples of an attribute other than the Value, when
-        /// the metadata for the user still grants them.
+        /// the user is still granted them.
         /// </summary>
         [Test]
         public async Task PermissionsOfTheNodeHideTheSampleOfAnotherAttributeAsync()
@@ -445,11 +403,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That((await client.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
             try
             {
-                raw.UserOverlays[SpeedPath] = AllowAccess;
                 raw.Overlays[SpeedPath] = metadata =>
                 {
                     metadata.DisplayName = LocalizedText.From("Hidden");
                     DenyAccess(metadata);
+                    AllowUser(metadata);
                 };
 
                 DataValue denied = await client.NextAsync().ConfigureAwait(false);
@@ -459,7 +417,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -504,7 +462,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.BeforeRead = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -540,7 +498,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.MinimumSamplingIntervals.Clear();
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -764,7 +722,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.BeforeRead = null;
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -795,19 +753,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await ExpectAsync(AccessLevels.CurrentReadOrWrite, names, true).ConfigureAwait(false);
 
                 // the host refuses what the metadata of this user does not allow.
-                raw.UserOverlays[SpeedPath] = metadata =>
+                raw.Overlays[SpeedPath] += metadata =>
                 {
-                    metadata.AccessLevel = AccessLevels.CurrentRead;
-                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                    metadata.UserAccessLevel = AccessLevels.CurrentRead;
+                    metadata.UserWriteMask = AttributeWriteMask.DisplayName;
                 };
-                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                raw.Overlays["Tools.Echo"] += metadata => metadata.UserExecutable = false;
                 await ExpectAsync(AccessLevels.CurrentRead, AttributeWriteMask.DisplayName, false)
                     .ConfigureAwait(false);
             }
             finally
             {
                 raw.OwnAttributes.Clear();
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
 
             void Answer(byte access, AttributeWriteMask mask, bool executable)
@@ -878,9 +836,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri);
                     provider.Overlays[SpeedPath] = metadata =>
+                    {
                         metadata.RolePermissions = ofNamespace || ofUser ? [] : nodeRoles;
-                    provider.UserOverlays[SpeedPath] = metadata =>
                         metadata.UserRolePermissions = !isAnswered ? claimed : ofUser && !ofNamespace ? nodeRoles : [];
+                    };
                     if (isAnswered)
                     {
                         provider.OwnAttributes[Attributes.UserRolePermissions] = Variant.FromStructure(claimed);
@@ -927,8 +886,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// A user is not told about a permission that the node itself does not grant, although the metadata for
-        /// the user does.
+        /// A user is not told about a permission that the node itself does not grant, although the user is
+        /// granted it.
         /// </summary>
         [Test]
         public async Task UserRolePermissionsAreLimitedToThoseOfTheNodeAsync([Values] bool isAnswered)
@@ -943,11 +902,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ];
             DictionaryNodeProvider raw = m_server.RawProvider;
             var claimed = new NodeMetadata(null, raw.Id(SpeedPath));
-            AllowAccess(claimed);
+            AllowUser(claimed);
             try
             {
-                raw.Overlays[SpeedPath] = metadata => metadata.RolePermissions = granted;
-                raw.UserOverlays[SpeedPath] = AllowAccess;
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.RolePermissions = granted;
+                    AllowUser(metadata);
+                };
                 if (isAnswered)
                 {
                     raw.OwnAttributes[Attributes.UserRolePermissions] =
@@ -963,7 +925,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 raw.OwnAttributes.Clear();
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -1004,7 +966,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 raw.ForgetReferences(LevelPath, ReferenceTypeIds.HasProperty);
                 raw.Refer(LevelPath, ReferenceTypeIds.HasProperty, raw.Id(LevelRangePath));
             }

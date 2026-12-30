@@ -17,16 +17,15 @@ namespace Opc.Ua.Server
     /// TranslateBrowsePath from <see cref="INodeProvider.GetReferencesAsync"/>.
     /// </summary>
     /// <remarks>
-    /// This host passes the monitored items on to an <see cref="IMonitoringNodeProvider"/>;
-    /// <see cref="SampledNodeProviderNodeManager"/> samples the nodes of every other provider.
+    /// <see cref="SampledNodeProviderNodeManager"/> adds the monitored items.
     /// </remarks>
-    internal class NodeProviderNodeManager :
+    internal abstract class NodeProviderNodeManager :
         IAsyncNodeManager,
         IAsyncDisposable,
         INodeManagerOverrideBrowseCapability,
         INodeManagerReloadParticipant
     {
-        public NodeProviderNodeManager(
+        protected NodeProviderNodeManager(
             INodeProviderContext context,
             INodeProvider provider,
             ApplicationConfiguration? configuration)
@@ -319,9 +318,8 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         /// <remarks>
         /// The provider describes the node; the default permissions of the namespace come from
-        /// the server. The role permissions and the access restrictions are limited to what the node
-        /// itself allows, so every service that checks them counts both. Metadata or defaults that
-        /// cannot be read fail the operation instead of being skipped.
+        /// the server. Metadata or defaults that cannot be read fail the operation instead of being
+        /// skipped.
         /// </remarks>
         /// <exception cref="ServiceResultException">
         /// The metadata of the node or the defaults of the namespace cannot be read.
@@ -332,10 +330,10 @@ namespace Opc.Ua.Server
             BrowseResultMask resultMask,
             CancellationToken cancellationToken = default)
         {
-            (ServiceResult error, _, _, NodeMetadata? limited) = await GetLimitedMetadataAsync(
+            (ServiceResult error, NodeMetadata? metadata) = await GetEffectiveMetadataAsync(
                 context, targetHandle, cancellationToken).ConfigureAwait(false);
-            return limited != null || error.StatusCode == StatusCodes.BadNodeIdUnknown
-                ? limited
+            return metadata != null || error.StatusCode == StatusCodes.BadNodeIdUnknown
+                ? metadata
                 : throw new ServiceResultException(error);
         }
 
@@ -488,8 +486,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Answers the read of an attribute that the provider left unanswered with the metadata of the node,
-        /// and limits what it answered for an attribute of the user.
+        /// Answers the read of an attribute that the provider left unanswered with the metadata of the node.
+        /// An attribute of the user is limited to what the host enforces, also when the provider answered it,
+        /// so a client is not told about an access the host refuses.
         /// </summary>
         private async ValueTask CompleteFromMetadataAsync(
             OperationContext context,
@@ -497,60 +496,46 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             uint attributeId = operation.Request.AttributeId;
-            bool ofUser = attributeId is
-                Attributes.UserAccessLevel or
-                Attributes.UserWriteMask or
-                Attributes.UserExecutable or
-                Attributes.UserRolePermissions;
-            if (!ReferenceEquals(operation.Error, s_unanswered))
+            bool ofUser = MonitoredReadAuthorization.DependsOnUser(attributeId);
+            bool isUnanswered = ReferenceEquals(operation.Error, s_unanswered);
+            if (!isUnanswered &&
+                (!ofUser || ServiceResult.IsBad(operation.Error) || StatusCode.IsBad(operation.Result.StatusCode)))
             {
-                if (ofUser &&
-                    !ServiceResult.IsBad(operation.Error) &&
-                    !StatusCode.IsBad(operation.Result.StatusCode))
-                {
-                    await LimitToNodeAsync(context, operation, cancellationToken).ConfigureAwait(false);
-                }
                 return;
             }
-            // these tell what the node allows; the user has attributes of its own.
-            bool ofNode = attributeId is
-                Attributes.AccessLevel or
-                Attributes.AccessLevelEx or
-                Attributes.WriteMask or
-                Attributes.Executable;
-            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
-                ofNode ? null : context, operation.Handle, cancellationToken).ConfigureAwait(false);
-            NodeMetadata? node = metadata;
-            if (metadata != null && ofUser)
-            {
-                // the user never gets more than the node allows.
-                (error, node) = await GetProviderMetadataAsync(
-                    null, operation.Handle, cancellationToken).ConfigureAwait(false);
-            }
-            if (metadata == null || node == null)
+            // the defaults of the namespace limit the permissions of the user too.
+            (ServiceResult? error, NodeMetadata? metadata) = attributeId == Attributes.UserRolePermissions
+                ? await GetEffectiveMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false)
+                : await GetProviderMetadataAsync(context, operation.Handle, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
             {
                 operation.SetError(error);
+                return;
             }
-            else if (TryGetAttribute(metadata, node, attributeId, out Variant value))
+            DataValue result = operation.Result;
+            if (!isUnanswered)
             {
-                if (attributeId == Attributes.UserRolePermissions)
-                {
-                    (error, value) = await LimitRolePermissionsAsync(
-                        context, operation.Handle, value, cancellationToken).ConfigureAwait(false);
-                    if (ServiceResult.IsBad(error))
-                    {
-                        operation.SetError(error);
-                        return;
-                    }
-                }
-                operation.SetResult(await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                error = operation.Error;
+            }
+            else if (TryGetAttribute(metadata, attributeId, out Variant value))
+            {
+                result = new DataValue(value, StatusCodes.Good, DateTimeUtc.MinValue, DateTimeUtc.Now);
+            }
+            else
+            {
+                return;
+            }
+            if (ofUser)
+            {
+                result = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
                     this,
                     context,
                     metadata.NodeId,
                     attributeId,
-                    new DataValue(value, StatusCodes.Good, DateTimeUtc.MinValue, DateTimeUtc.Now),
-                    cancellationToken).ConfigureAwait(false));
+                    result.WithWrappedValue(LimitToMetadata(context, metadata, attributeId, result.WrappedValue)),
+                    cancellationToken).ConfigureAwait(false);
             }
+            operation.SetResult(result, error);
         }
 
         /// <summary>
@@ -584,90 +569,29 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Limits what the provider says the user may do to what the metadata of the node allows, both
-        /// that of the node itself and that the user gets, so a client is not told about an access the
-        /// host refuses.
+        /// Limits the value of an attribute of the user to what the metadata allows the node and the user. The
+        /// UserRolePermissions are limited to the roles of the user and to the permissions the host enforces.
         /// </summary>
-        private async ValueTask LimitToNodeAsync(
+        private Variant LimitToMetadata(
             OperationContext context,
-            ReadOperation operation,
-            CancellationToken cancellationToken)
+            NodeMetadata metadata,
+            uint attributeId,
+            Variant value)
         {
-            uint attributeId = operation.Request.AttributeId;
-            DataValue result = operation.Result;
-            Variant value = result.WrappedValue;
-            if (attributeId == Attributes.UserRolePermissions)
+            return attributeId switch
             {
-                (ServiceResult refused, value) = await LimitRolePermissionsAsync(
-                    context, operation.Handle, value, cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsBad(refused))
-                {
-                    operation.SetError(refused);
-                }
-                else
-                {
-                    operation.SetResult(result.WithWrappedValue(value), operation.Error);
-                }
-                return;
-            }
-            (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
-                context, operation.Handle, cancellationToken).ConfigureAwait(false);
-            NodeMetadata? node = null;
-            if (metadata != null)
-            {
-                (error, node) = await GetProviderMetadataAsync(
-                    null, operation.Handle, cancellationToken).ConfigureAwait(false);
-            }
-            if (metadata == null || node == null)
-            {
-                operation.SetError(error);
-                return;
-            }
-            Variant limited = attributeId switch
-            {
-                Attributes.UserAccessLevel when value.TryGetValue(out byte access) =>
-                    Variant.From((byte)(access & metadata.AccessLevel & node.AccessLevel)),
-                Attributes.UserWriteMask when value.TryGetValue(out uint mask) =>
-                    Variant.From(mask & (uint)(metadata.WriteMask & node.WriteMask)),
-                Attributes.UserExecutable when value.TryGetValue(out bool executable) =>
-                    Variant.From(executable && metadata.Executable && node.Executable),
+                Attributes.UserAccessLevel when value.TryGetValue(out byte access) => Variant.From(
+                    (byte)(access & metadata.AccessLevel & (metadata.UserAccessLevel ?? metadata.AccessLevel))),
+                Attributes.UserWriteMask when value.TryGetValue(out uint mask) => Variant.From(
+                    mask & (uint)(metadata.WriteMask & (metadata.UserWriteMask ?? metadata.WriteMask))),
+                Attributes.UserExecutable when value.TryGetValue(out bool executable) => Variant.From(
+                    executable && metadata.Executable && metadata.UserExecutable != false),
+                Attributes.UserRolePermissions when value.TryGetStructure(
+                    out ArrayOf<RolePermissionType> reported) => Variant.FromStructure(
+                        NodeManagerRequestValidation.LimitUserRolePermissions(
+                            Server, context.UserIdentity, metadata, reported)),
                 _ => value
             };
-            operation.SetResult(
-                await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this,
-                    context,
-                    node.NodeId,
-                    attributeId,
-                    result.WithWrappedValue(limited),
-                    cancellationToken).ConfigureAwait(false),
-                operation.Error);
-        }
-
-        /// <summary>
-        /// Limits the UserRolePermissions of a node to the roles of the user and to the permissions the
-        /// host enforces: those in the metadata the user gets and in that of the node itself, and the
-        /// defaults of the namespace for the ones they do not have.
-        /// </summary>
-        private async ValueTask<(ServiceResult Error, Variant Value)> LimitRolePermissionsAsync(
-            OperationContext context,
-            NodeHandle? handle,
-            Variant value,
-            CancellationToken cancellationToken)
-        {
-            if (!value.TryGetStructure(out ArrayOf<RolePermissionType> reported))
-            {
-                return (ServiceResult.Good, value);
-            }
-            (ServiceResult error, _, _, NodeMetadata? limited) = await GetLimitedMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
-            return limited == null
-                ? (error, Variant.Null)
-                : (
-                    ServiceResult.Good,
-                    Variant.FromStructure(
-                        NodeManagerRequestValidation.LimitUserRolePermissions(
-                            Server, context.UserIdentity, limited, reported)));
         }
 
         /// <inheritdoc/>
@@ -1104,12 +1028,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        /// <remarks>
-        /// The provider reports the values of its items at any time, so it creates them with a
-        /// factory of the host, which binds a check of the subscriber's current access to each. An
-        /// item whose attribute or filter is not valid for the node does not reach the provider.
-        /// </remarks>
-        public virtual async ValueTask CreateMonitoredItemsAsync(
+        public abstract ValueTask CreateMonitoredItemsAsync(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
@@ -1117,172 +1036,7 @@ namespace Opc.Ua.Server
             ReadOnlyMemory<MonitoredItemCreateOperation> operations,
             bool createDurable,
             MonitoredItemIdFactory monitoredItemIdFactory,
-            CancellationToken cancellationToken = default)
-        {
-            // a restart could not restore a durable item: the provider has no way to adopt it.
-            if (createDurable || m_provider is not IMonitoringNodeProvider monitoring)
-            {
-                foreach (MonitoredItemCreateOperation operation in operations.Span)
-                {
-                    operation.SetError(StatusCodes.BadNotSupported);
-                }
-                return;
-            }
-            var items = new MonitoredItemFactory(
-                this, context, subscriptionId, publishingInterval, timestampsToReturn, monitoredItemIdFactory);
-            var allowed = new List<(
-                MonitoredItemCreateOperation Operation,
-                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
-            for (int ii = 0; ii < operations.Length; ii++)
-            {
-                MonitoredItemCreateOperation operation = operations.Span[ii];
-                MonitoredItemCreateRequest request = operation.Request;
-                (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
-                    context, operation.Handle, request.ItemToMonitor.AttributeId, cancellationToken)
-                    .ConfigureAwait(false);
-                AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter = null;
-                if (metadata != null && !request.RequestedParameters.Filter.IsNull)
-                {
-                    filter = await ValidateFilterAsync(
-                        context,
-                        operation.Handle!,
-                        metadata,
-                        request.ItemToMonitor.AttributeId,
-                        request.RequestedParameters.Filter,
-                        isRouted: true,
-                        cancellationToken).ConfigureAwait(false);
-                    error = filter.StatusCode;
-                }
-                if (ServiceResult.IsBad(error))
-                {
-                    operation.SetError(error);
-                    continue;
-                }
-                allowed.Add((operation, filter));
-            }
-            if (allowed.Count == 0)
-            {
-                return;
-            }
-            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                allowed.ConvertAll(entry =>
-                    (entry.Operation.Handle!, entry.Operation.Request.ItemToMonitor.AttributeId)),
-                cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < allowed.Count; ii++)
-            {
-                (MonitoredItemCreateOperation operation,
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
-                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
-            }
-            if (allowed.Count < operations.Length)
-            {
-                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
-            }
-            try
-            {
-                await monitoring
-                    .CreateMonitoredItemsAsync(context, items, operations, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                // also when the provider failed: the items it created before stay valid.
-                await CompleteCreationAsync(context, monitoring, items, operations).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Reports the status of the items the subscriber has no access to. Only the item the factory
-        /// created for an operation is bound to its node, filter and subscription, so any other one is
-        /// refused, and so is a good result without an item. The items of the request that are no result
-        /// are deleted.
-        /// </summary>
-        private async ValueTask CompleteCreationAsync(
-            OperationContext context,
-            IMonitoringNodeProvider monitoring,
-            MonitoredItemFactory factory,
-            ReadOnlyMemory<MonitoredItemCreateOperation> operations)
-        {
-            Dictionary<DataChangeMonitoredItem, int> created = factory.Complete();
-            var refused = new List<IMonitoredItem>();
-            for (int ii = 0; ii < operations.Length; ii++)
-            {
-                MonitoredItemCreateOperation operation = operations.Span[ii];
-                if (operation.MonitoredItem is not { } item)
-                {
-                    if (!ServiceResult.IsBad(operation.Error))
-                    {
-                        // the client would wait for the values of an item that does not exist.
-                        operation.SetError(CreateItemNotCreatedError());
-                    }
-                    continue;
-                }
-                var native = item as DataChangeMonitoredItem;
-                if (native != null && created.TryGetValue(native, out int index) && index == operation.Index)
-                {
-                    if (ServiceResult.IsBad(operation.Error))
-                    {
-                        // the subscription does not take the item over.
-                        operation.SetResult(null!, operation.Error);
-                        continue;
-                    }
-                    created.Remove(native);
-                    native.ReportDeniedAccess();
-                    continue;
-                }
-                operation.SetResult(null!, CreateItemNotCreatedError());
-
-                // an item of another request or subscription stays as it is.
-                if (native is not { ChecksDeliveries: true } &&
-                    item.SubscriptionCallback == null &&
-                    !refused.Contains(item))
-                {
-                    refused.Add(item);
-                }
-            }
-            refused.AddRange(created.Keys);
-            if (refused.Count == 0)
-            {
-                return;
-            }
-            IMonitoredItem[] items = [.. refused];
-            var batch = new OperationBatch<IMonitoredItem, bool>(
-                items.ToArrayOf(), null, null, null, new ServiceResult[items.Length], null, items);
-            var deletes = new MonitoredItemOperation[items.Length];
-            for (int ii = 0; ii < deletes.Length; ii++)
-            {
-                deletes[ii] = new MonitoredItemOperation(batch, ii);
-            }
-            try
-            {
-                await monitoring
-                    .DeleteMonitoredItemsAsync(context, deletes, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                m_logger.RefusedMonitoredItemCleanupFailed(exception);
-            }
-            // no subscription owns these items, so nobody else disposes them.
-            foreach (IMonitoredItem item in items)
-            {
-                try
-                {
-                    item.Dispose();
-                }
-                catch (Exception exception) when (exception is not OutOfMemoryException)
-                {
-                    m_logger.RefusedMonitoredItemCleanupFailed(exception);
-                }
-            }
-
-            static ServiceResult CreateItemNotCreatedError()
-            {
-                return ServiceResult.Create(
-                    StatusCodes.BadNotSupported,
-                    "A provider has to create its monitored items with the factory of the request.");
-            }
-        }
+            CancellationToken cancellationToken = default);
 
         /// <summary>
         /// The metadata of a node to monitor, or the error that refuses the item.
@@ -1369,7 +1123,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The sampling interval of an item: what the provider chose, but no less than the server and
+        /// The sampling interval of an item: what the client requests, but no less than the server and
         /// the node support, as for the items of every other node manager.
         /// </summary>
         protected double ReviseSamplingInterval(double samplingInterval, double publishingInterval, double minimumInterval)
@@ -1603,9 +1357,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks the role permissions and the access restrictions the provider currently tells for a node,
-        /// for the user and for the node itself, and the defaults of its namespace. The node may not be
-        /// published yet, so the server cannot look them up.
+        /// Checks the role permissions and the access restrictions the provider currently tells for a node, and
+        /// the defaults of its namespace. The node may not be published yet, so the server cannot look them up.
         /// </summary>
         /// <param name="context">The context of the user.</param>
         /// <param name="handle">The handle of the node.</param>
@@ -1619,9 +1372,9 @@ namespace Opc.Ua.Server
             bool checksRestrictions,
             CancellationToken cancellationToken)
         {
-            (ServiceResult error, _, _, NodeMetadata? limited) = await GetLimitedMetadataAsync(
+            (ServiceResult error, NodeMetadata? metadata) = await GetEffectiveMetadataAsync(
                 context, handle, cancellationToken).ConfigureAwait(false);
-            return limited == null ? error : ValidatePermissions(context, limited, permission, checksRestrictions);
+            return metadata == null ? error : ValidatePermissions(context, metadata, permission, checksRestrictions);
         }
 
         /// <summary>
@@ -1667,9 +1420,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// What a subscriber may currently see of a monitored attribute.
+        /// </summary>
+        /// <param name="Status">Whether the subscriber may read the attribute.</param>
+        /// <param name="Value">
+        /// What the subscriber reads, for an attribute whose value depends on the user.
+        /// </param>
+        protected readonly record struct DeliveryAccess(ServiceResult Status, DataValue Value = default);
+
+        /// <summary>
         /// What the subscriber may currently see of the attribute a monitored item reports, as a
-        /// Read of the subscriber would. An attribute whose value depends on the user is read: the
-        /// provider reports it without knowing who the subscriber is by now.
+        /// Read of the subscriber would. An attribute whose value depends on the user is read again:
+        /// the subscriber can have changed.
         /// </summary>
         protected async ValueTask<DeliveryAccess> CheckDeliveryAsync(
             OperationContext context,
@@ -1678,17 +1440,18 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             uint attributeId = itemToMonitor.AttributeId;
+            if (attributeId == Attributes.Value)
+            {
+                // one answer of the provider tells the permissions and the AccessLevel.
+                return new DeliveryAccess(await ValidateReadAccessAsync(
+                    context, handle, attributeId, cancellationToken).ConfigureAwait(false));
+            }
             PermissionType permission = MonitoredReadAuthorization.PermissionFor(attributeId);
             ServiceResult result = await ValidateRolePermissionsAsync(
                 context, handle.NodeId, permission, cancellationToken).ConfigureAwait(false);
-            if (ServiceResult.IsBad(result))
+            if (ServiceResult.IsBad(result) || !MonitoredReadAuthorization.DependsOnUser(attributeId))
             {
                 return new DeliveryAccess(result);
-            }
-            if (!MonitoredReadAuthorization.DependsOnUser(attributeId))
-            {
-                return new DeliveryAccess(await ValidateReadAccessAsync(
-                    context, handle, attributeId, cancellationToken).ConfigureAwait(false));
             }
 
             var values = new DataValue[1];
@@ -1704,7 +1467,7 @@ namespace Opc.Ua.Server
             }
 
             // the provider can change the access to the node while it reads the attribute.
-            (result, _, _) = await GetPermittedMetadataAsync(
+            (result, _) = await GetPermittedMetadataAsync(
                 context, handle, attributeId, permission, cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(result))
             {
@@ -1737,52 +1500,46 @@ namespace Opc.Ua.Server
         /// <param name="permission">The permission the access needs.</param>
         /// <param name="cancellationToken">Cancels the check.</param>
         /// <returns>The metadata, or the error when it is missing or does not allow the access.</returns>
-        private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetPermittedMetadataAsync(
+        private async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> GetPermittedMetadataAsync(
             OperationContext context,
             NodeHandle handle,
             uint attributeId,
             PermissionType permission,
             CancellationToken cancellationToken)
         {
-            (ServiceResult result, NodeMetadata? node, NodeMetadata? user, NodeMetadata? limited) =
-                await GetLimitedMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
-            if (node == null || limited == null)
+            (ServiceResult result, NodeMetadata? metadata) = await GetEffectiveMetadataAsync(
+                context, handle, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
             {
-                return (result, null, null);
+                return (result, null);
             }
-            if (!Attributes.IsValid(node.NodeClass, attributeId))
+            if (!Attributes.IsValid(metadata.NodeClass, attributeId))
             {
-                return (StatusCodes.BadAttributeIdInvalid, null, null);
+                return (StatusCodes.BadAttributeIdInvalid, null);
             }
-            result = ValidatePermissions(context, limited, permission);
-            return ServiceResult.IsBad(result) ? (result, null, null) : (ServiceResult.Good, node, user);
+            result = ValidatePermissions(context, metadata, permission);
+            return ServiceResult.IsBad(result) ? (result, null) : (ServiceResult.Good, metadata);
         }
 
         /// <summary>
-        /// What the provider currently tells about a node, also as one metadata: that of the user, whose role
-        /// permissions and access restrictions, or the defaults of its namespace, are limited to what the node
-        /// itself allows.
+        /// The metadata of a node with the default permissions of its namespace.
         /// </summary>
         /// <remarks>
         /// The defaults are read first, because that can take time while the provider changes the access. They
         /// are read again when they have changed since then.
         /// </remarks>
-        /// <param name="context">The context of the user, or null for the metadata of the node itself.</param>
+        /// <param name="context">The context of the user, or null when the server asks for itself.</param>
         /// <param name="handle">The handle of the node.</param>
         /// <param name="cancellationToken">Cancels the lookups.</param>
-        /// <returns>The metadata, or the error when some of it is missing.</returns>
-        private async ValueTask<(
-            ServiceResult Error,
-            NodeMetadata? Node,
-            NodeMetadata? User,
-            NodeMetadata? Limited)> GetLimitedMetadataAsync(
+        /// <returns>The metadata, or the error when it or the defaults cannot be read.</returns>
+        private async ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> GetEffectiveMetadataAsync(
             OperationContext? context,
             NodeHandle? handle,
             CancellationToken cancellationToken)
         {
             if (handle == null)
             {
-                return (StatusCodes.BadNodeIdUnknown, null, null, null);
+                return (StatusCodes.BadNodeIdUnknown, null);
             }
             NodeId nodeId = handle.NodeId;
             for (int attempt = 0; attempt < kMaxPermissionReadAttempts; attempt++)
@@ -1796,186 +1553,59 @@ namespace Opc.Ua.Server
                 catch (ServiceResultException exception)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    return (new ServiceResult(exception), null, null, null);
+                    return (new ServiceResult(exception), null);
                 }
-                // every node has a NodeId.
-                (ServiceResult error, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
-                    context, handle, Attributes.NodeId, cancellationToken).ConfigureAwait(false);
-                if (node == null || user == null)
+                (ServiceResult error, NodeMetadata? metadata) = await GetProviderMetadataAsync(
+                    context, handle, cancellationToken).ConfigureAwait(false);
+                if (metadata == null)
                 {
-                    return (error, null, null, null);
+                    return (error, null);
                 }
                 // a handle does not have to name the node as its metadata does.
-                bool isSameNamespace = user.NodeId.NamespaceIndex == nodeId.NamespaceIndex;
-                nodeId = user.NodeId;
-                if (!isSameNamespace || defaults.Generation != NamespaceDefaultPermissionReader.Generation)
+                bool isSameNamespace = metadata.NodeId.NamespaceIndex == nodeId.NamespaceIndex;
+                nodeId = metadata.NodeId;
+                if (isSameNamespace && defaults.Generation == NamespaceDefaultPermissionReader.Generation)
                 {
-                    continue;
+                    return (ServiceResult.Good, metadata.WithNamespaceDefaults(defaults));
                 }
-                NodeMetadata limited = user.WithNamespaceDefaults(defaults);
-                if (!ReferenceEquals(node, user))
-                {
-                    limited = limited.LimitedTo(
-                        node.WithNamespaceDefaults(defaults),
-                        nodeId.NamespaceIndex != 0
-                            ? NodeManagerRequestValidation.GetNamespaceDefaultRolePermissions(Server)
-                            : default);
-                }
-                return (ServiceResult.Good, node, user, limited);
             }
-            return (StatusCodes.BadInvalidState, null, null, null);
+            return (StatusCodes.BadInvalidState, null);
         }
 
         /// <inheritdoc/>
-        /// <remarks>
-        /// A modification whose filter is not valid for the node does not reach the provider. The
-        /// provider applies the others with a modifier of the host, which keeps the validated filter
-        /// and its EURange with their operation.
-        /// </remarks>
-        public virtual async ValueTask ModifyMonitoredItemsAsync(
+        public abstract ValueTask ModifyMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
             ReadOnlyMemory<MonitoredItemModifyOperation> operations,
-            CancellationToken cancellationToken = default)
-        {
-            if (m_provider is not IMonitoringNodeProvider monitoring)
-            {
-                return;
-            }
-            var items = new MonitoredItemModifier(this, context, timestampsToReturn);
-            var allowed = new List<(
-                MonitoredItemModifyOperation Operation,
-                AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>(operations.Length);
-            for (int ii = 0; ii < operations.Length; ii++)
-            {
-                MonitoredItemModifyOperation operation = operations.Span[ii];
-                (ServiceResult error, AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) =
-                    operation.MonitoredItem is DataChangeMonitoredItem { ChecksDeliveries: true } item
-                        ? await ValidateModificationAsync(
-                            context, item, operation.Request.RequestedParameters.Filter, cancellationToken)
-                            .ConfigureAwait(false)
-                        : (new ServiceResult(StatusCodes.BadMonitoredItemIdInvalid), null);
-                if (ServiceResult.IsBad(error))
-                {
-                    operation.SetError(error);
-                    continue;
-                }
-                allowed.Add((operation, filter));
-            }
-            if (allowed.Count == 0)
-            {
-                return;
-            }
-            double[] minimumIntervals = await GetMinimumSamplingIntervalsAsync(
-                allowed.ConvertAll(entry => (
-                    entry.Operation.MonitoredItem.ManagerHandle!,
-                    ((DataChangeMonitoredItem)entry.Operation.MonitoredItem).AttributeId)),
-                cancellationToken).ConfigureAwait(false);
-            for (int ii = 0; ii < allowed.Count; ii++)
-            {
-                (MonitoredItemModifyOperation operation,
-                    AsyncCustomNodeManager.ValidateMonitoringFilterResult? filter) = allowed[ii];
-                items.Validated.Add(operation.Batch, operation.Index, new(filter, minimumIntervals[ii]));
-            }
-            if (allowed.Count < operations.Length)
-            {
-                operations = allowed.ConvertAll(entry => entry.Operation).ToArray();
-            }
-            try
-            {
-                await monitoring
-                    .ModifyMonitoredItemsAsync(context, items, operations, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                HashSet<int> modified = items.Complete();
-                foreach (MonitoredItemModifyOperation operation in operations.Span)
-                {
-                    // the client would take the parameters it requested for applied.
-                    if (!ServiceResult.IsBad(operation.Error) && !modified.Contains(operation.Index))
-                    {
-                        operation.SetError(ServiceResult.Create(
-                            StatusCodes.BadNotSupported,
-                            "A provider has to modify its monitored items with the modifier of the request."));
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Validates the filter of a modification.
-        /// </summary>
-        /// <returns>The error, and the filter, which is null when the client requests none.</returns>
-        private async ValueTask<(ServiceResult Error, AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter)>
-            ValidateModificationAsync(
-                OperationContext context,
-                DataChangeMonitoredItem item,
-                ExtensionObject filter,
-                CancellationToken cancellationToken)
-        {
-            if (filter.IsNull)
-            {
-                return (ServiceResult.Good, null);
-            }
-            (ServiceResult error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
-                context, item.ManagerHandle, item.AttributeId, cancellationToken).ConfigureAwait(false);
-            if (metadata == null)
-            {
-                return (error, null);
-            }
-            AsyncCustomNodeManager.ValidateMonitoringFilterResult result = await ValidateFilterAsync(
-                context, item.ManagerHandle!, metadata, item.AttributeId, filter, isRouted: true, cancellationToken)
-                .ConfigureAwait(false);
-            return (result.StatusCode, result);
-        }
+            CancellationToken cancellationToken = default);
 
         /// <inheritdoc/>
-        public virtual ValueTask DeleteMonitoredItemsAsync(
+        public abstract ValueTask DeleteMonitoredItemsAsync(
             OperationContext context,
             ReadOnlyMemory<MonitoredItemOperation> operations,
-            CancellationToken cancellationToken = default)
-        {
-            return m_provider is IMonitoringNodeProvider monitoring
-                ? monitoring.DeleteMonitoredItemsAsync(context, operations, cancellationToken)
-                : default;
-        }
+            CancellationToken cancellationToken = default);
 
         /// <inheritdoc/>
-        public virtual ValueTask SetMonitoringModeAsync(
+        public abstract ValueTask SetMonitoringModeAsync(
             OperationContext context,
             MonitoringMode monitoringMode,
             ReadOnlyMemory<MonitoredItemOperation> operations,
-            CancellationToken cancellationToken = default)
-        {
-            return m_provider is IMonitoringNodeProvider monitoring
-                ? monitoring.SetMonitoringModeAsync(context, monitoringMode, operations, cancellationToken)
-                : default;
-        }
+            CancellationToken cancellationToken = default);
 
         /// <inheritdoc/>
-        public virtual ValueTask TransferMonitoredItemsAsync(
+        public abstract ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
             ReadOnlyMemory<MonitoredItemOperation> operations,
             MonitoredItemTransferOptions transferOptions,
-            CancellationToken cancellationToken = default)
-        {
-            return m_provider is IMonitoringNodeProvider monitoring
-                ? monitoring.TransferMonitoredItemsAsync(
-                    context, sendInitialValues, operations, transferOptions, cancellationToken)
-                : default;
-        }
+            CancellationToken cancellationToken = default);
 
         /// <inheritdoc/>
-        public virtual ValueTask RestoreMonitoredItemsAsync(
+        public abstract ValueTask RestoreMonitoredItemsAsync(
             IList<IStoredMonitoredItem> itemsToRestore,
             IList<IMonitoredItem> monitoredItems,
             IUserIdentity savedOwnerIdentity,
-            CancellationToken cancellationToken = default)
-        {
-            return default;
-        }
+            CancellationToken cancellationToken = default);
 
         /// <inheritdoc/>
         public ValueTask<ServiceResult> SubscribeToEventsAsync(
@@ -2789,9 +2419,8 @@ namespace Opc.Ua.Server
         /// the Value of a Variable, the WriteMask for a write of any other attribute.
         /// </summary>
         /// <remarks>
-        /// The metadata without a context holds what the node allows, and the metadata for the
-        /// context of the request what its user may do. The access needs both; the status tells
-        /// whether the node denies it for everybody or for this user only.
+        /// The access needs what the node allows and what its user may do; the status tells whether the
+        /// node denies it for everybody or for this user only.
         /// </remarks>
         /// <param name="context">The context of the request.</param>
         /// <param name="handle">The handle of the node.</param>
@@ -2812,16 +2441,16 @@ namespace Opc.Ua.Server
             byte writeDetails,
             CancellationToken cancellationToken)
         {
-            (ServiceResult result, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
+            (ServiceResult result, NodeMetadata? node) = await GetMonitoredNodeAsync(
                 context, handle, attributeId, cancellationToken).ConfigureAwait(false);
-            if (node == null || user == null)
+            if (node == null)
             {
                 return result;
             }
-            result = ValidateAccess(node, user, attributeId, access);
+            result = ValidateAccess(node, attributeId, access);
             return ServiceResult.IsBad(result) || writeDetails == 0
                 ? result
-                : ValidateAccess(node, user, attributeId, writeDetails);
+                : ValidateAccess(node, attributeId, writeDetails);
         }
 
         /// <summary>
@@ -2844,53 +2473,22 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadNodeIdUnknown;
             }
-            (ServiceResult result, NodeMetadata? node, NodeMetadata? user) = await GetPermittedMetadataAsync(
+            (ServiceResult result, NodeMetadata? node) = await GetPermittedMetadataAsync(
                 context,
                 handle,
                 attributeId,
                 MonitoredReadAuthorization.PermissionFor(attributeId),
                 cancellationToken).ConfigureAwait(false);
-            return node == null || user == null
-                ? result
-                : ValidateAccess(node, user, attributeId, AccessLevels.CurrentRead);
+            return node == null ? result : ValidateAccess(node, attributeId, AccessLevels.CurrentRead);
         }
 
-        /// <summary>
-        /// What the provider currently tells about a node: what the node allows, and what the user of the
-        /// context may do.
-        /// </summary>
-        /// <remarks>
-        /// The node can stop allowing something while the provider finds out about the user. So the provider
-        /// is asked about the node last: its answer is never older than the one for the user.
-        /// </remarks>
-        /// <returns>
-        /// The metadata, or the error when one of them is missing or when the node has no such attribute.
-        /// </returns>
-        private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetAccessMetadataAsync(
-            OperationContext? context,
-            NodeHandle? handle,
-            uint attributeId,
-            CancellationToken cancellationToken)
+        private static ServiceResult ValidateAccess(NodeMetadata node, uint attributeId, byte access)
         {
-            (ServiceResult userError, NodeMetadata? user) = await GetProviderMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
-            (ServiceResult error, NodeMetadata? node) = context == null
-                ? (userError, user)
-                : await GetProviderMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false);
-            if (node == null)
+            if (Allows(node.AccessLevel, node.WriteMask))
             {
-                return (error, null, null);
-            }
-            return Attributes.IsValid(node.NodeClass, attributeId)
-                ? (userError, node, user)
-                : (StatusCodes.BadAttributeIdInvalid, null, null);
-        }
-
-        private static ServiceResult ValidateAccess(NodeMetadata node, NodeMetadata user, uint attributeId, byte access)
-        {
-            if (Allows(node, attributeId, access))
-            {
-                return Allows(user, attributeId, access) ? ServiceResult.Good : StatusCodes.BadUserAccessDenied;
+                return Allows(node.UserAccessLevel ?? node.AccessLevel, node.UserWriteMask ?? node.WriteMask)
+                    ? ServiceResult.Good
+                    : StatusCodes.BadUserAccessDenied;
             }
             return access switch
             {
@@ -2898,21 +2496,21 @@ namespace Opc.Ua.Server
                 AccessLevels.CurrentWrite => StatusCodes.BadNotWritable,
                 _ => StatusCodes.BadWriteNotSupported
             };
-        }
 
-        private static bool Allows(NodeMetadata metadata, uint attributeId, byte access)
-        {
-            bool isRead = access == AccessLevels.CurrentRead;
-            if (attributeId != Attributes.Value)
+            bool Allows(byte accessLevel, AttributeWriteMask writeMask)
             {
-                return isRead || (metadata.WriteMask & Attributes.GetMask(attributeId)) != 0;
+                bool isRead = access == AccessLevels.CurrentRead;
+                if (attributeId != Attributes.Value)
+                {
+                    return isRead || (writeMask & Attributes.GetMask(attributeId)) != 0;
+                }
+                if (node.NodeClass == NodeClass.Variable)
+                {
+                    return (accessLevel & access) == access;
+                }
+                // the Value of a VariableType; the provider rejects it for other node classes.
+                return isRead || (writeMask & AttributeWriteMask.ValueForVariableType) != 0;
             }
-            if (metadata.NodeClass == NodeClass.Variable)
-            {
-                return (metadata.AccessLevel & access) == access;
-            }
-            // the Value of a VariableType; the provider rejects it for other node classes.
-            return isRead || (metadata.WriteMask & AttributeWriteMask.ValueForVariableType) != 0;
         }
 
         /// <summary>
@@ -2998,15 +2596,10 @@ namespace Opc.Ua.Server
         /// The value of an attribute that the metadata of a node holds.
         /// </summary>
         /// <param name="metadata">The metadata to read.</param>
-        /// <param name="node">What the node allows, which limits the attributes of the user.</param>
         /// <param name="attributeId">The attribute.</param>
         /// <param name="value">The value of the attribute.</param>
         /// <returns>Whether the node has the attribute and its metadata sets it.</returns>
-        private static bool TryGetAttribute(
-            NodeMetadata metadata,
-            NodeMetadata node,
-            uint attributeId,
-            out Variant value)
+        private static bool TryGetAttribute(NodeMetadata metadata, uint attributeId, out Variant value)
         {
             value = default;
             if (!Attributes.IsValid(metadata.NodeClass, attributeId))
@@ -3028,8 +2621,10 @@ namespace Opc.Ua.Server
                     value = metadata.DisplayName;
                     return true;
                 case Attributes.WriteMask:
+                    value = (uint)metadata.WriteMask;
+                    return true;
                 case Attributes.UserWriteMask:
-                    value = (uint)(metadata.WriteMask & node.WriteMask);
+                    value = (uint)(metadata.UserWriteMask ?? metadata.WriteMask);
                     return true;
                 case Attributes.EventNotifier:
                     value = metadata.EventNotifier;
@@ -3044,8 +2639,10 @@ namespace Opc.Ua.Server
                     value = metadata.ArrayDimensions;
                     return true;
                 case Attributes.AccessLevel:
+                    value = metadata.AccessLevel;
+                    return true;
                 case Attributes.UserAccessLevel:
-                    value = (byte)(metadata.AccessLevel & node.AccessLevel);
+                    value = metadata.UserAccessLevel ?? metadata.AccessLevel;
                     return true;
                 case Attributes.AccessLevelEx:
                     value = (uint)metadata.AccessLevel;
@@ -3055,8 +2652,10 @@ namespace Opc.Ua.Server
                     value = false;
                     return true;
                 case Attributes.Executable:
+                    value = metadata.Executable;
+                    return true;
                 case Attributes.UserExecutable:
-                    value = metadata.Executable && node.Executable;
+                    value = metadata.UserExecutable ?? metadata.Executable;
                     return true;
                 case Attributes.RolePermissions when !metadata.RolePermissions.IsNull:
                     value = Variant.FromStructure(metadata.RolePermissions);
@@ -3081,40 +2680,22 @@ namespace Opc.Ua.Server
             OperationContext context,
             CancellationToken cancellationToken)
         {
-            NodeMetadata? node;
-            NodeMetadata? user;
-            if (method.Owner is NodeProviderNodeManager host)
+            NodeMetadata? metadata;
+            try
             {
-                // the metadata of the node itself tells whether anybody may run it.
-                (ServiceResult error, node, user) = await host
-                    .GetAccessMetadataAsync(context, method.OwnerHandle, Attributes.Executable, cancellationToken)
+                metadata = await method.Owner
+                    .GetNodeMetadataAsync(context, method.OwnerHandle, BrowseResultMask.All, cancellationToken)
                     .ConfigureAwait(false);
-                if (ServiceResult.IsBad(error) &&
-                    error.StatusCode != StatusCodes.BadNodeIdUnknown &&
-                    error.StatusCode != StatusCodes.BadAttributeIdInvalid)
-                {
-                    return error;
-                }
             }
-            else
+            catch (ServiceResultException exception)
             {
-                try
-                {
-                    node = user = await method.Owner
-                        .GetNodeMetadataAsync(context, method.OwnerHandle, BrowseResultMask.All, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (ServiceResultException exception)
-                {
-                    return new ServiceResult(exception);
-                }
+                return new ServiceResult(exception);
             }
-            if (node == null || user == null)
+            if (metadata == null)
             {
                 return StatusCodes.BadMethodInvalid;
             }
-            method.Executable = node.Executable;
-            method.UserExecutable = user.Executable;
+            method.Update(metadata);
             return ServiceResult.Good;
         }
 
@@ -3243,10 +2824,9 @@ namespace Opc.Ua.Server
             {
                 NodeId = methodId,
                 BrowseName = metadata.BrowseName,
-                DisplayName = metadata.DisplayName,
-                Executable = metadata.Executable,
-                UserExecutable = metadata.Executable
+                DisplayName = metadata.DisplayName
             };
+            proxy.Update(metadata);
             return (proxy, metadata.ModellingRule);
         }
 
@@ -3423,212 +3003,21 @@ namespace Opc.Ua.Server
             public IAsyncNodeManager Owner { get; } = owner;
 
             public NodeHandle OwnerHandle { get; } = handle;
+
+            /// <summary>
+            /// Takes over whether anybody and whether the user can run the method.
+            /// </summary>
+            public void Update(NodeMetadata metadata)
+            {
+                Executable = metadata.Executable;
+                UserExecutable = metadata.UserExecutable ?? metadata.Executable;
+            }
         }
 
         /// <summary>
         /// The references a continuation point goes through. The array belongs to the provider.
         /// </summary>
         private sealed record BrowsedReferences(ArrayOf<ProviderReference> References);
-
-        /// <summary>
-        /// What the host validated for an operation.
-        /// </summary>
-        /// <param name="Filter">The validated filter, or null when the client requests none.</param>
-        /// <param name="MinimumSamplingInterval">The MinimumSamplingInterval of the node.</param>
-        private readonly record struct ValidatedParameters(
-            AsyncCustomNodeManager.ValidateMonitoringFilterResult? Filter,
-            double MinimumSamplingInterval);
-
-        /// <summary>
-        /// The operations of a request that passed the validation, with the parameters of each. Until
-        /// the request completes, the provider can apply them from any thread.
-        /// </summary>
-        private sealed class ValidatedOperations
-        {
-            /// <summary>
-            /// Adds an operation.
-            /// </summary>
-            /// <param name="batch">
-            /// The batch of the operation. The parameters the client requests do not identify the
-            /// request: a client in the process can use the same object for two requests.
-            /// </param>
-            /// <param name="index">The index of the operation.</param>
-            /// <param name="parameters">What the host validated for the operation.</param>
-            public void Add(object batch, int index, ValidatedParameters parameters)
-            {
-                m_operations[(batch, index)] = parameters;
-            }
-
-            /// <summary>
-            /// Runs an action with the validated parameters of an operation.
-            /// </summary>
-            /// <typeparam name="T">The result of the action.</typeparam>
-            /// <exception cref="ArgumentException">The operation is not part of the request.</exception>
-            /// <exception cref="InvalidOperationException">The request has completed.</exception>
-            public T Apply<T>(object batch, int index, Func<ValidatedParameters, T> action)
-            {
-                lock (m_lock)
-                {
-                    if (m_isComplete)
-                    {
-                        throw new InvalidOperationException("The request has completed.");
-                    }
-                    if (!m_operations.TryGetValue((batch, index), out ValidatedParameters parameters))
-                    {
-                        throw new ArgumentException("The operation is not part of the request.");
-                    }
-                    return action(parameters);
-                }
-            }
-
-            /// <summary>
-            /// Accepts no more operations.
-            /// </summary>
-            public void Complete()
-            {
-                lock (m_lock)
-                {
-                    m_isComplete = true;
-                }
-            }
-
-            private readonly Lock m_lock = new();
-            private readonly Dictionary<(object Batch, int Index), ValidatedParameters> m_operations = [];
-            private bool m_isComplete;
-        }
-
-        /// <summary>
-        /// Modifies the monitored items of one request.
-        /// </summary>
-        private sealed class MonitoredItemModifier(
-            NodeProviderNodeManager host,
-            OperationContext context,
-            TimestampsToReturn timestampsToReturn) : IProviderMonitoredItemModifier
-        {
-            public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
-
-            public ValidatedOperations Validated { get; } = new();
-
-            public void Modify(MonitoredItemModifyOperation operation, double samplingInterval, uint queueSize)
-            {
-                _ = Validated.Apply(operation.Batch, operation.Index, validated =>
-                {
-                    var item = (DataChangeMonitoredItem)operation.MonitoredItem;
-                    MonitoringParameters parameters = operation.Request.RequestedParameters;
-                    _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
-                    double publishingInterval = item.SubscriptionCallback is ISubscription subscription
-                        ? subscription.PublishingInterval
-                        : item.SamplingInterval;
-                    operation.SetError(item.ModifyValidatedAttributes(
-                        context.DiagnosticsMask,
-                        timestampsToReturn,
-                        parameters.ClientHandle,
-                        originalFilter,
-                        validated.Filter?.FilterToUse,
-                        validated.Filter?.Range,
-                        host.ReviseSamplingInterval(
-                            samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
-                        queueSize,
-                        parameters.DiscardOldest));
-                    return m_modified.Add(operation.Index);
-                });
-            }
-
-            /// <summary>
-            /// Ends the request and returns the indexes of the operations it applied.
-            /// </summary>
-            public HashSet<int> Complete()
-            {
-                Validated.Complete();
-                return m_modified;
-            }
-
-            private readonly HashSet<int> m_modified = [];
-        }
-
-        /// <summary>
-        /// Creates the monitored items of one request.
-        /// </summary>
-        private sealed class MonitoredItemFactory(
-            NodeProviderNodeManager host,
-            OperationContext context,
-            uint subscriptionId,
-            double publishingInterval,
-            TimestampsToReturn timestampsToReturn,
-            MonitoredItemIdFactory ids) : IProviderMonitoredItemFactory
-        {
-            public uint SubscriptionId => subscriptionId;
-
-            public double PublishingInterval => publishingInterval;
-
-            public TimestampsToReturn TimestampsToReturn => timestampsToReturn;
-
-            public ValidatedOperations Validated { get; } = new();
-
-            /// <summary>
-            /// Ends the request and returns the items it created with the index of their operation.
-            /// </summary>
-            public Dictionary<DataChangeMonitoredItem, int> Complete()
-            {
-                Validated.Complete();
-                return m_created;
-            }
-
-            public ISampledDataChangeMonitoredItem Create(
-                MonitoredItemCreateOperation operation,
-                double samplingInterval,
-                uint queueSize)
-            {
-                return Validated.Apply(operation.Batch, operation.Index, validated =>
-                {
-                    DataChangeMonitoredItem item = Create(operation, validated, samplingInterval, queueSize);
-                    m_created.Add(item, operation.Index);
-                    operation.SetResult(item);
-                    return item;
-                });
-            }
-
-            private DataChangeMonitoredItem Create(
-                MonitoredItemCreateOperation operation,
-                ValidatedParameters validated,
-                double samplingInterval,
-                uint queueSize)
-            {
-                // the item keeps the check of its deliveries, which must not keep the request.
-                NodeProviderNodeManager owner = host;
-                // the validation resolved the node with the handle.
-                NodeHandle handle = operation.Handle!;
-                ReadValueId itemToMonitor = operation.Request.ItemToMonitor;
-                MonitoringParameters parameters = operation.Request.RequestedParameters;
-                _ = parameters.Filter.TryGetValue(out MonitoringFilter? originalFilter);
-                var item = new DataChangeMonitoredItem(
-                    owner.m_context.GetServer(),
-                    owner,
-                    handle,
-                    subscriptionId,
-                    ids.GetNextId(),
-                    itemToMonitor,
-                    context.DiagnosticsMask,
-                    timestampsToReturn,
-                    operation.Request.MonitoringMode,
-                    parameters.ClientHandle,
-                    originalFilter,
-                    validated.Filter?.FilterToUse,
-                    validated.Filter?.Range,
-                    owner.ReviseSamplingInterval(
-                        samplingInterval, publishingInterval, validated.MinimumSamplingInterval),
-                    Math.Min(queueSize, owner.m_maxQueueSize),
-                    parameters.DiscardOldest,
-                    sourceSamplingInterval: 0);
-                item.CheckDeliveries(
-                    context.Session,
-                    owner.m_maxQueueSize,
-                    (subscriber, ct) => owner.CheckDeliveryAsync(subscriber, handle, itemToMonitor, ct));
-                return item;
-            }
-
-            private readonly Dictionary<DataChangeMonitoredItem, int> m_created = [];
-        }
 
         /// <summary>
         /// The largest queue of a monitored item.
@@ -3701,10 +3090,6 @@ namespace Opc.Ua.Server
     /// </summary>
     internal static partial class NodeProviderNodeManagerLog
     {
-        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 5, Level = LogLevel.Warning,
-            Message = "A monitored item that a provider created, but that is not the result of the request, was not cleaned up.")]
-        public static partial void RefusedMonitoredItemCleanupFailed(this ILogger logger, Exception exception);
-
         [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 6, Level = LogLevel.Warning,
             Message = "The provider of node {NodeId} does not keep the references other node managers declare on it.")]
         public static partial void ExternalReferencesNotKept(this ILogger logger, NodeId nodeId);

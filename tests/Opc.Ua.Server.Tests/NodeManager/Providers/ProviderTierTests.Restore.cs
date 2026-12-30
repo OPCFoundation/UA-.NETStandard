@@ -510,7 +510,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// A restored item reports the denial of the node itself, and the provider is not read for it, although
-        /// the metadata for the user grants the access.
+        /// nothing limits the user.
         /// </summary>
         [Test]
         public async Task RestoredItemIsNotReadWithoutAccessToTheNodeAsync()
@@ -518,8 +518,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             DictionaryNodeProvider raw = m_server.RawProvider;
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
             IAsyncNodeManager host = RawHost();
-            raw.UserOverlays[SpeedPath] = AllowEverybody;
-            raw.Overlays[SpeedPath] = DenyAccess;
+            raw.Overlays[SpeedPath] = DenyNode;
             raw.ForgetReceived();
             var items = new IMonitoredItem[1];
             try
@@ -539,7 +538,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 if (items[0] != null)
                 {
                     await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);

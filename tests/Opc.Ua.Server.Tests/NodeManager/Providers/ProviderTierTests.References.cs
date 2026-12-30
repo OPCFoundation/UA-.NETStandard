@@ -294,7 +294,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 async () => await host.DeleteAddressSpaceAsync(cancellation.Token).ConfigureAwait(false))
                 .ConfigureAwait(false);
             Assert.That(provider.Stopped, Is.True);
-            provider.ClearOverlays();
+            provider.Overlays.Clear();
             if (isRepeated)
             {
                 await host.DeleteAddressSpaceAsync().ConfigureAwait(false);

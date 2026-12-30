@@ -12,8 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Hosts a raw provider that does not monitor its nodes itself: the host owns the data
-    /// change monitored items and samples them through <see cref="INodeProvider.ReadAsync"/>.
+    /// Hosts a raw provider: the host owns the data change monitored items and samples them through
+    /// <see cref="INodeProvider.ReadAsync"/>.
     /// </summary>
     /// <remarks>
     /// An item needs only the NodeId, so the host restores the items of a durable subscription
