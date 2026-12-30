@@ -775,6 +775,14 @@
     }
   },
   "variantReplacements": {
+    "CTT-WOTB-VALIDATION-029": {
+      "Opc.Ua.Types.Tests.Wot.WotProjectionSelectionTests.ProjectionSelectionMatchesResolvedSourceUri": {
+        "": [
+          "ProjectionSelectionMatchesResolvedSourceUri(\"tm:ref\")",
+          "ProjectionSelectionMatchesResolvedSourceUri(\"wot:ref\")"
+        ]
+      }
+    },
     "CTT-WOTB-PROTOCOL-024": {
       "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes": {
         "PredicateFiltersComposeKindSemanticIdAndAllTypes(False)": "PredicateFiltersComposeKindAndAllTypes(False)",

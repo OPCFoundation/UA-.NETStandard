@@ -223,6 +223,24 @@ class EvidenceTests(unittest.TestCase):
         mapping["Read(False)"] = "Read(2)"
         with self.assertRaisesRegex(ValueError, "lost a mapped"):
             ledger.compare_editions(previous, old, new, changed, transition)
+        mapping["Read(False)"] = []
+        with self.assertRaisesRegex(ValueError, "invalid replacement"):
+            ledger.compare_editions(previous, old, new, changed, transition)
+
+    def test_newly_parameterized_case_requires_every_replacement(self):
+        del self.entries["A"]["tests"][0]["variants"]
+        previous = catalog.json.dumps({"cases": self.entries}).encode()
+        old, new = b"old manifest", b"new manifest"
+        transition = {"fromSources": catalog.digest(old), "toSources": catalog.digest(new),
+                      "fromEvidence": catalog.digest(previous), "revised": ["A"], "introduced": [],
+                      "variantReplacements": {"A": {"Example.Fixture.Read": {"": ["Read(1)", "Read(2)"]}}}}
+        changed = copy.deepcopy(self.entries)
+        changed["A"]["source"] = "new"
+        changed["A"]["tests"][0]["variants"] = ["Read(1)", "Read(2)"]
+        ledger.compare_editions(previous, old, new, changed, transition)
+        changed["A"]["tests"][0]["variants"].pop()
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare_editions(previous, old, new, changed, transition)
 
     def test_fixture_parameters_are_part_of_each_required_execution(self):
         test = self.entries["A"]["tests"][0]

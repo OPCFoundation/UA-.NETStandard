@@ -749,6 +749,10 @@ new manifest by SHA-256. Check the transition with `ledger.py --base <old-head>`
 even when the PR base predates the ledger. Review every revised or introduced
 ID and any replacement test. A changed expected result can invalidate its old
 ordinal without retiring the test, fixtures, variants, roles or execution lanes.
+In `variantReplacements`, use an empty key for a previously unparameterized
+method. When a trial splits, list every replacement display name in an array.
+Each replacement must remain mapped and pass in every required lane. A `null`
+replacement retires a trial and requires a `retirementReasons` entry.
 When both manifests match, the normal per-observation regression checks apply.
 `models` pins the actual SDK build. A different `targetModels` entry records
 an outstanding model change and prevents strict acceptance.
