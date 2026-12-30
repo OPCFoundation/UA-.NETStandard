@@ -146,6 +146,33 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider can tell with the result of the read that the value of an attribute of the user is
+        /// uncertain.
+        /// </summary>
+        [Test]
+        public async Task UncertainAttributeOfTheUserKeepsItsStatusAsync()
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            provider.UserValue = _ => Variant.From(AccessLevels.CurrentRead);
+            provider.UserResult = new ServiceResult(StatusCodes.UncertainLastUsableValue);
+            try
+            {
+                await client.MonitorAsync(provider.Sensor, attributeId: Attributes.UserAccessLevel)
+                    .ConfigureAwait(false);
+
+                DataValue uncertain = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(uncertain.StatusCode, Is.EqualTo(StatusCodes.UncertainLastUsableValue));
+                Assert.That(uncertain.WrappedValue, Is.EqualTo(Variant.From(AccessLevels.CurrentRead)));
+            }
+            finally
+            {
+                provider.UserValue = null;
+                provider.UserResult = null;
+            }
+        }
+
+        /// <summary>
         /// The same for an attribute that the host reads for the user during the check.
         /// </summary>
         [Test]

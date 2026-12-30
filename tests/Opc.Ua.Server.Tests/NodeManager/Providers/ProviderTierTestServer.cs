@@ -392,6 +392,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// </summary>
         public ConcurrentDictionary<uint, StatusCode> AttributeStatuses { get; } = new();
 
+        /// <summary>The results of the reads of values, by path; the others are good.</summary>
+        public ConcurrentDictionary<string, ServiceResult> ReadResults { get; } = new();
+
+        /// <summary>
+        /// The path of the only node the provider still reads before it throws, or nothing while it works.
+        /// </summary>
+        public string? OnlyReadable { get; set; }
+
         /// <summary>A node the provider puts into the handles of its own id, or nothing.</summary>
         public NodeState? HandleNode { get; set; }
 
@@ -761,9 +769,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private void Read(ReadOnlySpan<ReadOperation> operations)
         {
+            string? onlyReadable = OnlyReadable;
             foreach (ReadOperation operation in operations)
             {
                 string path = operation.Handle!.NodeId.IdentifierAsString;
+                if (onlyReadable != null && path != onlyReadable)
+                {
+                    continue;
+                }
                 Received.Enqueue(operation.Request.AttributeId switch
                 {
                     Attributes.MinimumSamplingInterval => "Read the interval of ",
@@ -776,9 +789,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 }
                 else if (operation.Request.AttributeId == Attributes.Value && node.NodeClass == NodeClass.Variable)
                 {
-                    operation.SetResult(Statuses.TryGetValue(path, out StatusCode status)
-                        ? new DataValue(node.Value, status)
-                        : new DataValue(node.Value));
+                    ReadResults.TryGetValue(path, out ServiceResult? result);
+                    operation.SetResult(
+                        Statuses.TryGetValue(path, out StatusCode status)
+                            ? new DataValue(node.Value, status)
+                            : new DataValue(node.Value),
+                        result);
                 }
                 else if (operation.Request.AttributeId == Attributes.MinimumSamplingInterval &&
                     MinimumSamplingIntervals.TryGetValue(path, out double interval))
@@ -794,6 +810,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     operation.SetResult(new DataValue(value));
                 }
                 // the host answers the other attributes with the metadata.
+            }
+            if (onlyReadable != null)
+            {
+                throw new InvalidOperationException("The device is gone.");
             }
         }
 
@@ -943,10 +963,30 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         ApplicationConfiguration configuration,
         NodeId replaced,
         Func<NodeId, NodeState>? replacement,
-        string namespaceUri)
-        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides
+        string namespaceUri,
+        Func<NodeHandle, NodeMetadata?>? permissions = null)
+        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides, IAsyncNodeManager
     {
         public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
+
+        ValueTask<NodeMetadata?> IAsyncNodeManager.GetPermissionMetadataAsync(
+            OperationContext context,
+            NodeHandle targetHandle,
+            BrowseResultMask resultMask,
+            Dictionary<NodeId, Variant[]> uniqueNodesServiceAttributesCache,
+            bool permissionsOnly,
+            CancellationToken cancellationToken)
+        {
+            return permissions == null
+                ? GetPermissionMetadataAsync(
+                    context,
+                    targetHandle,
+                    resultMask,
+                    uniqueNodesServiceAttributesCache,
+                    permissionsOnly,
+                    cancellationToken)
+                : new ValueTask<NodeMetadata?>(permissions(targetHandle));
+        }
 
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {

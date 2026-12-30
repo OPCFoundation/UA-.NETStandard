@@ -824,17 +824,6 @@ namespace Opc.Ua.Server
             }
         }
 
-        private static bool IsProviderFailure(Exception exception, CancellationToken cancellationToken)
-        {
-            return exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested;
-        }
-
-        private static ServiceResult ToError(Exception exception)
-        {
-            return ServiceResult.Create(
-                exception, StatusCodes.BadUnexpectedError, "The provider failed for a monitored item.");
-        }
-
         /// <summary>
         /// Takes over the settings an item has at this provider, and queues its first value.
         /// </summary>
@@ -1209,7 +1198,7 @@ namespace Opc.Ua.Server
                 context,
                 handle,
                 value,
-                ServiceResult.Good,
+                readError,
                 readTime,
                 range,
                 samplingInterval,
@@ -1348,7 +1337,8 @@ namespace Opc.Ua.Server
                 errors[ii] = ServiceResult.Good;
                 operations[ii] = new ReadOperation(batch, ii);
             }
-            await ReadAsync(context, 0, operations, Admit, cancellationToken).ConfigureAwait(false);
+            await ReadAsync(context, 0, operations, Admit, reportsFailures: false, cancellationToken)
+                .ConfigureAwait(false);
             return (values, errors, readTime);
 
             ReadOnlyMemory<ReadOperation> Admit(ReadOnlyMemory<ReadOperation> reads)

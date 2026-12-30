@@ -1133,6 +1133,7 @@ namespace Opc.Ua.Server
                     0,
                     operations,
                     reads => AdmitProviderReads(items, admitted, reads, loopCts, firstSample, cancellationToken),
+                    reportsFailures: true,
                     cancellationToken).ConfigureAwait(false);
             }
             else
@@ -1145,9 +1146,12 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    m_nodeManager, context, itemsToRead[ii].NodeId, itemsToRead[ii].AttributeId, values[ii],
-                    cancellationToken).ConfigureAwait(false);
+                if (itemsToRead[ii].AttributeId == Attributes.UserWriteMask)
+                {
+                    (values[ii], errors[ii]) = await RestrictUserWriteMaskAsync(
+                        context, itemsToRead[ii].NodeId, values[ii], errors[ii], cancellationToken)
+                        .ConfigureAwait(false);
+                }
             }
 
             ServerSystemContext systemContext = GetSampleSystemContext(context);
@@ -1164,12 +1168,8 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                ServiceResult permissionResult = await m_nodeManager
-                    .ValidateRolePermissionsAsync(
-                        context,
-                        itemsToRead[ii].NodeId,
-                        MonitoredReadAuthorization.PermissionFor(itemsToRead[ii].AttributeId),
-                        cancellationToken)
+                ServiceResult permissionResult = await ValidatePermissionAsync(
+                    context, itemsToRead[ii].NodeId, itemsToRead[ii].AttributeId, cancellationToken)
                     .ConfigureAwait(false);
 
                 (permissionResult, _, _) = await ValidateSampleReadAccessAsync(
@@ -1208,11 +1208,8 @@ namespace Opc.Ua.Server
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
             CancellationToken cancellationToken)
         {
-            ServiceResult permission = await m_nodeManager.ValidateRolePermissionsAsync(
-                context,
-                item.NodeId,
-                MonitoredReadAuthorization.PermissionFor(item.AttributeId),
-                cancellationToken).ConfigureAwait(false);
+            ServiceResult permission = await ValidatePermissionAsync(
+                context, item.NodeId, item.AttributeId, cancellationToken).ConfigureAwait(false);
             if (!ServiceResult.IsBad(permission))
             {
                 return false;
@@ -1222,6 +1219,64 @@ namespace Opc.Ua.Server
                 QueueSample(item, context, default, permission, permission, sourceEmission);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Checks the permission a sample of an attribute needs. When a raw provider throws instead of telling
+        /// it, only the item it was asked for fails.
+        /// </summary>
+        private ValueTask<ServiceResult> ValidatePermissionAsync(
+            OperationContext context,
+            NodeId nodeId,
+            uint attributeId,
+            CancellationToken cancellationToken)
+        {
+            ValueTask<ServiceResult> validation = m_nodeManager.ValidateRolePermissionsAsync(
+                context, nodeId, MonitoredReadAuthorization.PermissionFor(attributeId), cancellationToken);
+            return m_providerHost == null || validation.IsCompletedSuccessfully
+                ? validation
+                : ReportFailureAsync(m_providerHost, validation, cancellationToken);
+
+            static async ValueTask<ServiceResult> ReportFailureAsync(
+                NodeProviderNodeManager host,
+                ValueTask<ServiceResult> validation,
+                CancellationToken cancellationToken)
+            {
+                try
+                {
+                    return await validation.ConfigureAwait(false);
+                }
+                catch (Exception exception) when (
+                    NodeProviderNodeManager.IsProviderFailure(exception, cancellationToken))
+                {
+                    return host.ReportSampleFailure(exception);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Restricts a UserWriteMask to what the permissions of the user allow. When a raw provider throws
+        /// instead of telling them, only the item it was asked for fails.
+        /// </summary>
+        private async ValueTask<(DataValue Value, ServiceResult Error)> RestrictUserWriteMaskAsync(
+            OperationContext context,
+            NodeId nodeId,
+            DataValue value,
+            ServiceResult error,
+            CancellationToken cancellationToken)
+        {
+            try
+            {
+                value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    m_nodeManager, context, nodeId, Attributes.UserWriteMask, value, cancellationToken)
+                    .ConfigureAwait(false);
+                return (value, error);
+            }
+            catch (Exception exception) when (
+                m_providerHost != null && NodeProviderNodeManager.IsProviderFailure(exception, cancellationToken))
+            {
+                return (default, m_providerHost.ReportSampleFailure(exception));
+            }
         }
 
         /// <summary>
@@ -1308,11 +1363,21 @@ namespace Opc.Ua.Server
             {
                 // Provider-specific non-NodeState handles retain their existing Read and role validation contracts.
                 // A raw provider can change the access to the node while it reads the value.
-                return m_providerHost == null
-                    ? (permission, null, 0)
-                    : (await m_providerHost.ValidateReadAccessAsync(
-                        readContext, item.ManagerHandle, item.AttributeId, cancellationToken)
-                        .ConfigureAwait(false), null, 0);
+                if (m_providerHost == null)
+                {
+                    return (permission, null, 0);
+                }
+                try
+                {
+                    permission = await m_providerHost.ValidateReadAccessAsync(
+                        readContext, item.ManagerHandle, item.AttributeId, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (
+                    NodeProviderNodeManager.IsProviderFailure(exception, cancellationToken))
+                {
+                    permission = m_providerHost.ReportSampleFailure(exception);
+                }
+                return (permission, null, 0);
             }
             try
             {
@@ -2009,7 +2074,8 @@ namespace Opc.Ua.Server
                 var operations = new ReadOnlyMemory<ReadOperation>(m_operations, 0, operationCount);
                 if (providerHost != null)
                 {
-                    await providerHost.ReadAsync(context, 0, operations, m_admitReads, cancellationToken)
+                    await providerHost
+                        .ReadAsync(context, 0, operations, m_admitReads, reportsFailures: true, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 else
@@ -2020,11 +2086,11 @@ namespace Opc.Ua.Server
 
                 for (int ii = 0; m_samplesUserWriteMask && ii < items.Length; ii++)
                 {
-                    if (m_enabled[ii])
+                    if (m_enabled[ii] && m_readValueIds[ii].AttributeId == Attributes.UserWriteMask)
                     {
-                        m_values[ii] = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                            m_group.m_nodeManager, context, m_readValueIds[ii].NodeId, m_readValueIds[ii].AttributeId,
-                            m_values[ii], cancellationToken).ConfigureAwait(false);
+                        (m_values[ii], m_errors[ii]) = await m_group.RestrictUserWriteMaskAsync(
+                            context, m_readValueIds[ii].NodeId, m_values[ii], m_errors[ii], cancellationToken)
+                            .ConfigureAwait(false);
                     }
                 }
 
@@ -2069,12 +2135,8 @@ namespace Opc.Ua.Server
                         !ReferenceEquals(verdict.Identity, context.UserIdentity) ||
                         !ReferenceEquals(verdict.Handle, m_handles[ii]))
                     {
-                        permissionResult = await m_group.m_nodeManager
-                            .ValidateRolePermissionsAsync(
-                                context,
-                                readValueId.NodeId,
-                                MonitoredReadAuthorization.PermissionFor(readValueId.AttributeId),
-                                cancellationToken)
+                        permissionResult = await m_group.ValidatePermissionAsync(
+                            context, readValueId.NodeId, readValueId.AttributeId, cancellationToken)
                             .ConfigureAwait(false);
 
                         // the group may have stopped while the permission check was suspended.

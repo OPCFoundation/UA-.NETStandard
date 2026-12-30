@@ -59,6 +59,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// </summary>
         public Func<OperationContext, Variant>? UserValue { get; set; }
 
+        /// <summary>The result that goes with <see cref="UserValue"/>, or nothing when it is good.</summary>
+        public ServiceResult? UserResult { get; set; }
+
         /// <summary>Holds back the metadata while it is set.</summary>
         public Task? MetadataGate { get; set; }
 
@@ -179,7 +182,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     UserValue is { } userValue &&
                     MonitoredReadAuthorization.DependsOnUser(operation.Request.AttributeId))
                 {
-                    operation.SetResult(new DataValue(userValue(context)));
+                    operation.SetResult(new DataValue(userValue(context)), UserResult);
                     continue;
                 }
                 operation.SetError(StatusCodes.BadAttributeIdInvalid);

@@ -296,15 +296,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 timeout.Token).ConfigureAwait(false);
 
             DataValue denied = await client.NextAsync().ConfigureAwait(false);
-            Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable, lookup)));
+            Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
             Assert.That(denied.WrappedValue.IsNull, Is.True);
             provider.Overlays.Clear();
             DataValue value = await client.NextAsync().ConfigureAwait(false);
-            if (unreadable && lookup == 3 && value.StatusCode == StatusCodes.BadNotReadable)
-            {
-                // a sample before the change found that by now nobody may read the node.
-                value = await client.NextAsync().ConfigureAwait(false);
-            }
             Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(value.WrappedValue, Is.EqualTo(Variant.From(7.0)));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
@@ -441,6 +436,37 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 context, NodeManagerOperations.CreateMonitoredItem([items[0]], out _)).ConfigureAwait(false);
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
             items[0].Dispose();
+        }
+
+        /// <summary>
+        /// The replacement can tell with the result of the read that a value is uncertain, for the value the
+        /// item continues with as for a sample.
+        /// </summary>
+        [Test]
+        public async Task UncertainReadDuringTheTakeoverKeepsItsStatusAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+
+            await ReplaceProviderAsync(
+                slot,
+                () =>
+                {
+                    provider = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
+                    provider.ReadResults[SpeedPath] = new ServiceResult(StatusCodes.UncertainLastUsableValue);
+                    return provider;
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            DataValue uncertain = await client.NextAsync().ConfigureAwait(false);
+            Assert.That(uncertain.StatusCode, Is.EqualTo(StatusCodes.UncertainLastUsableValue));
+            Assert.That(uncertain.WrappedValue, Is.EqualTo(Variant.From(7.0)));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
         /// <summary>

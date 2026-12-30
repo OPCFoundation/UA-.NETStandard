@@ -1017,7 +1017,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         private sealed class ReplacingFactory(
             NodeId replaced,
             Func<NodeId, NodeState>? replacement = null,
-            string namespaceUri = ProviderTierTestServer.RawNamespaceUri)
+            string namespaceUri = ProviderTierTestServer.RawNamespaceUri,
+            Func<NodeHandle, NodeMetadata?>? permissions = null)
             : IAsyncNodeManagerFactory
         {
             public ArrayOf<string> NamespacesUris => [namespaceUri];
@@ -1028,7 +1029,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri));
+                    new ReplacingNodeManager(server, configuration, replaced, replacement, namespaceUri, permissions));
             }
         }
 

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
@@ -425,20 +426,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             IAsyncNodeManager host = RawHost();
             LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
                 [
-                    LifecycleChange.Add(new ReplacingFactory(
-                        raw.Id(LevelRangePath),
-                        nodeId => new PropertyState(null)
-                        {
-                            NodeId = nodeId,
-                            BrowseName = QualifiedName.From(BrowseNames.EURange),
-                            DisplayName = LocalizedText.From(BrowseNames.EURange),
-                            TypeDefinitionId = VariableTypeIds.PropertyType,
-                            DataType = DataTypeIds.Range,
-                            ValueRank = ValueRanks.Scalar,
-                            AccessLevel = AccessLevels.CurrentRead,
-                            UserAccessLevel = AccessLevels.CurrentRead,
-                            Value = Variant.FromStructure(new Range { Low = 0, High = 1000 })
-                        }))
+                    LifecycleChange.Add(new ReplacingFactory(raw.Id(LevelRangePath), CreateRange))
                 ],
                 timeout.Token).ConfigureAwait(false);
             var items = new IMonitoredItem[1];
@@ -456,6 +444,109 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await m_server.NodeManagerLifecycle
                     .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
                     .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The node manager that replaces the property can tell its permissions only when it is asked for
+        /// them, as for a Read of a client. When it tells none, those in its other metadata count.
+        /// </summary>
+        [Test]
+        public async Task PermissionsOfTheReplacedEuRangeCountAsync([Values] bool denied)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            IAsyncNodeManager host = RawHost();
+            LifecycleResult added = await m_server.NodeManagerLifecycle.ApplyAsync(
+                [
+                    LifecycleChange.Add(new ReplacingFactory(
+                        raw.Id(LevelRangePath),
+                        CreateRange,
+                        permissions: handle => denied
+                            ? new NodeMetadata(handle, handle.NodeId)
+                            {
+                                RolePermissions = DictionaryNodeProvider.SecretPermissions
+                            }
+                            : null))
+                ],
+                timeout.Token).ConfigureAwait(false);
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity(), timeout.Token)
+                    .ConfigureAwait(false);
+
+                // without the range the filter does not fit any more.
+                await ContinuedAsync(items[0], isServed: !denied).ConfigureAwait(false);
+                if (!denied)
+                {
+                    Assert.That(items[0].DataChangeItem!.ToStorableMonitoredItem().Range, Is.EqualTo(1000));
+                    await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static PropertyState CreateRange(NodeId nodeId)
+        {
+            return new PropertyState(null)
+            {
+                NodeId = nodeId,
+                BrowseName = QualifiedName.From(BrowseNames.EURange),
+                DisplayName = LocalizedText.From(BrowseNames.EURange),
+                TypeDefinitionId = VariableTypeIds.PropertyType,
+                DataType = DataTypeIds.Range,
+                ValueRank = ValueRanks.Scalar,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead,
+                Value = Variant.FromStructure(new Range { Low = 0, High = 1000 })
+            };
+        }
+
+        /// <summary>
+        /// The provider can tell why it has no value for a restored item. The client gets the diagnostics
+        /// with the first notification.
+        /// </summary>
+        [Test]
+        public async Task FailedFirstReadOfARestoredItemKeepsItsDiagnosticsAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = RawHost();
+            raw.ReadResults[SpeedPath] = new ServiceResult(StatusCodes.BadDeviceFailure);
+            StoredMonitoredItem stored = StoreItem(raw.Id(SpeedPath), 1);
+            stored.DiagnosticsMasks = DiagnosticsMasks.OperationAll;
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([stored], items, new UserIdentity()).ConfigureAwait(false);
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                var notifications = new Queue<MonitoredItemNotification>();
+                var diagnostics = new Queue<DiagnosticInfo>();
+                using var context = new OperationContext(
+                    new RequestHeader { ReturnDiagnostics = (uint)DiagnosticsMasks.OperationAll },
+                    null,
+                    RequestType.Publish,
+                    RequestLifetime.None);
+
+                items[0].DataChangeItem!.Publish(context, notifications, diagnostics, 1, NullLogger.Instance);
+
+                Assert.That(notifications.Dequeue().Value.StatusCode, Is.EqualTo(StatusCodes.BadDeviceFailure));
+                Assert.That(diagnostics.Dequeue(), Is.Not.Null);
+                Assert.That(context.StringTable.ToArray(), Has.Member(nameof(StatusCodes.BadDeviceFailure)));
+            }
+            finally
+            {
+                raw.ReadResults.Clear();
+                if (items[0] != null)
+                {
+                    await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+                }
             }
         }
     }

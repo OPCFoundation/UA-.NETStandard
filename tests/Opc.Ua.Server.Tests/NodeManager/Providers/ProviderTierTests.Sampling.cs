@@ -109,7 +109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 DataValue denied = await client.NextAsync().ConfigureAwait(false);
 
-                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable, lookup)));
+                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
                 Assert.That(denied.WrappedValue.IsNull, Is.True);
             }
             finally
@@ -118,6 +118,162 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 raw.BeforeMetadata = null;
                 raw.ClearOverlays();
                 raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// A provider that answers slowly can change the access after its answer for the user, while the host
+        /// asks for the node: with the AccessLevel or with the permissions. The answer for the user is outdated
+        /// then, so the permissions in the one for the node count too.
+        /// </summary>
+        [Test]
+        public async Task AccessThatEndsAfterTheAnswerForTheUserHidesTheSampleAsync([Values] bool unreadable)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            try
+            {
+                raw.BeforeRead = () =>
+                {
+                    raw.BeforeRead = null;
+                    raw.SetValue(SpeedPath, Variant.From(100.0));
+                    int answers = 0;
+                    raw.UserOverlays[SpeedPath] = _ => Interlocked.Increment(ref answers);
+                    raw.BeforeMetadata = async () =>
+                    {
+                        // the permissions of the user, and then what the user may do.
+                        bool isAnswered = Volatile.Read(ref answers) == 2;
+                        await Task.Delay(20).ConfigureAwait(false);
+                        if (isAnswered)
+                        {
+                            raw.Overlays[SpeedPath] = Revoke(unreadable);
+                        }
+                    };
+                    return default;
+                };
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(RevokedStatus(unreadable)));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.BeforeMetadata = null;
+                raw.ClearOverlays();
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// A provider that throws while it is read for a sample fails the items it was read for: the client
+        /// does not take the last value for the current one. The items go on when the provider works again.
+        /// </summary>
+        [Test]
+        public async Task ItemReportsAFailedSampleAsync([Values] bool enabled)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            if (enabled)
+            {
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+                await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            }
+            try
+            {
+                raw.BeforeRead = () => throw new InvalidOperationException("The device is gone.");
+                if (enabled)
+                {
+                    await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+                }
+
+                DataValue failed = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(failed.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+            }
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+        }
+
+        /// <summary>
+        /// The items the provider can still answer keep their values when it throws for another one that is
+        /// sampled with them, while it is read or while the host asks it for the access.
+        /// </summary>
+        [Test]
+        public async Task FailedSampleDoesNotAffectOtherItemsAsync([Values] bool duringTheCheck)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            await client.MonitorAsync(raw.Id(LevelPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            try
+            {
+                if (duringTheCheck)
+                {
+                    raw.Overlays[LevelPath] = _ => throw new InvalidOperationException("The device is gone.");
+                }
+                else
+                {
+                    raw.OnlyReadable = SpeedPath;
+                }
+
+                DataValue failed = await client.NextAsync().ConfigureAwait(false);
+                Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                raw.SetValue(SpeedPath, Variant.From(43.0));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(43.0));
+            }
+            finally
+            {
+                raw.OnlyReadable = null;
+                raw.ClearOverlays();
+                raw.SetValue(SpeedPath, Variant.From(42.0));
+            }
+        }
+
+        /// <summary>
+        /// The provider can throw whenever the host asks it for metadata around a sample: before the read, after
+        /// it, and for the UserWriteMask also to find out about the permissions that limit it.
+        /// </summary>
+        [Test]
+        public async Task ItemReportsAFailedLookupAsync(
+            [Range(1, 6)] int lookup,
+            [Values(Attributes.Value, Attributes.UserWriteMask)] uint attributeId)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            raw.Overlays[SpeedPath] = metadata => metadata.WriteMask = AttributeWriteMask.Description;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            try
+            {
+                await client.MonitorAsync(raw.Id(SpeedPath), attributeId: attributeId).ConfigureAwait(false);
+                Variant expected = (await client.NextAsync().ConfigureAwait(false)).WrappedValue;
+                int lookups = 0;
+                raw.BeforeMetadata = () => Interlocked.Increment(ref lookups) == lookup
+                    ? throw new InvalidOperationException("The device is gone.")
+                    : default(ValueTask);
+
+                DataValue failed = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(failed.WrappedValue.IsNull, Is.True);
+                DataValue next = await client.NextAsync().ConfigureAwait(false);
+                Assert.That(next.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(next.WrappedValue, Is.EqualTo(expected));
+            }
+            finally
+            {
+                raw.BeforeMetadata = null;
+                raw.ClearOverlays();
             }
         }
 
@@ -136,15 +292,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 }
                 return default;
             };
-        }
-
-        /// <summary>
-        /// What the subscriber gets. The third lookup asks for the user only: the node was still readable
-        /// before it.
-        /// </summary>
-        private static StatusCode RevokedStatus(bool unreadable, int lookup)
-        {
-            return lookup == 3 ? StatusCodes.BadUserAccessDenied : RevokedStatus(unreadable);
         }
 
         /// <summary>

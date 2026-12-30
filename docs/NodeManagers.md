@@ -709,6 +709,9 @@ the methods of the condition find the branch by the EventId.
   `GetMetadataAsync` counts, so an access that ends during the check hides the value, also for
   the values of an `IMonitoringNodeProvider`. The host checks the permissions
   before a sample too, and does not read a value its subscriber may not see.
+- When `ReadAsync` throws for a sample, the items it has not answered yet report the failure and are
+  sampled again; those that were answered report their values. When `GetMetadataAsync` throws, only
+  the items on that node report it. Set an error on the operation when only some values fail.
 - The host restores a durable item when `ResolveAsync` returns a handle for its node. It asks for the
   metadata of the node and reads the `MinimumSamplingInterval`, the `EURange` and the first value
   once the server runs, because the provider may not be ready before that. An
