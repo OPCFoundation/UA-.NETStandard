@@ -43,24 +43,48 @@ namespace Opc.Ua.Client.Tests
         /// An endpoint selected through discovery keeps the discovery
         /// endpoints, and they match the endpoints of CreateSession.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
-        public async Task SelectedEndpointKeepsItsDiscoveryEndpointsAsync(bool updateBeforeConnect, bool clone)
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
+        [TestCase(true, false, true)]
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
+        public async Task SelectedEndpointKeepsItsDiscoveryEndpointsAsync(
+            bool updateBeforeConnect,
+            bool clone,
+            bool useGetEndpoints2)
         {
             ApplicationConfiguration config = ClientFixture.Config;
             ArrayOf<EndpointDescription> honest = await ClientFixture
                 .GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
 
-            EndpointDescription? selected = await CoreClientUtils.SelectEndpointAsync(
-                config, ServerUrl.ToString(), useSecurity: true, Telemetry).ConfigureAwait(false);
+            // GetEndpoints2 is the default; the update before connect uses it too,
+            // also for an endpoint that was selected from a list of endpoints.
+            EndpointDescription? selected = useGetEndpoints2
+                ? await CoreClientUtils.SelectEndpointAsync(
+                    config, ServerUrl.ToString(), useSecurity: true, Telemetry).ConfigureAwait(false)
+                : await CoreClientUtils.SelectEndpointAsync(
+                    config, ServerUrl.ToString(), useSecurity: true, CoreClientUtils.DefaultDiscoverTimeout,
+                    useGetEndpoints2: false, Telemetry).ConfigureAwait(false);
             Assert.That(selected, Is.Not.Null);
 
             // an application may copy the description before it connects.
             var configured = new ConfiguredEndpoint(
                 null, clone ? CoreUtils.Clone(selected)! : selected!, EndpointConfiguration.Create(config));
-            Assert.That(configured.DiscoveryEndpoints.Count, Is.EqualTo(honest.Count));
+            if (useGetEndpoints2)
+            {
+                // the configuration of the server is kept, not a list of its endpoints.
+                Assert.That(configured.DiscoveryEndpoints.IsEmpty, Is.True);
+                Assert.That(configured.DiscoveryConfiguration, Is.Not.Null);
+                Assert.That(configured.DiscoverySecurityPolicyUris.IsEmpty, Is.False);
+            }
+            else
+            {
+                Assert.That(configured.DiscoveryConfiguration, Is.Null);
+                Assert.That(configured.DiscoveryEndpoints.Count, Is.EqualTo(honest.Count));
+            }
 
             ISession session = await new DefaultSessionFactory(Telemetry).CreateAsync(
                 config, configured, updateBeforeConnect, false, "selection-endpoints",
@@ -121,6 +145,126 @@ namespace Opc.Ua.Client.Tests
                 session.Dispose();
             }))!;
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+        }
+
+        /// <summary>
+        /// The same for the configuration returned by GetEndpoints2: a reply
+        /// without the SignAndEncrypt mode selects a Sign endpoint, and the
+        /// session is not created because CreateSession returns the mode.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ConfigurationThatDiffersFromTheServerIsRefusedAsync(bool updateBeforeConnect)
+        {
+            ApplicationConfiguration config = ClientFixture.Config;
+            ArrayOf<string> supported = [SecurityPolicies.None, SecurityPolicies.Basic256Sha256];
+            ServerEndpointConfiguration partial = await GetConfigurationAsync(supported).ConfigureAwait(false);
+            foreach (EndpointSecurityConfiguration security in partial.SecurityConfigurations)
+            {
+                security.SecurityModes = security.SecurityModes.ToArray()!
+                    .Where(mode => mode != MessageSecurityMode.SignAndEncrypt)
+                    .ToArray();
+            }
+
+            EndpointDescription? selected = CoreClientUtils.SelectEndpoint(
+                config, ServerUrl, partial, useSecurity: true, Telemetry);
+            Assert.That(selected, Is.Not.Null);
+            Assert.That(selected!.SecurityMode, Is.EqualTo(MessageSecurityMode.Sign));
+            SetSelectionConfiguration(selected, partial, supported);
+
+            var configured = new ConfiguredEndpoint(null, selected, EndpointConfiguration.Create(config));
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+            {
+                ISession session = await new DefaultSessionFactory(Telemetry).CreateAsync(
+                    config, configured, updateBeforeConnect, false, "configuration-mismatch",
+                    60000, new UserIdentity(), default).ConfigureAwait(false);
+                session.Dispose();
+            }))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+        }
+
+        /// <summary>
+        /// GetEndpoints2 is asked for the SecurityPolicies the client supports,
+        /// and CreateSession returns the endpoints of every SecurityPolicy of
+        /// the server. The endpoints of the other SecurityPolicies are not
+        /// missing from discovery: the same filter applies to both before they
+        /// are compared. Without the filter the session is refused, which shows
+        /// that the server has more SecurityPolicies than the client asked for.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task EndpointsOfSecurityPoliciesThatWereNotRequestedAreNotComparedAsync(bool filtered)
+        {
+            ApplicationConfiguration config = ClientFixture.Config;
+            ArrayOf<string> requested = [SecurityPolicies.None, SecurityPolicies.Basic256Sha256];
+            ServerEndpointConfiguration configuration = await GetConfigurationAsync(requested)
+                .ConfigureAwait(false);
+            Assert.That(
+                configuration.SecurityConfigurations.ToArray()!.All(
+                    security => requested.ToArray()!.Contains(security.SecurityPolicyUri)),
+                Is.True);
+
+            EndpointDescription? selected = CoreClientUtils.SelectEndpoint(
+                config, ServerUrl, configuration, useSecurity: true, Telemetry);
+            Assert.That(selected, Is.Not.Null);
+            Assert.That(selected!.SecurityPolicyUri, Is.EqualTo(SecurityPolicies.Basic256Sha256));
+            SetSelectionConfiguration(selected, configuration, filtered ? requested : default);
+
+            var configured = new ConfiguredEndpoint(null, selected, EndpointConfiguration.Create(config));
+
+            if (!filtered)
+            {
+                ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                {
+                    ISession refused = await new DefaultSessionFactory(Telemetry).CreateAsync(
+                        config, configured, false, false, "not-requested-policies",
+                        60000, new UserIdentity(), default).ConfigureAwait(false);
+                    refused.Dispose();
+                }))!;
+                Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+                return;
+            }
+
+            ISession session = await new DefaultSessionFactory(Telemetry).CreateAsync(
+                config, configured, false, false, "not-requested-policies",
+                60000, new UserIdentity(), default).ConfigureAwait(false);
+            try
+            {
+                Assert.That(session.Connected, Is.True);
+                Assert.That(session.Endpoint.SecurityPolicyUri, Is.EqualTo(SecurityPolicies.Basic256Sha256));
+            }
+            finally
+            {
+                await session.CloseAsync().ConfigureAwait(false);
+                session.Dispose();
+            }
+        }
+
+        private async Task<ServerEndpointConfiguration> GetConfigurationAsync(ArrayOf<string> securityPolicyUris)
+        {
+            ApplicationConfiguration config = ClientFixture.Config;
+            using DiscoveryClient client = await DiscoveryClient.CreateAsync(
+                config, ServerUrl, EndpointConfiguration.Create(config)).ConfigureAwait(false);
+            ServerEndpointConfiguration configuration = await client
+                .GetServerEndpointConfigurationAsync(default, securityPolicyUris).ConfigureAwait(false);
+            await client.CloseAsync().ConfigureAwait(false);
+            return configuration;
+        }
+
+        /// <summary>
+        /// What SelectEndpointAsync records when GetEndpoints2 returned the configuration.
+        /// </summary>
+        private static void SetSelectionConfiguration(
+            EndpointDescription selected,
+            ServerEndpointConfiguration configuration,
+            ArrayOf<string> securityPolicyUris)
+        {
+            MethodInfo setSelection = typeof(ConfiguredEndpoint).GetMethod(
+                "SetSelectionConfiguration",
+                BindingFlags.Static | BindingFlags.NonPublic)!;
+            Assert.That(setSelection, Is.Not.Null);
+            setSelection.Invoke(null, [selected, configuration, securityPolicyUris]);
         }
 
         /// <summary>

@@ -211,6 +211,52 @@ When the lists differ, the session logs both of them (event
 mode and policy may turn the comparison off with
 `ClientConfiguration.VerifyServerEndpointsWithDiscovery = false`.
 
+### GetEndpoints2 is the default discovery Service
+
+`CoreClientUtils.SelectEndpointAsync`, the update of a `ConfiguredEndpoint`
+before connect and the discovery refresh of a session that is recreated call
+`GetEndpoints2` (OPC 10000-4 §5.5.5) first. The Service returns a
+`ServerEndpointConfiguration`: the addresses, security settings, certificates
+and user token policies of the server, each once. The client uses that
+structure as it is and does not create the list of the endpoints it
+describes, which grows with the product of addresses, transports,
+SecurityPolicies and SecurityModes:
+
+- The endpoint is selected by looking at the described endpoints one after
+  the other; only the selected `EndpointDescription` is created.
+- `ConfiguredEndpoint.DiscoveryConfiguration` holds the structure.
+  `ConfiguredEndpoint.DiscoveryEndpoints` is empty in that case.
+- CreateSession still returns a list of `EndpointDescription`. It is compared
+  with the security options of the structure for the transport profile of
+  the channel, in both directions, as described above.
+
+The client asks for the SecurityPolicies it supports
+(`SecurityConfiguration.SupportedSecurityPolicies`, and None). CreateSession
+returns the endpoints of every SecurityPolicy of the server, so the same
+filter is applied to that list before the comparison
+(`ConfiguredEndpoint.DiscoverySecurityPolicyUris`). The comparison detects a
+downgrade; an endpoint with a SecurityPolicy the client cannot use is not one
+it was kept from.
+
+A server that does not support `GetEndpoints2` answers with a fault and the
+client calls `GetEndpoints`, with the list handling described above. To call
+`GetEndpoints` directly:
+
+| Scope | Setting |
+|---|---|
+| Application | `ClientConfiguration.UseGetEndpoints2 = false` (`<UseGetEndpoints2>` in the configuration file) |
+| One endpoint | `ConfiguredEndpoint.UseGetEndpoints2 = false` |
+| One selection | `CoreClientUtils.SelectEndpointAsync(..., useGetEndpoints2: false, ...)` |
+
+An application that needs a list of endpoints from a
+`ServerEndpointConfiguration` calls `ToEndpointDescriptions` with a
+`ServerEndpointFilter` that names the URL scheme, transport profiles,
+SecurityPolicies and SecurityModes it can use. `MaxEndpoints` (default 1024)
+limits the list; a configuration that describes more matching endpoints is
+rejected with `BadEncodingLimitsExceeded`. `DiscoveryClient` has
+`GetServerEndpointConfigurationAsync` for the structure and
+`GetEndpoints2Async(filter)` for such a list.
+
 ## 2. `SessionReconnectHandler` — legacy reconnect driver
 
 `SessionReconnectHandler` (`src/Opc.Ua.Client/Session/Reconnect/SessionReconnectHandler.cs`)

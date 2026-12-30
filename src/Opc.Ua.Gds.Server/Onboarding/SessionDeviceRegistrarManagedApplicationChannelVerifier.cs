@@ -379,7 +379,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     Thumbprint = reverse.Thumbprint
                 },
                 Extensions = extensions,
-                DiscoveryEndpoints = sourceDiscoveryEndpoints.IsNull ? default : discoveryEndpoints.ToArrayOf()
+                DiscoveryEndpoints = sourceDiscoveryEndpoints.IsNull ? default : discoveryEndpoints.ToArrayOf(),
+                DiscoveryConfiguration = CoreUtils.Clone(endpoint.DiscoveryConfiguration),
+                DiscoverySecurityPolicyUris = endpoint.DiscoverySecurityPolicyUris,
+                UseGetEndpoints2 = endpoint.UseGetEndpoints2
             };
             EndpointConfiguration snapshotConfiguration = snapshot.Configuration ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);

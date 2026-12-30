@@ -344,7 +344,10 @@ namespace Opc.Ua.Sessions.Tests
             await endpoint.UpdateFromServerAsync(
                 m_endpointUrl, discoveryConnection, mode, SecurityPolicies.Basic256Sha256, Telemetry, timeout.Token)
                 .ConfigureAwait(false);
-            Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.False);
+            // GetEndpoints2 is the default: the configuration of the server is kept,
+            // not a list of its endpoints.
+            Assert.That(endpoint.DiscoveryConfiguration, Is.Not.Null);
+            Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.True);
             ITransportWaitingConnection initialConnection = await ClientFixture.ReverseConnectManager
                 .WaitForConnectionAsync(m_endpointUrl, null, timeout.Token).ConfigureAwait(false);
             await using var session = (Session)await new DefaultSessionFactory(Telemetry).CreateAsync(

@@ -638,7 +638,10 @@ namespace Opc.Ua.Core.Security.Tests
                     using (RSA rsa = cert.GetRSAPublicKey()!)
                     using (ECDsa ecdsa = (rsa is null ? cert.GetECDsaPublicKey() : null)!)
                     {
-                        keySize = rsa?.KeySize ?? ecdsa?.KeySize ?? 0;
+                        // an ML-DSA key has no key size: the length of the public key.
+                        keySize = rsa?.KeySize ??
+                            ecdsa?.KeySize ??
+                            cert.PublicKey.EncodedKeyValue.RawData.Length * 8;
                     }
                     Assert.That(keySize, Is.GreaterThanOrEqualTo(256),
                         "Server certificate key should be at least 256 bits.");

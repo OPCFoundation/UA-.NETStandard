@@ -53,5 +53,19 @@ namespace Opc.Ua
         /// configured endpoint created from a copy still compares the list.
         /// </summary>
         internal ArrayOf<EndpointDescription> SelectionEndpoints { get; set; }
+
+        /// <summary>
+        /// The configuration returned by GetEndpoints2 this description was
+        /// selected from, set by endpoint selection instead of
+        /// <see cref="SelectionEndpoints"/>. Not encoded; a clone keeps the
+        /// reference.
+        /// </summary>
+        internal ServerEndpointConfiguration? SelectionConfiguration { get; set; }
+
+        /// <summary>
+        /// The SecurityPolicies <see cref="SelectionConfiguration"/> was
+        /// requested for. Empty for all.
+        /// </summary>
+        internal ArrayOf<string> SelectionSecurityPolicyUris { get; set; }
     }
 }

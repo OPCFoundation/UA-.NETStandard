@@ -128,11 +128,42 @@ namespace Opc.Ua.Client
         /// Finds the endpoint that best matches the current settings.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
+        public static ValueTask<EndpointDescription?> SelectEndpointAsync(
+            ApplicationConfiguration application,
+            ITransportWaitingConnection connection,
+            bool useSecurity,
+            int discoverTimeout,
+            ITelemetryContext telemetry,
+            CancellationToken ct = default)
+        {
+            return SelectEndpointAsync(
+                application,
+                connection,
+                useSecurity,
+                discoverTimeout,
+                useGetEndpoints2: null,
+                telemetry,
+                ct);
+        }
+
+        /// <summary>
+        /// Finds the endpoint that best matches the current settings.
+        /// </summary>
+        /// <param name="application">The application configuration.</param>
+        /// <param name="connection">The reverse connection of the server.</param>
+        /// <param name="useSecurity">if set to <c>true</c> select an endpoint that uses security.</param>
+        /// <param name="discoverTimeout">The timeout for the discover operation.</param>
+        /// <param name="useGetEndpoints2">Whether to call GetEndpoints2 before GetEndpoints;
+        /// <c>null</c> for <see cref="ClientConfiguration.UseGetEndpoints2"/>.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="ct">Cancellation token to cancel operation with</param>
+        /// <exception cref="ServiceResultException"></exception>
         public static async ValueTask<EndpointDescription?> SelectEndpointAsync(
             ApplicationConfiguration application,
             ITransportWaitingConnection connection,
             bool useSecurity,
             int discoverTimeout,
+            bool? useGetEndpoints2,
             ITelemetryContext telemetry,
             CancellationToken ct = default)
         {
@@ -148,20 +179,14 @@ namespace Opc.Ua.Client
                 ct: ct).ConfigureAwait(false);
             var url = new Uri(client.Endpoint?.EndpointUrl ??
                 throw ServiceResultException.Unexpected("Endpoint missing"));
-            ArrayOf<EndpointDescription> endpoints =
-                await client.GetEndpointsAsync(default, ct).ConfigureAwait(false);
-            EndpointDescription? selectedEndpoint = SelectEndpoint(
+            return await DiscoverAndSelectEndpointAsync(
                 application,
+                client,
                 url,
-                endpoints,
                 useSecurity,
-                telemetry);
-            if (selectedEndpoint != null)
-            {
-                // compared with the endpoints returned by CreateSession.
-                ConfiguredEndpoint.SetSelectionEndpoints(selectedEndpoint, endpoints);
-            }
-            return selectedEndpoint;
+                useGetEndpoints2,
+                telemetry,
+                ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -201,11 +226,43 @@ namespace Opc.Ua.Client
         /// <param name="ct">Cancellation token to cancel operation with</param>
         /// <returns>The best available endpoint.</returns>
         /// <exception cref="ServiceResultException"></exception>
+        public static ValueTask<EndpointDescription?> SelectEndpointAsync(
+            ApplicationConfiguration application,
+            string discoveryUrl,
+            bool useSecurity,
+            int discoverTimeout,
+            ITelemetryContext telemetry,
+            CancellationToken ct = default)
+        {
+            return SelectEndpointAsync(
+                application,
+                discoveryUrl,
+                useSecurity,
+                discoverTimeout,
+                useGetEndpoints2: null,
+                telemetry,
+                ct);
+        }
+
+        /// <summary>
+        /// Finds the endpoint that best matches the current settings.
+        /// </summary>
+        /// <param name="application">The application configuration.</param>
+        /// <param name="discoveryUrl">The discovery URL.</param>
+        /// <param name="useSecurity">if set to <c>true</c> select an endpoint that uses security.</param>
+        /// <param name="discoverTimeout">The timeout for the discover operation.</param>
+        /// <param name="useGetEndpoints2">Whether to call GetEndpoints2 before GetEndpoints;
+        /// <c>null</c> for <see cref="ClientConfiguration.UseGetEndpoints2"/>.</param>
+        /// <param name="telemetry">The telemetry context to use to create obvservability instruments</param>
+        /// <param name="ct">Cancellation token to cancel operation with</param>
+        /// <returns>The best available endpoint.</returns>
+        /// <exception cref="ServiceResultException"></exception>
         public static async ValueTask<EndpointDescription?> SelectEndpointAsync(
             ApplicationConfiguration application,
             string discoveryUrl,
             bool useSecurity,
             int discoverTimeout,
+            bool? useGetEndpoints2,
             ITelemetryContext telemetry,
             CancellationToken ct = default)
         {
@@ -222,14 +279,14 @@ namespace Opc.Ua.Client
             // Connect to the server's discovery endpoint and find the available configuration.
             var url = new Uri(client.Endpoint?.EndpointUrl ??
                 throw ServiceResultException.Unexpected("Endpoint missing"));
-            ArrayOf<EndpointDescription> endpoints =
-                await client.GetEndpointsAsync(default, ct).ConfigureAwait(false);
-            EndpointDescription? selectedEndpoint = SelectEndpoint(
+            EndpointDescription? selectedEndpoint = await DiscoverAndSelectEndpointAsync(
                 application,
+                client,
                 url,
-                endpoints,
                 useSecurity,
-                telemetry);
+                useGetEndpoints2,
+                telemetry,
+                ct).ConfigureAwait(false);
 
             if (selectedEndpoint != null)
             {
@@ -243,9 +300,6 @@ namespace Opc.Ua.Client
                     };
                     selectedEndpoint.EndpointUrl = builder.ToString();
                 }
-
-                // compared with the endpoints returned by CreateSession.
-                ConfiguredEndpoint.SetSelectionEndpoints(selectedEndpoint, endpoints);
             }
             return selectedEndpoint;
         }
@@ -287,13 +341,144 @@ namespace Opc.Ua.Client
             ITelemetryContext telemetry,
             ISecurityPolicyRegistry? securityPolicies)
         {
+            return SelectEndpoint(configuration, url, Enumerate(endpoints), useSecurity, telemetry, securityPolicies);
+
+            static IEnumerable<EndpointDescription> Enumerate(ArrayOf<EndpointDescription> endpoints)
+            {
+                for (int ii = 0; ii < endpoints.Count; ii++)
+                {
+                    yield return endpoints[ii];
+                }
+            }
+        }
+
+        /// <summary>
+        /// Select the best supported endpoint from the configuration returned
+        /// by GetEndpoints2, with or without security.
+        /// </summary>
+        /// <remarks>
+        /// The endpoints the configuration describes are looked at one after
+        /// the other; only the selected one is returned. The list of all
+        /// endpoints is never created.
+        /// </remarks>
+        /// <returns>The best matching endpoint, or <c>null</c> if none matches;
+        /// see <see cref="SelectEndpoint(ApplicationConfiguration, Uri,
+        /// ArrayOf{EndpointDescription}, bool, ITelemetryContext, ISecurityPolicyRegistry)"/>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="endpoints"/> is <c>null</c>.</exception>
+        /// <exception cref="ServiceResultException">
+        /// The configuration contains an index that is out of range.
+        /// </exception>
+        public static EndpointDescription? SelectEndpoint(
+            ApplicationConfiguration configuration,
+            Uri url,
+            ServerEndpointConfiguration endpoints,
+            bool useSecurity,
+            ITelemetryContext telemetry,
+            ISecurityPolicyRegistry? securityPolicies = null)
+        {
+            if (endpoints == null)
+            {
+                throw new ArgumentNullException(nameof(endpoints));
+            }
+
+            EndpointDescription? selectedEndpoint = SelectEndpoint(
+                configuration,
+                url,
+                ServerEndpointConfigurations.Enumerate(endpoints, null, false),
+                useSecurity,
+                telemetry,
+                securityPolicies);
+
+            // the endpoints created from the configuration share parts of it.
+            return selectedEndpoint == null ? null : CoreUtils.Clone(selectedEndpoint);
+        }
+
+        /// <summary>
+        /// Gets the endpoints of the server with GetEndpoints2, or with
+        /// GetEndpoints if the server does not support it, and selects the
+        /// best one. The selected endpoint remembers what it was selected
+        /// from, which is compared with the endpoints returned by CreateSession.
+        /// </summary>
+        private static async ValueTask<EndpointDescription?> DiscoverAndSelectEndpointAsync(
+            ApplicationConfiguration application,
+            DiscoveryClient client,
+            Uri url,
+            bool useSecurity,
+            bool? useGetEndpoints2,
+            ITelemetryContext telemetry,
+            CancellationToken ct)
+        {
+            // the SecurityPolicies this client supports: an endpoint with another
+            // one cannot be selected, and cannot be the target of a downgrade.
+            ArrayOf<string> securityPolicyUris = ConfiguredEndpoint.GetDiscoverySecurityPolicyUris(application);
+
+            (ServerEndpointConfiguration? configuration, ArrayOf<EndpointDescription> endpoints) =
+                await client.DiscoverEndpointsAsync(
+                    useGetEndpoints2 ?? application?.ClientConfiguration?.UseGetEndpoints2 ?? true,
+                    securityPolicyUris,
+                    ct).ConfigureAwait(false);
+
+            EndpointDescription? selectedEndpoint;
+            if (configuration != null)
+            {
+                selectedEndpoint = SelectEndpoint(application!, url, configuration, useSecurity, telemetry);
+                if (selectedEndpoint != null)
+                {
+                    ConfiguredEndpoint.SetSelectionConfiguration(
+                        selectedEndpoint,
+                        configuration,
+                        securityPolicyUris);
+                }
+            }
+            else
+            {
+                selectedEndpoint = SelectEndpoint(application!, url, endpoints, useSecurity, telemetry);
+                if (selectedEndpoint != null)
+                {
+                    ConfiguredEndpoint.SetSelectionEndpoints(selectedEndpoint, endpoints);
+                }
+            }
+
+            return selectedEndpoint;
+        }
+
+        /// <summary>
+        /// Selects the best supported endpoint from endpoints that are looked
+        /// at one after the other.
+        /// </summary>
+        private static EndpointDescription? SelectEndpoint(
+            ApplicationConfiguration configuration,
+            Uri url,
+            IEnumerable<EndpointDescription> endpoints,
+            bool useSecurity,
+            ITelemetryContext telemetry,
+            ISecurityPolicyRegistry? securityPolicies)
+        {
             ISecurityPolicyRegistry policies = securityPolicies ?? SecurityPolicies.Default;
             EndpointDescription? selectedEndpoint = null;
+            EndpointDescription? firstEndpoint = null;
+            bool tlsDiscovery = IsHttpsScheme(url.Scheme);
 
             // select the best endpoint to use based on the selected URL and the UseSecurity checkbox.
-            for (int ii = 0; ii < endpoints.Count; ii++)
+            foreach (EndpointDescription endpoint in endpoints)
             {
-                EndpointDescription endpoint = endpoints[ii];
+                // The first endpoint that may be used if none is selected. When
+                // security was requested it is never a None endpoint over a
+                // transport without TLS: the endpoints come over an unsecured
+                // discovery channel, so doing so would let a rogue server silently
+                // downgrade the connection. HTTPS endpoints are the exception: the
+                // discovery ran over TLS and an HTTPS endpoint with SecurityMode None
+                // is still TLS protected (Part 6, 7.4.1).
+                if (firstEndpoint == null &&
+                    !IsOpenApiEndpoint(endpoint) &&
+                    endpoint.EndpointUrl?.StartsWith(url.Scheme, StringComparison.Ordinal) == true &&
+                    (!useSecurity ||
+                        IsSecureMode(endpoint.SecurityMode) ||
+                        (tlsDiscovery && Utils.IsUriHttpsScheme(endpoint.EndpointUrl))))
+                {
+                    firstEndpoint = endpoint;
+                }
 
                 // A Session cannot be created over the OpenAPI mapping (Part 6
                 // §G.3), a REST binding that shares the URL and the message
@@ -365,26 +550,8 @@ namespace Opc.Ua.Client
                 }
             }
 
-            // pick the first available endpoint by default. When security was
-            // requested the fallback must never hand out a None endpoint over a
-            // transport without TLS: the endpoint list comes over an unsecured
-            // discovery channel, so doing so would let a rogue server silently
-            // downgrade the connection. HTTPS endpoints are the exception: the
-            // discovery ran over TLS and an HTTPS endpoint with SecurityMode None
-            // is still TLS protected (Part 6, 7.4.1).
-            if (selectedEndpoint == null && endpoints.Count > 0)
-            {
-                bool tlsDiscovery = IsHttpsScheme(url.Scheme);
-                selectedEndpoint = endpoints.Find(e =>
-                    !IsOpenApiEndpoint(e) &&
-                    e.EndpointUrl?.StartsWith(url.Scheme, StringComparison.Ordinal) == true &&
-                    (!useSecurity ||
-                        IsSecureMode(e.SecurityMode) ||
-                        (tlsDiscovery && Utils.IsUriHttpsScheme(e.EndpointUrl))));
-            }
-
-            // return the selected endpoint.
-            return selectedEndpoint;
+            // return the selected endpoint, or pick the first available one by default.
+            return selectedEndpoint ?? firstEndpoint;
         }
 
         /// <summary>

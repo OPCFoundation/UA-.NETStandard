@@ -1397,7 +1397,7 @@ namespace Opc.Ua.Core.Security.Tests
             {
                 if (ep.SecurityMode != MessageSecurityMode.None &&
                     !ep.ServerCertificate.IsEmpty &&
-                    !IsEccPolicy(ep.SecurityPolicyUri!))
+                    !IsNonRsaPolicy(ep.SecurityPolicyUri!))
                 {
                     return X509CertificateLoader.LoadCertificate(
                         ep.ServerCertificate.ToArray());
@@ -1459,7 +1459,7 @@ namespace Opc.Ua.Core.Security.Tests
                 {
                     continue;
                 }
-                if (requireRsa && IsEccPolicy(ep.SecurityPolicyUri!))
+                if (requireRsa && IsNonRsaPolicy(ep.SecurityPolicyUri!))
                 {
                     continue;
                 }
@@ -1468,10 +1468,15 @@ namespace Opc.Ua.Core.Security.Tests
             return null!;
         }
 
-        private static bool IsEccPolicy(string policyUri)
+        /// <summary>
+        /// Whether the certificates of the SecurityPolicy do not have an RSA key
+        /// (ECC or ML-DSA).
+        /// </summary>
+        private static bool IsNonRsaPolicy(string policyUri)
         {
-            return !string.IsNullOrEmpty(policyUri) &&
-                policyUri.Contains("#ECC_", StringComparison.Ordinal);
+            CertificateKeyFamily? family =
+                SecurityPolicies.Default.GetInfo(policyUri)?.CertificateKeyFamily;
+            return family is CertificateKeyFamily.ECC or CertificateKeyFamily.MLDSA;
         }
 
         private async Task<ISession> ConnectToSecurePolicyAsync(string policyUri)

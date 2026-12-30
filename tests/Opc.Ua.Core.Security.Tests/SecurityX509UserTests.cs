@@ -982,7 +982,7 @@ namespace Opc.Ua.Core.Security.Tests
                     continue;
                 }
 
-                if (requireRsa && IsEccPolicy(ep.SecurityPolicyUri!))
+                if (requireRsa && IsNonRsaPolicy(ep.SecurityPolicyUri!))
                 {
                     continue;
                 }
@@ -993,9 +993,15 @@ namespace Opc.Ua.Core.Security.Tests
             return null!;
         }
 
-        private static bool IsEccPolicy(string policyUri)
+        /// <summary>
+        /// Whether the certificates of the SecurityPolicy do not have an RSA key
+        /// (ECC or ML-DSA).
+        /// </summary>
+        private static bool IsNonRsaPolicy(string policyUri)
         {
-            return CryptoUtils.IsEccPolicy(policyUri);
+            CertificateKeyFamily? family =
+                SecurityPolicies.Default.GetInfo(policyUri)?.CertificateKeyFamily;
+            return family is CertificateKeyFamily.ECC or CertificateKeyFamily.MLDSA;
         }
 
         private static Certificate CreateSelfSignedUserCert(

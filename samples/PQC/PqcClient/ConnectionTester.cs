@@ -88,12 +88,16 @@ namespace Pqc.Samples
             ArrayOf<EndpointDescription> endpoints;
             if (useGetEndpoints2)
             {
-                // an empty filter returns every endpoint. The client falls back to
-                // GetEndpoints itself if the server does not support GetEndpoints2.
-                ArrayOf<string> securityPolicyUris = securityPolicyUri != null ? [securityPolicyUri] : default;
-                endpoints = await client
-                    .GetEndpoints2Async(default, securityPolicyUris, ct)
-                    .ConfigureAwait(false);
+                // the filter names the endpoints this tester can use and limits how
+                // many are created from the configuration the server returns. The
+                // client falls back to GetEndpoints itself if the server does not
+                // support GetEndpoints2.
+                var filter = new ServerEndpointFilter
+                {
+                    EndpointUrlScheme = serverUrl.Scheme,
+                    SecurityPolicyUris = securityPolicyUri != null ? [securityPolicyUri] : default
+                };
+                endpoints = await client.GetEndpoints2Async(filter, ct).ConfigureAwait(false);
             }
             else
             {

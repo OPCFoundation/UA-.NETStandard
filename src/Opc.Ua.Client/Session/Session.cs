@@ -1454,7 +1454,8 @@ namespace Opc.Ua.Client
             bool closeChannel,
             CancellationToken ct,
             ArrayOf<EndpointDescription> refreshedEndpoints = default,
-            bool probeOnly = false)
+            bool probeOnly = false,
+            ServerEndpointConfiguration? refreshedConfiguration = null)
         {
             ThrowIfDisposed();
             using Activity? activity = CachedActivitySource.StartActivity();
@@ -1469,6 +1470,23 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> discoveryServerEndpoints = refreshedEndpoints.IsEmpty
                 ? m_endpoint.DiscoveryEndpoints
                 : refreshedEndpoints;
+
+            // A server that supports GetEndpoints2 was not asked for a list of
+            // endpoints. Its configuration is kept as it is; the endpoints returned
+            // by CreateSession are compared with its security options, for the
+            // SecurityPolicies it was requested for.
+            ArrayOf<string> discoverySecurityPolicyUris = default;
+            ServerEndpointConfiguration? discoveryConfiguration = refreshedEndpoints.IsEmpty
+                ? refreshedConfiguration ?? m_endpoint.DiscoveryConfiguration
+                : null;
+            if (discoveryServerEndpoints.IsEmpty &&
+                discoveryConfiguration != null &&
+                m_configuration.ClientConfiguration?.VerifyServerEndpointsWithDiscovery != false)
+            {
+                discoverySecurityPolicyUris = m_endpoint.DiscoverySecurityPolicyUris;
+                discoveryServerEndpoints = discoveryConfiguration.ToSecurityOptions(discoverySecurityPolicyUris);
+            }
+
             ArrayOf<string> discoveryProfileUris = default;
             if (discoveryServerEndpoints.IsEmpty &&
                 ReferenceEquals(m_endpoint.Description, m_discoveryEndpointDescription))
@@ -1709,7 +1727,8 @@ namespace Opc.Ua.Client
                     serverEndpoints,
                     discoveryServerEndpoints,
                     discoveryProfileUris,
-                    expectedServerApplicationUri);
+                    expectedServerApplicationUri,
+                    discoverySecurityPolicyUris);
                 if (!authenticatedEndpoint.UserIdentityTokens.Contains(
                     policy => AreEquivalentUserTokenPolicies(policy, identityPolicy)))
                 {
@@ -4169,20 +4188,45 @@ namespace Opc.Ua.Client
                     // below restores the previous lease.
                     bool ownsChannel = channel == null && manager == null;
                     ArrayOf<EndpointDescription> refreshedEndpoints = default;
-                    if (!m_endpoint.DiscoveryEndpoints.IsEmpty)
+                    ServerEndpointConfiguration? refreshedConfiguration = null;
+                    if (!m_endpoint.DiscoveryEndpoints.IsEmpty || m_endpoint.DiscoveryConfiguration != null)
                     {
                         using var discovery = new RecoveryDiscoveryClient(
                             (recoveryClient ?? this).TransportChannel, m_telemetry);
                         try
                         {
-                            GetEndpointsResponse response = await discovery.GetEndpointsAsync(
-                                null, m_endpoint.Description.EndpointUrl, default, default, ct).ConfigureAwait(false);
-                            if (response.Endpoints.IsEmpty)
+                            if (m_endpoint.DiscoveryConfiguration != null)
                             {
-                                throw new ServiceResultException(
-                                    StatusCodes.BadSecurityChecksFailed, "Discovery returned no server endpoints.");
+                                // the server answered GetEndpoints2 before; a fault
+                                // keeps the stored configuration.
+                                GetEndpoints2Response response = await discovery.GetEndpoints2Async(
+                                    null,
+                                    m_endpoint.Description.EndpointUrl,
+                                    default,
+                                    default,
+                                    m_endpoint.DiscoverySecurityPolicyUris,
+                                    ct).ConfigureAwait(false);
+                                if (response.Endpoints == null || response.Endpoints.Endpoints.IsEmpty)
+                                {
+                                    throw new ServiceResultException(
+                                        StatusCodes.BadSecurityChecksFailed,
+                                        "Discovery returned no server endpoints.");
+                                }
+                                refreshedConfiguration = response.Endpoints;
                             }
-                            refreshedEndpoints = response.Endpoints;
+                            else
+                            {
+                                GetEndpointsResponse response = await discovery.GetEndpointsAsync(
+                                    null, m_endpoint.Description.EndpointUrl, default, default, ct)
+                                    .ConfigureAwait(false);
+                                if (response.Endpoints.IsEmpty)
+                                {
+                                    throw new ServiceResultException(
+                                        StatusCodes.BadSecurityChecksFailed,
+                                        "Discovery returned no server endpoints.");
+                                }
+                                refreshedEndpoints = response.Endpoints;
+                            }
                         }
                         catch (ServiceResultException exception) when (
                             exception.StatusCode == StatusCodes.BadServiceUnsupported ||
@@ -4212,7 +4256,8 @@ namespace Opc.Ua.Client
                             m_checkDomain,
                             ownsChannel,
                             ct,
-                            refreshedEndpoints)
+                            refreshedEndpoints,
+                            refreshedConfiguration: refreshedConfiguration)
                         .ConfigureAwait(false);
                 }
 
@@ -6985,7 +7030,8 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> serverEndpoints,
             ArrayOf<EndpointDescription> discoveryServerEndpoints,
             ArrayOf<string> discoveryProfileUris,
-            string? expectedServerApplicationUri)
+            string? expectedServerApplicationUri,
+            ArrayOf<string> discoverySecurityPolicyUris = default)
         {
             // OPC 10000-4 §5.7.2.2: a Client with configured security options ignores the list.
             bool verifyWithDiscovery =
@@ -7028,6 +7074,19 @@ namespace Opc.Ua.Client
                 }
                 expectedServerEndpoints = ConfiguredEndpoint.FilterByTransportProfile(
                     expectedServerEndpoints, channelTransportProfileUri);
+
+                // GetEndpoints2 was asked for the SecurityPolicies this Client supports
+                // only, and CreateSession returns the endpoints of all of them. The check
+                // is for a downgrade: an endpoint with a SecurityPolicy the Client cannot
+                // use is not one it was kept from, so the same filter applies to both
+                // lists before anything counts as missing.
+                if (!discoverySecurityPolicyUris.IsEmpty)
+                {
+                    expectedServerEndpoints = ConfiguredEndpoint.FilterBySecurityPolicy(
+                        expectedServerEndpoints, discoverySecurityPolicyUris);
+                    discoveryServerEndpoints = ConfiguredEndpoint.FilterBySecurityPolicy(
+                        discoveryServerEndpoints, discoverySecurityPolicyUris);
+                }
 
                 if (!HaveEquivalentServerEndpoints(
                         expectedServerEndpoints,

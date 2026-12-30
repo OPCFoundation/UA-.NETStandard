@@ -18,7 +18,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
     /// </summary>
     public class DataDictionaryTests : ClientTestFramework
     {
-        public const int MaxByteStringLengthForTest = 4096;
+        // Large enough for an ML-DSA application certificate in the endpoints of the
+        // server, smaller than the dictionaries, which are read in chunks.
+        public const int MaxByteStringLengthForTest = 8192;
 
         public DataDictionaryTests()
             : base(Utils.UriSchemeOpcTcp)

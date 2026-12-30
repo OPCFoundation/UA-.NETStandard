@@ -268,7 +268,7 @@ namespace Opc.Ua.Schema.Model.Tests
         {
             ModelDesignValidator validator = CreateValidatedValidator();
 
-            Assert.That(validator.GetListOfServices(), Has.Length.EqualTo(39));
+            Assert.That(validator.GetListOfServices(), Has.Length.EqualTo(40));
         }
 
         [Test]

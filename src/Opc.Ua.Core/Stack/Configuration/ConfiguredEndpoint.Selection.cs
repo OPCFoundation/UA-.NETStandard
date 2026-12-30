@@ -33,10 +33,122 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Remembers the configuration returned by GetEndpoints2 that
+        /// <paramref name="selected"/> was selected from, like
+        /// <see cref="SetSelectionEndpoints"/> does for the list returned by
+        /// GetEndpoints. The configuration is kept as it is; no list of
+        /// endpoints is created from it.
+        /// </summary>
+        /// <param name="selected">The selected endpoint description.</param>
+        /// <param name="configuration">The configuration it was selected from.</param>
+        /// <param name="securityPolicyUris">
+        /// The SecurityPolicies the configuration was requested for. Empty for all.
+        /// </param>
+        internal static void SetSelectionConfiguration(
+            EndpointDescription selected,
+            ServerEndpointConfiguration configuration,
+            ArrayOf<string> securityPolicyUris)
+        {
+            if (selected == null || configuration == null)
+            {
+                return;
+            }
+
+            selected.SelectionConfiguration = configuration;
+            selected.SelectionSecurityPolicyUris = securityPolicyUris;
+        }
+
+        /// <summary>
+        /// The SecurityPolicies a client asks GetEndpoints2 for: the ones it
+        /// supports, None, and the one it is configured to use. A SecurityPolicy
+        /// the client cannot use cannot be the target of a downgrade, so the
+        /// checks of the endpoints against discovery and against CreateSession
+        /// ignore the others too.
+        /// </summary>
+        /// <returns>The SecurityPolicies, or an empty list for all of them
+        /// without an application configuration.</returns>
+        internal static ArrayOf<string> GetDiscoverySecurityPolicyUris(
+            ApplicationConfiguration? applicationConfiguration,
+            string? configuredSecurityPolicyUri = null)
+        {
+            ArrayOf<string> supported =
+                applicationConfiguration?.SecurityConfiguration?.SupportedSecurityPolicies ?? default;
+            if (supported.IsEmpty)
+            {
+                return default;
+            }
+
+            var uris = new List<string> { SecurityPolicies.None };
+            for (int ii = 0; ii < supported.Count; ii++)
+            {
+                string? uri = supported[ii];
+                if (!string.IsNullOrEmpty(uri) && !uris.Contains(uri))
+                {
+                    uris.Add(uri);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(configuredSecurityPolicyUri) &&
+                !uris.Contains(configuredSecurityPolicyUri!))
+            {
+                uris.Add(configuredSecurityPolicyUri!);
+            }
+
+            return uris.ToArray();
+        }
+
+        /// <summary>
+        /// Selects the endpoints with one of the SecurityPolicies. An empty
+        /// list of SecurityPolicies keeps every endpoint.
+        /// </summary>
+        internal static ArrayOf<EndpointDescription> FilterBySecurityPolicy(
+            ArrayOf<EndpointDescription> endpoints,
+            ArrayOf<string> securityPolicyUris)
+        {
+            if (securityPolicyUris.IsEmpty || endpoints.IsEmpty)
+            {
+                return endpoints;
+            }
+
+            var matching = new List<EndpointDescription>(endpoints.Count);
+            for (int ii = 0; ii < endpoints.Count; ii++)
+            {
+                EndpointDescription? endpoint = endpoints[ii];
+                if (endpoint == null)
+                {
+                    continue;
+                }
+
+                for (int jj = 0; jj < securityPolicyUris.Count; jj++)
+                {
+                    if (string.Equals(
+                        securityPolicyUris[jj],
+                        endpoint.SecurityPolicyUri,
+                        System.StringComparison.Ordinal))
+                    {
+                        matching.Add(endpoint);
+                        break;
+                    }
+                }
+            }
+            return matching.Count == endpoints.Count ? endpoints : matching.ToArray();
+        }
+
+        /// <summary>
         /// Adopts the discovery endpoints the description was selected from.
         /// </summary>
         private void AdoptSelectionEndpoints(EndpointDescription description)
         {
+            ServerEndpointConfiguration? configuration = description.SelectionConfiguration;
+            if (configuration != null)
+            {
+                m_selectionConfiguration = configuration;
+                m_selectionSecurityPolicyUris = description.SelectionSecurityPolicyUris;
+                DiscoveryConfiguration = configuration;
+                DiscoverySecurityPolicyUris = description.SelectionSecurityPolicyUris;
+                return;
+            }
+
             ArrayOf<EndpointDescription> selection = description.SelectionEndpoints;
             if (!selection.IsEmpty)
             {
@@ -62,12 +174,22 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">
         /// The update offers different security options than the selection.
         /// </exception>
+        /// <param name="endpoints">
+        /// The endpoints of the update, or its security options if it is a
+        /// configuration returned by GetEndpoints2.
+        /// </param>
+        /// <param name="securityPolicyUris">
+        /// The SecurityPolicies the update was requested for. Empty for all.
+        /// </param>
+        /// <param name="applicationConfiguration">The application configuration.</param>
         private void ValidateAgainstSelectionEndpoints(
             ArrayOf<EndpointDescription> endpoints,
+            ArrayOf<string> securityPolicyUris,
             ApplicationConfiguration? applicationConfiguration)
         {
             ArrayOf<EndpointDescription> selection = m_selectionEndpoints;
-            if (selection.IsEmpty)
+            ServerEndpointConfiguration? selectionConfiguration = m_selectionConfiguration;
+            if (selection.IsEmpty && selectionConfiguration == null)
             {
                 return;
             }
@@ -75,8 +197,21 @@ namespace Opc.Ua
             if (applicationConfiguration?.ClientConfiguration?.VerifyServerEndpointsWithDiscovery == false)
             {
                 m_selectionEndpoints = default;
+                m_selectionConfiguration = null;
                 return;
             }
+
+            if (selectionConfiguration != null)
+            {
+                selection = selectionConfiguration.ToSecurityOptions(m_selectionSecurityPolicyUris);
+            }
+
+            // A response to GetEndpoints2 only has the SecurityPolicies it was
+            // requested for, so only those are compared.
+            selection = FilterBySecurityPolicy(
+                FilterBySecurityPolicy(selection, m_selectionSecurityPolicyUris), securityPolicyUris);
+            endpoints = FilterBySecurityPolicy(
+                FilterBySecurityPolicy(endpoints, m_selectionSecurityPolicyUris), securityPolicyUris);
 
             string? transportProfileUri = m_description?.TransportProfileUri;
             string? applicationUri = m_description?.Server?.ApplicationUri;
@@ -93,6 +228,7 @@ namespace Opc.Ua
             }
 
             m_selectionEndpoints = default;
+            m_selectionConfiguration = null;
 
             // kept for every later update: the selection is only compared once.
             m_checkedApplicationUri = applicationUri;
@@ -276,6 +412,8 @@ namespace Opc.Ua
         }
 
         private ArrayOf<EndpointDescription> m_selectionEndpoints;
+        private ServerEndpointConfiguration? m_selectionConfiguration;
+        private ArrayOf<string> m_selectionSecurityPolicyUris;
 
         /// <summary>
         /// The Server application the selection was checked for. Every later

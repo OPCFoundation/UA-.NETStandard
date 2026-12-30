@@ -891,6 +891,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
                 await verifier.VerifyAsync(application, initialTarget, initialCertificate).ConfigureAwait(false);
 
+                // The retained list of endpoints is what is snapshotted below; GetEndpoints2,
+                // the default, keeps the configuration of the server instead of a list.
+                initialTarget.Endpoint.UseGetEndpoints2 = false;
                 await initialTarget.Endpoint.UpdateFromServerAsync(NUnitTelemetryContext.Create())
                     .ConfigureAwait(false);
                 Assert.That(initialTarget.Endpoint.DiscoveryEndpoints.IsEmpty, Is.False);

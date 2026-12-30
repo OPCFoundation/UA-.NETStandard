@@ -120,9 +120,11 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ManagerOpenChecksCurrentDiscoverySnapshotAsync(bool staticFactory)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public async Task ManagerOpenChecksCurrentDiscoverySnapshotAsync(bool staticFactory, bool useGetEndpoints2)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
@@ -130,11 +132,29 @@ namespace Opc.Ua.Client.Tests
                 EndpointUrl = ServerUrl.ToString(),
                 SecurityMode = MessageSecurityMode.SignAndEncrypt,
                 SecurityPolicyUri = SecurityPolicies.Basic256Sha256
-            }, EndpointConfiguration.Create(ClientFixture.Config));
+            }, EndpointConfiguration.Create(ClientFixture.Config))
+            {
+                UseGetEndpoints2 = useGetEndpoints2
+            };
             await endpoint.UpdateFromServerAsync(ClientFixture.Config, Telemetry, timeout.Token)
                 .ConfigureAwait(false);
-            EndpointDescription discovered = endpoint.DiscoveryEndpoints[0];
-            discovered.SecurityLevel = discovered.SecurityLevel == 0 ? (byte)1 : (byte)0;
+            if (useGetEndpoints2)
+            {
+                // the configuration returned by GetEndpoints2 is kept, not a list.
+                Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.True);
+                Assert.That(endpoint.DiscoveryConfiguration, Is.Not.Null);
+                foreach (EndpointSecurityConfiguration security in
+                    endpoint.DiscoveryConfiguration!.SecurityConfigurations)
+                {
+                    security.SecurityLevel = security.SecurityLevel == 0 ? (byte)1 : (byte)0;
+                }
+            }
+            else
+            {
+                Assert.That(endpoint.DiscoveryConfiguration, Is.Null);
+                EndpointDescription discovered = endpoint.DiscoveryEndpoints[0];
+                discovered.SecurityLevel = discovered.SecurityLevel == 0 ? (byte)1 : (byte)0;
+            }
             await using var manager = new ClientChannelManager(ClientFixture.Config, Telemetry);
 
             ServiceResultException exception = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -241,10 +261,13 @@ namespace Opc.Ua.Client.Tests
                     JitterFactor = 0
                 }, ct: timeout.Token).ConfigureAwait(false);
             Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.True);
+            Assert.That(endpoint.DiscoveryConfiguration, Is.Null);
 
             await managed.ReconnectAsync(null, null, timeout.Token).ConfigureAwait(false);
 
-            Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.False);
+            // the refresh used GetEndpoints2: the configuration is kept, not a list.
+            Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.True);
+            Assert.That(endpoint.DiscoveryConfiguration, Is.Not.Null);
             Assert.That(managed.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
             Assert.That(managed.InnerSession, Is.SameAs(inner));
             Assert.That(managed.SessionId, Is.Not.EqualTo(NodeId.Parse("s=old-session")));
@@ -254,8 +277,9 @@ namespace Opc.Ua.Client.Tests
             await managed.CloseAsync(timeout.Token).ConfigureAwait(false);
         }
 
-        [Test]
-        public async Task OpenUsesRefreshedDiscoveryInsteadOfConstructionSnapshotAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OpenUsesRefreshedDiscoveryInsteadOfConstructionSnapshotAsync(bool useGetEndpoints2)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
@@ -263,7 +287,10 @@ namespace Opc.Ua.Client.Tests
                 EndpointUrl = ServerUrl.ToString(),
                 SecurityMode = MessageSecurityMode.SignAndEncrypt,
                 SecurityPolicyUri = SecurityPolicies.Basic256Sha256
-            }, EndpointConfiguration.Create(ClientFixture.Config));
+            }, EndpointConfiguration.Create(ClientFixture.Config))
+            {
+                UseGetEndpoints2 = useGetEndpoints2
+            };
             var factory = new DefaultSessionFactory(Telemetry);
             ITransportChannel channel = await factory.CreateChannelAsync(
                 ClientFixture.Config, null, endpoint, true, false, timeout.Token).ConfigureAwait(false);
@@ -271,7 +298,16 @@ namespace Opc.Ua.Client.Tests
                 channel, ClientFixture.Config, endpoint, availableEndpoints: [endpoint.Description]);
             await endpoint.UpdateFromServerAsync(ClientFixture.Config, Telemetry, timeout.Token)
                 .ConfigureAwait(false);
-            Assert.That(endpoint.DiscoveryEndpoints.Count, Is.GreaterThan(1));
+            if (useGetEndpoints2)
+            {
+                Assert.That(endpoint.DiscoveryEndpoints.IsEmpty, Is.True);
+                Assert.That(endpoint.DiscoveryConfiguration, Is.Not.Null);
+            }
+            else
+            {
+                Assert.That(endpoint.DiscoveryConfiguration, Is.Null);
+                Assert.That(endpoint.DiscoveryEndpoints.Count, Is.GreaterThan(1));
+            }
 
             await session.OpenAsync(
                 "refreshed-snapshot", 60000, new UserIdentity(), default, false, timeout.Token)

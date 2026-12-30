@@ -266,6 +266,7 @@
             <xs:element name="ReverseConnect" type="ReverseConnectClientConfiguration" minOccurs="0" />
             <xs:element name="OperationLimits" type="OperationLimits" minOccurs="0" />
             <xs:element name="VerifyServerEndpointsWithDiscovery" type="xs:boolean" minOccurs="0" />
+            <xs:element name="UseGetEndpoints2" type="xs:boolean" minOccurs="0" />
         </xs:sequence>
     </xs:complexType>
 

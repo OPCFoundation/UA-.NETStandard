@@ -397,55 +397,145 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Invokes the GetEndpoints2 service and expands the result to the
-        /// endpoints it describes. Falls back to GetEndpoints if the server
-        /// does not support GetEndpoints2.
+        /// Invokes the GetEndpoints2 service and returns the configuration of
+        /// the server as it describes it, without creating the list of the
+        /// endpoints (OPC 10000-4, 5.5.5).
         /// </summary>
         /// <param name="transportProfileUris">The transport profiles the endpoints shall support.</param>
         /// <param name="securityPolicyUris">The security policies the endpoints shall support.</param>
         /// <param name="ct">The cancellation token.</param>
-        public virtual async Task<ArrayOf<EndpointDescription>> GetEndpoints2Async(
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadServiceUnsupported"/> if the server does
+        /// not support GetEndpoints2. The caller falls back to GetEndpoints.
+        /// </exception>
+        public virtual async Task<ServerEndpointConfiguration> GetServerEndpointConfigurationAsync(
             ArrayOf<string> transportProfileUris,
             ArrayOf<string> securityPolicyUris,
             CancellationToken ct = default)
         {
+            GetEndpoints2Response response = await GetEndpoints2Async(
+                null,
+                Endpoint.EndpointUrl,
+                default,
+                transportProfileUris,
+                securityPolicyUris,
+                ct)
+                .ConfigureAwait(false);
+            return PatchEndpointUrls(response.Endpoints ?? new ServerEndpointConfiguration());
+        }
+
+        /// <summary>
+        /// Gets the endpoints of the server the way the client does by default:
+        /// the configuration returned by GetEndpoints2 for the SecurityPolicies
+        /// the client supports, or the list returned by GetEndpoints if the
+        /// server does not support GetEndpoints2 or the caller turned it off.
+        /// </summary>
+        /// <param name="useGetEndpoints2">False to call GetEndpoints directly.</param>
+        /// <param name="securityPolicyUris">
+        /// The SecurityPolicies to ask GetEndpoints2 for. Empty for all.
+        /// </param>
+        /// <param name="ct">The cancellation token.</param>
+        /// <returns>The configuration, or <c>null</c> and the list of endpoints.</returns>
+        internal async Task<(ServerEndpointConfiguration? Configuration, ArrayOf<EndpointDescription> Endpoints)>
+            DiscoverEndpointsAsync(
+                bool useGetEndpoints2,
+                ArrayOf<string> securityPolicyUris,
+                CancellationToken ct = default)
+        {
+            if (useGetEndpoints2)
+            {
+                try
+                {
+                    ServerEndpointConfiguration configuration = await GetServerEndpointConfigurationAsync(
+                        default,
+                        securityPolicyUris,
+                        ct)
+                        .ConfigureAwait(false);
+                    return (configuration, default);
+                }
+                catch (ServiceResultException e) when (IsServiceUnsupported(e.StatusCode))
+                {
+                    // OPC 10000-4 5.5.5: Clients shall fall back to GetEndpoints.
+                    m_logger.GetEndpoints2NotSupported(e.StatusCode);
+                }
+            }
+
+            return (null, await GetEndpointsAsync(default, ct).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Whether the server answered that it does not know the Service. A
+        /// server that predates GetEndpoints2 may also fail to decode the request.
+        /// </summary>
+        internal static bool IsServiceUnsupported(StatusCode statusCode)
+        {
+            return statusCode == StatusCodes.BadServiceUnsupported ||
+                statusCode == StatusCodes.BadNotSupported ||
+                statusCode == StatusCodes.BadNotImplemented ||
+                statusCode == StatusCodes.BadRequestTypeInvalid ||
+                statusCode == StatusCodes.BadDecodingError;
+        }
+
+        /// <summary>
+        /// Invokes the GetEndpoints2 service and creates the endpoints that
+        /// match the filter. Falls back to GetEndpoints if the server does not
+        /// support GetEndpoints2.
+        /// </summary>
+        /// <remarks>
+        /// For applications that need a list of <see cref="EndpointDescription"/>.
+        /// The filter names the endpoints the application can use and limits
+        /// their number; see <see cref="GetServerEndpointConfigurationAsync"/>
+        /// for the configuration itself.
+        /// </remarks>
+        /// <param name="filter">The endpoints to return and their largest number.</param>
+        /// <param name="ct">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="filter"/> is <c>null</c>.</exception>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if more endpoints
+        /// match than <see cref="ServerEndpointFilter.MaxEndpoints"/>.
+        /// </exception>
+        public virtual async Task<ArrayOf<EndpointDescription>> GetEndpoints2Async(
+            ServerEndpointFilter filter,
+            CancellationToken ct = default)
+        {
+            if (filter == null)
+            {
+                throw new ArgumentNullException(nameof(filter));
+            }
+
+            ServerEndpointConfiguration? configuration = null;
             try
             {
-                GetEndpoints2Response response = await GetEndpoints2Async(
-                    null,
-                    Endpoint.EndpointUrl,
-                    default,
-                    transportProfileUris,
-                    securityPolicyUris,
+                configuration = await GetServerEndpointConfigurationAsync(
+                    filter.TransportProfileUris,
+                    filter.SecurityPolicyUris,
                     ct)
                     .ConfigureAwait(false);
-                return PatchEndpointUrls(response.Endpoints.ToEndpointDescriptions());
             }
-            catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadServiceUnsupported)
+            catch (ServiceResultException e) when (IsServiceUnsupported(e.StatusCode))
             {
                 // OPC 10000-4 5.5.5: Clients shall fall back to GetEndpoints.
-                ArrayOf<EndpointDescription> endpoints =
-                    await GetEndpointsAsync(transportProfileUris, ct).ConfigureAwait(false);
-
-                if (securityPolicyUris.Count == 0)
-                {
-                    return endpoints;
-                }
-
-                var filtered = new List<EndpointDescription>();
-                foreach (EndpointDescription endpoint in endpoints)
-                {
-                    foreach (string uri in securityPolicyUris)
-                    {
-                        if (string.Equals(uri, endpoint.SecurityPolicyUri, StringComparison.Ordinal))
-                        {
-                            filtered.Add(endpoint);
-                            break;
-                        }
-                    }
-                }
-                return [.. filtered];
+                m_logger.GetEndpoints2NotSupported(e.StatusCode);
             }
+
+            if (configuration != null)
+            {
+                // the server applies the filter too, but it is not trusted to.
+                return configuration.ToEndpointDescriptions(filter);
+            }
+
+            ArrayOf<EndpointDescription> endpoints =
+                await GetEndpointsAsync(filter.TransportProfileUris, ct).ConfigureAwait(false);
+
+            var filtered = new List<EndpointDescription>();
+            foreach (EndpointDescription endpoint in endpoints)
+            {
+                if (endpoint != null && filter.Matches(endpoint))
+                {
+                    filtered.Add(endpoint);
+                }
+            }
+            return [.. filtered];
         }
 
         /// <summary>
@@ -659,6 +749,58 @@ namespace Opc.Ua
             return endpoints;
         }
 
+        /// <summary>
+        /// Patches the addresses of a configuration like
+        /// <see cref="PatchEndpointUrls(ArrayOf{EndpointDescription})"/> does
+        /// for a list of endpoints.
+        /// </summary>
+        private ServerEndpointConfiguration PatchEndpointUrls(ServerEndpointConfiguration configuration)
+        {
+            Uri? endpointUrl = Utils.ParseUri(Endpoint.EndpointUrl);
+            if (endpointUrl == null)
+            {
+                return configuration;
+            }
+
+            string endpointHost = endpointUrl.IdnHost;
+            string endpointUrlString = Endpoint.EndpointUrl!;
+
+            foreach (EndpointGroup group in configuration.Endpoints)
+            {
+                if (group == null)
+                {
+                    continue;
+                }
+
+                Uri? groupUri = Utils.ParseUri(group.EndpointUrl);
+                if (groupUri == null)
+                {
+                    m_logger.DiscoveryClientLogMessage0(group.EndpointUrl);
+                    continue;
+                }
+
+                if ((endpointUrl.Scheme == groupUri.Scheme) &&
+                    (endpointUrl.Port == groupUri.Port) &&
+                    !string.Equals(groupUri.IdnHost, endpointHost, StringComparison.Ordinal))
+                {
+                    var builder = new UriBuilder(groupUri)
+                    {
+                        Host = endpointHost
+                    };
+                    group.EndpointUrl = builder.Uri.OriginalString;
+                }
+            }
+
+            if (configuration.Server != null &&
+                !configuration.Server.DiscoveryUrls.IsNull &&
+                ShouldPatchDiscoveryUrls(configuration.Server.DiscoveryUrls, endpointUrlString))
+            {
+                configuration.Server.DiscoveryUrls = [endpointUrlString];
+            }
+
+            return configuration;
+        }
+
         private static bool ShouldPatchDiscoveryUrls(ArrayOf<string> discoveryUrls, string endpointUrl)
         {
             return discoveryUrls.Count != 1 ||
@@ -676,6 +818,12 @@ namespace Opc.Ua
         public static partial void DiscoveryClientLogMessage0(
             this ILogger logger,
             [NetworkAddress] string? endpointUrl);
+
+        [LoggerMessage(EventId = CoreEventIds.DiscoveryClient + 1, Level = LogLevel.Debug,
+            Message = "GetEndpoints2 is not supported by the server ({StatusCode}); using GetEndpoints.")]
+        public static partial void GetEndpoints2NotSupported(
+            this ILogger logger,
+            StatusCode statusCode);
     }
 
 }

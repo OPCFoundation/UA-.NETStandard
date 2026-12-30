@@ -957,7 +957,12 @@ namespace Opc.Ua
             SelectedUserTokenPolicyIndex = endpoint.SelectedUserTokenPolicyIndex;
             BinaryEncodingSupport = endpoint.BinaryEncodingSupport;
             DiscoveryEndpoints = endpoint.DiscoveryEndpoints;
+            DiscoveryConfiguration = endpoint.DiscoveryConfiguration;
+            DiscoverySecurityPolicyUris = endpoint.DiscoverySecurityPolicyUris;
+            UseGetEndpoints2 = endpoint.UseGetEndpoints2;
             m_selectionEndpoints = endpoint.m_selectionEndpoints;
+            m_selectionConfiguration = endpoint.m_selectionConfiguration;
+            m_selectionSecurityPolicyUris = endpoint.m_selectionSecurityPolicyUris;
             m_checkedApplicationUri = endpoint.m_checkedApplicationUri;
 
             if (endpoint.UserIdentity != null)
@@ -1152,17 +1157,41 @@ namespace Opc.Ua
                         ct: ct).ConfigureAwait(false);
                 }
 
-                // get the endpoints.
-                ArrayOf<EndpointDescription> collection = await client
-                    .GetEndpointsAsync(default, ct)
-                    .ConfigureAwait(false);
-                ApplyDiscoveryUpdate(
-                    collection,
+                // get the endpoints: the configuration returned by GetEndpoints2
+                // for the SecurityPolicies the client supports, or the list
+                // returned by GetEndpoints.
+                bool useGetEndpoints2 = UseGetEndpoints2 ??
+                    applicationConfiguration?.ClientConfiguration?.UseGetEndpoints2 ??
+                    true;
+                ArrayOf<string> securityPolicyUris = GetDiscoverySecurityPolicyUris(
                     applicationConfiguration,
-                    endpointUrl,
-                    discoveryUrl,
-                    securityMode,
                     securityPolicyUri);
+
+                (ServerEndpointConfiguration? configuration, ArrayOf<EndpointDescription> collection) =
+                    await client.DiscoverEndpointsAsync(useGetEndpoints2, securityPolicyUris, ct)
+                        .ConfigureAwait(false);
+
+                if (configuration != null)
+                {
+                    ApplyDiscoveryUpdate(
+                        configuration,
+                        securityPolicyUris,
+                        applicationConfiguration,
+                        endpointUrl,
+                        discoveryUrl,
+                        securityMode,
+                        securityPolicyUri);
+                }
+                else
+                {
+                    ApplyDiscoveryUpdate(
+                        collection,
+                        applicationConfiguration,
+                        endpointUrl,
+                        discoveryUrl,
+                        securityMode,
+                        securityPolicyUri);
+                }
             }
 
             finally
@@ -1195,8 +1224,10 @@ namespace Opc.Ua
             MessageSecurityMode securityMode,
             string securityPolicyUri)
         {
-            ValidateAgainstSelectionEndpoints(collection, applicationConfiguration);
+            ValidateAgainstSelectionEndpoints(collection, default, applicationConfiguration);
             DiscoveryEndpoints = collection;
+            DiscoveryConfiguration = null;
+            DiscoverySecurityPolicyUris = default;
 
             // find list of matching endpoints, of the application the selection
             // was checked for (by this or an earlier update).
@@ -1215,10 +1246,107 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Updates the endpoint from the configuration a GetEndpoints2 request
+        /// returned. The configuration is kept as it is: only the endpoints
+        /// with the requested security are created from it, to find the address.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// The security options differ from the selection, or none matches.
+        /// </exception>
+        internal void ApplyDiscoveryUpdate(
+            ServerEndpointConfiguration configuration,
+            ArrayOf<string> discoverySecurityPolicyUris,
+            ApplicationConfiguration? applicationConfiguration,
+            Uri endpointUrl,
+            Uri? discoveryUrl,
+            MessageSecurityMode securityMode,
+            string securityPolicyUri)
+        {
+            ValidateAgainstSelectionEndpoints(
+                configuration.ToSecurityOptions(discoverySecurityPolicyUris),
+                discoverySecurityPolicyUris,
+                applicationConfiguration);
+            DiscoveryEndpoints = default;
+            DiscoveryConfiguration = configuration;
+            DiscoverySecurityPolicyUris = discoverySecurityPolicyUris;
+
+            // GetEndpoints2 describes one Server application.
+            string? applicationUri = configuration.Server?.ApplicationUri;
+            bool sameApplication = string.IsNullOrEmpty(m_checkedApplicationUri) ||
+                string.Equals(m_checkedApplicationUri, applicationUri, StringComparison.Ordinal);
+
+            ArrayOf<EndpointDescription> candidates = default;
+            if (sameApplication)
+            {
+                candidates = configuration.ToEndpointDescriptions(new ServerEndpointFilter
+                {
+                    SecurityPolicyUris = string.IsNullOrEmpty(securityPolicyUri)
+                        ? discoverySecurityPolicyUris
+                        : [securityPolicyUri],
+                    SecurityModes = securityMode == MessageSecurityMode.Invalid
+                        ? default
+                        : [securityMode]
+                });
+            }
+
+            if (candidates.IsEmpty && sameApplication && configuration.Endpoints.Count > 0)
+            {
+                ThrowNoMatchingEndpoint(securityMode, securityPolicyUri);
+            }
+
+            ArrayOf<EndpointDescription> matches = MatchEndpoints(
+                candidates,
+                endpointUrl,
+                securityMode,
+                securityPolicyUri,
+                m_description.TransportProfileUri);
+
+            // the endpoints created from the configuration share its Server.
+            matches = matches.ConvertAll(endpoint => CoreUtils.Clone(endpoint)!);
+
+            // select best match
+            EndpointDescription match = SelectBestMatch(matches, discoveryUrl);
+
+            // update the endpoint.
+            Update(match);
+        }
+
+        /// <summary>
         /// Gets the endpoint descriptions returned by the most recent
-        /// discovery request used to update this endpoint.
+        /// discovery request used to update this endpoint, if the server
+        /// answered with GetEndpoints. Empty if it answered with GetEndpoints2;
+        /// see <see cref="DiscoveryConfiguration"/>.
         /// </summary>
         public ArrayOf<EndpointDescription> DiscoveryEndpoints { get; internal set; }
+
+        /// <summary>
+        /// Gets the configuration returned by the most recent GetEndpoints2
+        /// request used to select or update this endpoint, or <c>null</c> if
+        /// the server answered with GetEndpoints; see
+        /// <see cref="DiscoveryEndpoints"/>.
+        /// </summary>
+        /// <remarks>
+        /// The session compares the security options of the configuration with
+        /// the endpoints returned by CreateSession. Use
+        /// <see cref="ServerEndpointConfigurations.ToEndpointDescriptions"/>
+        /// with a filter where a list of endpoints is needed.
+        /// </remarks>
+        public ServerEndpointConfiguration? DiscoveryConfiguration { get; internal set; }
+
+        /// <summary>
+        /// Gets the SecurityPolicies <see cref="DiscoveryConfiguration"/> was
+        /// requested for: the ones the client supports. Empty for all. The
+        /// endpoints returned by CreateSession with another SecurityPolicy are
+        /// not compared with the configuration.
+        /// </summary>
+        public ArrayOf<string> DiscoverySecurityPolicyUris { get; internal set; }
+
+        /// <summary>
+        /// Whether a discovery update of this endpoint calls GetEndpoints2
+        /// before GetEndpoints. Overrides
+        /// <see cref="ClientConfiguration.UseGetEndpoints2"/> if it is set.
+        /// </summary>
+        public bool? UseGetEndpoints2 { get; set; }
 
         /// <summary>
         /// Returns a discovery url that can be used to update the endpoint description.
@@ -1446,36 +1574,10 @@ namespace Opc.Ua
             if (matches.Count == 0)
             {
                 // if specific security parameters were requested, throw appropriate error
-                bool hasSpecificPolicy = !string.IsNullOrEmpty(securityPolicyUri);
-                bool hasSpecificMode = securityMode != MessageSecurityMode.Invalid;
+                ThrowNoMatchingEndpoint(securityMode, securityPolicyUri);
 
-                if (hasSpecificPolicy && hasSpecificMode)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecurityPolicyRejected,
-                        "Server does not support the requested security policy '{0}' and security mode '{1}'.",
-                        securityPolicyUri,
-                        securityMode);
-                }
-                else if (hasSpecificPolicy)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecurityPolicyRejected,
-                        "Server does not support the requested security policy '{0}'.",
-                        securityPolicyUri);
-                }
-                else if (hasSpecificMode)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecurityModeRejected,
-                        "Server does not support the requested security mode '{0}'.",
-                        securityMode);
-                }
-                else
-                {
-                    // no specific security parameters were requested, fall back to any endpoint
-                    matches = collection.ToList();
-                }
+                // no specific security parameters were requested, fall back to any endpoint
+                matches = collection.ToList();
             }
 
             // check if list has to be narrowed down further.
@@ -1527,6 +1629,42 @@ namespace Opc.Ua
             }
 
             return matches;
+        }
+
+        /// <summary>
+        /// Throws the error for a server without an endpoint with the requested
+        /// security. Returns if no specific security was requested.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private static void ThrowNoMatchingEndpoint(
+            MessageSecurityMode securityMode,
+            string securityPolicyUri)
+        {
+            bool hasSpecificPolicy = !string.IsNullOrEmpty(securityPolicyUri);
+            bool hasSpecificMode = securityMode != MessageSecurityMode.Invalid;
+
+            if (hasSpecificPolicy && hasSpecificMode)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "Server does not support the requested security policy '{0}' and security mode '{1}'.",
+                    securityPolicyUri,
+                    securityMode);
+            }
+            else if (hasSpecificPolicy)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "Server does not support the requested security policy '{0}'.",
+                    securityPolicyUri);
+            }
+            else if (hasSpecificMode)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityModeRejected,
+                    "Server does not support the requested security mode '{0}'.",
+                    securityMode);
+            }
         }
 
         /// <summary>

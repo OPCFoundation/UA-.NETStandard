@@ -2607,6 +2607,9 @@ namespace Opc.Ua.Client
                 detached.Collection = endpoint.Collection;
             }
             detached.DiscoveryEndpoints = endpoint.DiscoveryEndpoints;
+            detached.DiscoveryConfiguration = endpoint.DiscoveryConfiguration;
+            detached.DiscoverySecurityPolicyUris = endpoint.DiscoverySecurityPolicyUris;
+            detached.UseGetEndpoints2 = endpoint.UseGetEndpoints2;
             return detached;
         }
 
@@ -2618,6 +2621,8 @@ namespace Opc.Ua.Client
         {
             target.Update(accepted.Description);
             target.DiscoveryEndpoints = accepted.DiscoveryEndpoints;
+            target.DiscoveryConfiguration = accepted.DiscoveryConfiguration;
+            target.DiscoverySecurityPolicyUris = accepted.DiscoverySecurityPolicyUris;
         }
 
         /// <summary>

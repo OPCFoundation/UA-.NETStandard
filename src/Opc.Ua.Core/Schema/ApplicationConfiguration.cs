@@ -1800,6 +1800,22 @@ namespace Opc.Ua
         [DataTypeField(Order = 7, DefaultValueHandling = DefaultValueHandling.Emit)]
         public bool VerifyServerEndpointsWithDiscovery { get; set; } = true;
 
+        /// <summary>
+        /// Whether the client gets the endpoints of a server with GetEndpoints2
+        /// before it tries GetEndpoints. Default <c>true</c>.
+        /// </summary>
+        /// <remarks>
+        /// GetEndpoints2 (OPC 10000-4 §5.5.5) returns the endpoints without
+        /// repeating what they share, and only those with a SecurityPolicy the
+        /// client supports. A server that does not support the Service answers
+        /// with a fault and the client calls GetEndpoints. Set this to
+        /// <c>false</c> to call GetEndpoints directly;
+        /// <see cref="ConfiguredEndpoint.UseGetEndpoints2"/> overrides it for
+        /// one endpoint.
+        /// </remarks>
+        [DataTypeField(Order = 8, DefaultValueHandling = DefaultValueHandling.Emit)]
+        public bool UseGetEndpoints2 { get; set; } = true;
+
         private ArrayOf<string> m_wellKnownDiscoveryUrls;
         private ArrayOf<EndpointDescription> m_discoveryServers;
     }

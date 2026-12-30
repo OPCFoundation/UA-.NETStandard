@@ -28776,6 +28776,18 @@ SPDX-License-Identifier: MIT
       <Reference ReferenceType="HasSubtype" IsForward="false">i=23537</Reference>
     </References>
   </UAObjectType>
+  <UAObjectType NodeId="i=26254" BrowseName="PqcApplicationCertificateType" ReleaseStatus="Draft" IsAbstract="true">
+    <DisplayName>PqcApplicationCertificateType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=12557</Reference>
+    </References>
+  </UAObjectType>
+  <UAObjectType NodeId="i=26255" BrowseName="PqcMlDsaApplicationCertificateType" ReleaseStatus="Draft">
+    <DisplayName>PqcMlDsaApplicationCertificateType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=26254</Reference>
+    </References>
+  </UAObjectType>
   <UAObjectType NodeId="i=15437" BrowseName="ConfigurationFileType">
     <DisplayName>ConfigurationFileType</DisplayName>
     <Category>Base Configuration Management</Category>
@@ -62729,6 +62741,53 @@ SPDX-License-Identifier: MIT
       <Field Name="UserIdentityTokens" DataType="i=304" ValueRank="1" />
       <Field Name="TransportProfileUri" DataType="i=12" />
       <Field Name="SecurityLevel" DataType="i=3" />
+    </Definition>
+  </UADataType>
+  <UADataType NodeId="i=26206" BrowseName="UserTokenPolicyReference" ReleaseStatus="Draft">
+    <DisplayName>UserTokenPolicyReference</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+    </References>
+    <Definition Name="UserTokenPolicyReference">
+      <Field Name="Policy" DataType="i=7" />
+      <Field Name="SecurityPolicyUri" DataType="i=12" />
+    </Definition>
+  </UADataType>
+  <UADataType NodeId="i=26207" BrowseName="EndpointSecurityConfiguration" ReleaseStatus="Draft">
+    <DisplayName>EndpointSecurityConfiguration</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+    </References>
+    <Definition Name="EndpointSecurityConfiguration">
+      <Field Name="SecurityPolicyUri" DataType="i=12" />
+      <Field Name="SecurityModes" DataType="i=302" ValueRank="1" />
+      <Field Name="ServerCertificate" DataType="i=6" />
+      <Field Name="UserTokenPolicies" DataType="i=26206" ValueRank="1" />
+      <Field Name="SecurityLevel" DataType="i=3" />
+    </Definition>
+  </UADataType>
+  <UADataType NodeId="i=26208" BrowseName="EndpointGroup" ReleaseStatus="Draft">
+    <DisplayName>EndpointGroup</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+    </References>
+    <Definition Name="EndpointGroup">
+      <Field Name="EndpointUrl" DataType="i=12" />
+      <Field Name="TransportProfileUri" DataType="i=12" />
+      <Field Name="SecurityConfigurations" DataType="i=7" ValueRank="1" />
+    </Definition>
+  </UADataType>
+  <UADataType NodeId="i=26209" BrowseName="ServerEndpointConfiguration" ReleaseStatus="Draft">
+    <DisplayName>ServerEndpointConfiguration</DisplayName>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+    </References>
+    <Definition Name="ServerEndpointConfiguration">
+      <Field Name="Server" DataType="i=308" />
+      <Field Name="ServerCertificates" DataType="i=311" ValueRank="1" />
+      <Field Name="UserTokenPolicies" DataType="i=304" ValueRank="1" />
+      <Field Name="SecurityConfigurations" DataType="i=26207" ValueRank="1" />
+      <Field Name="Endpoints" DataType="i=26208" ValueRank="1" />
     </Definition>
   </UADataType>
   <UADataType NodeId="i=432" BrowseName="RegisteredServer">
