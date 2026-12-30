@@ -222,18 +222,29 @@ namespace Opc.Ua.Server
             NodeMetadata metadata,
             CancellationToken cancellationToken)
         {
+            return metadata.WithNamespaceDefaults(await ReadNamespaceDefaultsAsync(
+                context, metadata.NodeId, cancellationToken).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Reads the default permissions of the namespace of a node.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The defaults of the namespace cannot be read.</exception>
+        private async ValueTask<NamespaceDefaultPermissions> ReadNamespaceDefaultsAsync(
+            OperationContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
             IServerInternal server = m_context.GetServer();
             NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
                 server,
                 context?.Execution.GetSystemContext(context, server.DefaultSystemContext) ??
                     server.DefaultSystemContext,
-                metadata.NodeId.NamespaceIndex,
+                nodeId.NamespaceIndex,
                 cancellationToken).ConfigureAwait(false);
-            if (!StatusCode.IsGood(defaults.Status))
-            {
-                throw new ServiceResultException(defaults.Status);
-            }
-            return metadata.WithNamespaceDefaults(defaults);
+            return StatusCode.IsGood(defaults.Status)
+                ? defaults
+                : throw new ServiceResultException(defaults.Status);
         }
 
         /// <inheritdoc/>
@@ -1147,15 +1158,9 @@ namespace Opc.Ua.Server
 
             // the provider can change the access while it is asked, so its last answer decides about the
             // permissions and the AccessLevel together.
-            (result, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
+            (result, NodeMetadata? node, NodeMetadata? user) = await GetPermittedMetadataAsync(
+                context, handle, permission, cancellationToken).ConfigureAwait(false);
             if (node == null || user == null)
-            {
-                return new DeliveryAccess(result);
-            }
-            result = await ValidatePermissionsAsync(context, user, permission, cancellationToken)
-                .ConfigureAwait(false);
-            if (ServiceResult.IsBad(result))
             {
                 return new DeliveryAccess(result);
             }
@@ -1173,33 +1178,93 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks the role permissions and the access restrictions in the metadata of a node, and in
-        /// the defaults of its namespace.
+        /// What the provider currently tells about a node whose role permissions and access restrictions, or
+        /// the defaults of its namespace, allow the user the access.
         /// </summary>
+        /// <remarks>
+        /// The defaults are read first, because that can take time. Nothing is awaited between the last
+        /// answer of the provider and the checks, so no permission ends unnoticed in between.
+        /// </remarks>
         /// <param name="context">The context of the user.</param>
-        /// <param name="metadata">The metadata of the node for that user.</param>
+        /// <param name="handle">The handle of the node.</param>
         /// <param name="permission">The permission the access needs.</param>
         /// <param name="cancellationToken">Cancels the check.</param>
-        private async ValueTask<ServiceResult> ValidatePermissionsAsync(
+        /// <returns>The metadata, or the error when it is missing or does not allow the access.</returns>
+        private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetPermittedMetadataAsync(
             OperationContext context,
-            NodeMetadata metadata,
+            NodeHandle handle,
             PermissionType permission,
             CancellationToken cancellationToken)
         {
-            try
+            for (int attempt = 0; attempt < kMaxPermissionReadAttempts; attempt++)
             {
-                metadata = await AddNamespaceDefaultsAsync(context, metadata, cancellationToken).ConfigureAwait(false);
+                NamespaceDefaultPermissions defaults;
+                try
+                {
+                    defaults = await ReadNamespaceDefaultsAsync(context, handle.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return (new ServiceResult(exception), null, null);
+                }
+                (ServiceResult result, NodeMetadata? node, NodeMetadata? user) = await GetAccessMetadataAsync(
+                    context, handle, cancellationToken).ConfigureAwait(false);
+                if (node == null || user == null)
+                {
+                    return (result, null, null);
+                }
+                if (defaults.Generation == NamespaceDefaultPermissionReader.Generation)
+                {
+                    result = ValidatePermissions(
+                        context,
+                        node.WithNamespaceDefaults(defaults),
+                        user.WithNamespaceDefaults(defaults),
+                        permission);
+                    return ServiceResult.IsBad(result) ? (result, null, null) : (ServiceResult.Good, node, user);
+                }
+                // the defaults have changed while the provider was asked.
             }
-            catch (ServiceResultException exception)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                return new ServiceResult(exception);
-            }
-            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
-                m_context.GetServer(), context, metadata, permission);
+            return (StatusCodes.BadInvalidState, null, null);
+        }
+
+        /// <summary>
+        /// Checks the role permissions and the access restrictions in the metadata of a node: what the user
+        /// may do, and what the node allows, which can be the newer answer.
+        /// </summary>
+        private ServiceResult ValidatePermissions(
+            OperationContext context,
+            NodeMetadata node,
+            NodeMetadata user,
+            PermissionType permission)
+        {
+            ServiceResult result = Validate(PermissionMetadata.From(user), hasRolePermissions: true);
+            // the permissions of a user are no part of what the node allows.
             return ServiceResult.IsBad(result)
                 ? result
-                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
+                : Validate(
+                    new PermissionMetadata(
+                        node.NodeId,
+                        node.IsPartOfTypeHierarchy,
+                        node.AccessRestrictions,
+                        node.DefaultAccessRestrictions,
+                        node.RolePermissions,
+                        node.DefaultRolePermissions,
+                        default,
+                        default),
+                    hasRolePermissions: !node.RolePermissions.IsEmpty || !node.DefaultRolePermissions.IsEmpty);
+
+            ServiceResult Validate(in PermissionMetadata metadata, bool hasRolePermissions)
+            {
+                ServiceResult roles = hasRolePermissions
+                    ? NodeManagerRequestValidation.ValidateRolePermissions(
+                        m_context.GetServer(), context, metadata, permission)
+                    : ServiceResult.Good;
+                return ServiceResult.IsBad(roles)
+                    ? roles
+                    : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
+            }
         }
 
         /// <inheritdoc/>
@@ -1654,9 +1719,8 @@ namespace Opc.Ua.Server
         /// context may do.
         /// </summary>
         /// <remarks>
-        /// The node can stop allowing something while the provider finds out about the user. When that takes
-        /// time, the provider is asked about the node again, so its answer is not older than the one for the
-        /// user.
+        /// The node can stop allowing something while the provider finds out about the user. So the provider
+        /// is asked about the node last: its answer is never older than the one for the user.
         /// </remarks>
         /// <returns>The metadata, or the error when one of them is missing.</returns>
         private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetAccessMetadataAsync(
@@ -1670,16 +1734,12 @@ namespace Opc.Ua.Server
             }
             try
             {
+                NodeMetadata? user = await m_provider
+                    .GetMetadataAsync(context, handle, cancellationToken)
+                    .ConfigureAwait(false);
                 NodeMetadata? node = await m_provider
                     .GetMetadataAsync(null, handle, cancellationToken)
                     .ConfigureAwait(false);
-                ValueTask<NodeMetadata?> userLookup = m_provider.GetMetadataAsync(context, handle, cancellationToken);
-                bool takesTime = !userLookup.IsCompleted;
-                NodeMetadata? user = await userLookup.ConfigureAwait(false);
-                if (takesTime)
-                {
-                    node = await m_provider.GetMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false);
-                }
                 return node == null || user == null
                     ? (StatusCodes.BadNodeIdUnknown, null, null)
                     : (ServiceResult.Good, node, user);
@@ -2300,6 +2360,11 @@ namespace Opc.Ua.Server
         }
 
         private const int kDefaultMaxQueueSize = 1000;
+
+        /// <summary>
+        /// How often the metadata is read again because the defaults of the namespace have changed meanwhile.
+        /// </summary>
+        private const int kMaxPermissionReadAttempts = 64;
 
         private readonly INodeProviderContext m_context;
         private readonly INodeProvider m_provider;
