@@ -689,7 +689,7 @@ namespace Opc.Ua.Server
                         Task callback = StartCallbackAsync().AsTask();
                         try
                         {
-                            await WaitForReadinessAsync(callback).ConfigureAwait(false);
+                            await WaitForReadinessAsync(callback, ct).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -706,8 +706,11 @@ namespace Opc.Ua.Server
                     ct.ThrowIfCancellationRequested();
                     if (defined is not null)
                     {
-                        await WaitForReadinessAsync(defined.RunServerReadyStepsAsync(readinessContext, ct).AsTask())
-                            .ConfigureAwait(false);
+                        // a step that is still running when the start is cancelled has to end first: it does not
+                        // run twice at a time, and the deactivating steps come after it.
+                        await WaitForReadinessAsync(
+                            defined.RunServerReadyStepsAsync(readinessContext, ct).AsTask(),
+                            CancellationToken.None).ConfigureAwait(false);
                     }
 
                     ValueTask StartCallbackAsync()
@@ -726,7 +729,7 @@ namespace Opc.Ua.Server
                                 "A registration pending readiness does not expose a readiness callback.");
                     }
 
-                    async ValueTask WaitForReadinessAsync(Task work)
+                    async ValueTask WaitForReadinessAsync(Task work, CancellationToken waitToken)
                     {
                         await LifecycleWaitDiagnostics.WaitAsync(
                             work,
@@ -737,7 +740,7 @@ namespace Opc.Ua.Server
                                     "NodeManager readiness callback",
                                     elapsed,
                                     waitContext),
-                            ct).ConfigureAwait(false);
+                            waitToken).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
                     }
 

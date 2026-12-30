@@ -447,6 +447,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before every read of a node, by path.</summary>
         public ConcurrentDictionary<string, Func<ValueTask>> BeforeReadOf { get; } = new();
 
+        /// <summary>
+        /// Runs with the operations of a read when the provider has the values, before the host gets them.
+        /// </summary>
+        public Func<ReadOnlyMemory<ReadOperation>, ValueTask>? AfterRead { get; set; }
+
         /// <summary>Runs with the path of a node right when its Value is to be read.</summary>
         public Action<string>? ValueRead { get; set; }
 
@@ -736,6 +741,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     }
                 }
                 Read(operations.Span);
+                if (AfterRead is { } afterRead)
+                {
+                    await afterRead(operations).ConfigureAwait(false);
+                }
             }
             finally
             {

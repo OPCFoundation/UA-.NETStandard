@@ -633,6 +633,50 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A provider can claim the id of a type that another node manager with the same namespace has. The
+        /// deadband applies to the type of that one, for new and modified items and after a reload.
+        /// </summary>
+        [Test]
+        public async Task DeadbandAppliesToATypeThatTheProviderOnlyClaimsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(Create, timeout.Token).ConfigureAwait(false);
+            NodeId force = provider.Id("Remote.Force");
+            Assert.That(await provider.ResolveAsync(force, timeout.Token).ConfigureAwait(false), Is.Not.Null);
+            TypeTable typeTree = m_server.CurrentInstance.TypeTree;
+            typeTree.AddSubtype(force, DataTypeIds.Double);
+            try
+            {
+                await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+                MonitoredItemCreateResult created = await client
+                    .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 20)).ConfigureAwait(false);
+                Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+                Assert.That(
+                    await client.ModifyAsync(created.MonitoredItemId, Deadband(DeadbandType.Absolute, 30))
+                        .ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+
+                await ReplaceProviderAsync(slot, Create, timeout.Token).ConfigureAwait(false);
+
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            }
+            finally
+            {
+                typeTree.Remove(force);
+            }
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
+
+            DictionaryNodeProvider Create()
+            {
+                var next = new DictionaryNodeProvider(ReloadNamespaceUri);
+                next.Overlays[LevelPath] = metadata => metadata.DataType = next.Id("Remote.Force");
+                return provider = next;
+            }
+        }
+
+        /// <summary>
         /// The deadband of a new item applies to the type as the replacement describes it, although a type in
         /// memory that derives from it keeps the one of the replaced provider in the type tree.
         /// </summary>

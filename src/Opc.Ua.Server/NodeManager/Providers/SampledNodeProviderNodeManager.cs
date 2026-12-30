@@ -254,17 +254,26 @@ namespace Opc.Ua.Server
                         monitoredItemIdFactory)));
                 }
                 // the provider can have changed the access since the check above. It does not read a
-                // value the subscriber may not see: the item reports the denial.
+                // value the subscriber may not see: the item reports the denial. As for a sample, a provider
+                // that throws from here on fails only the items it has not answered, which report the failure.
                 var denials = new ServiceResult?[created.Count];
                 var readable = new List<ISampledDataChangeMonitoredItem>(created.Count);
                 for (int ii = 0; ii < denials.Length; ii++)
                 {
                     ISampledDataChangeMonitoredItem item = created[ii].Item;
-                    ServiceResult permission = await ValidateRolePermissionsAsync(
-                        context,
-                        item.ManagerHandle!.NodeId,
-                        MonitoredReadAuthorization.PermissionFor(item.AttributeId),
-                        cancellationToken).ConfigureAwait(false);
+                    ServiceResult permission;
+                    try
+                    {
+                        permission = await ValidateRolePermissionsAsync(
+                            context,
+                            item.ManagerHandle!.NodeId,
+                            MonitoredReadAuthorization.PermissionFor(item.AttributeId),
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
+                    {
+                        permission = ReportSampleFailure(exception);
+                    }
                     if (ServiceResult.IsBad(permission))
                     {
                         denials[ii] = permission;
@@ -296,9 +305,17 @@ namespace Opc.Ua.Server
                         }
                         // the provider can change the access to a node while it reads the value. The check
                         // reads a value that depends on the user again.
-                        DeliveryAccess access = await CheckDeliveryAsync(
-                            context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken)
-                            .ConfigureAwait(false);
+                        DeliveryAccess access;
+                        try
+                        {
+                            access = await CheckDeliveryAsync(
+                                context, item.ManagerHandle!, item.GetReadValueId(), cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception exception) when (IsProviderFailure(exception, cancellationToken))
+                        {
+                            access = new DeliveryAccess(ReportSampleFailure(exception));
+                        }
                         if (ServiceResult.IsBad(access.Status))
                         {
                             denial = access.Status;
@@ -439,7 +456,10 @@ namespace Opc.Ua.Server
                     double publishingInterval = monitoredItem.SubscriptionCallback is ISubscription subscription
                         ? subscription.PublishingInterval
                         : item.SamplingInterval;
-                    if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
+                    // a replacement can have taken the item over since the provider was asked. The item has
+                    // the interval of that one then, and the modification is refused.
+                    if (IsRegistered(item) &&
+                        MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? native))
                     {
                         native.SetMinimumSamplingInterval(minimumIntervals[ii]);
                     }
@@ -819,9 +839,18 @@ namespace Opc.Ua.Server
             {
                 return binding.SourceRevision == sourceRevision &&
                     item.MinimumSamplingInterval == 0 &&
-                    m_items.MonitoredItems.TryGetValue(item.Id, out IMonitoredItem? current) &&
-                    ReferenceEquals(current, item);
+                    IsRegistered(item);
             }
+        }
+
+        /// <summary>
+        /// Whether this host still has the item. The answer counts as long as the caller holds the
+        /// registration lock.
+        /// </summary>
+        private bool IsRegistered(ISampledDataChangeMonitoredItem item)
+        {
+            return m_items.MonitoredItems.TryGetValue(item.Id, out IMonitoredItem? current) &&
+                ReferenceEquals(current, item);
         }
 
         /// <summary>
@@ -1155,8 +1184,12 @@ namespace Opc.Ua.Server
             try
             {
                 (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
-                    context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
-                    .ConfigureAwait(false);
+                    context,
+                    [item.GetReadValueId()],
+                    [handle],
+                    [item.IndexRange],
+                    reportsFailures: false,
+                    cancellationToken).ConfigureAwait(false);
                 (value, readError) = (values[0], errors[0]);
             }
             catch (Exception exception) when (reportsFailure && IsProviderFailure(exception, cancellationToken))
@@ -1251,11 +1284,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The clock of the sampling groups too.
-        /// </summary>
-        private TimeProvider Clock => (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
-
-        /// <summary>
         /// The shortest interval at which the Value of each node may be sampled, or
         /// <see cref="MinimumSamplingIntervals.Indeterminate"/> for another attribute and when the
         /// provider does not tell it. The host samples a node that reports continuously too.
@@ -1294,7 +1322,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reads the values of items for the user of the context, and tells when the provider was asked.
+        /// Reads the values of new items for the user of the context, and tells when the provider was asked. A
+        /// provider that throws fails the items it has not answered.
         /// </summary>
         private ValueTask<(DataValue[] Values, ServiceResult[] Errors, long ReadTime)> ReadItemsAsync(
             OperationContext context,
@@ -1310,7 +1339,7 @@ namespace Opc.Ua.Server
                 handles[ii] = items[ii].ManagerHandle;
                 indexRanges[ii] = items[ii].IndexRange;
             }
-            return ReadAsync(context, requests, handles, indexRanges, cancellationToken);
+            return ReadAsync(context, requests, handles, indexRanges, reportsFailures: true, cancellationToken);
         }
 
         private async ValueTask<(DataValue[] Values, ServiceResult[] Errors, long ReadTime)> ReadAsync(
@@ -1318,6 +1347,7 @@ namespace Opc.Ua.Server
             ReadValueId[] requests,
             NodeHandle?[] handles,
             NumericRange[]? indexRanges,
+            bool reportsFailures,
             CancellationToken cancellationToken)
         {
             var values = new DataValue[requests.Length];
@@ -1334,11 +1364,13 @@ namespace Opc.Ua.Server
             var operations = new ReadOperation[requests.Length];
             for (int ii = 0; ii < operations.Length; ii++)
             {
-                errors[ii] = ServiceResult.Good;
                 operations[ii] = new ReadOperation(batch, ii);
             }
-            await ReadAsync(context, 0, operations, Admit, reportsFailures: false, cancellationToken)
-                .ConfigureAwait(false);
+            await ReadAsync(context, 0, operations, Admit, reportsFailures, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < errors.Length; ii++)
+            {
+                errors[ii] ??= ServiceResult.Good;
+            }
             return (values, errors, readTime);
 
             ReadOnlyMemory<ReadOperation> Admit(ReadOnlyMemory<ReadOperation> reads)

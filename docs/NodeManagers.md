@@ -1957,7 +1957,8 @@ Readiness retries for dynamic registrations do not change the whole server's
 LDS status.
 
 A retry after a failed `OnServerReady` step continues with that step; the steps before it and
-the readiness callback of the manager do not run again.
+the readiness callback of the manager do not run again. A start that is cancelled waits until the
+running step has ended, and only then deactivates the manager: a step has to observe its token.
 
 Ordinary requests do not reach the manager before its steps have completed. A step reads the nodes
 of the manager through the services, or publishes a dependent node manager, with

@@ -841,6 +841,16 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Admits a value only if the identity used to authorize its read still owns this item.
         /// </summary>
+        /// <param name="context">The context the value was read with.</param>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error that belongs to the value.</param>
+        /// <param name="ignoreFilters">Whether the value is queued also when the filter would skip it.</param>
+        /// <param name="initialValue">Whether it is the first value of the item.</param>
+        /// <param name="sourceEmission">The admission of the source, if the caller holds one.</param>
+        /// <param name="sampleTime">
+        /// The timestamp from which on the source was asked, or 0 when the order of the values does not depend
+        /// on it. A value is dropped when the item has one whose source was asked later.
+        /// </param>
         /// <returns>
         /// <c>false</c> when the identity changed: the value is not queued and needs a new
         /// authorization.
@@ -851,7 +861,8 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             bool ignoreFilters = false,
             bool initialValue = false,
-            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null)
+            NodeManagerEventSources.SourceEmissionAdmission? sourceEmission = null,
+            long sampleTime = 0)
         {
             lock (m_lock)
             {
@@ -862,6 +873,14 @@ namespace Opc.Ua.Server
                 if (!TryAdmitLocked(context))
                 {
                     return false;
+                }
+                if (sampleTime != 0)
+                {
+                    if (sampleTime < m_lastSampleTime)
+                    {
+                        return true;
+                    }
+                    m_lastSampleTime = sampleTime;
                 }
                 QueueAdmittedValue(value, error, ignoreFilters, initialValue, sourceEmission);
                 if (!NotificationAuthorization.IsCurrent(context.Session, context.NotificationAuthorization))
@@ -1538,6 +1557,7 @@ namespace Opc.Ua.Server
         private double m_range;
         private double m_declaredMinimumInterval;
         private long m_lastSourceRead;
+        private long m_lastSampleTime;
         private DataValue m_lastValue;
         private bool m_lastValueOptional;
         private ServiceResult? m_lastError;

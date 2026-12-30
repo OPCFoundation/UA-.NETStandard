@@ -1272,20 +1272,44 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             /// <summary>
             /// Monitors several attributes of a node with one request.
             /// </summary>
-            public async Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
+            public Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
                 NodeId nodeId,
                 uint[] attributeIds,
                 MonitoringFilter? filter = null,
                 uint queueSize = 10)
+            {
+                return MonitorAsync(
+                    Array.ConvertAll(
+                        attributeIds, attributeId => new ReadValueId { NodeId = nodeId, AttributeId = attributeId }),
+                    filter,
+                    queueSize);
+            }
+
+            /// <summary>
+            /// Monitors the values of several nodes with one request.
+            /// </summary>
+            public Task<ArrayOf<MonitoredItemCreateResult>> MonitorNodesAsync(params NodeId[] nodeIds)
+            {
+                return MonitorAsync(
+                    Array.ConvertAll(
+                        nodeIds, nodeId => new ReadValueId { NodeId = nodeId, AttributeId = Attributes.Value }),
+                    filter: null,
+                    queueSize: 10);
+            }
+
+            private async Task<ArrayOf<MonitoredItemCreateResult>> MonitorAsync(
+                ReadValueId[] itemsToMonitor,
+                MonitoringFilter? filter,
+                uint queueSize)
             {
                 CreateMonitoredItemsResponse response = await m_server.CreateMonitoredItemsAsync(
                     m_channel,
                     Header(),
                     m_subscriptionId,
                     TimestampsToReturn.Both,
-                    Array.ConvertAll(attributeIds, attributeId => new MonitoredItemCreateRequest
+                    Array.ConvertAll(itemsToMonitor, itemToMonitor => new MonitoredItemCreateRequest
                     {
-                        ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = attributeId },
+                        ItemToMonitor = itemToMonitor,
                         MonitoringMode = MonitoringMode.Reporting,
                         RequestedParameters = Parameters(filter, queueSize: queueSize)
                     }).ToArrayOf(),

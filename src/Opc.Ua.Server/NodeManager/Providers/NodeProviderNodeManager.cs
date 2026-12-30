@@ -48,6 +48,11 @@ namespace Opc.Ua.Server
         /// </summary>
         protected IServerInternal Server => m_context.GetServer();
 
+        /// <summary>
+        /// The clock of the sampling groups too.
+        /// </summary>
+        protected TimeProvider Clock => (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+
         /// <inheritdoc/>
         public IEnumerable<string> NamespaceUris => m_provider.NamespaceUris.ToArray() ?? [];
 
@@ -454,11 +459,6 @@ namespace Opc.Ua.Server
             try
             {
                 await ReadOwnAsync(context, maxAge, reads, admitReads, cancellationToken).ConfigureAwait(false);
-                if (reportsFailures && !reads.IsEmpty && Volatile.Read(ref m_isSampleFailureLogged) != 0)
-                {
-                    // the next failure is a new one.
-                    Volatile.Write(ref m_isSampleFailureLogged, 0);
-                }
             }
             catch (Exception exception) when (reportsFailures && IsProviderFailure(exception, cancellationToken))
             {
@@ -557,11 +557,15 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The error the items of a sample report when the provider throws. A provider can fail for many
-        /// items and samples in a row, so only the first exception since the last read that worked is logged.
+        /// items and samples in a row, also while it works for others, so one failure is logged at a time:
+        /// the next one that happens after <see cref="s_sampleFailureLogInterval"/>.
         /// </summary>
         internal ServiceResult ReportSampleFailure(Exception exception)
         {
-            if (Interlocked.Exchange(ref m_isSampleFailureLogged, 1) == 0)
+            long now = Clock.GetTimestamp();
+            long logged = Interlocked.Read(ref m_sampleFailureLogged);
+            if ((logged == 0 || Clock.GetElapsedTime(logged, now) >= s_sampleFailureLogInterval) &&
+                Interlocked.CompareExchange(ref m_sampleFailureLogged, now, logged) == logged)
             {
                 m_logger.ProviderFailedForSample(exception);
             }
@@ -2848,9 +2852,17 @@ namespace Opc.Ua.Server
         /// The supertype of a type of the provider, or a null NodeId when it has none. It is the same
         /// for every user.
         /// </summary>
-        internal async ValueTask<NodeId> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
+        /// <returns>
+        /// The supertype, or <c>null</c> when the provider does not have the type: a handle only claims the
+        /// node, and another node manager with the same namespace can own it.
+        /// </returns>
+        internal async ValueTask<NodeId?> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
         {
-            ArrayOf<ProviderReference> references = await GetReferencesAsync(null, handle, cancellationToken)
+            if (await GetOwnMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false) == null)
+            {
+                return null;
+            }
+            ArrayOf<ProviderReference> references = await GetOwnReferencesAsync(null, handle, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
             {
@@ -3026,15 +3038,18 @@ namespace Opc.Ua.Server
 
         private const int kDefaultMaxQueueSize = 1000;
 
+        /// <summary>How long after a logged failure of a sample no other one is logged.</summary>
+        private static readonly TimeSpan s_sampleFailureLogInterval = TimeSpan.FromMinutes(1);
+
         /// <summary>
         /// How often the metadata is read again because the defaults of the namespace have changed meanwhile.
         /// </summary>
         private const int kMaxPermissionReadAttempts = 64;
 
         /// <summary>
-        /// Whether a failure of the provider was logged since the last sample it was read for.
+        /// When a failure of a sample was last logged, as a timestamp, or 0 when none was.
         /// </summary>
-        private int m_isSampleFailureLogged;
+        private long m_sampleFailureLogged;
 
         // the answer to an attribute that neither the provider nor the metadata has. The instance
         // marks the operations the provider left unanswered.

@@ -62,11 +62,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The checks before a read can take longer than the interval: the first one is the one of the sample,
-        /// the second one the one of the read. The next sample waits for the interval from the read on.
+        /// The check before a read can take longer than the interval. The next sample waits for the interval
+        /// from the read on.
         /// </summary>
         [Test]
-        public async Task IntervalCountsFromTheReadOfTheProviderAsync([Values(1, 2)] int slowCheck)
+        public async Task IntervalCountsFromTheReadOfTheProviderAsync()
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
@@ -77,10 +77,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             raw.ValueRead = _ => times.Enqueue(Stopwatch.GetTimestamp());
             raw.BeforeMetadata = async () =>
             {
-                // the checks after a read come at once, so this one belongs to a later sample.
+                // the check after a read comes at once, so this one belongs to a later sample.
                 if (times.Count == 2 &&
                     ElapsedMilliseconds(times.Last()) > 200 &&
-                    Interlocked.Increment(ref checks) == slowCheck)
+                    Interlocked.Increment(ref checks) == 1)
                 {
                     await Task.Delay(1200).ConfigureAwait(false);
                 }
@@ -91,7 +91,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
                 await ReadTimesAsync(times, 5).ConfigureAwait(false);
 
-                Assert.That(checks, Is.GreaterThanOrEqualTo(slowCheck));
+                Assert.That(checks, Is.GreaterThanOrEqualTo(1));
                 AssertIntervals(times, minimumInterval);
             }
             finally

@@ -75,10 +75,15 @@ namespace Opc.Ua.Server
                 {
                     return null;
                 }
-                types.Push((
-                    typeId,
-                    await host.FindReferenceTypeNameAsync(handle, cancellationToken).ConfigureAwait(false)));
-                typeId = await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
+                QualifiedName name = await host.FindReferenceTypeNameAsync(handle, cancellationToken)
+                    .ConfigureAwait(false);
+                if (await host.FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false) is not
+                    { } superType)
+                {
+                    return null;
+                }
+                types.Push((typeId, name));
+                typeId = superType;
             }
             return borrowed;
         }

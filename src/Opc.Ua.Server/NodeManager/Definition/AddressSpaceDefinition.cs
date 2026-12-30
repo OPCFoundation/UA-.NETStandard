@@ -504,9 +504,10 @@ namespace Opc.Ua.Server
         /// dependent node managers. The server awaits the steps before clients can use the
         /// manager, at startup and when the manager is added or replaced at runtime. A class that
         /// implements <see cref="INodeManagerReadinessNotification"/> completes its callback
-        /// first. When a step fails, a retry continues with that step. Ordinary requests do not
-        /// reach the manager before the steps have completed: a step reads its nodes, and
-        /// publishes dependent node managers, with
+        /// first. When a step fails, a retry continues with that step. A start of the server that
+        /// is cancelled waits until the running step has ended, so a step observes its token.
+        /// Ordinary requests do not reach the manager before the steps have completed: a step
+        /// reads its nodes, and publishes dependent node managers, with
         /// <see cref="AddressSpaceActivationContext.Readiness"/>.
         /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="step"/> is <c>null</c>.</exception>

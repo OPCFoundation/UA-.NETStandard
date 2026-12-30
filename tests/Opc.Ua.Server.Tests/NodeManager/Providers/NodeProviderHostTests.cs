@@ -7,6 +7,8 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
@@ -766,6 +768,74 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 cancellation.Token).ConfigureAwait(false)).ConfigureAwait(false);
 
             Assert.That(errors[0]?.StatusCode, Is.Not.EqualTo(StatusCodes.BadRequestCancelledByClient));
+        }
+
+        /// <summary>
+        /// A provider that keeps failing for one node of a sample, while it answers for another, is logged at once
+        /// and then once a minute.
+        /// </summary>
+        [Test]
+        public async Task LastingFailureOfASampleIsLoggedOnceAMinuteAsync()
+        {
+            var logger = new Mock<ILogger>();
+            logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+            var loggers = new Mock<ILoggerFactory>();
+            loggers.Setup(f => f.CreateLogger(It.IsAny<string>())).Returns(logger.Object);
+            var telemetry = new Mock<ITelemetryContext>();
+            telemetry.SetupGet(t => t.LoggerFactory).Returns(loggers.Object);
+            var clock = new FakeTimeProvider();
+            var server = new Mock<IServerInternal>();
+            server.As<ITimeProviderProvider>().SetupGet(s => s.TimeProvider).Returns(clock);
+            server.SetupGet(s => s.Telemetry).Returns(telemetry.Object);
+            server.SetupGet(s => s.NamespaceUris).Returns(new NamespaceTable());
+            Mock<INodeProvider> provider = CreateProvider();
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(),
+                It.Is<NodeHandle>(handle => handle.NodeId == s_foreignId),
+                It.IsAny<CancellationToken>()))
+                .Throws(new InvalidOperationException("The device is gone."));
+            var host = (NodeProviderNodeManager)NodeProviders.Host(
+                server.Object.AsNodeProviderContext(), provider.Object, new ApplicationConfiguration());
+
+            await SampleAsync().ConfigureAwait(false);
+            await SampleAsync().ConfigureAwait(false);
+            Assert.That(CountFailures(), Is.EqualTo(1));
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await SampleAsync().ConfigureAwait(false);
+            await SampleAsync().ConfigureAwait(false);
+            Assert.That(CountFailures(), Is.EqualTo(2));
+
+            async Task SampleAsync()
+            {
+                ReadValueId[] requests = Array.ConvertAll(
+                    new[] { s_foreignId, s_nodeId },
+                    nodeId => new ReadValueId { NodeId = nodeId, AttributeId = Attributes.BrowseName });
+                var errors = new ServiceResult[2];
+                var batch = new OperationBatch<ReadValueId, DataValue>(
+                    requests,
+                    Array.ConvertAll<ReadValueId, NodeHandle?>(
+                        requests, request => new NodeHandle { NodeId = request.NodeId }),
+                    null,
+                    new DataValue[2],
+                    errors);
+                await host.ReadAsync(
+                    m_operationContext,
+                    0,
+                    new[] { new ReadOperation(batch, 0), new ReadOperation(batch, 1) },
+                    admitReads: null,
+                    reportsFailures: true,
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(errors[0].StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(ServiceResult.IsGood(errors[1]), Is.True);
+            }
+
+            int CountFailures()
+            {
+                return logger.Invocations.Count(invocation =>
+                    invocation.Method.Name == nameof(ILogger.Log) &&
+                    invocation.Arguments[1] is EventId { Id: ServerEventIds.SampledNodeProviderNodeManager + 3 });
+            }
         }
 
         [Test]

@@ -1074,6 +1074,7 @@ namespace Opc.Ua.Server
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
             CancellationToken cancellationToken)
         {
+            long sampleTime = GetSampleTime();
             _ = MonitoredReadAuthorization.TryRefreshIdentity(m_server, items[0].Session);
             // The weak subscriber entry owns this context; callers must not dispose it.
             // TODO: Remove suppression when CA2000 recognizes shared context ownership.
@@ -1085,8 +1086,8 @@ namespace Opc.Ua.Server
                 var readable = new List<ISampledDataChangeMonitoredItem>(items.Count);
                 foreach (ISampledDataChangeMonitoredItem item in items)
                 {
-                    if (!await DenyBeforeReadAsync(item, context, loopCts, sourceEmission, cancellationToken)
-                        .ConfigureAwait(false))
+                    if (!await DenyBeforeReadAsync(
+                        item, context, loopCts, sampleTime, sourceEmission, cancellationToken).ConfigureAwait(false))
                     {
                         readable.Add(item);
                     }
@@ -1182,8 +1183,19 @@ namespace Opc.Ua.Server
                     return;
                 }
 
-                QueueSample(items[ii], context, values[ii], errors[ii], permissionResult, sourceEmission);
+                QueueSample(
+                    items[ii], context, values[ii], errors[ii], permissionResult, sampleTime, sourceEmission);
             }
+        }
+
+        /// <summary>
+        /// When a pass over items of a raw provider begins, or 0 for another node manager. The provider can
+        /// answer a pass late. Meanwhile an item can have left the group, maybe to join it again, and have
+        /// been sampled anew: what this pass has for it is out of date then, see <see cref="QueueSample"/>.
+        /// </summary>
+        private long GetSampleTime()
+        {
+            return m_providerHost == null ? 0 : m_timeProvider.GetTimestamp();
         }
 
         /// <summary>
@@ -1205,6 +1217,7 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem item,
             OperationContext context,
             CancellationTokenSource? loopCts,
+            long sampleTime,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission,
             CancellationToken cancellationToken)
         {
@@ -1216,14 +1229,15 @@ namespace Opc.Ua.Server
             }
             if (!IsSamplingStopped(loopCts, cancellationToken))
             {
-                QueueSample(item, context, default, permission, permission, sourceEmission);
+                QueueSample(item, context, default, permission, permission, sampleTime, sourceEmission);
             }
             return true;
         }
 
         /// <summary>
         /// Checks the permission a sample of an attribute needs. When a raw provider throws instead of telling
-        /// it, only the item it was asked for fails.
+        /// it, only the item it was asked for fails. For the Value its host checks the permission together with
+        /// the AccessLevel, right before the read and once more after it, so the provider is not asked here.
         /// </summary>
         private ValueTask<ServiceResult> ValidatePermissionAsync(
             OperationContext context,
@@ -1231,6 +1245,10 @@ namespace Opc.Ua.Server
             uint attributeId,
             CancellationToken cancellationToken)
         {
+            if (m_providerHost != null && attributeId == Attributes.Value)
+            {
+                return new ValueTask<ServiceResult>(ServiceResult.Good);
+            }
             ValueTask<ServiceResult> validation = m_nodeManager.ValidateRolePermissionsAsync(
                 context, nodeId, MonitoredReadAuthorization.PermissionFor(attributeId), cancellationToken);
             return m_providerHost == null || validation.IsCompletedSuccessfully
@@ -1427,7 +1445,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Queues a sampled value, or the error of a failed permission check, on an item. A sample of a
-        /// raw provider is not queued when the provider was replaced or removed while it was read.
+        /// raw provider is not queued when the provider was replaced or removed while it was read, or when
+        /// the item already has a sample that was taken after it.
         /// </summary>
         private void QueueSample(
             ISampledDataChangeMonitoredItem item,
@@ -1435,6 +1454,7 @@ namespace Opc.Ua.Server
             DataValue value,
             ServiceResult error,
             ServiceResult permissionResult,
+            long sampleTime,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
             NodeManagerEventSources.SourceEmissionAdmission? sampleEmission = null;
@@ -1461,7 +1481,11 @@ namespace Opc.Ua.Server
             if (MonitoredItemFastPath.TryGetNative(item, out DataChangeMonitoredItem? concreteItem))
             {
                 concreteItem.QueueValueIfCurrent(
-                    context, value, error, sourceEmission: sourceEmission ?? sampleEmission);
+                    context,
+                    value,
+                    error,
+                    sourceEmission: sourceEmission ?? sampleEmission,
+                    sampleTime: sampleTime);
             }
             else
             {
@@ -2039,6 +2063,7 @@ namespace Opc.Ua.Server
                     return;
                 }
 
+                long sampleTime = m_group.GetSampleTime();
                 _ = MonitoredReadAuthorization.TryRefreshIdentity(m_group.m_server, first.Session);
                 // The weak subscriber entry owns this context; callers must not dispose it.
                 // TODO: Remove suppression when CA2000 recognizes shared context ownership.
@@ -2057,7 +2082,8 @@ namespace Opc.Ua.Server
                         {
                             continue;
                         }
-                        if (await m_group.DenyBeforeReadAsync(items[ii], context, m_loopCts, emission, cancellationToken)
+                        if (await m_group.DenyBeforeReadAsync(
+                            items[ii], context, m_loopCts, sampleTime, emission, cancellationToken)
                             .ConfigureAwait(false))
                         {
                             m_enabled[ii] = false;
@@ -2191,7 +2217,8 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
-                    m_group.QueueSample(items[ii], context, m_values[ii], m_errors[ii], permissionResult, emission);
+                    m_group.QueueSample(
+                        items[ii], context, m_values[ii], m_errors[ii], permissionResult, sampleTime, emission);
                 }
             }
 
@@ -2239,7 +2266,9 @@ namespace Opc.Ua.Server
                 // and its items may already be deleted. The loop returns on its next check.
                 if (!m_group.IsSamplingStopped(m_loopCts, cancellationToken))
                 {
-                    m_group.QueueSample(item, context, m_values[index], m_errors[index], reused, emission);
+                    // no item of a raw provider, whose access is checked for every sample.
+                    m_group.QueueSample(
+                        item, context, m_values[index], m_errors[index], reused, sampleTime: 0, emission);
                 }
                 return true;
             }
