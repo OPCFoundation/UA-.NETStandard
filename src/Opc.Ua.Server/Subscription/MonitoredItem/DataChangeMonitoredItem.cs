@@ -1179,7 +1179,7 @@ namespace Opc.Ua.Server
                     }
                 }
                 // publish last value if no queuing or no items are queued
-                else
+                else if (!m_resendData || !m_lastValue.IsNull)
                 {
                     m_logger.DequeueValue(
                         m_lastValue.WrappedValue,

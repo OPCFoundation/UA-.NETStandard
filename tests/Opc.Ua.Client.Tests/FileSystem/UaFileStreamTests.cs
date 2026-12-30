@@ -451,6 +451,68 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task ReadsQueuedBehindDisposeThrowObjectDisposedAsync()
+        {
+            using var release = new ManualResetEventSlim();
+            UaFileStream stream = NewStream(UaFileMode.Read);
+            Task<int> held = await StartHeldReadAsync(stream, release).ConfigureAwait(false);
+
+            Task dispose = stream.DisposeAsync().AsTask();
+            Task<int> first = stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None);
+            Task<int> second = stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None);
+            release.Set();
+
+            Assert.That(await held.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo(1));
+            await dispose.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ObjectDisposedException? firstError = await Assert.ThrowsAsync<ObjectDisposedException>(
+                async () => await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+            Assert.That(firstError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
+            ObjectDisposedException? secondError = await Assert.ThrowsAsync<ObjectDisposedException>(
+                async () => await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+            Assert.That(secondError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
+        }
+
+        [Test]
+        public async Task DisposeAsyncQueuedBehindDisposeAsyncDoesNotThrowAsync()
+        {
+            int closeCount = 0;
+            m_session.OnClose(_ => closeCount++);
+            using var release = new ManualResetEventSlim();
+            UaFileStream stream = NewStream(UaFileMode.Read);
+            Task<int> held = await StartHeldReadAsync(stream, release).ConfigureAwait(false);
+
+            Task first = stream.DisposeAsync().AsTask();
+            Task second = stream.DisposeAsync().AsTask();
+            release.Set();
+
+            Assert.That(await held.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo(1));
+            await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(closeCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Starts a read whose server call holds the stream's lock until
+        /// <paramref name="release"/> is set.
+        /// </summary>
+        private async Task<Task<int>> StartHeldReadAsync(UaFileStream stream, ManualResetEventSlim release)
+        {
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_session.OnRead((_, _) =>
+            {
+                started.TrySetResult(true);
+                if (!release.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new TimeoutException("The held read was not released.");
+                }
+                return [1];
+            });
+            Task<int> read = Task.Run(() => stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            return read;
+        }
+
+        [Test]
         public async Task ReadOnReadOnlyStreamThrowsOnWriteAsync()
         {
             UaFileStream stream = NewStream(UaFileMode.Read);
