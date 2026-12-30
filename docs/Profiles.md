@@ -358,6 +358,7 @@ matrix. Generated declarations do not establish runtime conformance.
 | [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | AI 0.7.0, xRegistry 1.0.0 RC, and OpenUSD Binding/Scene RC2 in the normal build; provider-backed inference, durable registry admission and exact stage closure delivery. Live training and deployment require separately authorized providers. |
 | [WoT Connectivity registry extensions](WotCon.md) | The checked-in 1.1 model retains the published 1.02 API. Collection-qualified registry and federation behavior is draft; it does not extend the published conformance claim. |
 | [WoT equipment and physical asset mapping](ISA95.md#wot-mapping-opc-10101-6) | OPC 10101-6 1.1 RC2, partial. Typed placement, assignment, class constants and model exchange use the generated OPC 10030 model. Its target restrictions prevent level and live asset property placement. Source replay is not general export of device associations. |
+| [WoT observability delivery](WotObservability.md) | OPC 10101-5 and OPC 10100-3 1.1 RC2, partial. Opt-in OTLP/HTTP JSON delivery of pre-mapped records with per-route limits, authorization and diagnostics. No automatic observation planning, replay or scrape serving. |
 
 Package preview status is governed by [the release policy](ReleaseProcess.md#terms),
 not by a specification's publication date. The MachineTool/GMS and released

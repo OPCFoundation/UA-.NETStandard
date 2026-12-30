@@ -29,14 +29,14 @@ Strict acceptance requires the reviewed target bytes.
 | [OPC 30460-1 (xregistry)](inventory/xregistry.md) | 223 | 50 | 67 | 93 | 13 | 0 |
 | [OPC 10100-1 (WoT-Connectivity)](inventory/WoT-Connectivity.md) | 85 | 0 | 65 | 2 | 18 | 0 |
 | [OPC 10100-2 (WoT-PubSub)](inventory/WoT-PubSub.md) | 35 | 0 | 4 | 1 | 30 | 0 |
-| [OPC 10100-3 (WoT-Observability)](inventory/WoT-Observability.md) | 19 | 0 | 0 | 0 | 19 | 0 |
+| [OPC 10100-3 (WoT-Observability)](inventory/WoT-Observability.md) | 19 | 0 | 4 | 0 | 15 | 0 |
 | [OPC 10101-1 (WoT-Binding)](inventory/WoT-Binding.md) | 57 | 4 | 36 | 2 | 15 | 0 |
 | [OPC 10101-2 (WoT-ModelMapping)](inventory/WoT-ModelMapping.md) | 169 | 0 | 110 | 1 | 58 | 0 |
 | [OPC 10101-3 (WoT-ModelExchange)](inventory/WoT-ModelExchange.md) | 25 | 0 | 6 | 0 | 19 | 0 |
 | [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 2 | 9 | 32 | 0 |
-| [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 19 | 0 | 0 | 0 | 19 | 0 |
+| [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 19 | 0 | 3 | 0 | 16 | 0 |
 | [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 17 | 1 | 14 | 2 | 0 | 0 |
-| **All** | **1640** | **162** | **781** | **227** | **470** | **0** |
+| **All** | **1640** | **162** | **788** | **227** | **463** | **0** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been

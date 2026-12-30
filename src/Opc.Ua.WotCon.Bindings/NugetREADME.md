@@ -5,6 +5,10 @@
 
 `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings` is the protocol-binding abstraction and planner layer for the OPC UA WoT Connectivity 1.1 runtime.
 
+The `Observability` namespace also provides `WotOtlpBinding` and `WotOtlpRecord`
+for the optional [OTLP/HTTP JSON delivery host](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/WotObservability.md).
+Parsing a declared destination does not authorize delivery.
+
 It defines the stable, replaceable protocol-binder contracts used by the materialization coordinator:
 
 * binding identification, version and capability descriptors;

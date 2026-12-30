@@ -424,6 +424,8 @@ guide describes its current limitations.
   (draft model; preview package) — hosting, document provisioning, and refresh.
 - [WoT equipment and physical asset mapping](ISA95.md#wot-mapping-opc-10101-6)
   (OPC 10101-6) — map selected descriptions to the ISA-95 Common model and check typed relationships.
+- [WoT observability delivery](WotObservability.md) (OPC 10101-5 and OPC 10100-3) —
+  send mapped OTLP records over HTTPS for a verified registry publication.
 - [WoT-Con 1.02 compatibility](WotCon.md#wot-con-102-compatibility) —
   existing-type bindings, declarations, and original document preservation.
 - [WoT runtime provider contracts](WotCon.md#13-runtime-provider-contracts) —

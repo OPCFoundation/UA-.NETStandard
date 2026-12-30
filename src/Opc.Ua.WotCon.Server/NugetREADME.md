@@ -13,6 +13,11 @@ providers into a `StandardServer` so the standard
 `AssetConnectionManagement` object is exposed without per-server
 boilerplate.
 
+The optional [WoT observability delivery host](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/WotObservability.md)
+accepts mapped OTLP/HTTP JSON records for an active registry publication.
+Call `AddWotOtlpDelivery` and provide an export policy and endpoint allow-list.
+Registration alone neither acquires data nor initiates an export.
+
 ## Overview
 
 Reference this package from a custom server that needs to expose
