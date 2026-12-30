@@ -62,6 +62,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Runs before the provider answers for the metadata of the variable.</summary>
         public Action? BeforeMetadata { get; set; }
 
+        /// <summary>Runs with each answer for the metadata of the variable, before the host gets it.</summary>
+        public Func<OperationContext?, NodeMetadata, ValueTask>? BeforeAnswer { get; set; }
+
         /// <summary>The value the provider reports while it creates an item.</summary>
         public double FirstValue { get; set; }
 
@@ -140,6 +143,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 AccessLevel = AccessLevels.CurrentRead
             };
             Overlay?.Invoke(metadata);
+            if (BeforeAnswer is { } answer)
+            {
+                await answer(context, metadata).ConfigureAwait(false);
+            }
             return metadata;
         }
 

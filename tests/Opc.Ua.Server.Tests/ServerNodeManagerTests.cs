@@ -536,6 +536,59 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The disposal waits for an observer of the capabilities, which can use the address space until it
+        /// returns.
+        /// </summary>
+        [Test]
+        public async Task DisposalWaitsForTheObserversOfTheHistoryCapabilitiesAsync([Values] bool isUpdate)
+        {
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianEventProvider>();
+            historian.Setup(h => h.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadEventHistory = true, MaxReturnEventValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ServerObjectState? found = null;
+            capabilities.MaxReturnEventValues!.OnStateChangedAsync = async (_, _, _, cancellationToken) =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+                found = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+            };
+            registry.RegisterForNode(ObjectIds.Server, historian.Object);
+
+            Task report = isUpdate
+                ? manager.Capabilities.UpdateServerEventNotifierAsync().AsTask()
+                : manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Task disposal = manager.DisposeAsync().AsTask();
+            try
+            {
+                await Task.Delay(200).ConfigureAwait(false);
+                Assert.That(disposal.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+
+            await report.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            await disposal.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(found, Is.Not.Null);
+        }
+
+        /// <summary>
         /// A change of the capabilities reaches its observers, also when the observer of another one or the
         /// historian of the Server object fails. The caller learns of the failure.
         /// </summary>

@@ -168,6 +168,8 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public async ValueTask UpdateServerEventNotifierAsync(CancellationToken cancellationToken = default)
         {
+            // the observers can use the address space, so it stays until the changes are reported.
+            using ServerNodeManager.HostOperation operation = m_host.BeginOperation();
             // Refresh the server-wide capability object first. The changes are reported at the end, so
             // an observer that fails does not leave the Server object outdated.
             HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)

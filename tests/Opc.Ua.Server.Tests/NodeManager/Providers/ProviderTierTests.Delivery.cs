@@ -105,6 +105,47 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The node can become unreadable for everybody while the provider finds out what the user may do. The
+        /// value is not delivered then, although the provider still allows that user the access.
+        /// </summary>
+        [Test]
+        public async Task AccessOfTheNodeThatEndsDuringASlowCheckHidesTheValueAsync([Values(1, 2)] int lookup)
+        {
+            PushingNodeProvider provider = m_server.PushingProvider;
+            await using PublishingClient client = await PublishingClient.StartAsync(this).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Sensor).ConfigureAwait(false);
+            await client.PublishAsync(1).ConfigureAwait(false);
+            int lookups = 0;
+            bool isRevoked = false;
+            provider.BeforeAnswer = async (user, metadata) =>
+            {
+                if (user == null)
+                {
+                    metadata.AccessLevel = Volatile.Read(ref isRevoked)
+                        ? AccessLevels.CurrentWrite
+                        : AccessLevels.CurrentRead;
+                }
+                else if (Interlocked.Increment(ref lookups) == lookup)
+                {
+                    await Task.Delay(100).ConfigureAwait(false);
+                    Volatile.Write(ref isRevoked, true);
+                }
+            };
+            try
+            {
+                provider.Push(7.0);
+
+                DataValue denied = (await client.PublishAsync(1).ConfigureAwait(false))[0];
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadNotReadable));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
+            }
+            finally
+            {
+                provider.BeforeAnswer = null;
+            }
+        }
+
+        /// <summary>
         /// The same for an attribute that the host reads for the user during the check.
         /// </summary>
         [Test]

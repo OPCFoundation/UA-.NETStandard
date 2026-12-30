@@ -791,6 +791,149 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The node can become inaccessible for everybody while the provider finds out what the user may do.
+        /// The provider is not asked for the operation then, although it still allows that user the access.
+        /// </summary>
+        [Test]
+        public async Task AccessOfTheNodeThatEndsDuringTheLookupOfTheUserCountsAsync([Values] bool isWrite)
+        {
+            bool isRevoked = false;
+            var provider = new Mock<IWritableNodeProvider>();
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns(async (OperationContext? user, NodeHandle handle, CancellationToken cancellationToken) =>
+                {
+                    if (user != null)
+                    {
+                        await Task.Delay(100, cancellationToken).ConfigureAwait(false);
+                        isRevoked = true;
+                    }
+                    return new NodeMetadata(handle, handle.NodeId)
+                    {
+                        NodeClass = NodeClass.Variable,
+                        AccessLevel = user == null && isRevoked ? AccessLevels.None : AccessLevels.CurrentReadOrWrite
+                    };
+                });
+            IAsyncNodeManager host = Host(provider.Object);
+            var handle = new NodeHandle { NodeId = s_nodeId };
+            ServiceResult[] errors = [ServiceResult.Good];
+
+            if (isWrite)
+            {
+                WriteOperation[] writes = NodeManagerOperations.CreateWrite(
+                    [new WriteValue { NodeId = s_nodeId, AttributeId = Attributes.Value, Value = new DataValue(Variant.From(1.0)) }],
+                    [handle],
+                    out errors);
+                await host.WriteAsync(m_operationContext, writes).ConfigureAwait(false);
+            }
+            else
+            {
+                var batch = new OperationBatch<ReadValueId, DataValue>(
+                    [new ReadValueId { NodeId = s_nodeId, AttributeId = Attributes.Value }],
+                    [handle],
+                    null,
+                    new DataValue[1],
+                    errors);
+                await host.ReadAsync(m_operationContext, 0, new[] { new ReadOperation(batch, 0) }).ConfigureAwait(false);
+            }
+
+            Assert.That(
+                errors[0].StatusCode,
+                Is.EqualTo(isWrite ? StatusCodes.BadNotWritable : StatusCodes.BadNotReadable));
+            provider.Verify(
+                p => p.ReadAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<double>(), It.IsAny<ReadOnlyMemory<ReadOperation>>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+            provider.Verify(
+                p => p.WriteAsync(
+                    It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<WriteOperation>>(),
+                    It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        /// <summary>
+        /// The method can belong to a node manager that has no <see cref="MethodState"/> for it. What that one
+        /// says when the call is about to run counts, not what it said when the method was found.
+        /// </summary>
+        [Test]
+        public async Task OwnerOfTheMethodIsAskedAgainBeforeTheCallAsync()
+        {
+            Func<NodeMetadata?> answer = () => Method(true);
+            var owner = new Mock<IAsyncNodeManager>();
+            owner.Setup(o => o.GetNodeMetadataAsync(
+                It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<BrowseResultMask>(),
+                It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<NodeMetadata?>(answer()));
+            var master = new Mock<IMasterNodeManager>();
+            master.Setup(m => m.GetManagerHandleAsync(s_foreignId, It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
+                    (new NodeHandle { NodeId = s_foreignId }, owner.Object)));
+            var server = new Mock<IServerInternal>();
+            server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
+            server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
+            server.Setup(s => s.ServerUris).Returns(new StringTable());
+            server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
+            server.Setup(s => s.NodeManager).Returns(master.Object);
+            server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+            var provider = new Mock<ICallableNodeProvider>();
+            provider.Setup(p => p.GetMetadataAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext? _, NodeHandle handle, CancellationToken _) =>
+                    new ValueTask<NodeMetadata?>(new NodeMetadata(handle, handle.NodeId) { NodeClass = NodeClass.Object }));
+            provider.Setup(p => p.GetReferencesAsync(
+                It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<ArrayOf<ProviderReference>>(
+                    [new ProviderReference(ReferenceTypeIds.HasComponent, false, s_foreignId)]));
+            int calls = 0;
+            provider.Setup(p => p.CallAsync(
+                It.IsAny<OperationContext>(), It.IsAny<ReadOnlyMemory<CallOperation>>(), It.IsAny<CancellationToken>()))
+                .Returns((OperationContext _, ReadOnlyMemory<CallOperation> operations, CancellationToken _) =>
+                {
+                    calls++;
+                    operations.Span[0].SetResult(new CallMethodResult { StatusCode = StatusCodes.Good });
+                    return default;
+                });
+            IAsyncNodeManager host = NodeProviders.Host(
+                server.Object.AsNodeProviderContext(), provider.Object, new ApplicationConfiguration());
+
+            Assert.That(await CallAsync(() => Method(true)).ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(
+                await CallAsync(() => Method(false)).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadNotExecutable));
+            Assert.That(await CallAsync(() => null).ConfigureAwait(false), Is.EqualTo(StatusCodes.BadMethodInvalid));
+            Assert.That(
+                await CallAsync(() => throw new ServiceResultException(StatusCodes.BadNoCommunication))
+                    .ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadNoCommunication));
+            Assert.That(calls, Is.EqualTo(1));
+
+            static NodeMetadata Method(bool executable)
+            {
+                return new NodeMetadata(new NodeHandle { NodeId = s_foreignId }, s_foreignId)
+                {
+                    NodeClass = NodeClass.Method,
+                    BrowseName = new QualifiedName("Run", 2),
+                    Executable = executable
+                };
+            }
+
+            async Task<StatusCode> CallAsync(Func<NodeMetadata?> afterwards)
+            {
+                var request = new CallMethodRequest { ObjectId = s_nodeId, MethodId = s_foreignId };
+                var handle = new NodeHandle { NodeId = s_nodeId };
+                answer = () => Method(true);
+                MethodState? method = await host.FindMethodStateAsync(m_operationContext, request, handle, null)
+                    .ConfigureAwait(false);
+                answer = afterwards;
+                CallOperation[] operations = NodeManagerOperations.CreateCall(
+                    [request], [handle], [method], out CallMethodResult[] results, out ServiceResult[] errors);
+                await host.CallAsync(m_operationContext, operations).ConfigureAwait(false);
+                return ServiceResult.IsBad(errors[0]) ? errors[0].StatusCode : results[0].StatusCode;
+            }
+        }
+
+        /// <summary>
         /// The host audits the calls it refuses, without the arguments. The provider audits those it runs.
         /// </summary>
         [Test]
