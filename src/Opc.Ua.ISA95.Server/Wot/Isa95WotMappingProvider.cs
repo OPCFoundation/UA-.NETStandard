@@ -15,6 +15,12 @@ using static Opc.Ua.ISA95.Wot.Isa95WotContext;
 namespace Opc.Ua.ISA95.Server.Wot
 {
     /// <summary>
+    /// Looks up the offset-qualified start time of this exact current assignment in a
+    /// local model snapshot. Return null for an absent entry, never a historical start.
+    /// </summary>
+    public delegate string? Isa95CurrentAssignmentStart(string equipmentIri, string assetIri);
+
+    /// <summary>
     /// Maps TDs using the generated OPC 10030 Common model and a local WoT type resolver.
     /// No document or model is retrieved from the network.
     /// </summary>
@@ -27,11 +33,13 @@ namespace Opc.Ua.ISA95.Server.Wot
         public Isa95WotMappingProvider(
             IWotNodeResolver? resolver = null,
             ArrayOf<string> knownUnsupportedRevisions = default,
-            bool hierarchyOnly = false)
+            bool hierarchyOnly = false,
+            Isa95CurrentAssignmentStart? currentAssignmentStart = null)
         {
             m_resolver = resolver;
             m_knownUnsupported = knownUnsupportedRevisions;
             m_hierarchyOnly = hierarchyOnly;
+            m_currentAssignmentStart = currentAssignmentStart;
         }
 
         /// <inheritdoc/>
@@ -80,6 +88,8 @@ namespace Opc.Ua.ISA95.Server.Wot
                     case Isa95WotDisposition.Instance:
                         requests.Add(request);
                         break;
+                    case Isa95WotDisposition.Projection:
+                        break;
                     default:
                         if (source.Document.Kind == WotDocumentKind.ThingModel ||
                             request.Disposition == Isa95WotDisposition.Template)
@@ -93,11 +103,17 @@ namespace Opc.Ua.ISA95.Server.Wot
             var conversion = new Isa95WotConversion(
                 context, instanceNamespaceUri, models,
                 m_resolver == null ? siblings : new WotCompositeNodeResolver(siblings, m_resolver));
-            return conversion.ConvertAsync(sources, requests, cancellationToken);
+            return conversion.ConvertAsync(sources, requests, m_currentAssignmentStart, cancellationToken);
         }
 
         private Isa95WotDisposition Disposition(Isa95WotRequest request)
         {
+            if (request.Disposition == Isa95WotDisposition.Instance &&
+                request.Level == ISA95EquipmentElementLevelEnum.Other)
+            {
+                // The Common NodeSet has no hierarchy scope or ToEquipmentScope reference.
+                return Isa95WotDisposition.Unsupported;
+            }
             return m_hierarchyOnly && request.Disposition == Isa95WotDisposition.Instance &&
                 (request.Kind != ObjectTypeIds.EquipmentType || request.Asset != null ||
                     request.Classes.Count > 0 || request.Properties.Count > 0)
@@ -106,6 +122,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         }
 
         private readonly IWotNodeResolver? m_resolver;
+        private readonly Isa95CurrentAssignmentStart? m_currentAssignmentStart;
         private readonly ArrayOf<string> m_knownUnsupported;
         private readonly bool m_hierarchyOnly;
     }
@@ -162,6 +179,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         internal async ValueTask<Isa95WotMapping> ConvertAsync(
             ArrayOf<Isa95WotSource> sources,
             List<Isa95WotRequest> requests,
+            Isa95CurrentAssignmentStart? currentAssignmentStart,
             CancellationToken cancellationToken)
         {
             foreach (Isa95WotRequest request in requests)
@@ -179,13 +197,16 @@ namespace Opc.Ua.ISA95.Server.Wot
                 {
                     MergeIdentity(m_localNames, request.Subject, request.Name);
                 }
+                if (request.Level is ISA95EquipmentElementLevelEnum level)
+                {
+                    MergeIdentity(m_levels, request.Subject, level);
+                }
             }
             foreach (Isa95WotRequest request in requests)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    CheckTargets(request);
                     await CreateSubjectAsync(request, cancellationToken).ConfigureAwait(false);
                 }
                 catch (FormatException error)
@@ -194,8 +215,42 @@ namespace Opc.Ua.ISA95.Server.Wot
                 }
             }
             ILookup<string, Isa95WotReference> incoming = ResolveRelationships(requests);
+            foreach (Isa95WotRequest request in requests)
+            {
+                CheckTargets(request);
+            }
+            Dictionary<string, Isa95WotAssignment> assignments = ResolveAssignments(requests, currentAssignmentStart);
             await CreatePropertiesAsync(requests, incoming, cancellationToken).ConfigureAwait(false);
-            return new Isa95WotMapping(m_context, m_namespace, m_root, m_objects, m_edges, m_associations, sources);
+            return new Isa95WotMapping(
+                m_context, m_namespace, m_root, m_objects, m_edges, m_associations, assignments, sources);
+        }
+
+        private static Dictionary<string, Isa95WotAssignment> ResolveAssignments(
+            List<Isa95WotRequest> requests,
+            Isa95CurrentAssignmentStart? currentAssignmentStart)
+        {
+            var assignments = new Dictionary<string, Isa95WotAssignment>(StringComparer.Ordinal);
+            foreach (Isa95WotRequest request in requests)
+            {
+                if (request.Asset is not string asset)
+                {
+                    continue;
+                }
+                string equipment = request.Subject;
+                Isa95AssignmentTime? start = request.AssignedSince;
+                if (!assignments.TryGetValue(equipment, out Isa95WotAssignment previous))
+                {
+                    string? current = currentAssignmentStart?.Invoke(equipment, asset);
+                    previous = new Isa95WotAssignment(
+                        asset, current == null ? null : Isa95AssignmentTime.Parse(current));
+                }
+                if (previous.Start != null && start != null && previous.Start != start)
+                {
+                    throw new FormatException($"{equipment}: conflicting assignment StartTime.");
+                }
+                assignments[equipment] = new Isa95WotAssignment(asset, start ?? previous.Start);
+            }
+            return assignments;
         }
 
         private static void MergeIdentity<T>(Dictionary<string, T> table, string iri, T value)
@@ -217,7 +272,7 @@ namespace Opc.Ua.ISA95.Server.Wot
                     declaration.TypeDefinitionId == Ua.VariableTypeIds.PropertyType)
                 {
                     throw new FormatException(
-                        $"EquipmentLevel on {owner.BrowseName.Name} is not a DataVariable. " +
+                        $"{request.Subject}: EquipmentLevel on {owner.BrowseName.Name} is not a DataVariable. " +
                         "HasISA95Attribute derives from HasComponent and cannot target PropertyType.");
                 }
                 throw new NotSupportedException($"{request.Subject}: unrecognized EquipmentLevel declaration.");
@@ -252,7 +307,7 @@ namespace Opc.Ua.ISA95.Server.Wot
             }
             if (separate != (request.Subject != request.Thing))
             {
-                throw new FormatException("A distinct roleId is required exactly for a separate device.");
+                throw new FormatException("A distinct isa95:subject is required exactly for a separate device.");
             }
             m_localNames.TryGetValue(request.Subject, out string? local);
             QualifiedName name = m_requestedNames.TryGetValue(request.Subject, out QualifiedName authored)
@@ -573,6 +628,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         private readonly Dictionary<string, NodeId> m_requestedIds = new(StringComparer.Ordinal);
         private readonly Dictionary<string, QualifiedName> m_requestedNames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> m_localNames = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ISA95EquipmentElementLevelEnum> m_levels = new(StringComparer.Ordinal);
         private readonly Dictionary<string, BaseObjectState> m_objects = new(StringComparer.Ordinal);
         private readonly Dictionary<string, NodeId> m_kinds = new(StringComparer.Ordinal);
         private readonly HashSet<Isa95WotReference> m_edges = [];

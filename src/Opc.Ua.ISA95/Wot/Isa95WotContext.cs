@@ -89,10 +89,11 @@ namespace Opc.Ua.ISA95.Wot
             m_terms.TryGetValue(spelling, out Term term);
             bool matches = local switch
             {
-                "roleId" or "partOf" or "implementedBy" => term.Type == "@id" && term.Container == null,
+                "subject" or "partOf" or "implementedBy" => term.Type == "@id" && term.Container == null,
+                "assignedSince" => term.Type == DateTimeType && term.Container == null,
                 "definedBy" => term.Type == "@id" && term.Container == "@set",
                 "path" => term.Container == "@list",
-                "mapping" or "id" => term.Type == null && !(term.Language ?? m_language),
+                "mapping" or "id" or "otherValue" => term.Type == null && !(term.Language ?? m_language),
                 _ => true
             };
             if (!matches)
@@ -151,8 +152,12 @@ namespace Opc.Ua.ISA95.Wot
                         Define("isa95-ua", new Term(Namespaces.ISA95, Prefix: true));
                         foreach (string local in s_members)
                         {
-                            string? type = local is "roleId" or "partOf" or "implementedBy" or "definedBy"
-                                ? "@id" : null;
+                            string? type = local switch
+                            {
+                                "subject" or "partOf" or "implementedBy" or "definedBy" => "@id",
+                                "assignedSince" => DateTimeType,
+                                _ => null
+                            };
                             string? container = local switch
                             {
                                 "definedBy" => "@set",
@@ -245,8 +250,9 @@ namespace Opc.Ua.ISA95.Wot
                         : Text(kind);
                 }
             }
-            Define(property.Name,
-                new Term(ExpandName(id), Read(value, "@type"), container, prefix, protect, language));
+            string? type = Read(value, "@type");
+            Define(property.Name, new Term(
+                ExpandName(id), type == null ? null : ExpandName(type), container, prefix, protect, language));
         }
 
         private void Define(string name, Term term)
@@ -276,8 +282,12 @@ namespace Opc.Ua.ISA95.Wot
         /// <summary>The ISA-95 vocabulary, distinct from the OPC 10030 namespace.</summary>
         internal const string Vocabulary = "http://opcfoundation.org/UA/WoT-ISA95#";
 
+        private const string DateTimeType = "http://www.w3.org/2001/XMLSchema#dateTime";
         private static readonly string[] s_members =
-            ["mapping", "id", "roleId", "partOf", "implementedBy", "definedBy", "path", "represents"];
+        [
+            "mapping", "id", "subject", "partOf", "implementedBy", "definedBy", "path", "represents",
+            "assignedSince", "otherValue"
+        ];
         private readonly Dictionary<string, Term> m_terms = new(StringComparer.Ordinal)
         {
             ["ua"] = new Term(WotBindingConformance.OpcUaNamespace, Prefix: true),

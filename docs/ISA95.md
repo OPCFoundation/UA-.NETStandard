@@ -143,9 +143,16 @@ ulong status = await jobControl.StoreAndStartAsync(
 
 `Isa95WotMappingProvider` converts a selected set of WoT documents to a detached OPC 10030
 subtree. `Inspect` distinguishes annotations, unknown scope, known but unsupported requests,
-templates and instances. Pass `authoring: true` to validate a revision 1.1 declaration, including
+templates, projection plans and instances. Pass `authoring: true` to validate a revision 1.1 declaration, including
 its location. A profile, subject annotation or referenced TM cannot activate the mapping for a TD.
 Only the root processing declaration with the string `"1.1"` does that.
+Resolve a projection with `WotProjectionResolver` first. Only a resolved TD with its own
+request contributes instances. The TD `id` identifies the Thing; `isa95:subject` identifies
+the equipment or physical asset. Omit the latter for a single object or use the same IRI.
+For a separate device, supply a distinct subject IRI.
+For sources with independent contexts, use equivalent local term definitions on the plan.
+The resolver isolates imported properties with a JSON-LD context reset. Such a reset cannot
+discard the protected `isa95` prefix of the published context; the mapper rejects that view.
 
 Use the existing system context and a registered instance namespace URI. Include referenced TMs
 with their retrieval locations; relative `type` links resolve against the TD location, never
@@ -186,8 +193,19 @@ For actual model facts, `ExportModelAsync("plant")` exports the generated subtre
 verified Part 2 document-set converter. Check `Success` and `Diagnostics`, then dispose the
 returned `WotDocumentSet`. This route keeps role and device nodes separate.
 
+Pair `isa95:assignedSince` with `isa95:implementedBy`. Include a UTC offset. The mapper
+compares all fractional digits and rejects an earlier start when replacing the asset.
+To compare with a plant snapshot, register `Isa95CurrentAssignmentStart` in DI or pass it
+as `currentAssignmentStart` to the provider. Look up the exact equipment and asset IRIs;
+return the current start as an offset-qualified string or `null` for no entry.
+`result.TryGetAssignedAsset(equipmentIri, reading, out string? assetIri)` checks the forward
+link and, for a dated assignment, requires a source timestamp at or after its start.
+It does not use the server timestamp or infer a previous asset. No history is created.
+
 The shipped Common NodeSet constrains which requests can succeed:
 
+- `isa95:Other` requires a nonempty `isa95:otherValue` on individual equipment. This
+  model has no hierarchy scope or `ToEquipmentScope`, so the request is unsupported.
 - `EquipmentLevel` (`i=5039` and `i=5047`) is a `PropertyType`, not the DataVariable required
   by `HasISA95Attribute` through `HasComponent`. Omit level assertions and level selectors for
   placement with this model. The converter never substitutes zero or drops an asserted level.

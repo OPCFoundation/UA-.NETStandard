@@ -46,6 +46,11 @@ namespace Opc.Ua.ISA95.Server.Wot
     public readonly record struct Isa95WotAssociation(string Subject, string Thing);
 
     /// <summary>
+    /// A current assignment contributed by a document. It creates no history nodes.
+    /// </summary>
+    internal readonly record struct Isa95WotAssignment(string Asset, Isa95AssignmentTime? Start);
+
+    /// <summary>
     /// A detached Common model for one proposed document set. The folder is for browsing;
     /// only <see cref="References"/> describes requested placement and other explicit relationships.
     /// </summary>
@@ -61,6 +66,7 @@ namespace Opc.Ua.ISA95.Server.Wot
             Dictionary<string, BaseObjectState> objects,
             HashSet<Isa95WotReference> references,
             HashSet<Isa95WotAssociation> associations,
+            Dictionary<string, Isa95WotAssignment> assignments,
             ArrayOf<Isa95WotSource> sources)
         {
             Root = root;
@@ -69,6 +75,7 @@ namespace Opc.Ua.ISA95.Server.Wot
             m_objects = objects;
             m_references = references;
             m_associations = associations;
+            m_assignments = assignments;
             m_sources = sources.ConvertAll(source => (source.Document.Utf8Json.ToByteString(), source.Location));
             Identities = objects.Keys.ToArrayOf();
             References = references.ToArrayOf();
@@ -101,6 +108,30 @@ namespace Opc.Ua.ISA95.Server.Wot
         public bool TryGetObject(string iri, [NotNullWhen(true)] out BaseObjectState? node)
         {
             return m_objects.TryGetValue(iri ?? throw new ArgumentNullException(nameof(iri)), out node);
+        }
+
+        /// <summary>
+        /// Attributes a reading to the explicitly assigned asset only while the link holds.
+        /// A dated assignment requires a source timestamp at or after its start.
+        /// </summary>
+        public bool TryGetAssignedAsset(
+            string equipmentIri,
+            in DataValue reading,
+            [NotNullWhen(true)] out string? assetIri)
+        {
+            if (equipmentIri == null)
+            {
+                throw new ArgumentNullException(nameof(equipmentIri));
+            }
+            if (m_assignments.TryGetValue(equipmentIri, out Isa95WotAssignment assignment) &&
+                (assignment.Start == null || assignment.Start.Includes(reading)) &&
+                HasReference(new Isa95WotReference(equipmentIri, ReferenceTypeIds.ImplementedBy, assignment.Asset)))
+            {
+                assetIri = assignment.Asset;
+                return true;
+            }
+            assetIri = null;
+            return false;
         }
 
         /// <summary>
@@ -186,6 +217,15 @@ namespace Opc.Ua.ISA95.Server.Wot
                     new Isa95WotSource(replacement, location), index);
                 Isa95WotMapping next = await provider.MapAsync(
                     m_context, m_namespace, proposed, cancellationToken).ConfigureAwait(false);
+                foreach (KeyValuePair<string, Isa95WotAssignment> pair in next.m_assignments)
+                {
+                    if (m_assignments.TryGetValue(pair.Key, out Isa95WotAssignment previous) &&
+                        previous.Asset != pair.Value.Asset && previous.Start != null &&
+                        pair.Value.Start is { } start && start.Precedes(previous.Start))
+                    {
+                        throw new FormatException($"{pair.Key}: replacement assignment starts earlier.");
+                    }
+                }
                 var previousOwners = new Dictionary<NodeId, string>();
                 foreach (KeyValuePair<string, BaseObjectState> pair in m_objects)
                 {
@@ -210,7 +250,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         }
 
         /// <summary>
-        /// Compares mapped identities, names, type definitions and directed relationships.
+        /// Compares mapped identities, names, type definitions, assignment starts and directed relationships.
         /// Default folder links and the choice of vocabulary versus typed links are not model facts.
         /// </summary>
         public bool HasSameModel(Isa95WotMapping other)
@@ -237,6 +277,15 @@ namespace Opc.Ua.ISA95.Server.Wot
                 if (!HasReference(reference) || !other.HasReference(reference))
                 {
                     return false;
+                }
+                if (reference.ReferenceTypeId == ReferenceTypeIds.ImplementedBy)
+                {
+                    m_assignments.TryGetValue(reference.Source, out Isa95WotAssignment left);
+                    other.m_assignments.TryGetValue(reference.Source, out Isa95WotAssignment right);
+                    if (left.Start != right.Start)
+                    {
+                        return false;
+                    }
                 }
             }
             return true;
@@ -284,6 +333,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         private readonly Dictionary<string, BaseObjectState> m_objects;
         private readonly HashSet<Isa95WotReference> m_references;
         private readonly HashSet<Isa95WotAssociation> m_associations;
+        private readonly Dictionary<string, Isa95WotAssignment> m_assignments;
         private readonly ArrayOf<(ByteString Content, Uri? Location)> m_sources;
     }
 }

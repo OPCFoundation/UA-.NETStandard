@@ -3,8 +3,10 @@
 
 using System;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.ISA95.Server.Hosting;
 using Opc.Ua.ISA95.Server.Wot;
@@ -163,7 +165,7 @@ namespace Opc.Ua.ISA95.Tests.Wot
                 {"@context":["http://opcfoundation.org/UA/WoT-ISA95/v1.1/isa95.context.jsonld",
                   {"plant":"https://example.org/plant/"}],
                  "id":"urn:plant:pump:a","@type":["Thing","plant:PumpType","isa95:PhysicalAsset"],
-                 "isa95:mapping":"1.1","isa95:id":"Asset-A","isa95:roleId":"urn:plant:asset:a",
+                 "isa95:mapping":"1.1","isa95:id":"Asset-A","isa95:subject":"urn:plant:asset:a",
                  "uav:browseName":"plant:Pump-A","links":[{"rel":"type","href":"./pump.tm.json"}]}
                 """);
             var location = new Uri("https://example.org/asset-a.td.json");
@@ -337,7 +339,7 @@ namespace Opc.Ua.ISA95.Tests.Wot
             using WotDocument combined = Parse("""
                 {"@context":"http://opcfoundation.org/UA/WoT-ISA95/v1.1/isa95.context.jsonld",
                  "id":"urn:plant:pump:a","title":"Pump-A","@type":["Thing","ua:BaseObjectType","isa95:PhysicalAsset"],
-                 "isa95:mapping":"1.1","isa95:roleId":"urn:plant:asset:a","isa95:id":"Asset-A"}
+                 "isa95:mapping":"1.1","isa95:subject":"urn:plant:asset:a","isa95:id":"Asset-A"}
                 """);
             Isa95WotMapping verified = await MapAsync(combined);
             BaseObjectState asset = Object(verified, "asset:a");
@@ -520,6 +522,232 @@ namespace Opc.Ua.ISA95.Tests.Wot
         }
 
         [Test]
+        [Category("CTT-WOTI-PROCESSING-001")]
+        public void SubjectCannotBeReplacedOrAugmentedByRoleId()
+        {
+            using WotDocument valid = Equipment("work", "Work", "\"isa95:subject\":\"urn:plant:work\"");
+            Assert.That(m_provider.Inspect(valid, true), Is.EqualTo(Isa95WotDisposition.Instance));
+            using WotDocument retired = Equipment("work", "Work", "\"isa95:roleId\":\"urn:plant:work\"");
+            using WotDocument mixed = Equipment("work", "Work", """
+                "isa95:roleId":"urn:plant:work","isa95:subject":"urn:plant:work"
+                """);
+            Assert.That(() => m_provider.Inspect(retired, true), Throws.TypeOf<FormatException>());
+            Assert.That(() => m_provider.Inspect(mixed, true), Throws.TypeOf<FormatException>());
+        }
+
+        [Test]
+        [Category("CTT-WOTI-MODEL-002")]
+        public async Task OnlyResolvedDescriptionPlacesProjectedEquipment()
+        {
+            using WotDocument line = Equipment("line", "Line");
+            using WotDocument plan = Parse("""
+                {"@context":["https://www.w3.org/2022/wot/td/v1.1",
+                   {"isa95":"http://opcfoundation.org/UA/WoT-ISA95#",
+                    "isa95:subject":{"@id":"isa95:subject","@type":"@id"},
+                    "isa95:partOf":{"@id":"isa95:partOf","@type":"@id"}}],
+                 "@type":["Thing","wot:projection","isa95:Equipment"],"id":"urn:plant:station",
+                 "title":"Station","isa95:mapping":"1.1","isa95:subject":"urn:plant:station",
+                 "isa95:id":"Station","isa95:partOf":"urn:plant:line","wot:scenario":"urn:plant:scenario",
+                 "securityDefinitions":{"local":{"scheme":"nosec"}},"security":"local",
+                 "wot:projects":[{"wot:sourceName":"device","href":"urn:plant:device",
+                    "type":"application/td+json","wot:routing":"source","wot:selectAll":true}]}
+                """);
+            var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            sources.Setup(s => s.ResolveThingAsync(
+                "urn:plant:device", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes("""
+                    {"@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"Thing",
+                     "id":"urn:plant:device","title":"Device","security":"local",
+                     "securityDefinitions":{"local":{"scheme":"nosec"}},
+                     "properties":{"speed":{"type":"number","forms":[{"href":"https://example.org/speed"}]}}}
+                    """)));
+            Assert.That(m_provider.Inspect(plan), Is.EqualTo(Isa95WotDisposition.Projection));
+            Assert.That((await MapAsync(line, plan)).Identities.Count, Is.EqualTo(1));
+            var resolver = new WotProjectionResolver(sources.Object);
+            WotConversionResult<WotDocument> result = await resolver.ResolveAsync(plan);
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            using WotDocument view = result.Value!;
+            Assert.That(WotProjection.IsProjection(view), Is.False);
+            Assert.That(view.RootElement.TryGetProperty("wot:projects", out _), Is.False);
+            Assert.That(view.RootElement.GetProperty("isa95:subject").GetString(), Is.EqualTo("urn:plant:station"));
+            Assert.That(view.RootElement.GetProperty("properties").GetProperty("speed").GetProperty("type").GetString(),
+                Is.EqualTo("number"));
+            Isa95WotMapping mapped = await MapAsync(line, view);
+            Assert.That(Object(mapped, "station").BrowseName.Name, Is.EqualTo("Station"));
+            Assert.That(mapped.References[0], Is.EqualTo(
+                new Isa95WotReference("urn:plant:line", ReferenceTypeIds.MadeUpOfEquipment, "urn:plant:station")));
+            using WotDocument annotated = Parse(view.RootElement.GetRawText()
+                .Replace("isa95:mapping", "other:mapping", StringComparison.Ordinal));
+            Assert.That((await MapAsync(line, annotated)).Identities.Count, Is.EqualTo(1));
+            using WotDocument protectedRoot = Equipment("station", "Station", """
+                "properties":{"speed":{"@context":[null,{"unit":"urn:plant:unit"}],"type":"number"}}
+                """);
+            Assert.That(() => m_provider.Inspect(protectedRoot),
+                Throws.TypeOf<FormatException>().With.Message.Contains("protected"));
+        }
+
+        [Test]
+        [Category("CTT-WOTI-MODEL-002")]
+        public async Task ProjectedTemplateAndInvalidPlanFactsNeverPlaceInstances()
+        {
+            const string template = """
+                {"@context":{"isa95":"http://opcfoundation.org/UA/WoT-ISA95#",
+                 "isa95:partOf":{"@id":"isa95:partOf","@type":"@id"}},
+                 "@type":["tm:ThingModel","wot:projection","isa95:Equipment"],
+                 "title":"Station","isa95:mapping":"1.1","wot:scenario":"urn:plant:scenario",
+                 "wot:projects":[{"wot:sourceName":"sensor","href":"urn:plant:sensor","type":"application/tm+json"}],
+                 "properties":{"speed":{"wot:ref":"urn:plant:sensor#/properties/speed"}}}
+                """;
+            using WotDocument plan = Parse(template);
+            var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            sources.Setup(s => s.ResolveThingAsync(
+                "urn:plant:sensor", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes("""
+                    {"@type":"tm:ThingModel","title":"Sensor","properties":{"speed":{"type":"number"}}}
+                    """), "application/tm+json"));
+            var resolver = new WotProjectionResolver(sources.Object);
+            WotConversionResult<WotDocument> result = await resolver.ResolveAsync(plan);
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            using WotDocument view = result.Value!;
+            Assert.That(m_provider.Inspect(view), Is.EqualTo(Isa95WotDisposition.Template));
+            Assert.That(view.RootElement.GetProperty("isa95:mapping").GetString(), Is.EqualTo("1.1"));
+            Assert.That(view.RootElement.TryGetProperty("wot:projects", out _), Is.False);
+            Assert.That((await MapAsync(plan, view)).Identities.IsEmpty, Is.True);
+            using WotDocument named = Parse(template.Insert(1, "\"isa95:id\":\"Station\","));
+            using WotDocument parent = Parse(template.Insert(1, "\"isa95:partOf\":\"urn:plant:line\","));
+            Assert.That(() => m_provider.Inspect(named, true), Throws.TypeOf<FormatException>());
+            Assert.That(() => m_provider.Inspect(parent, true), Throws.TypeOf<FormatException>());
+            foreach (string kind in new[] { "PhysicalAsset", "PhysicalAssetClass", "EquipmentClass" })
+            {
+                using WotDocument invalid = Parse(template
+                    .Replace("tm:ThingModel", "Thing", StringComparison.Ordinal)
+                    .Replace("isa95:Equipment", "isa95:" + kind, StringComparison.Ordinal)
+                    .Insert(1, "\"id\":\"urn:plant:station\",\"isa95:partOf\":\"urn:plant:line\","));
+                Assert.That(() => m_provider.Inspect(invalid, true),
+                    Throws.TypeOf<FormatException>().With.Message.Contains("isa95:partOf"));
+            }
+        }
+
+        [Test]
+        [Category("CTT-WOTI-LEVEL-001")]
+        public async Task CustomLevelRequiresANameAndAnApplicableScope()
+        {
+            using WotDocument custom = Thing("press", "Press", "Other", "\"isa95:otherValue\":\"PressLine\"");
+            Assert.That(m_provider.Inspect(custom), Is.EqualTo(Isa95WotDisposition.Unsupported));
+            await Assert.ThatAsync(async () => await MapAsync(custom), Throws.TypeOf<NotSupportedException>());
+            using WotDocument missing = Thing("press", "Press", "Other");
+            using WotDocument empty = Thing("press", "Press", "Other", "\"isa95:otherValue\":\"\"");
+            using WotDocument extra = Thing("press", "Press", "ProductionLine", "\"isa95:otherValue\":\"PressLine\"");
+            Assert.That(() => m_provider.Inspect(missing, true), Throws.TypeOf<FormatException>());
+            Assert.That(() => m_provider.Inspect(empty, true), Throws.TypeOf<FormatException>());
+            Assert.That(() => m_provider.Inspect(extra, true), Throws.TypeOf<FormatException>());
+        }
+
+        [Test]
+        [Category("CTT-WOTI-LEVEL-001")]
+        public async Task HierarchyUsesRanksBeforeCheckingTargetDeclarations()
+        {
+            using WotDocument zone = Thing("zone", "Zone", "StorageZone");
+            using WotDocument cell = Thing("cell", "Cell", "WorkCell");
+            using WotDocument line = Thing("line", "Line", "ProductionLine", "\"isa95:partOf\":\"urn:plant:cell\"");
+            using WotDocument unit = Thing("unit", "Unit", "Unit", "\"isa95:partOf\":\"urn:plant:zone\"");
+            await Assert.ThatAsync(async () => await MapAsync(cell, line),
+                Throws.TypeOf<FormatException>().With.Message.Contains("incompatible hierarchy levels"));
+            await Assert.ThatAsync(async () => await MapAsync(zone, unit),
+                Throws.TypeOf<FormatException>().With.Message.Contains("PropertyType"));
+            Assert.That(Isa95WotConversion.AllowsPlacement(
+                ISA95EquipmentElementLevelEnum.Area, ISA95EquipmentElementLevelEnum.Area), Is.False);
+            Assert.That(Isa95WotConversion.AllowsPlacement(
+                ISA95EquipmentElementLevelEnum.WorkCenter, ISA95EquipmentElementLevelEnum.ProductionUnit), Is.False);
+            Assert.That(Isa95WotConversion.AllowsPlacement(
+                ISA95EquipmentElementLevelEnum.ProductionLine,
+                ISA95EquipmentElementLevelEnum.EquipmentModule), Is.True);
+            Assert.That(Isa95WotConversion.AllowsPlacement(
+                ISA95EquipmentElementLevelEnum.EquipmentModule,
+                ISA95EquipmentElementLevelEnum.EquipmentModule), Is.True);
+            Assert.That(Isa95WotConversion.AllowsPlacement(
+                ISA95EquipmentElementLevelEnum.ControlModule, ISA95EquipmentElementLevelEnum.ControlModule), Is.True);
+        }
+
+        [Test]
+        [Category("CTT-WOTI-ASSETS-001")]
+        public async Task AssignmentStartGatesReadingsAndRejectsEarlierReplacement()
+        {
+            var fixture = new Isa95CommonTestContext();
+            var location = new Uri("urn:station:description");
+            using WotDocument first = Thing("a", "A", "PhysicalAsset");
+            using WotDocument second = Thing("b", "B", "PhysicalAsset");
+            using WotDocument initial = Assignment("a", "2026-11-02T06:00:00.0000001Z");
+            using WotDocument equal = Assignment("b", "2026-11-02T07:00:00.00000010+01:00");
+            using WotDocument earlier = Assignment("b", "2026-11-02T06:00:00.000000099999Z");
+            Isa95WotMapping mapped = await m_provider.MapAsync(fixture.Context, InstanceUri,
+                [new Isa95WotSource(first), new Isa95WotSource(second), new Isa95WotSource(initial, location)]);
+            await Assert.ThatAsync(async () => await mapped.ReplaceAsync(m_provider, location, earlier),
+                Throws.TypeOf<FormatException>().With.Message.Contains("earlier"));
+            Isa95WotMapping next = await mapped.ReplaceAsync(m_provider, location, equal);
+            var secondStart = new DateTime(2026, 11, 2, 6, 0, 0, DateTimeKind.Utc);
+            var before = new DataValue(Variant.From(42), StatusCodes.Good, secondStart);
+            var at = new DataValue(Variant.From(42), StatusCodes.Good, secondStart.AddTicks(1));
+            var after = at.WithSourcePicoseconds(1);
+            Assert.That(next.TryGetAssignedAsset("urn:plant:station", before, out string? absent), Is.False);
+            Assert.That(absent, Is.Null);
+            Assert.That(next.TryGetAssignedAsset("urn:plant:station", at, out string? asset), Is.True);
+            Assert.That(asset, Is.EqualTo("urn:plant:b"));
+            Assert.That(next.TryGetAssignedAsset("urn:plant:station", after, out asset), Is.True);
+            Assert.That(asset, Is.EqualTo("urn:plant:b"));
+            var undated = new DataValue(Variant.From(42));
+            Assert.That(next.TryGetAssignedAsset("urn:plant:station", undated, out _), Is.False);
+            Assert.That(mapped.TryGetAssignedAsset("urn:plant:station", at, out asset), Is.True);
+            Assert.That(asset, Is.EqualTo("urn:plant:a"));
+            using WotDocument later = Assignment("b", "2026-11-02T06:00:00.000000100001Z");
+            Isa95WotMapping precise = await mapped.ReplaceAsync(m_provider, location, later);
+            Assert.That(precise.HasSameModel(next), Is.False);
+            Assert.That(precise.TryGetAssignedAsset("urn:plant:station", at, out _), Is.False);
+            Assert.That(precise.TryGetAssignedAsset("urn:plant:station", after, out _), Is.True);
+        }
+
+        [Test]
+        [Category("CTT-WOTI-ASSETS-001")]
+        public async Task CurrentModelStartMustMatchTheDeclaredInstant()
+        {
+            var fixture = new Isa95CommonTestContext();
+            using WotDocument asset = Thing("a", "A", "PhysicalAsset");
+            using WotDocument request = Assignment("a", "2026-11-02T06:00:00.0000001Z");
+            ArrayOf<Isa95WotSource> inputs = [new Isa95WotSource(asset), new Isa95WotSource(request)];
+            string? current = "2026-11-02T07:00:00.00000010+01:00";
+            var services = new ServiceCollection();
+            services.AddSingleton<Isa95CurrentAssignmentStart>((equipment, target) =>
+                equipment == "urn:plant:station" && target == "urn:plant:a" ? current : null);
+            using ServiceProvider provider = services.AddIsa95WotMapping().BuildServiceProvider();
+            IIsa95WotMappingProvider mapper = provider.GetRequiredService<IIsa95WotMappingProvider>();
+            Isa95WotMapping mapped = await mapper.MapAsync(fixture.Context, InstanceUri, inputs);
+            Assert.That(mapped.Identities.Count, Is.EqualTo(2));
+            Assert.That(mapped.References.Count, Is.EqualTo(1));
+            current = "2026-11-02T06:00:00Z";
+            await Assert.ThatAsync(async () => await mapper.MapAsync(fixture.Context, InstanceUri, inputs),
+                Throws.TypeOf<FormatException>().With.Message.Contains("StartTime"));
+            current = null;
+            Assert.That((await mapper.MapAsync(fixture.Context, InstanceUri, inputs)).HasSameModel(mapped), Is.True);
+        }
+
+        [Test]
+        [Category("CTT-WOTI-ASSETS-001")]
+        public void AssignmentTimeRequiresAnAssetAndAValidOffset()
+        {
+            using WotDocument missing = Equipment("p", "P", "\"isa95:assignedSince\":\"2026-11-02T06:00:00Z\"");
+            Assert.That(() => m_provider.Inspect(missing, true), Throws.TypeOf<FormatException>());
+            foreach (string text in new[]
+            {
+                "2026-11-02T06:00:00", "2026-11-02T06:00:00.Z", "2026-11-02T06:00:00+14:01",
+                "2026-11-02T06:00:00.1xZ", "2026-02-29T06:00:00Z", "2026-11-02T06:00:00Z "
+            })
+            {
+                using WotDocument invalid = Assignment("a", text);
+                Assert.That(() => m_provider.Inspect(invalid, true), Throws.TypeOf<FormatException>(), text);
+            }
+        }
+
+        [Test]
         [Category("CTT-WOTI-CLASSES-001")]
         [Category("CTT-WOTI-PROPERTIES-001")]
         public async Task MembershipPropagatesTypedReadOnlyConstantsAndRejectsConflicts()
@@ -571,6 +799,13 @@ namespace Opc.Ua.ISA95.Tests.Wot
             return Thing(iri, iri, "EquipmentClass", $$$"""
                 "properties":{"RatedFlow":{"@type":"isa95:EquipmentClassProperty","type":"number",
                  "uav:dataTypeId":"i=11","unit":"L/min","readOnly":true,"const":{{{value}}} }}
+                """);
+        }
+
+        private static WotDocument Assignment(string asset, string start)
+        {
+            return Equipment("station", "Station", $$"""
+                "isa95:implementedBy":"urn:plant:{{asset}}","isa95:assignedSince":"{{start}}"
                 """);
         }
 
