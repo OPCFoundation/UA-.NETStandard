@@ -227,24 +227,29 @@ namespace Opc.Ua.AI.Server
                 ReferenceEquals(FindPredefinedNode<ModelState>(model.ModelNodeId), node) ? node : null;
         }
 
+        private static ModelIdentitySnapshotDataType SnapshotIdentity(RetainedInferenceModel? model)
+        {
+            InferenceModelIdentity? identity = model?.CopyIdentity();
+            return new ModelIdentitySnapshotDataType
+            {
+                ModelId = identity?.ModelId ?? string.Empty,
+                Version = identity?.Version ?? string.Empty,
+                Digest = identity is null ? ByteString.Empty : identity.Digest,
+                DigestAlgorithm = identity?.DigestAlgorithm ?? string.Empty,
+                DigestProvenance = identity?.DigestProvenance ?? DigestProvenanceEnum.NotAvailable
+            };
+        }
+
         private static InvokeMethodStateResult ProjectInlineResult(
             InvokeMethodStateResult result, RetainedInferenceModel? model, bool held = false, bool modelResolves = true)
         {
-            InferenceModelIdentity? identity = model?.CopyIdentity();
             return new InvokeMethodStateResult
             {
                 ServiceResult = result.ServiceResult,
                 ResponsePayload = result.ResponsePayload,
                 ResponseContentType = result.ResponseContentType,
                 ModelUsed = model is not null && modelResolves ? model.ModelNodeId : NodeId.Null,
-                ModelUsedIdentity = new ModelIdentitySnapshotDataType
-                {
-                    ModelId = identity?.ModelId ?? string.Empty,
-                    Version = identity?.Version ?? string.Empty,
-                    Digest = identity is null ? ByteString.Empty : identity.Digest,
-                    DigestAlgorithm = identity?.DigestAlgorithm ?? string.Empty,
-                    DigestProvenance = identity?.DigestProvenance ?? DigestProvenanceEnum.NotAvailable
-                },
+                ModelUsedIdentity = SnapshotIdentity(model),
                 ResultIsHeld = held,
                 ResultTimestamp = result.ResultTimestamp,
                 Usage = result.Usage,

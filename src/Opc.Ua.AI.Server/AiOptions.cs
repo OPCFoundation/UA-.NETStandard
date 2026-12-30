@@ -67,8 +67,8 @@ namespace Opc.Ua.AI.Server
         public bool EnableLearningLoop { get; set; } = true;
 
         /// <summary>
-        /// How long an inference transfer survives without completing before the
-        /// Server may reclaim it.
+        /// Lifetime of an idle transfer and retention interval after completion,
+        /// failure or cancellation. Active execution renews the deadline.
         /// </summary>
         public TimeSpan TransferExpiry { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -122,6 +122,10 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         internal AIOptions Snapshot()
         {
+            if (TransferExpiry < TimeSpan.FromMilliseconds(1) || TransferExpiry.TotalMilliseconds > uint.MaxValue - 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(TransferExpiry));
+            }
             return (AIOptions)MemberwiseClone();
         }
     }

@@ -12,6 +12,12 @@ restrict each deployment with the `AIInference` authorization decision.
 `AIOptions.AllowAnonymousInference` is an explicit test-host opt-in and
 does not override node permissions.
 
+The request writer's `Close` seals an inference transfer. Only a `Ready`
+exchange can execute. Check its terminal state and failure properties even
+when `Execute` reports acceptance. See the
+[AI guide](https://github.com/OPCFoundation/UA-.NETStandard/blob/master/docs/AI.md)
+for expiry, capacity and cancellation behavior.
+
 > **Draft.** The *OPC UA - AI Model Management and Inference* companion
 > specification is a working draft. Its namespace URI and every NodeId are
 > provisional, and every ObjectType and BrowseName can change when the working

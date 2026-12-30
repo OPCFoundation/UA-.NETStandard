@@ -776,6 +776,10 @@
     },
     "CTT-WOTP-SELECTION-003": {
       "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindSemanticIdAndAllTypes": "Opc.Ua.Types.Tests.Wot.WotProjectionSchemaReferenceTests.PredicateFiltersComposeKindAndAllTypes"
+    },
+    "CTT-AI-Transfer-06": {
+      "Opc.Ua.AI.Tests.TransferTests.ATransferAbortedMidInferenceDoesNotWriteIntoDisposedBuffersAsync": "Opc.Ua.AI.Tests.TransferTests.NonCancellableTransferFinishesAfterAbortIsRefusedAsync",
+      "Opc.Ua.AI.Tests.AiTransferLiveTests.SignedAbortAcceptsAndRemovesActiveTransferAsync": "Opc.Ua.AI.Tests.AiTransferLiveTests.SignedAbortRetainsCancelledTransferAsync"
     }
   },
   "variantReplacements": {

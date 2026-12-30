@@ -471,8 +471,11 @@ namespace Opc.Ua.AI.Server
 
             public DateTime ExpiresAt { get; set; }
 
+            public ITimer? ExpiryTimer { get; set; }
+
             public void Dispose()
             {
+                ExpiryTimer?.Dispose();
                 Request.Dispose();
                 Response.Dispose();
             }

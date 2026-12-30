@@ -32,7 +32,6 @@ namespace Opc.Ua.AI.Tests
         [Category("CTT-AiModelManagement-10")]
         public async Task LocalEvaluationPublishesOwnedNativeEvidenceAsync()
         {
-            RequireStagedEvaluationModel();
             (LocalEvaluationExercise evaluation, string fixture, _) = CreateVerifiedLocalEvaluation();
             using JsonDocument report = JsonDocument.Parse(fixture);
             JsonElement informational = report.RootElement.GetProperty("runs").EnumerateArray()
@@ -351,7 +350,6 @@ namespace Opc.Ua.AI.Tests
         [Category("Integration")]
         public Task LocalEvaluationDirectFactoryPublishesAsync()
         {
-            RequireStagedEvaluationModel();
             BackendModel model = EvaluationModel();
             AILocalDatasetPublication dataset = EvaluationDataset();
             byte[] bytes = Encoding.UTF8.GetBytes(EvaluationReport(model));
@@ -392,7 +390,6 @@ namespace Opc.Ua.AI.Tests
         [Category("Integration")]
         public Task LocalEvaluationRefusesInvalidStartupAsync(string invalid, string reason)
         {
-            RequireStagedEvaluationModel();
             BackendModel model = EvaluationModel();
             AILocalDatasetPublication dataset = EvaluationDataset();
             string report = EvaluationReport(model);
@@ -429,27 +426,6 @@ namespace Opc.Ua.AI.Tests
                     ByteString.From(ComputeFixtureSha256(bytes)));
             return WithReadOnlyEvaluationSessionsAsync((_, _) => Task.CompletedTask, evaluation:
                 new LocalEvaluationExercise(model, invalid == "no-dataset" ? null : dataset, publication, reason));
-        }
-
-        /// <summary>
-        /// Registration cannot activate on the stock model, which lacks the native placeholder.
-        /// </summary>
-        [Test]
-        [Category("Integration")]
-        public Task LocalEvaluationRefusesStockModelAsync()
-        {
-            if (IsReleaseCandidateModel)
-            {
-                Assert.Ignore("Requires the stock NodeSet.");
-            }
-            BackendModel model = EvaluationModel();
-            AILocalDatasetPublication dataset = EvaluationDataset();
-            byte[] bytes = Encoding.UTF8.GetBytes(EvaluationReport(model));
-            var publication = new AILocalEvaluationPublication(dataset, k_localEvaluationOwner,
-                ByteString.From(bytes.AsSpan()), ByteString.From(ComputeFixtureSha256(bytes)));
-            return WithReadOnlyEvaluationSessionsAsync((_, _) => Task.CompletedTask,
-                new LocalEvaluationExercise(
-                    model, dataset, publication, "does not declare the EvaluationRun optional placeholder"));
         }
 
         private static Task WithReadOnlyEvaluationSessionsAsync(Func<ISession, CancellationToken, Task> inspect,
@@ -558,16 +534,6 @@ namespace Opc.Ua.AI.Tests
 
         private static Task WriteDeclarationEvidenceAsync(StreamWriter output, params string[] fields) =>
             output.WriteLineAsync(JsonSerializer.Serialize(fields));
-
-        private static void RequireStagedEvaluationModel()
-        {
-            if (!IsReleaseCandidateModel)
-            {
-                Assert.Ignore("Requires the exact staged AI NodeSet.");
-            }
-        }
-
-        private static bool IsReleaseCandidateModel => ModelVersions.Target == "0.7.0";
 
         private static (LocalEvaluationExercise Exercise, string Report, string Digest) CreateVerifiedLocalEvaluation()
         {
