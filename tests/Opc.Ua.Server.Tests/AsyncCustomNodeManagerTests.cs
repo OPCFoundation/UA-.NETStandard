@@ -12164,7 +12164,7 @@ namespace Opc.Ua.Server.Tests
     /// <summary>
     /// Test surface of <see cref="TestableAsyncCustomNodeManager"/> shared by the fixture.
     /// </summary>
-    internal interface ITestNodeManager : IAsyncNodeManager, IAllEventsSubscriptionAsyncNodeManager, IDisposable
+    internal interface ITestNodeManager : IAsyncNodeManager, IDisposable
     {
         /// <summary>
         /// Gets the predefined nodes registered by the selected node-manager implementation.

@@ -25,7 +25,8 @@ TransferSubscriptions service to retrieve missed notifications.
   `CreateMonitoredItemsAsync`, add the `createDurable` parameter. You can ignore
   it while durable subscriptions are disabled in the server configuration.
 - Implement `IAsyncNodeManager.RestoreMonitoredItemsAsync`. The server calls this
-  method only when durable subscriptions are enabled.
+  method only when durable subscriptions are enabled, with one operation for each stored
+  item on a node of the manager.
 - If you implement a custom `IMonitoredItem`, set `IsDurable` to `false`
   and implement `Dispose`.
 

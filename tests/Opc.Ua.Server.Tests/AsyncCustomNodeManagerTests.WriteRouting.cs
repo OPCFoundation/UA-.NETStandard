@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
 
@@ -193,6 +194,42 @@ namespace Opc.Ua.Server.Tests
                 Assert.That((int)first.Value, Is.EqualTo(4));
                 Assert.That((int)second.Value, Is.EqualTo(5));
             });
+        }
+
+        /// <summary>
+        /// A persisted monitored item finds its node in the cache of the handle lookup, so it is
+        /// not dropped when the subscription is restored.
+        /// </summary>
+        [Test]
+        public async Task HandleLookupCacheIsKeptForTheRestoreOfAMonitoredItemAsync()
+        {
+            using var manager = new CachingLookupTestNodeManager(
+                m_mockServer.Object,
+                m_configuration,
+                m_useSamplingGroups,
+                m_mockLogger.Object,
+                m_testNamespaceUri);
+            m_mockServer.Setup(server => server.IsRunning).Returns(false);
+            BaseDataVariableState variable = manager.AddCachedVariable(
+                new NodeId("CachedRestored", manager.NamespaceIndexes[0]));
+            var stored = new TestStoredMonitoredItem
+            {
+                NodeId = variable.NodeId,
+                AttributeId = Attributes.Value,
+                QueueSize = 1,
+                MonitoringMode = MonitoringMode.Reporting,
+                SamplingInterval = 100,
+                SubscriptionId = 1,
+                Id = 1,
+                DiagnosticsMasks = DiagnosticsMasks.All
+            };
+            var restored = new List<IMonitoredItem> { null! };
+
+            await manager.RestoreMonitoredItemsAsync(
+                new List<IStoredMonitoredItem> { stored }, restored, new Mock<IUserIdentity>().Object)
+                .ConfigureAwait(false);
+
+            Assert.That(restored[0], Is.Not.Null);
         }
 
         private static WriteValue WriteInt32(NodeId nodeId, int value)

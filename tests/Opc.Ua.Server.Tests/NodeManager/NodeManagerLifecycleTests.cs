@@ -4133,12 +4133,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var master = (MasterNodeManager)server.NodeManager;
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
+            // both managers report their events to the item, so both are refresh targets.
+            var services = new ServerTestServices(m_server, m_secureChannelContext);
+            (uint subscriptionId, uint monitoredItemId) = await CreateSubscriptionAndEventMonitoredItemAsync(
+                services,
+                ObjectIds.Server).ConfigureAwait(false);
+            IEventMonitoredItem eventItem = server.EventManager.GetMonitoredItems()
+                .Single(monitoredItem => monitoredItem.Id == monitoredItemId);
             // The request context pins its routing view until the request is disposed, as the service layer does.
             var refreshContext = new OperationContext(session!, DiagnosticsMasks.None);
             Task refreshTask = master
                 .ConditionRefreshAsync(
                     refreshContext,
-                    [],
+                    [eventItem],
                     CancellationToken.None)
                 .AsTask();
             await dispatchEntered.Task
@@ -4190,6 +4197,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.NodeManagerLifecycle, replacement), LifecycleChange.Remove(
                 replacement.Slot), CancellationToken.None)
                 .ConfigureAwait(false);
+            await DeleteSubscriptionAsync(services, subscriptionId).ConfigureAwait(false);
         }
 
         [Test]
@@ -9536,11 +9544,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Records refreshed item identities and invokes the optional barrier before base refresh handling.
             /// </summary>
-            public override async ValueTask<ServiceResult> ConditionRefreshAsync(
+            public override async ValueTask ConditionRefreshAsync(
                 OperationContext context,
-                IList<IEventMonitoredItem> monitoredItems,
+                ReadOnlyMemory<ConditionRefreshOperation> operations,
                 CancellationToken cancellationToken = default)
             {
+                var monitoredItems = new List<IEventMonitoredItem>();
+                foreach (ConditionRefreshOperation operation in operations.Span)
+                {
+                    monitoredItems.Add(operation.MonitoredItem);
+                }
                 // publish the ids before the count: tests wait on the count and then
                 // read the ids, which would otherwise still be the previous snapshot.
                 Interlocked.Exchange(
@@ -9552,9 +9565,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await ConditionRefreshCallback(monitoredItems, cancellationToken)
                         .ConfigureAwait(false);
                 }
-                return await base.ConditionRefreshAsync(
+                await base.ConditionRefreshAsync(
                         context,
-                        monitoredItems,
+                        operations,
                         cancellationToken)
                     .ConfigureAwait(false);
             }

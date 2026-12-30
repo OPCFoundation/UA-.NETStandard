@@ -121,6 +121,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The owner of a routed operation.
+        /// </summary>
+        public readonly IAsyncNodeManager GetOwnerOf(int index)
+        {
+            return m_owners![m_groups![index]];
+        }
+
+        /// <summary>
         /// The start of the slice of an owner in the operation array.
         /// </summary>
         public readonly int GetStart(int group)

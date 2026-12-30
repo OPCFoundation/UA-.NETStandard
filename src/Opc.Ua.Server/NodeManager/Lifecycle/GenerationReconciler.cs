@@ -737,6 +737,10 @@ namespace Opc.Ua.Server
                 if (!removeAfterBind)
                 {
                     record.Completion = null;
+                    if (failure is null)
+                    {
+                        record.HasSources = result.StatusCode != StatusCodes.BadNotSupported;
+                    }
                 }
             }
 
@@ -938,7 +942,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             using var context = new OperationContext(monitoredItem);
-            return await AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+            return await EventSubscriptionChange.ChangeAllEventsAsync(
+                0,
                 nodeManager, context, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, binding,
                 cancellationToken).ConfigureAwait(false);
         }

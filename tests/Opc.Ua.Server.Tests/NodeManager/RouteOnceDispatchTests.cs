@@ -485,15 +485,25 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public const string LeftAlone = "left-alone";
             public const string Denied = "denied";
 
-            public Harness()
+            /// <summary>
+            /// Creates the server.
+            /// </summary>
+            /// <param name="routing">
+            /// When given, the routing table of the server, which the third owner is not part of yet.
+            /// </param>
+            /// <param name="timeProvider">The clock of the server, or <c>null</c> for the system clock.</param>
+            public Harness(NodeManagerRoutingTable? routing = null, TimeProvider? timeProvider = null)
             {
-                m_server = DeterministicServerMock.Create(out m_queues);
+                m_server = DeterministicServerMock.Create(out m_queues, timeProvider);
                 A = new FakeOwner("A", "urn:route-once:a", StatusCodes.Good);
                 B = new FakeOwner("B", "urn:route-once:b", StatusCodes.GoodClamped);
                 C = new FakeOwner("C", "urn:route-once:c", StatusCodes.GoodLocalOverride);
                 Master = DeterministicServerMock.CreateMasterNodeManager(
-                    m_server, new[] { A.Object, B.Object, C.Object }.ToArrayOf());
+                    m_server,
+                    (routing == null ? new[] { A.Object, B.Object, C.Object } : [A.Object, B.Object]).ToArrayOf(),
+                    routing);
                 NamespaceTable namespaces = m_server.Object.NamespaceUris;
+                namespaces.GetIndexOrAppend(C.NamespaceUri);
                 foreach (FakeOwner owner in new[] { A, B, C })
                 {
                     owner.NamespaceIndex = (ushort)namespaces.GetIndex(owner.NamespaceUri);
@@ -599,6 +609,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     context.Dispose();
                 }
                 Master.Dispose();
+                Events?.Dispose();
                 m_queues.Dispose();
             }
 
@@ -621,6 +632,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed partial class FakeOwner
         {
+            public const string TypePrefix = "type-";
+
             public static readonly NodeId Role = ObjectIds.WellKnownRole_Operator;
 
             public FakeOwner(string tag, string namespaceUri, StatusCode writeResult)
@@ -631,8 +644,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
                 m_mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) => new ValueTask<NodeHandle?>(
-                        nodeId.NamespaceIndex == NamespaceIndex && !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal)
-                            ? new NodeHandle { NodeId = nodeId }
+                        (OwnsServer && nodeId == ObjectIds.Server) ||
+                        (nodeId.NamespaceIndex == NamespaceIndex &&
+                            !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal) &&
+                            !m_missing.ContainsKey(Name(nodeId)))
+                            ? new NodeHandle
+                            {
+                                NodeId = nodeId,
+                                Node = m_nodes.TryGetValue(Name(nodeId), out NodeState? node) ? node : null!
+                            }
                             : null));
                 m_mock.Setup(m => m.GetPermissionMetadataAsync(
                         It.IsAny<OperationContext>(),
@@ -731,21 +751,27 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return nodeId.TryGetValue(out string name) ? name : string.Empty;
             }
 
-            private static NodeMetadata? Metadata(NodeId nodeId)
+            private NodeMetadata? Metadata(NodeId nodeId)
             {
                 PermissionType permissions = Name(nodeId) switch
                 {
-                    Harness.Denied => PermissionType.Browse,
+                    Harness.Denied or Harness.DeniedObject => PermissionType.Browse,
                     Harness.NoBrowse => PermissionType.Read,
+                    _ when Revoked.ContainsKey(Name(nodeId)) => PermissionType.Browse,
                     _ => PermissionType.Browse | PermissionType.Read | PermissionType.Write |
-                        PermissionType.ReadHistory | PermissionType.Call
+                        PermissionType.ReadHistory | PermissionType.Call | PermissionType.AddNode | PermissionType.DeleteNode |
+                        PermissionType.AddReference | PermissionType.RemoveReference |
+                        PermissionType.ReceiveEvents
                 };
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
-                    NodeClass = Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
+                    NodeClass = nodeId == ObjectIds.Server || Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
                         ? NodeClass.Object
-                        : NodeClass.Variable,
+                        : Name(nodeId).StartsWith(TypePrefix, StringComparison.Ordinal)
+                            ? NodeClass.ObjectType
+                            : NodeClass.Variable,
                     BrowseName = new QualifiedName(Name(nodeId), nodeId.NamespaceIndex),
+                    EventNotifier = EventNotifiers.SubscribeToEvents,
                     AccessLevel = (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.HistoryRead),
                     RolePermissions =
                     [

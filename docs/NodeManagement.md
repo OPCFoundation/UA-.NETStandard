@@ -66,27 +66,41 @@ public interface INodeManagementAsyncNodeManager
     // Sub-class returns true to opt in. Default is false.
     bool AllowNodeManagement { get; }
 
-    ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
+    ValueTask AddNodesAsync(
         OperationContext context,
-        AddNodesItem item,
+        ReadOnlyMemory<AddNodeOperation> operations,
         CancellationToken cancellationToken = default);
 
-    ValueTask<ServiceResult> DeleteNodeAsync(
+    ValueTask DeleteNodesAsync(
         OperationContext context,
-        DeleteNodesItem item,
+        ReadOnlyMemory<DeleteNodeOperation> operations,
         CancellationToken cancellationToken = default);
 
-    ValueTask<ServiceResult> AddReferenceAsync(
+    ValueTask AddReferencesAsync(
         OperationContext context,
-        AddReferencesItem item,
+        ReadOnlyMemory<AddReferenceOperation> operations,
         CancellationToken cancellationToken = default);
 
-    ValueTask<ServiceResult> DeleteReferenceAsync(
+    ValueTask DeleteReferencesAsync(
         OperationContext context,
-        DeleteReferencesItem item,
+        ReadOnlyMemory<DeleteReferenceOperation> operations,
         CancellationToken cancellationToken = default);
 }
 ```
+
+Each method receives only the operations that the dispatcher routed to this
+NodeManager, in request order. It handles them one after the other and reports
+the outcome of each with `SetResult` (AddNodes) or `SetError`; one that fails
+does not stop the others. One request can lead to several calls, because items
+that depend on each other are passed one after the other. See the
+[implementer contract](NodeManagers.md#implementer-contract).
+
+`AddNodeAsync`, `DeleteNodeAsync`, `AddReferenceAsync` and
+`DeleteReferenceAsync` are no longer part of the interface. They remain
+virtual methods of `AsyncCustomNodeManager`, whose implementation of the
+interface calls them for each operation. See
+[New service method signatures](migrate/2.1/node-managers.md#new-service-method-signatures)
+to port an implementation of the 2.0 interface.
 
 `AsyncCustomNodeManager` already implements
 `INodeManagementAsyncNodeManager` with default behavior that handles
@@ -219,8 +233,9 @@ service contract.
 
 ## Custom behavior
 
-After opting in, override the matching
-`INodeManagementAsyncNodeManager` method to customize a NodeManager. For
+After opting in, override the matching per-item method of
+`AsyncCustomNodeManager` (`AddNodeAsync`, `DeleteNodeAsync`,
+`AddReferenceAsync` or `DeleteReferenceAsync`) to customize a NodeManager. For
 example, you can enforce a custom NodeId scheme, persist a new node, or veto
 specific node classes. The following example restricts additions to
 Object nodes:

@@ -103,17 +103,46 @@ ported as above. See the
 | `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ArrayOf<MonitoredItemCreateRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, IList<IMonitoredItem>, createDurable, idFactory, ct)` | `CreateMonitoredItemsAsync(context, subscriptionId, publishingInterval, timestamps, ReadOnlyMemory<MonitoredItemCreateOperation> operations, createDurable, idFactory, ct)` |
 | `ModifyMonitoredItemsAsync(context, timestamps, IList<IMonitoredItem>, ArrayOf<MonitoredItemModifyRequest>, IList<ServiceResult>, IList<MonitoringFilterResult>, ct)` | `ModifyMonitoredItemsAsync(context, timestamps, ReadOnlyMemory<MonitoredItemModifyOperation> operations, ct)` |
 | `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `TransferMonitoredItemsAsync` with `IList<IMonitoredItem>`, `IList<bool> processedItems`, `IList<ServiceResult>` | The same methods with `ReadOnlyMemory<MonitoredItemOperation> operations` |
+| `RestoreMonitoredItemsAsync(IList<IStoredMonitoredItem>, IList<IMonitoredItem>, savedOwnerIdentity, ct)` | `RestoreMonitoredItemsAsync(ReadOnlyMemory<MonitoredItemRestoreOperation> operations, savedOwnerIdentity, ct)` |
 | `BrowseAsync(context, ContinuationPoint, IList<ReferenceDescription>, ct)`, returns the `ContinuationPoint` or `null` | `BrowseAsync(context, ReadOnlyMemory<BrowseOperation> operations, ct)` |
 | `TranslateBrowsePathAsync(context, sourceHandle, RelativePathElement, IList<ExpandedNodeId> targetIds, IList<NodeId> unresolvedTargetIds, ct)` | `TranslateBrowsePathsAsync(context, ReadOnlyMemory<TranslateOperation> operations, ct)` |
+| `ConditionRefreshAsync(context, IList<IEventMonitoredItem>, ct)`, returns a `ServiceResult` | `ConditionRefreshAsync(context, ReadOnlyMemory<ConditionRefreshOperation> operations, ct)`, no result |
+| `SubscribeToEventsAsync(context, sourceId, subscriptionId, monitoredItem, unsubscribe, ct)` and `SubscribeToAllEventsAsync(context, subscriptionId, monitoredItem, unsubscribe, ct)`; `IAllEventsSubscriptionAsyncNodeManager` | `SubscribeToEventsAsync(context, ReadOnlyMemory<EventSubscriptionOperation> operations, ct)`; the interface is removed, `AllEventsBinding` is `operation.Binding` |
+| `AddNodeAsync(context, AddNodesItem, ct)`, `DeleteNodeAsync(context, DeleteNodesItem, ct)` | `AddNodesAsync(context, ReadOnlyMemory<AddNodeOperation>, ct)`, `DeleteNodesAsync(context, ReadOnlyMemory<DeleteNodeOperation>, ct)` |
+| `AddReferenceAsync(context, AddReferencesItem, ct)`, `DeleteReferenceAsync(context, DeleteReferencesItem, ct)` | `AddReferencesAsync(context, ReadOnlyMemory<AddReferenceOperation>, ct)`, `DeleteReferencesAsync(context, ReadOnlyMemory<DeleteReferenceOperation>, ct)` |
 
 Each operation struct exposes `Index` (the position in the request),
 `Request` (or `MonitoredItem`), `Handle` and `Node` (what routing resolved,
 where applicable; see [Handles are typed](#handles-are-typed)), for Call the
 resolved `Method`, the current outcome, and `SetResult` / `SetError` /
-`SetFilterResult`. ConditionRefresh, event subscriptions,
-`RestoreMonitoredItemsAsync` and node management keep their signatures apart from
-the handle types (see [Handles are typed](#handles-are-typed)).
-See the [implementer contract](../../NodeManagers.md#implementer-contract).
+`SetFilterResult`. See the
+[implementer contract](../../NodeManagers.md#implementer-contract).
+
+A class derived from `AsyncCustomNodeManager` keeps its per-item overrides:
+`AddNodeAsync`, `DeleteNodeAsync`, `AddReferenceAsync`, `DeleteReferenceAsync`,
+`SubscribeToEventsAsync` and `SubscribeToAllEventsAsync` are still virtual, and
+the slice methods call them for each operation. An override of
+`ConditionRefreshAsync` changes its signature. A ConditionRefresh override that
+only reports the conditions of its items reads `operation.MonitoredItem`:
+
+```csharp
+public override async ValueTask ConditionRefreshAsync(
+    OperationContext context,
+    ReadOnlyMemory<ConditionRefreshOperation> operations,
+    CancellationToken cancellationToken = default)
+{
+    await base.ConditionRefreshAsync(context, operations, cancellationToken).ConfigureAwait(false);
+    for (int ii = 0; ii < operations.Length; ii++)
+    {
+        IEventMonitoredItem item = operations.Span[ii].MonitoredItem;
+        // report the retained conditions to the item
+    }
+}
+```
+
+Code that calls the node management methods of an `IAsyncNodeManager` for a
+single item keeps compiling through the extension methods of
+`NodeManagementExtensions`.
 
 ## Removed claim protocol
 
@@ -139,7 +168,7 @@ Node manager handles were `object` in 2.0; in 2.1 they are `NodeHandle`.
 | --- | --- |
 | `ValueTask<object?> GetManagerHandleAsync(NodeId, ct)` | `ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId, ct)` |
 | `IMasterNodeManager.GetManagerHandleAsync` returns `(object? handle, IAsyncNodeManager? nodeManager)` | returns `(NodeHandle? handle, IAsyncNodeManager? nodeManager)` |
-| `object` handle parameter of `GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync`, `SubscribeToEventsAsync` | `NodeHandle` |
+| `object` handle parameter of `GetNodeMetadataAsync`, `DeleteReferenceAsync`, `IsNodeInViewAsync`, `GetPermissionMetadataAsync` and of the `SubscribeToEventsAsync` hook of `AsyncCustomNodeManager` | `NodeHandle` |
 | `NodeMetadata(object handle, NodeId nodeId)`, `NodeMetadata.Handle` | `NodeMetadata(NodeHandle? handle, NodeId nodeId)`; `Handle` is `null` when the metadata describes an in-memory node resolved without a handle |
 | `ContinuationPoint.NodeToBrowse` | `NodeHandle` |
 | `IMonitoredItem.ManagerHandle`, the `managerHandle` of the `MonitoredItem` constructors and of `SamplingGroupManager.RestoreMonitoredItem` | `NodeHandle` |
@@ -223,6 +252,22 @@ exceeds `context.ResponseBytesRemaining`.
   override reads `operation.Method` instead of calling `FindMethodStateAsync`.
   The per-method hook `CallAsync(ISystemContext, MethodState, …)` is
   unchanged.
+
+Members of `AsyncCustomNodeManager` that no manager overrode are no longer
+virtual. An override fails to compile (CS0506); move it as follows:
+
+| No longer virtual | Use instead |
+| --- | --- |
+| `HistoryReadRawModifiedAsync`, `HistoryReadProcessedAsync`, `HistoryReadAtTimeAsync`, `HistoryReleaseContinuationPointsAsync`, `HistoryUpdateDataAsync`, `HistoryUpdateStructureDataAsync`, `HistoryUpdateEventsAsync`, `HistoryDeleteRawModifiedAsync`, `HistoryDeleteAtTimeAsync`, `HistoryDeleteEventsAsync`, `HasHistorianProvider` | override `GetHistorianProvider`, `TryHandleHistoryRead` / `TryHandleHistoryUpdate`, or the still virtual `HistoryReadAsync` / `HistoryUpdateAsync` |
+| `OnCreateMonitoredItemsComplete` | override `OnCreateMonitoredItemsCompleteAsync` |
+| `DeleteMonitoredItemAsync` | override `OnMonitoredItemDeletedAsync` or `OnDeleteMonitoredItemsCompleteAsync` |
+| `ReviseAggregateFilterAsync` | override `ValidateMonitoringFilterAsync` |
+| `TransferMonitoredItemsAsync` | override `OnMonitoredItemsTransferredAsync` |
+| `IsNodeInViewAsync` | override `IsNodeInView` |
+| `ValidationComplete` | override `ValidateNodeAsync` |
+| `FindMethodStateAsync` | override `FindMethodState` |
+| `RestoreMonitoredItemsAsync` | override `RestoreMonitoredItem`, which is called for each stored item, or `ValidateNodeAsync` to change how its node is validated |
+| `OnReportEvent`, `OnReportEventAsync`, `TranslateBrowsePathsAsync` | no replacement; the base implementation always runs |
 
 ## Value sources and method binding
 
@@ -713,12 +758,25 @@ keep their `IServerInternal` constructors and an obsolete `Server` property.
 - Managers that own operations of the same request run concurrently. This now
   includes Browse and TranslateBrowsePaths: a manager can be browsed for one
   node while another manager is browsed for a different node of the request.
+  Node management calls the managers one after the other.
+- ConditionRefresh is no longer a broadcast. A manager receives only the items
+  on its own notifiers and the all-events items bound to it, and is not called
+  when there are none. A manager that reported conditions for items of another
+  manager's notifier has to report them through its own notifier or through an
+  all-events item on the Server object.
 - The continuation point a manager returned from `BrowseAsync` could be a
   different object than the one it was given. The position now stays in
   `operation.ContinuationPoint` (`Index`, `Data`).
 - A Browse operation a manager leaves alone fails with `Bad_NodeIdUnknown`.
   In 2.0 a manager that returned `null` without adding references answered
   with an empty result; call `operation.Complete()` for that.
+- A manager without event sources leaves an all-events operation alone.
+  This is `Bad_NotSupported` for the binding, which the server treats as "no
+  events from this manager", not as a failure of the monitored item.
+- The items of AddNodes, DeleteNodes, AddReferences and DeleteReferences that
+  do not depend on each other are passed together. The inverse references of a
+  batch are therefore added after all of its source references, not directly
+  after each. The results are the same as for one item after the other.
 - AddNodes nests nodes at most 256 levels deep within a node manager and answers
   deeper ones with `Bad_ReferenceNotAllowed`. Set `MaxAddNodesDepth` to change
   the limit, or to 0 to remove it (see

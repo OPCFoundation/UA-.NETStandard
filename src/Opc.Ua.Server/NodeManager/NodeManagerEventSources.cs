@@ -43,7 +43,8 @@ namespace Opc.Ua.Server
             IReadOnlyList<IAsyncNodeManager> activeNodeManagers);
 
         /// <summary>
-        /// Acquires generation admissions for condition refresh on currently serving managers only.
+        /// Acquires generation admissions for condition refresh on the currently serving managers that
+        /// report events to the items; each dispatch covers only the items of its manager.
         /// </summary>
         /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
         /// <param name="monitoredItems">The monitored items included in the operation.</param>
@@ -190,7 +191,67 @@ namespace Opc.Ua.Server
             IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
             IList<IEventMonitoredItem> monitoredItems)
         {
-            return GetActiveNotificationDispatches(activeNodeManagers, [.. monitoredItems]);
+            var dispatches = new List<NotificationDispatchLease>(activeNodeManagers.Count);
+            NodeManagerRoutingTable.RoutingSnapshot revision = m_nodeManagers.Revision;
+            var items = new List<IEventMonitoredItem>();
+            var itemSources = new List<EventItemSource>();
+            // captured once, so that one node manager at most gets an item of a single notifier.
+            var sources = new EventItemSource[monitoredItems.Count];
+            for (int ii = 0; ii < sources.Length; ii++)
+            {
+                if (monitoredItems[ii] is { MonitoringAllEvents: false } item)
+                {
+                    sources[ii] = EventItemSource.Capture(item);
+                }
+            }
+            try
+            {
+                foreach (IAsyncNodeManager nodeManager in activeNodeManagers)
+                {
+                    if (!revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation))
+                    {
+                        continue;
+                    }
+                    items.Clear();
+                    itemSources.Clear();
+                    for (int ii = 0; ii < sources.Length; ii++)
+                    {
+                        IEventMonitoredItem item = monitoredItems[ii];
+                        if (item != null && ReportsEventsTo(nodeManager, generation!, item, sources[ii]))
+                        {
+                            items.Add(item);
+                            itemSources.Add(sources[ii]);
+                        }
+                    }
+                    if (items.Count > 0 && generation!.Gate.TryEnter(out int slot))
+                    {
+                        dispatches.Add(new NotificationDispatchLease(
+                            this, nodeManager, generation, [.. items], slot, [.. itemSources]));
+                    }
+                }
+                return [.. dispatches];
+            }
+            catch
+            {
+                DisposeNotificationDispatches(dispatches);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Whether a node manager reports events to an item: the owner of the monitored notifier, or
+        /// for an item on the Server object every node manager that has event sources bound to it.
+        /// </summary>
+        private static bool ReportsEventsTo(
+            IAsyncNodeManager nodeManager,
+            NodeManagerGeneration generation,
+            IEventMonitoredItem item,
+            EventItemSource source)
+        {
+            return item.MonitoringAllEvents
+                ? generation.EventBindings.TryGetValue(item, out GenerationEventBindingRecord? record) &&
+                    record.HasSources
+                : ReferenceEquals(source.Owner, nodeManager);
         }
 
         /// <inheritdoc/>
@@ -260,14 +321,17 @@ namespace Opc.Ua.Server
             /// <param name="generation">The generation admitted by the lease.</param>
             /// <param name="monitoredItems">The monitored items included in the operation.</param>
             /// <param name="slot">The striped generation gate slot released by this lease.</param>
+            /// <param name="sources">The sources the items of a condition refresh were routed by.</param>
             public NotificationDispatchLease(
                 NodeManagerEventSources owner,
                 IAsyncNodeManager nodeManager,
                 NodeManagerGeneration generation,
                 IEventMonitoredItem[] monitoredItems,
-                int slot)
+                int slot,
+                EventItemSource[]? sources = null)
             {
                 m_nodeManager = nodeManager;
+                m_sources = sources ?? [];
                 Generation = generation;
                 MonitoredItems = monitoredItems;
                 var emission = new SourceEmissionAdmission(owner, generation, slot);
@@ -297,19 +361,45 @@ namespace Opc.Ua.Server
             public bool IsActive => m_origin.IsActive;
 
             /// <summary>
-            /// Creates invocation-scoped targets that carry this dispatch's exact source admission.
+            /// Creates the operations of a refresh callback. Their monitored items are invocation-scoped
+            /// targets that carry this dispatch's exact source admission. Items that moved to another
+            /// source since they were routed are left out.
             /// </summary>
             /// <param name="context">The request identity that authorized the refresh.</param>
-            /// <returns>The event targets for this callback.</returns>
-            internal IEventMonitoredItem[] CreateRefreshTargets(OperationContext context)
+            /// <returns>The operations for this callback.</returns>
+            internal ConditionRefreshOperation[] CreateRefreshOperations(OperationContext context)
             {
-                var targets = new IEventMonitoredItem[MonitoredItems.Length];
-                for (int ii = 0; ii < targets.Length; ii++)
+                var operations = new List<ConditionRefreshOperation>(MonitoredItems.Length);
+                for (int ii = 0; ii < MonitoredItems.Length; ii++)
                 {
-                    targets[ii] = new ConditionRefreshTarget(
-                        MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization);
+                    if (HasRoutedSource(ii))
+                    {
+                        var target = new ConditionRefreshTarget(
+                            MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization);
+                        operations.Add(new ConditionRefreshOperation(target, m_sources[ii].Handle));
+                    }
                 }
-                return targets;
+                return [.. operations];
+            }
+
+            /// <summary>
+            /// Whether an item of a condition refresh still has the source it was routed by. An
+            /// all-events item has no single source.
+            /// </summary>
+            /// <param name="index">The index of the item in <see cref="MonitoredItems"/>.</param>
+            internal bool HasRoutedSource(int index)
+            {
+                IEventMonitoredItem item = MonitoredItems[index];
+                return item.MonitoringAllEvents || m_sources[index].IsCurrent(item);
+            }
+
+            /// <summary>
+            /// Gets the source an item of a condition refresh was routed by.
+            /// </summary>
+            /// <param name="index">The index of the item in <see cref="MonitoredItems"/>.</param>
+            internal EventItemSource GetRoutedSource(int index)
+            {
+                return m_sources[index];
             }
 
             /// <inheritdoc />
@@ -329,6 +419,11 @@ namespace Opc.Ua.Server
             /// The routed callback owner, released when the dispatch ends.
             /// </summary>
             private IAsyncNodeManager? m_nodeManager;
+
+            /// <summary>
+            /// The sources the items of a condition refresh were routed by, in the order of the items.
+            /// </summary>
+            private readonly EventItemSource[] m_sources;
 
             /// <summary>
             /// Owns the dispatch admission and revokes any escaped refresh targets.

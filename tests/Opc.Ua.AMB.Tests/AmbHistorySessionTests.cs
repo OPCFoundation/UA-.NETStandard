@@ -1099,10 +1099,14 @@ namespace Opc.Ua.AMB.Tests
                     throw registrationFailure;
                 });
             owner.As<IAddressSpaceEditorProvider>().SetupGet(value => value.AddressSpace).Returns(editor.Object);
-            owner.Setup(value => value.DeleteNodeAsync(
-                    It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
-                .Returns((OperationContext context, DeleteNodesItem item, CancellationToken ct) =>
-                    original.Owner.DeleteNodeAsync(context, item, ct));
+            owner.Setup(value => value.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns((NodeId nodeId, CancellationToken ct) => original.Owner.GetManagerHandleAsync(nodeId, ct));
+            owner.Setup(value => value.DeleteNodesAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<ReadOnlyMemory<DeleteNodeOperation>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((OperationContext context, ReadOnlyMemory<DeleteNodeOperation> operations,
+                    CancellationToken ct) => original.Owner.DeleteNodesAsync(context, operations, ct));
             var handle = new AssetHandle(server.AssetManagement, device, owner.Object, original.Context,
                 original.DiNamespaceIndex);
             provider.Register(kind == AssetHistoryKinds.DeviceHealth ? device.DeviceHealth!.NodeId : device.NodeId,

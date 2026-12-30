@@ -28,7 +28,6 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class AsyncCustomNodeManager :
         IAsyncNodeManager,
-        IAllEventsSubscriptionAsyncNodeManager,
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
@@ -2345,7 +2344,10 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual bool AllowNodeManagement => false;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Adds one node of an AddNodes request;
+        /// <see cref="AddNodesAsync"/> calls it for every operation.
+        /// </summary>
         public virtual ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
             OperationContext context,
             AddNodesItem item,
@@ -2829,7 +2831,10 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Deletes one node of a DeleteNodes request;
+        /// <see cref="DeleteNodesAsync"/> calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> DeleteNodeAsync(
             OperationContext context,
             DeleteNodesItem item,
@@ -3105,7 +3110,10 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Adds one reference whose source is a node of this node manager;
+        /// the AddReferences service calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> AddReferenceAsync(
             OperationContext context,
             AddReferencesItem item,
@@ -3153,7 +3161,10 @@ namespace Opc.Ua.Server
             return new ValueTask<ServiceResult>(ServiceResult.Good);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Deletes one reference whose source is a node of this node manager;
+        /// the DeleteReferences service calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> DeleteReferenceAsync(
             OperationContext context,
             DeleteReferencesItem item,
@@ -6637,7 +6648,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Marks the handle as validated and saves the node in the dynamic cache.
         /// </summary>
-        protected virtual NodeState ValidationComplete(
+        protected NodeState ValidationComplete(
             ServerSystemContext context,
             NodeHandle handle,
             NodeState node,
@@ -7994,7 +8005,7 @@ namespace Opc.Ua.Server
         /// history is provided by an implementation-specific route that is not
         /// visible through either provider model.
         /// </remarks>
-        protected virtual bool HasHistorianProvider(NodeState node)
+        protected bool HasHistorianProvider(NodeState node)
         {
             NodeState? providerNode = node;
             if (HistorianDispatcher.IsAnnotationsProperty(node))
@@ -8103,7 +8114,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Releases the continuation points.
         /// </summary>
-        protected virtual async ValueTask HistoryReleaseContinuationPointsAsync(
+        protected async ValueTask HistoryReleaseContinuationPointsAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryReadOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -8133,7 +8144,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads raw history data.
         /// </summary>
-        protected virtual async ValueTask HistoryReadRawModifiedAsync(
+        protected async ValueTask HistoryReadRawModifiedAsync(
             ServerSystemContext context,
             ReadRawModifiedDetails details,
             TimestampsToReturn timestampsToReturn,
@@ -8223,7 +8234,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads processed history data.
         /// </summary>
-        protected virtual async ValueTask HistoryReadProcessedAsync(
+        protected async ValueTask HistoryReadProcessedAsync(
             ServerSystemContext context,
             ReadProcessedDetails details,
             TimestampsToReturn timestampsToReturn,
@@ -8290,7 +8301,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads history data at specified times.
         /// </summary>
-        protected virtual async ValueTask HistoryReadAtTimeAsync(
+        protected async ValueTask HistoryReadAtTimeAsync(
             ServerSystemContext context,
             ReadAtTimeDetails details,
             TimestampsToReturn timestampsToReturn,
@@ -8810,7 +8821,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Updates the data history for one or more nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryUpdateDataAsync(
+        protected async ValueTask HistoryUpdateDataAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -8857,7 +8868,7 @@ namespace Opc.Ua.Server
         /// Updates StructuredHistoryData or Annotations for one or more
         /// historical nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryUpdateStructureDataAsync(
+        protected async ValueTask HistoryUpdateStructureDataAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -8931,7 +8942,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Updates the event history for one or more nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryUpdateEventsAsync(
+        protected async ValueTask HistoryUpdateEventsAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -8974,7 +8985,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Deletes the data history for one or more nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryDeleteRawModifiedAsync(
+        protected async ValueTask HistoryDeleteRawModifiedAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -9020,7 +9031,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Deletes the data history at specified timestamps for one or more nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryDeleteAtTimeAsync(
+        protected async ValueTask HistoryDeleteAtTimeAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -9066,7 +9077,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Deletes the event history for one or more nodes.
         /// </summary>
-        protected virtual async ValueTask HistoryDeleteEventsAsync(
+        protected async ValueTask HistoryDeleteEventsAsync(
             ServerSystemContext context,
             IReadOnlyList<(HistoryUpdateOperation Operation, NodeHandle Handle)> nodesToProcess,
             IDictionary<NodeId, NodeState> cache,
@@ -9113,7 +9124,7 @@ namespace Opc.Ua.Server
         /// <see cref="StatusCodes.BadNodeIdInvalid"/> and resolves the method with
         /// <see cref="FindMethodState(ServerSystemContext, NodeState, CallMethodRequest)"/>.
         /// </remarks>
-        public virtual async ValueTask<MethodState?> FindMethodStateAsync(
+        public async ValueTask<MethodState?> FindMethodStateAsync(
             OperationContext context,
             CallMethodRequest methodToCall,
             NodeHandle? objectHandle,
@@ -9289,6 +9300,55 @@ namespace Opc.Ua.Server
 
             return MethodCallResultBuilder.Apply(
                 callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+        }
+
+        /// <summary>
+        /// Subscribes or unsubscribes monitored items to events of notifiers of this node manager, or of all
+        /// its event sources.
+        /// </summary>
+        /// <remarks>
+        /// Calls the per-item <c>SubscribeToEventsAsync</c> or <c>SubscribeToAllEventsAsync</c> for every
+        /// operation; override those to change how an item is subscribed.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="operations">The changes for this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public virtual async ValueTask SubscribeToEventsAsync(
+            OperationContext context,
+            ReadOnlyMemory<EventSubscriptionOperation> operations,
+            CancellationToken cancellationToken = default)
+        {
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                EventSubscriptionOperation operation = operations.Span[ii];
+                try
+                {
+                    operation.SetError(operation.Handle is { } handle
+                        ? await SubscribeToEventsAsync(
+                            context,
+                            handle,
+                            operation.SubscriptionId,
+                            operation.MonitoredItem,
+                            operation.Unsubscribe,
+                            cancellationToken).ConfigureAwait(false)
+                        : await SubscribeToAllEventsAsync(
+                            context,
+                            operation.SubscriptionId,
+                            operation.MonitoredItem,
+                            operation.Unsubscribe,
+                            operation.Binding,
+                            cancellationToken).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    operation.SetException(exception);
+                }
+            }
         }
 
         /// <summary>
@@ -9717,7 +9777,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reports an event for a root notifier.
         /// </summary>
-        protected virtual void OnReportEvent(
+        protected void OnReportEvent(
             ISystemContext context,
             NodeState node,
             IFilterTarget e)
@@ -9734,7 +9794,7 @@ namespace Opc.Ua.Server
         /// <param name="node">The notifier node.</param>
         /// <param name="e">The event.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        protected virtual async ValueTask OnReportEventAsync(
+        protected async ValueTask OnReportEventAsync(
             ISystemContext context,
             NodeState node,
             IFilterTarget e,
@@ -9935,25 +9995,24 @@ namespace Opc.Ua.Server
         /// Tells the node manager to refresh any conditions associated with the specified monitored items.
         /// </summary>
         /// <remarks>
-        /// This method is called when the condition refresh method is called for a subscription.
+        /// This method is called when the condition refresh method is called for a subscription, with the
+        /// items this node manager reports events to.
         /// The node manager must create a refresh event for each condition monitored by the subscription.
         /// </remarks>
-        public virtual async ValueTask<ServiceResult> ConditionRefreshAsync(
+        /// <param name="context">The operation context.</param>
+        /// <param name="operations">The monitored items to refresh.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public virtual async ValueTask ConditionRefreshAsync(
             OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
+            ReadOnlyMemory<ConditionRefreshOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
 
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                // the IEventMonitoredItem should always be MonitoredItems since they are created by the MasterNodeManager.
-                IEventMonitoredItem monitoredItem = monitoredItems[ii];
-
-                if (monitoredItem == null)
-                {
-                    continue;
-                }
+                ConditionRefreshOperation operation = operations.Span[ii];
+                IEventMonitoredItem monitoredItem = operation.MonitoredItem;
 
                 // each node to refresh with the registration of the item on it.
                 var nodesToRefresh = new List<(NodeState Node, MonitoredNode2? Notifier)>();
@@ -9962,11 +10021,11 @@ namespace Opc.Ua.Server
                 using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
                 {
                     // check for server subscription.
-                    if (monitoredItem.NodeId == ObjectIds.Server)
+                    if (operation.IsAllEvents)
                     {
                         foreach (NodeState root in RootNotifiers.Values)
                         {
-                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem)));
+                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem, monitoredItem.ManagerHandle)));
                         }
                     }
                     else
@@ -9978,9 +10037,9 @@ namespace Opc.Ua.Server
                         }
 
                         // get the refresh events.
-                        if (monitoredItem.ManagerHandle is { } handle)
+                        if (operation.Handle is { } handle)
                         {
-                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem)));
+                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem, handle)));
                         }
                     }
                 }
@@ -10009,9 +10068,6 @@ namespace Opc.Ua.Server
                     }
                 }
             }
-
-            // all done.
-            return ServiceResult.Good;
         }
 
         /// <summary>
@@ -10020,9 +10076,12 @@ namespace Opc.Ua.Server
         /// on that notifier (as <see cref="IMonitoredItemManager.SubscribeToEvents"/> makes it
         /// for a Server subscription), else the notifier its handle links, else null.
         /// </summary>
-        private MonitoredNode2? FindRefreshNotifier(NodeState node, IEventMonitoredItem monitoredItem)
+        private MonitoredNode2? FindRefreshNotifier(
+            NodeState node,
+            IEventMonitoredItem monitoredItem,
+            NodeHandle? handle)
         {
-            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? monitoredItem.ManagerHandle?.MonitoredNode;
+            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? handle?.MonitoredNode;
         }
 
         /// <summary>
@@ -10121,26 +10180,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Restore a set of monitored items after a restart.
+        /// Restores persisted data monitored items on nodes of this node manager after a restart.
         /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="itemsToRestore"/> is <c>null</c>.</exception>
-        /// <exception cref="InvalidOperationException"></exception>
-        public virtual async ValueTask RestoreMonitoredItemsAsync(
-            IList<IStoredMonitoredItem> itemsToRestore,
-            IList<IMonitoredItem> monitoredItems,
+        /// <param name="operations">The items to restore.</param>
+        /// <param name="savedOwnerIdentity">The persisted identity of the owner of the subscription.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="InvalidOperationException">The server is running.</exception>
+        public async ValueTask RestoreMonitoredItemsAsync(
+            ReadOnlyMemory<MonitoredItemRestoreOperation> operations,
             IUserIdentity savedOwnerIdentity,
             CancellationToken cancellationToken = default)
         {
-            if (itemsToRestore == null)
-            {
-                throw new ArgumentNullException(nameof(itemsToRestore));
-            }
-
-            if (monitoredItems == null)
-            {
-                throw new ArgumentNullException(nameof(monitoredItems));
-            }
-
             if (Server.IsRunning)
             {
                 throw new InvalidOperationException(
@@ -10149,51 +10199,23 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = SystemContext.Copy();
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-            var nodesToValidate = new List<NodeHandle>();
             var restoredItems = new List<IMonitoredItem>();
 
-            for (int ii = 0; ii < itemsToRestore.Count; ii++)
-            {
-                IStoredMonitoredItem itemToCreate = itemsToRestore[ii];
-
-                // skip items that have already been processed.
-                if (itemToCreate.IsRestored)
-                {
-                    continue;
-                }
-
-                // check for valid handle.
-                NodeHandle handle = await GetManagerHandleAsync(
-                    systemContext,
-                    itemToCreate.NodeId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                // owned by this node manager.
-                itemToCreate.IsRestored = true;
-
-                handle.Index = ii;
-                nodesToValidate.Add(handle);
-            }
-
-            // check for nothing to do.
-            if (nodesToValidate.Count == 0)
-            {
-                return;
-            }
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
                 // validates the nodes (reads values from the underlying data source if required).
-                for (int ii = 0; ii < nodesToValidate.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    NodeHandle handle = nodesToValidate[ii];
+                    MonitoredItemRestoreOperation operation = operations.Span[ii];
 
+                    NodeHandle? handle = IsHandleInNamespace(operation.Handle);
+                    if (handle == null)
+                    {
+                        continue;
+                    }
+
+                    TakeLookupCache(handle, operationCache);
                     NodeState source;
                     try
                     {
@@ -10203,11 +10225,13 @@ namespace Opc.Ua.Server
                     catch (ServiceResultException exception)
                     {
                         m_logger.MonitoredItemRestoreFailed(exception, handle.NodeId);
+                        operation.SetError(new ServiceResult(exception));
                         continue;
                     }
 
                     if (source == null)
                     {
+                        operation.SetError(StatusCodes.BadNodeIdUnknown);
                         continue;
                     }
 
@@ -10216,23 +10240,22 @@ namespace Opc.Ua.Server
 
                     try
                     {
-                        IStoredMonitoredItem itemToCreate = itemsToRestore[handle.Index];
-
                         // create monitored item.
                         success = RestoreMonitoredItem(
                             systemContext,
                             handle,
-                            itemToCreate,
+                            operation.StoredItem,
                             savedOwnerIdentity,
                             out monitoredItem);
 
                         if (!success)
                         {
+                            operation.SetError(StatusCodes.BadMonitoredItemIdInvalid);
                             continue;
                         }
 
                         // save the monitored item.
-                        monitoredItems[handle.Index] = monitoredItem!;
+                        operation.SetMonitoredItem(monitoredItem!);
                         restoredItems.Add(monitoredItem!);
                         monitoredItem = null; // ownership transferred
                     }
@@ -10249,7 +10272,7 @@ namespace Opc.Ua.Server
             await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
 
             // do any post processing.
-            OnCreateMonitoredItemsComplete(systemContext, monitoredItems);
+            OnCreateMonitoredItemsComplete(systemContext, restoredItems);
             await OnCreateMonitoredItemsCompleteAsync(
                 systemContext,
                 restoredItems,
@@ -10438,7 +10461,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Called when a batch of monitored items has been created.
         /// </summary>
-        protected virtual void OnCreateMonitoredItemsComplete(
+        protected void OnCreateMonitoredItemsComplete(
             ServerSystemContext context,
             IList<IMonitoredItem> monitoredItems)
         {
@@ -11695,7 +11718,7 @@ namespace Opc.Ua.Server
         /// <param name="filterToUse">The filter to revise.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Good if the </returns>
-        protected virtual async ValueTask<StatusCode> ReviseAggregateFilterAsync(
+        protected async ValueTask<StatusCode> ReviseAggregateFilterAsync(
             ServerSystemContext context,
             NodeHandle handle,
             double samplingInterval,
@@ -12194,7 +12217,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Deletes a monitored item.
         /// </summary>
-        protected virtual async ValueTask<ServiceResult> DeleteMonitoredItemAsync(
+        protected async ValueTask<ServiceResult> DeleteMonitoredItemAsync(
             ServerSystemContext context,
             IMonitoredItem monitoredItem,
             NodeHandle handle,
@@ -12238,7 +12261,7 @@ namespace Opc.Ua.Server
         /// <param name="operations">The monitored items this node manager owns.</param>
         /// <param name="transferOptions">Options that describe the transfer execution.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        public virtual async ValueTask TransferMonitoredItemsAsync(
+        public async ValueTask TransferMonitoredItemsAsync(
             OperationContext context,
             bool sendInitialValues,
             ReadOnlyMemory<MonitoredItemOperation> operations,
@@ -12470,7 +12493,7 @@ namespace Opc.Ua.Server
         /// Delegates to <see cref="IsNodeInView(ServerSystemContext, NodeId, NodeState)"/>,
         /// which sub-classes override to implement view membership.
         /// </remarks>
-        public virtual ValueTask<bool> IsNodeInViewAsync(
+        public ValueTask<bool> IsNodeInViewAsync(
             OperationContext context,
             NodeId viewId,
             NodeHandle nodeHandle,
