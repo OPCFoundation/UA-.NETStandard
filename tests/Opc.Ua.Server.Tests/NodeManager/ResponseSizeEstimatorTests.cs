@@ -205,6 +205,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The page limit of a JSON HistoryRead does not leave out small values that are read
+        /// without timestamps.
+        /// </summary>
+        [Test]
+        public void JsonHistoryValueMinimumIsAValueWithoutTimestamps()
+        {
+            Assert.That(
+                JsonResponseSizeEstimator.Estimate(new DataValue(new Variant(0))) + 1,
+                Is.EqualTo(JsonResponseSizeEstimator.MinHistoryDataValueSize));
+        }
+
+        /// <summary>
         /// The framing a JSON HistoryRead reserves holds the response without its values, in
         /// both JSON encodings.
         /// </summary>

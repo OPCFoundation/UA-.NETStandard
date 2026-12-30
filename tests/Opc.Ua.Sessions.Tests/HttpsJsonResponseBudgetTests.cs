@@ -139,7 +139,7 @@ namespace Opc.Ua.Sessions.Tests
         /// </summary>
         private static async Task<(StatusCode Status, long Allocated)> MeasureAsync<T>(Func<Task<T>> request)
         {
-            long before = GC.GetTotalAllocatedBytes(true);
+            long before = GetTotalAllocatedBytes();
             StatusCode status = StatusCodes.Good;
             try
             {
@@ -149,8 +149,21 @@ namespace Opc.Ua.Sessions.Tests
             {
                 status = e.StatusCode;
             }
-            long allocated = GC.GetTotalAllocatedBytes(true) - before;
+            long allocated = GetTotalAllocatedBytes() - before;
             return (status, allocated);
+        }
+
+        /// <summary>
+        /// The bytes allocated by the process so far; zero on .NET Framework, which has no
+        /// process-wide counter: only the status is checked there.
+        /// </summary>
+        private static long GetTotalAllocatedBytes()
+        {
+#if NETFRAMEWORK
+            return 0;
+#else
+            return GC.GetTotalAllocatedBytes(precise: true);
+#endif
         }
     }
 }

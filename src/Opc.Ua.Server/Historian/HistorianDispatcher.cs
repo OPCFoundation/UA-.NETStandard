@@ -3283,9 +3283,10 @@ namespace Opc.Ua.Server.Historian
         /// Measures the encoded size of history values, without storing the bytes.
         /// </summary>
         /// <remarks>
-        /// A response that is not binary encoded is measured with the JSON VerboseEncoding.
-        /// The server does not know which of the two JSON encodings the transport uses, and
-        /// the CompactEncoding of a value is not larger.
+        /// A response that is not binary encoded is measured with both JSON encodings, and the
+        /// larger size counts: the server does not know which one the transport uses. The
+        /// CompactEncoding leaves out default values, but only it writes the switch field of a
+        /// union and the encoding mask of a structure with optional fields.
         /// The length limits of the server's message context do not apply: the measurement
         /// only sizes the values, the encoder of the response still enforces them. The
         /// lengths and the written bytes are limited by the rest of the budget instead. The
@@ -3297,7 +3298,11 @@ namespace Opc.Ua.Server.Historian
         {
             public EncodedSizeMeter(ServerSystemContext context, RequestEncoding encoding)
             {
-                m_isBinary = encoding == RequestEncoding.Binary;
+                if (encoding != RequestEncoding.Binary)
+                {
+                    m_verbose = new JsonSizeMeter(JsonEncoderOptions.Verbose);
+                    m_compact = new JsonSizeMeter(JsonEncoderOptions.Compact);
+                }
                 m_context = new ServiceMessageContext(context.Telemetry, context.EncodeableFactory)
                 {
                     NamespaceUris = context.NamespaceUris,
@@ -3324,7 +3329,7 @@ namespace Opc.Ua.Server.Historian
                 {
                     // a value whose lower bound does not fit is not encoded: encoding a
                     // large string buffers all of its UTF-8 bytes.
-                    long atLeast = m_isBinary
+                    long atLeast = m_verbose == null
                         ? ResponseSizeEstimator.Estimate(values[ii])
                         : JsonResponseSizeEstimator.Estimate(values[ii]);
                     if (atLeast > responseBytes - bytes)
@@ -3355,8 +3360,8 @@ namespace Opc.Ua.Server.Historian
             {
                 m_encoder?.Dispose();
                 m_encoder = null;
-                m_jsonEncoder?.Dispose();
-                m_jsonEncoder = null;
+                m_verbose?.Dispose();
+                m_compact?.Dispose();
             }
 
             /// <summary>
@@ -3372,9 +3377,9 @@ namespace Opc.Ua.Server.Historian
                 m_context.MaxStringLength = lengthLimit;
                 m_context.MaxByteStringLength = lengthLimit;
                 m_context.MaxArrayLength = lengthLimit;
-                if (!m_isBinary)
+                if (m_verbose != null)
                 {
-                    return MeasureJson(value, hasInfo, info);
+                    return MeasureJson(value, hasInfo, info, limit);
                 }
                 m_encoder ??= new BinaryEncoder(m_stream, m_context, true);
                 m_stream.Position = 0;
@@ -3398,42 +3403,96 @@ namespace Opc.Ua.Server.Historian
             }
 
             /// <summary>
+            /// The larger size of the two JSON encodings. An encoding that cannot represent
+            /// the value does not count as long as the other one can.
+            /// </summary>
+            private long MeasureJson(in DataValue value, bool hasInfo, ModificationInfo? info, long limit)
+            {
+                long verbose = m_verbose!.Measure(m_context, value, hasInfo, info, limit);
+                if (verbose > limit)
+                {
+                    return long.MaxValue;
+                }
+                long size = Math.Max(verbose, m_compact!.Measure(m_context, value, hasInfo, info, limit));
+                return size < 0 ? long.MaxValue : size;
+            }
+
+            private readonly ServiceMessageContext m_context;
+            private readonly ResponseByteCountingStream m_stream = new();
+            private readonly JsonSizeMeter? m_verbose;
+            private readonly JsonSizeMeter? m_compact;
+            private BinaryEncoder? m_encoder;
+        }
+
+        /// <summary>
+        /// Measures history values in one JSON encoding.
+        /// </summary>
+        private sealed class JsonSizeMeter : IDisposable
+        {
+            public JsonSizeMeter(JsonEncoderOptions options)
+            {
+                m_options = options;
+            }
+
+            /// <summary>
             /// Measures a value as an element of the arrays of the response, with its
             /// separators. The encoder writes the values as members of one object.
             /// </summary>
-            private long MeasureJson(in DataValue value, bool hasInfo, ModificationInfo? info)
+            /// <returns>
+            /// The size, <see cref="long.MaxValue"/> when the encoding stopped at the limit, or
+            /// -1 when the encoding cannot represent the value.
+            /// </returns>
+            public long Measure(
+                IServiceMessageContext context,
+                in DataValue value,
+                bool hasInfo,
+                ModificationInfo? info,
+                long limit)
             {
                 const string memberName = "v";
                 // the name, its quotes and the colon; the separator is that of the array.
                 const int memberOverhead = 4;
 
-                m_jsonEncoder ??= new JsonEncoder(m_stream, m_context, JsonEncoderOptions.Verbose);
+                if (m_encoder == null)
+                {
+                    m_writer = new ResponseByteCountingWriter();
+                    m_encoder = new JsonEncoder(m_writer, context, m_options);
+                }
+                long start = m_encoder.BytesWritten;
+                int overhead = hasInfo ? 2 * memberOverhead : memberOverhead;
+                m_writer!.Limit = start + limit + overhead;
                 try
                 {
-                    long start = m_jsonEncoder.BytesWritten;
-                    m_jsonEncoder.WriteDataValue(memberName, value);
-                    long size = m_jsonEncoder.BytesWritten - start - memberOverhead;
+                    m_encoder.WriteDataValue(memberName, value);
                     if (hasInfo)
                     {
-                        start += size + memberOverhead;
-                        m_jsonEncoder.WriteEncodeable(memberName, info!);
-                        size += m_jsonEncoder.BytesWritten - start - memberOverhead;
+                        // encoded as in the array of the response: a missing info as a default one.
+                        m_encoder.WriteEncodeable(memberName, info!);
                     }
-                    return size;
+                    return m_encoder.BytesWritten - start - overhead;
                 }
-                catch (ServiceResultException)
+                catch (ServiceResultException e)
                 {
                     // the encoder is not used after a failure.
-                    DisposeEncoder();
-                    return long.MaxValue;
+                    Dispose();
+                    return e.StatusCode == StatusCodes.BadEncodingLimitsExceeded ? long.MaxValue : -1;
                 }
             }
 
-            private readonly bool m_isBinary;
-            private readonly ServiceMessageContext m_context;
-            private readonly ResponseByteCountingStream m_stream = new();
-            private BinaryEncoder? m_encoder;
-            private JsonEncoder? m_jsonEncoder;
+            public void Dispose()
+            {
+                if (m_encoder != null)
+                {
+                    // closing the encoder writes the rest of its buffer.
+                    m_writer!.Limit = long.MaxValue;
+                    m_encoder.Dispose();
+                    m_encoder = null;
+                }
+            }
+
+            private readonly JsonEncoderOptions m_options;
+            private ResponseByteCountingWriter? m_writer;
+            private JsonEncoder? m_encoder;
         }
 
         // TODO: Remove this suppression when CA2000 recognizes the documented ownership transfer.

@@ -294,6 +294,56 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
+        /// The CompactEncoding writes the switch field of a union, which the VerboseEncoding
+        /// leaves out: a page of unions fits both encodings.
+        /// </summary>
+        [Test]
+        public async Task JsonRawReadPageOfUnionsFitsBothEncodingsAsync()
+        {
+            var h = new Harness(userName: "user", RequestEncoding.Json);
+            ExtensionObject[] unions = [.. Enumerable.Range(0, 20)
+                .Select(_ => new ExtensionObject(new TestStructure(new Counter(), 0)))];
+            NodeId nodeId = h.Seed(100, _ => new Variant(unions));
+            ReadRawModifiedDetails details = CreateModifiedDetails(0);
+            details.IsReadModified = false;
+            h.Execution.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(
+                kMaxMessageSize, 1, encoding: RequestEncoding.Json));
+
+            var result = new HistoryReadResult();
+            ServiceResult error = await ReadModifiedAsync(
+                h, new HistoryReadValueId { NodeId = nodeId }, details, result);
+
+            Assert.That(ServiceResult.IsGood(error), Is.True);
+            Assert.That(result.ContinuationPoint.IsEmpty, Is.False);
+            Assert.That(result.HistoryData.TryGetValue(out HistoryData? data), Is.True);
+            Assert.That(data!.DataValues.Count, Is.GreaterThan(1));
+            AssertEncodesWithinTheLimit([result], RequestEncoding.Json);
+        }
+
+        /// <summary>
+        /// Measuring a value of many small fields stops at the budget instead of encoding all
+        /// of the value.
+        /// </summary>
+        [Test]
+        public async Task JsonMeasurementStopsAtTheBudgetAsync()
+        {
+            var h = new Harness(userName: "user", RequestEncoding.Json);
+            var written = new Counter();
+            NodeId nodeId = h.Seed(1, _ => new Variant(new ExtensionObject(new TestStructure(written, 100_000))));
+            ReadRawModifiedDetails details = CreateModifiedDetails(0);
+            details.IsReadModified = false;
+            h.Execution.StartResponseBudget(4096);
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ReadModifiedAsync(
+                    h, new HistoryReadValueId { NodeId = nodeId }, details, new HistoryReadResult())))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+            // a field takes more than 10 bytes and the writer hands over its bytes in chunks.
+            Assert.That(written.Value, Is.InRange(1, 5000));
+        }
+
+        /// <summary>
         /// The budget of a modified HistoryRead also reserves the length of the modification
         /// infos array of each result.
         /// </summary>
@@ -526,6 +576,48 @@ namespace Opc.Ua.Server.Tests.Historian
                             : default));
                 });
             return provider.Object;
+        }
+
+        private sealed class Counter
+        {
+            public int Value;
+        }
+
+        /// <summary>
+        /// A structure that writes a switch field and a number of small fields.
+        /// </summary>
+        private sealed class TestStructure(Counter written, int fieldCount) : IEncodeable
+        {
+            public ExpandedNodeId TypeId => new(9001u, 0);
+
+            public ExpandedNodeId BinaryEncodingId => new(9002u, 0);
+
+            public ExpandedNodeId XmlEncodingId => new(9003u, 0);
+
+            public void Encode(IEncoder encoder)
+            {
+                encoder.WriteSwitchField(1, out _);
+                for (int ii = 0; ii < fieldCount; ii++)
+                {
+                    written.Value++;
+                    encoder.WriteString("Field", "12345678");
+                }
+            }
+
+            public void Decode(IDecoder decoder)
+            {
+                throw new NotSupportedException();
+            }
+
+            public bool IsEqual(IEncodeable? encodeable)
+            {
+                return ReferenceEquals(this, encodeable);
+            }
+
+            public object Clone()
+            {
+                return this;
+            }
         }
 
         private sealed class Harness

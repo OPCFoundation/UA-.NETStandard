@@ -71,6 +71,47 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A JSON read never omits a value, but bounds the samples it requests ahead of an
+        /// earlier provider: the fourth value is not read with the first two.
+        /// </summary>
+        [Test]
+        public async Task JsonExternalReadBoundsTheReadAheadAsync()
+        {
+            ITestNodeManager manager = CreateManager();
+            MasterNodeManager dispatcher = CreateDispatcher(manager);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                var encoding = new ServiceMessageContext(m_mockServer.Object.Telemetry, m_mockServer.Object.Factory)
+                {
+                    MaxByteStringLength = 4096
+                };
+                m_mockServer.SetupGet(server => server.MessageContext).Returns(encoding);
+                var log = new List<int>();
+                var first = new BudgetProvider(log);
+                var second = new BudgetProvider(log);
+                var requests = new ReadValueId[4];
+                for (int i = 0; i < requests.Length; i++)
+                {
+                    BaseDataVariableState node = await AddVariableAsync(
+                        manager, "JsonExternal" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), 0)
+                        .ConfigureAwait(false);
+                    node.ValueSource = new ExternalValueSource(i == 2 ? second : first, i + 1);
+                    node.DataType = DataTypeIds.ByteString;
+                    node.OmitValueOnResponseOverflow = true;
+                    requests[i] = new ReadValueId { NodeId = node.NodeId, AttributeId = Attributes.Value };
+                }
+                using OperationContext context = CreateContext(RequestEncoding.Json);
+                context.Execution.StartResponseBudget(4000);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await dispatcher.ReadAsync(context, 0, TimestampsToReturn.Neither, requests)
+                        .ConfigureAwait(false));
+
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                Assert.That(log, Is.EqualTo(s_externalJsonReads));
+            }
+        }
+
+        /// <summary>
         /// Alternating inexpensive optional scalars require one device round trip per
         /// provider, without running the completion middleware out of request order.
         /// </summary>
@@ -136,6 +177,7 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
+        private static readonly int[] s_externalJsonReads = [-2];
         private static readonly int[] s_externalBudgetOrder = [-2, 1, 2, -1, 3, -1, 4];
         private static readonly int[] s_externalCoalescedOrder = [-3, 1, 2, -1, 3, 4];
 

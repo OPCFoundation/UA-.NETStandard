@@ -6290,7 +6290,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
                     long reservation = -1;
-                    if (gap && context.FitsOptionalResults &&
+                    if (gap && responseBytesLeft >= 0 &&
                         read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
                     {
                         reservation = ReadAheadSize(variable);

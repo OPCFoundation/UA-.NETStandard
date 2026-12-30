@@ -62,9 +62,10 @@ namespace Opc.Ua.Server
         public const int HistoryContinuationPointSize = kString + 24 - kNull;
 
         /// <summary>
-        /// The smallest history value: an object with one timestamp, and its separator.
+        /// The smallest history value that a page is limited by: an object with the UaType and
+        /// a Value of one digit, and its separator. A read can leave out both timestamps.
         /// </summary>
-        public const int MinHistoryDataValueSize = kObject + kTimestampMember + 1;
+        public const int MinHistoryDataValueSize = kObject + 6 + kMember + 1 + 1 + 5 + kMember + 1 + 1;
 
         /// <summary>
         /// A lower bound of the size of a reference description.

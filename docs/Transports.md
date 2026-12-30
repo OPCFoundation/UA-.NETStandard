@@ -515,8 +515,9 @@ its values fits what other operations of the request left, it returns no values
 and a continuation point that resumes at the first one; only a value that
 alone exceeds the limit fails the request with `BadResponseTooLarge`. Because a
 history page must be sent, not refused, its values are measured with the encoder
-rather than bounded from below (for JSON with the VerboseEncoding, the larger of
-the two), and the HistoryRead budget leaves room
+rather than bounded from below (for JSON with the CompactEncoding and the
+VerboseEncoding, and the larger size counts; no transport of the stack uses XML, for
+which the JSON sizes are an approximation), and the HistoryRead budget leaves room
 for the response header and for each result's status, continuation point and
 history data header. A modified value is measured with its `ModificationInfo`.
 At-time, annotation and event reads are not limited by the budget. The last page of a read has no continuation point and may
