@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading;
+
 namespace Opc.Ua
 {
     /// <summary>
@@ -33,7 +35,7 @@ namespace Opc.Ua
                 {
                     // Callers on other threads wait for the types instead
                     // of registering all of them again.
-                    lock (EncodeableFactory.RootGate)
+                    lock (s_rootLock)
                     {
                         if (!root.ContainsEncodeableType(DataTypeIds.ServiceFault))
                         {
@@ -44,5 +46,10 @@ namespace Opc.Ua
                 return root;
             }
         }
+
+        /// <summary>
+        /// Held while the OPC UA types are added to the root factory.
+        /// </summary>
+        private static readonly Lock s_rootLock = new();
     }
 }

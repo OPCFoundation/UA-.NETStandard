@@ -522,11 +522,6 @@ namespace Opc.Ua
             = new(() => new EncodeableFactory());
 
         /// <summary>
-        /// Held while the OPC UA types are added to the <see cref="Root"/>.
-        /// </summary>
-        internal static Lock RootGate { get; } = new();
-
-        /// <summary>
         /// <para>
         /// Frozen dictionary perform well for > 100 items with hits.
         /// Lower sizes perform even better in case of misses. The
