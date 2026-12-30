@@ -1015,16 +1015,38 @@ namespace Opc.Ua.Server.Tests.Compliance
             Assert.That(revised, Is.GreaterThanOrEqualTo(queueSize));
             TestContext.Out.WriteLine("Requested event queue {0}, revised {1}", queueSize, revised);
 
+            // a publish during the burst would make room for more events than the queue holds.
+            await m_session.SetPublishingModeAsync(false, subscriptionId).ConfigureAwait(false);
             for (int ii = 0; ii < (int)Math.Min(revised, 1000u) + 5; ii++)
             {
                 RaiseSystemEvent(message);
             }
+            await WaitUntilEventsAreQueuedAsync().ConfigureAwait(false);
+            await m_session.SetPublishingModeAsync(true, subscriptionId).ConfigureAwait(false);
             PublishResult result = await m_session.PublishUntilAsync(r => r.Events.Count > 0 && r.KeepAlives >= 1, 15000)
                 .ConfigureAwait(false);
             int matching = result.EventsForHandle(1).Count(e =>
                 e.EventFields.Count > 2 &&
                 e.EventFields[2].TryGetValue(out LocalizedText text) && text.Text == message);
             Assert.That(matching, Is.InRange((int)Math.Max(1, Math.Min(revised, 1005u) - 1), (int)Math.Min(revised, 1005u)));
+
+            // the Server object delivers its events in order, but in the background: once a
+            // later event has arrived, the burst is in the queue.
+            async Task WaitUntilEventsAreQueuedAsync()
+            {
+                string marker = UniqueMessage("EventQueueMarker");
+                uint markerSubscriptionId = await m_session.CreateSubscriptionAsync().ConfigureAwait(false);
+                CreateMonitoredItemsResponse markerItem = await m_session
+                    .CreateItemsAsync(markerSubscriptionId, EventItem(2, EventFilterFor(marker), queueSize: 10))
+                    .ConfigureAwait(false);
+                Assert.That(markerItem.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                RaiseSystemEvent(marker);
+                PublishResult markers = await m_session
+                    .PublishUntilAsync(r => r.EventsForHandle(2).Any(), 30000)
+                    .ConfigureAwait(false);
+                Assert.That(markers.EventsForHandle(2).Count(), Is.EqualTo(1));
+                await m_session.DeleteSubscriptionsAsync(markerSubscriptionId).ConfigureAwait(false);
+            }
         }
 
         /// <summary>

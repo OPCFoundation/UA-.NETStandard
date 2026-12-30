@@ -539,6 +539,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [NonParallelizableCases] // other tests invalidate the remembered defaults of the whole process
         public async Task ConfigurationGrantVerdictsMatchTheAdvertisedPermissionsAsync(
             [Values(PermissionType.Browse, PermissionType.Call, PermissionType.Read)] PermissionType requested,
             [Values] bool explicitPermissions,
@@ -604,6 +605,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [NonParallelizable] // other tests invalidate the remembered defaults of the whole process
         public async Task ConfigurationGrantEndsWithItsBindingAsync()
         {
             await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
@@ -626,7 +628,7 @@ namespace Opc.Ua.Server.Tests
         /// defaults that are awaited again; the reference must neither fail nor appear without the role.
         /// </summary>
         [Test]
-        [NonParallelizable] // the read gives up when other tests retire the defaults of the process all the time
+        [NonParallelizableCases] // other tests invalidate the remembered defaults of the whole process
         public async Task BrowseAwaitsDefaultsThatAreRetiredDuringTheirLookupAsync([Values] bool hasRole)
         {
             await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
@@ -652,7 +654,7 @@ namespace Opc.Ua.Server.Tests
         /// refuses the access when they changed, cannot be read or the grant ended meanwhile.
         /// </summary>
         [Test]
-        [NonParallelizable] // the read gives up when other tests retire the defaults of the process all the time
+        [NonParallelizableCases] // other tests invalidate the remembered defaults of the whole process
         public async Task PermissionReadAwaitsRetiredDefaultsAndFailsClosedAsync(
             [Values] PermissionRead read,
             [Values] SecondLookup secondLookup)
@@ -745,7 +747,7 @@ namespace Opc.Ua.Server.Tests
         /// awaited: the check must not combine a policy from before the await with one from after it.
         /// </summary>
         [Test]
-        [NonParallelizable] // the read gives up when other tests retire the defaults of the process all the time
+        [NonParallelizableCases] // other tests invalidate the remembered defaults of the whole process
         public async Task PermissionReadDoesNotCombinePoliciesAcrossTheAwaitedDefaultsAsync(
             [Values(PermissionRead.Check, PermissionRead.CachedCheck)] PermissionRead read,
             [Values] ConcurrentChange change)

@@ -1276,7 +1276,12 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                // The server answers after the cancellation, so the recreate cannot complete first.
+                set.Backup.OnSessionCreated(() =>
+                {
+                    cancel.CancelAfter(TimeSpan.Zero);
+                    cancel.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+                });
             }
             try
             {

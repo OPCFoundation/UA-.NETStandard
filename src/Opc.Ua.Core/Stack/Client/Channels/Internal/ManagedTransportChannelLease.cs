@@ -54,6 +54,16 @@ namespace Opc.Ua
 
         internal int SwapCount => Volatile.Read(ref m_swapCount);
 
+        /// <summary>
+        /// Whether the lease moved to its entry after the entry replaced a faulted one, and no
+        /// reconnect cycle that includes it has succeeded since. Guarded by the lock of the entry.
+        /// </summary>
+        internal bool ReactivationPending
+        {
+            get => Volatile.Read(ref m_reactivationPending);
+            set => Volatile.Write(ref m_reactivationPending, value);
+        }
+
         internal IReconnectParticipant Participant
         {
             get
@@ -531,6 +541,7 @@ namespace Opc.Ua
         private ChannelEntry m_entry;
         private int m_active;
         private int m_swapCount;
+        private bool m_reactivationPending;
         private readonly Lock m_participantLock = new();
         private IReconnectParticipant m_participant;
     }

@@ -788,11 +788,15 @@ namespace Opc.Ua
                 try
                 {
                     await AwaitReconnectResultAsync(reconnectTask).ConfigureAwait(false);
+                    await AwaitReconnectResultAsync(entry.ReactivateLateLeaseAsync(lease, budget, ct))
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre) when (IsTerminalReconnectRace(entry, sre, ct))
                 {
                     entry = await SwapFaultedEntryAsync(lease, ct).ConfigureAwait(false);
                     await AwaitReconnectResultAsync(entry.RequestReconnectAsync(budget, ct))
+                        .ConfigureAwait(false);
+                    await AwaitReconnectResultAsync(entry.ReactivateLateLeaseAsync(lease, budget, ct))
                         .ConfigureAwait(false);
                 }
                 return;
@@ -800,12 +804,18 @@ namespace Opc.Ua
 
             try
             {
-                _ = await reconnectTask.ConfigureAwait(false);
+                if (await reconnectTask.ConfigureAwait(false))
+                {
+                    _ = await entry.ReactivateLateLeaseAsync(lease, budget, ct).ConfigureAwait(false);
+                }
             }
             catch (ServiceResultException sre) when (IsTerminalReconnectRace(entry, sre, ct))
             {
                 entry = await SwapFaultedEntryAsync(lease, ct).ConfigureAwait(false);
-                _ = await entry.RequestReconnectAsync(budget, ct).ConfigureAwait(false);
+                if (await entry.RequestReconnectAsync(budget, ct).ConfigureAwait(false))
+                {
+                    _ = await entry.ReactivateLateLeaseAsync(lease, budget, ct).ConfigureAwait(false);
+                }
             }
         }
 

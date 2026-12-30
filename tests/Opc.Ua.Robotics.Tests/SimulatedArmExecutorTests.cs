@@ -498,9 +498,9 @@ namespace Opc.Ua.Robotics.Tests
                 {
                     Assert.Fail("Timed out waiting for the simulated arm executor to complete.");
                 }
-                if (await clock.WaitForDelayAsync(task).ConfigureAwait(false))
+                // CompleteAll completes delays without taking their signals, so a signal can be stale.
+                if (await clock.WaitForDelayAsync(task).ConfigureAwait(false) && clock.TryCompleteNext())
                 {
-                    clock.CompleteNext();
                     completions++;
                 }
             }
@@ -767,6 +767,14 @@ namespace Opc.Ua.Robotics.Tests
 
             public void CompleteNext()
             {
+                Assert.That(
+                    TryCompleteNext(),
+                    Is.True,
+                    "No pending simulated arm delay was available to complete.");
+            }
+
+            public bool TryCompleteNext()
+            {
                 while (true)
                 {
                     TaskCompletionSource completion;
@@ -774,8 +782,7 @@ namespace Opc.Ua.Robotics.Tests
                     {
                         if (m_pending.Count == 0)
                         {
-                            Assert.Fail("No pending simulated arm delay was available to complete.");
-                            return;
+                            return false;
                         }
                         completion = m_pending.Dequeue();
                     }
@@ -784,7 +791,7 @@ namespace Opc.Ua.Robotics.Tests
                         continue;
                     }
                     completion.TrySetResult();
-                    return;
+                    return true;
                 }
             }
 

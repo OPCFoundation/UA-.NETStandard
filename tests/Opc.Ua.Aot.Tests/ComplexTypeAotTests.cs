@@ -34,8 +34,9 @@ namespace Opc.Ua.Aot.Tests
                 new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }).ConfigureAwait(false);
             int index = session.NamespaceUris.GetIndex(TestDataConstants.TestDataNamespaceUri);
             await Assert.That(index).IsGreaterThan(0);
-            // Data_Static_Structure_ScalarStructure in TestDataDesign.csv.
-            DataValue sample = await session.ReadValueAsync(new NodeId(2133, (ushort)index)).ConfigureAwait(false);
+            // Data_Static_Structure_VectorStructure in TestDataDesign.csv. ScalarStructure is not usable
+            // here: its random VariantValue can be a structure of a type that does not exist.
+            DataValue sample = await session.ReadValueAsync(new NodeId(2161, (ushort)index)).ConfigureAwait(false);
             await Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject raw)).IsTrue();
             await Assert.That(raw.TryGetAsBinary(out ByteString _)).IsTrue();
             ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);

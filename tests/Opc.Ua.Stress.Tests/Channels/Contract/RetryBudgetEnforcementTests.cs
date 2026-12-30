@@ -226,14 +226,14 @@ namespace Opc.Ua.Stress.Tests.Channels.Contract
             var expectedBudget = new RetryBudget(TimeSpan.FromSeconds(5));
 
             // The forwarding seam exercised by ManagedSession.HandleReconnectAsync
-            // is Session.ReconnectManagedChannelAsync (private static). It is
+            // is Session.RunManagedChannelReconnectAsync (private static). It is
             // the single call site that must hand the same IRetryBudget
             // instance to the channel manager.
             MethodInfo? forwarder = typeof(Session).GetMethod(
-                "ReconnectManagedChannelAsync",
+                "RunManagedChannelReconnectAsync",
                 BindingFlags.NonPublic | BindingFlags.Static);
             Assert.That(forwarder, Is.Not.Null,
-                "Session.ReconnectManagedChannelAsync test seam must exist.");
+                "Session.RunManagedChannelReconnectAsync test seam must exist.");
 
             object? invocation = forwarder!.Invoke(
                 obj: null,
@@ -242,10 +242,10 @@ namespace Opc.Ua.Stress.Tests.Channels.Contract
                     managerMock.Object,
                     channelMock,
                     expectedBudget,
-                    CancellationToken.None,
                     // ITransportWaitingConnection? connection: null takes the
                     // channel-manager path rather than a reverse connect.
-                    null
+                    null,
+                    CancellationToken.None
                 ]);
 
             Assert.That(invocation, Is.InstanceOf<ValueTask>());

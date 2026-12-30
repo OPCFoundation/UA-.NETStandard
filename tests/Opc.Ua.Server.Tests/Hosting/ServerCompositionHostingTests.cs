@@ -767,6 +767,8 @@ namespace Opc.Ua.Server.Tests.Hosting
                     return new ValueTask(releaseCleanup.Task);
                 });
             await fixture.StartAsync().ConfigureAwait(false);
+            // A stop during the last startup steps cancels the execution instead of completing it.
+            await AwaitBoundedAsync(fixture.Logs.Listening).ConfigureAwait(false);
             IHostedService hostedService = fixture.Services.GetServices<IHostedService>().Single();
             using var expiredDeadline = new CancellationTokenSource();
             expiredDeadline.Cancel();
@@ -2035,17 +2037,26 @@ namespace Opc.Ua.Server.Tests.Hosting
         {
             public ConcurrentQueue<Exception> Errors { get; } = new();
 
+            /// <summary>
+            /// Completes when the hosted service finished its startup.
+            /// </summary>
+            public Task Listening => m_listening.Task;
+
             public ILogger CreateLogger(string categoryName)
             {
-                return new CapturingLogger(Errors);
+                return new CapturingLogger(Errors, m_listening);
             }
 
             public void Dispose()
             {
             }
+
+            private readonly TaskCompletionSource<bool> m_listening = NewSignal<bool>();
         }
 
-        private sealed class CapturingLogger(ConcurrentQueue<Exception> errors) : ILogger
+        private sealed class CapturingLogger(
+            ConcurrentQueue<Exception> errors,
+            TaskCompletionSource<bool> listening) : ILogger
         {
             public IDisposable BeginScope<TState>(TState state) where TState : notnull
             {
@@ -2067,6 +2078,10 @@ namespace Opc.Ua.Server.Tests.Hosting
                 if (logLevel == LogLevel.Error && exception != null)
                 {
                     errors.Enqueue(exception);
+                }
+                if (eventId.Name == "OPCUAServerListeningAtEndpoint")
+                {
+                    listening.TrySetResult(true);
                 }
             }
         }
