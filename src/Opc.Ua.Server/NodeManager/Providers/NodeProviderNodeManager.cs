@@ -2623,6 +2623,11 @@ namespace Opc.Ua.Server
         /// What the provider currently tells about a node: what the node allows, and what the user of the
         /// context may do.
         /// </summary>
+        /// <remarks>
+        /// The node can stop allowing something while the provider finds out about the user. When that takes
+        /// time, the provider is asked about the node again, so its answer is not older than the one for the
+        /// user.
+        /// </remarks>
         /// <returns>The metadata, or the error when one is missing or the node has no such attribute.</returns>
         private async ValueTask<(ServiceResult Error, NodeMetadata? Node, NodeMetadata? User)> GetAccessMetadataAsync(
             OperationContext context,
@@ -2640,8 +2645,14 @@ namespace Opc.Ua.Server
             {
                 return (StatusCodes.BadAttributeIdInvalid, null, null);
             }
-            (error, NodeMetadata? user) = await GetProviderMetadataAsync(
-                context, handle, cancellationToken).ConfigureAwait(false);
+            ValueTask<(ServiceResult Error, NodeMetadata? Metadata)> userLookup = GetProviderMetadataAsync(
+                context, handle, cancellationToken);
+            bool takesTime = !userLookup.IsCompleted;
+            (error, NodeMetadata? user) = await userLookup.ConfigureAwait(false);
+            if (takesTime && user != null)
+            {
+                (error, node) = await GetProviderMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false);
+            }
             return (error, node, user);
         }
 
@@ -2682,6 +2693,14 @@ namespace Opc.Ua.Server
             MethodState method,
             CancellationToken cancellationToken)
         {
+            if (method is MethodProxy proxy)
+            {
+                ServiceResult update = await UpdateAsync(proxy, context, cancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsBad(update))
+                {
+                    return update;
+                }
+            }
             ServerSystemContext systemContext = GetSystemContext(context);
             ServiceResult result = await ReadFlagAsync(Attributes.Executable, StatusCodes.BadNotExecutable)
                 .ConfigureAwait(false);
@@ -2821,6 +2840,52 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Asks the owner of a method that has no <see cref="MethodState"/> whether it can be run now. The
+        /// owner can revoke that after the method was found, while the rest of the request is routed.
+        /// </summary>
+        private static async ValueTask<ServiceResult> UpdateAsync(
+            MethodProxy method,
+            OperationContext context,
+            CancellationToken cancellationToken)
+        {
+            NodeMetadata? node;
+            NodeMetadata? user;
+            if (method.Owner is NodeProviderNodeManager host)
+            {
+                // the metadata of the node itself tells whether anybody may run it.
+                (ServiceResult error, node, user) = await host
+                    .GetAccessMetadataAsync(context, method.OwnerHandle, Attributes.Executable, cancellationToken)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsBad(error) &&
+                    error.StatusCode != StatusCodes.BadNodeIdUnknown &&
+                    error.StatusCode != StatusCodes.BadAttributeIdInvalid)
+                {
+                    return error;
+                }
+            }
+            else
+            {
+                try
+                {
+                    node = user = await method.Owner
+                        .GetNodeMetadataAsync(context, method.OwnerHandle, BrowseResultMask.All, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception)
+                {
+                    return new ServiceResult(exception);
+                }
+            }
+            if (node == null || user == null)
+            {
+                return StatusCodes.BadMethodInvalid;
+            }
+            method.Executable = node.Executable;
+            method.UserExecutable = user.Executable;
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
         /// Finds a property of a node with the routes of the operation: another node manager can own
         /// or replace it.
         /// </summary>
@@ -2920,7 +2985,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Finds a method with the routes of the operation: the <see cref="MethodState"/> of its
-        /// owner, or a proxy made of the metadata when the owner has none.
+        /// owner, or a <see cref="MethodProxy"/> made of the metadata when the owner has none.
         /// </summary>
         private async ValueTask<(MethodState? Method, NodeId ModellingRule)> ResolveMethodAsync(
             OperationContext context, NodeId methodId, CancellationToken cancellationToken)
@@ -2941,21 +3006,12 @@ namespace Opc.Ua.Server
             {
                 return (null, default);
             }
-            bool executable = metadata.Executable;
-            if (owner is NodeProviderNodeManager host)
-            {
-                // the metadata of the node itself tells whether anybody may run it.
-                NodeMetadata? unrestricted = await host.m_provider
-                    .GetMetadataAsync(null, handle!, cancellationToken)
-                    .ConfigureAwait(false);
-                executable = unrestricted?.Executable == true;
-            }
-            var proxy = new MethodState(null)
+            var proxy = new MethodProxy(owner!, handle!)
             {
                 NodeId = methodId,
                 BrowseName = metadata.BrowseName,
                 DisplayName = metadata.DisplayName,
-                Executable = executable,
+                Executable = metadata.Executable,
                 UserExecutable = metadata.Executable
             };
             return (proxy, metadata.ModellingRule);
@@ -3123,6 +3179,17 @@ namespace Opc.Ua.Server
                 referenceTypeId,
                 includeSubtypes,
                 host.m_logger);
+        }
+
+        /// <summary>
+        /// A method whose owner has no <see cref="MethodState"/> for it. The host asks the owner again
+        /// before it relies on whether the method can be run.
+        /// </summary>
+        private sealed class MethodProxy(IAsyncNodeManager owner, NodeHandle handle) : MethodState(null)
+        {
+            public IAsyncNodeManager Owner { get; } = owner;
+
+            public NodeHandle OwnerHandle { get; } = handle;
         }
 
         /// <summary>

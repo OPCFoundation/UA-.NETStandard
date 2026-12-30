@@ -212,6 +212,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// The provider can revoke the right to run a method while the server looks for the nodes of the other
+        /// calls in the request.
+        /// </summary>
+        [Test]
+        public async Task CallRevokedWhileTheRequestIsRoutedIsRefusedAsync([Values] bool isUser)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            NodeId tools = raw.Id("Tools");
+            NodeId echo = raw.Id("Tools.Echo");
+            raw.Overlays["Plant.Line.Station.Speed"] = _ =>
+                (isUser ? raw.UserOverlays : raw.Overlays)["Tools.Echo"] = metadata => metadata.Executable = false;
+            raw.ForgetReceived();
+            try
+            {
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                CallResponse response = await m_server.CallAsync(
+                    m_secureChannelContext,
+                    m_requestHeader,
+                    [
+                        new CallMethodRequest { ObjectId = tools, MethodId = echo },
+                        new CallMethodRequest { ObjectId = raw.Id("Plant.Line.Station.Speed"), MethodId = echo }
+                    ],
+                    RequestLifetime.None).ConfigureAwait(false);
+
+                Assert.That(
+                    response.Results[0].StatusCode,
+                    Is.EqualTo(isUser ? StatusCodes.BadUserAccessDenied : StatusCodes.BadNotExecutable));
+                Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(raw.Received, Is.Empty);
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
         /// A method of another node manager can decide per user whether it is executable, also with a
         /// middleware.
         /// </summary>
