@@ -132,6 +132,11 @@ namespace Opc.Ua
         public IServiceMessageContext Context { get; }
 
         /// <summary>
+        /// The bytes written so far, including those not yet flushed to the stream.
+        /// </summary>
+        internal long BytesWritten => m_writer.BytesCommitted + m_writer.BytesPending;
+
+        /// <summary>
         /// Destination profile for opaque body compatibility checks.
         /// </summary>
         internal JsonEncoderOptions Options => m_options;
