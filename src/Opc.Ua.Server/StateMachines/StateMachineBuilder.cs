@@ -900,7 +900,7 @@ namespace Opc.Ua.Server.StateMachines
                     !childHasState)
                 {
                     materializedChild.SetState(ctx, initialChildStateId);
-                    materializedChild.ClearChangeMasks(ctx, true);
+                    materializedChild.PublishChanges(ctx, materializedChild);
                 }
                 childBuilder.m_dispatcher.SynchronizeInitialState(
                     ctx,

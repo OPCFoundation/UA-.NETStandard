@@ -137,12 +137,26 @@ namespace Opc.Ua
         {
             // stamped once, so the monitored items and a Read of the cache see the same
             // source and server timestamps.
-            DataValue stamped = Variable.StoreReportedValue(value, m_source);
-            if (!IsMonitored)
+            DataValue stamped = Variable.StoreReportedValue(value, m_source, out long order);
+            if (order != 0)
             {
-                return default;
+                return ReportToObserversAsync(stamped, order, cancellationToken);
             }
-            return m_sink.OnValueChangedAsync(this, stamped, cancellationToken);
+            return NotifyAsync(stamped, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reports a value of a variable with observers. A separate method, so the closure is only allocated then.
+        /// </summary>
+        private ValueTask ReportToObserversAsync(DataValue value, long order, CancellationToken cancellationToken)
+        {
+            return Variable.PublishReportedValueAsync(
+                value, order, () => NotifyAsync(value, cancellationToken));
+        }
+
+        private ValueTask NotifyAsync(DataValue value, CancellationToken cancellationToken)
+        {
+            return IsMonitored ? m_sink.OnValueChangedAsync(this, value, cancellationToken) : default;
         }
 
         /// <summary>

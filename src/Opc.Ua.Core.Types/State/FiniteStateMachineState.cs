@@ -570,6 +570,7 @@ namespace Opc.Ua
         /// </summary>
         public virtual void SetState(ISystemContext context, uint newState)
         {
+            // Calls no application code, so the lock of a condition is not needed: see RunSerialized.
             lock (m_transitionLock)
             {
                 if (m_asyncTransitionActive && !CanSetCompositeState())
@@ -597,7 +598,7 @@ namespace Opc.Ua
         /// </summary>
         internal void SetActive(ISystemContext context, bool active)
         {
-            lock (m_transitionLock)
+            RunSerialized(context, () =>
             {
                 if (m_asyncTransitionActive)
                 {
@@ -605,8 +606,11 @@ namespace Opc.Ua
                 }
                 StatusCode status = active ? StatusCodes.Good : StatusCodes.BadStateNotActive;
                 ApplyStateQuality(context, CurrentState, status);
+                PublishChanges(context, CurrentState);
                 ApplyStateQuality(context, LastTransition, status);
-            }
+                PublishChanges(context, LastTransition);
+                return ServiceResult.Good;
+            });
         }
 
         /// <summary>
@@ -640,8 +644,8 @@ namespace Opc.Ua
                         m_stateRevision++;
                     }
                     StatusCode status = active ? StatusCodes.Good : StatusCodes.BadStateNotActive;
-                    ApplyStateQuality(context, CurrentState, status, publish: false);
-                    ApplyStateQuality(context, LastTransition, status, publish: false);
+                    ApplyStateQuality(context, CurrentState, status);
+                    ApplyStateQuality(context, LastTransition, status);
                 }
                 catch (Exception ex)
                 {
@@ -804,7 +808,7 @@ namespace Opc.Ua
         }
 
         private static void ApplyStateQuality(
-            ISystemContext context, BaseVariableState? variable, StatusCode status, bool publish = true)
+            ISystemContext context, BaseVariableState? variable, StatusCode status)
         {
             if (variable is null)
             {
@@ -820,9 +824,32 @@ namespace Opc.Ua
                     childVariable.StatusCode = status;
                 }
             }
-            if (publish)
+        }
+
+        /// <summary>
+        /// Notifies the sinks of a node of this machine and its children, after the transition if a condition
+        /// owns the machine: see <see cref="ReportTransitionEvent"/>.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="node">The changed node, or null.</param>
+        internal void PublishChanges(ISystemContext context, NodeState? node)
+        {
+            if (node != null &&
+                GetOwnerCondition()?.TryDeferDelivery(() => node.ClearChangeMasks(context, true)) != true)
             {
-                variable.ClearChangeMasks(context, true);
+                node.ClearChangeMasks(context, true);
+            }
+        }
+
+        /// <summary>
+        /// Reports an event of a synchronous transition. If a condition owns the machine, the sinks get it after
+        /// the transition: they can change the condition from another thread, which waits for its lock.
+        /// </summary>
+        private void ReportTransitionEvent(ISystemContext context, IFilterTarget e)
+        {
+            if (GetOwnerCondition()?.TryDeferDelivery(() => ReportEvent(context, e)) != true)
+            {
+                ReportEvent(context, e);
             }
         }
 
@@ -837,7 +864,7 @@ namespace Opc.Ua
             List<Variant> outputArguments)
         {
             return ExecuteSynchronousTransition(
-                () => DoCauseCore(context, causeMethod, causeId, inputArguments, outputArguments));
+                context, () => DoCauseCore(context, causeMethod, causeId, inputArguments, outputArguments));
         }
 
         /// <summary>
@@ -1005,7 +1032,7 @@ namespace Opc.Ua
                 }
 
                 // report any changes to state machine.
-                ClearChangeMasks(context, true);
+                PublishChanges(context, this);
             }
             catch (Exception ex)
             {
@@ -1023,7 +1050,7 @@ namespace Opc.Ua
                 {
                     AuditUpdateStateEventState e = CreateAuditEvent(context, causeMethod, causeId);
                     UpdateAuditEvent(context, causeMethod, inputArguments, causeId, e, result);
-                    ReportEvent(context, e);
+                    ReportTransitionEvent(context, e);
 
                     // only a performed transition is reported as a program transition.
                     if (m_causeId != causeId && ServiceResult.IsGood(result))
@@ -1108,9 +1135,24 @@ namespace Opc.Ua
         {
             try
             {
-                ReportEvent(
-                    context,
-                    CreateAuditProgramTransitionEvent(context, causeMethod, causeId, inputArguments, result));
+                AuditProgramTransitionEventState e = CreateAuditProgramTransitionEvent(
+                    context, causeMethod, causeId, inputArguments, result);
+                if (GetOwnerCondition()?.TryDeferDelivery(Report) != true)
+                {
+                    Report();
+                }
+
+                void Report()
+                {
+                    try
+                    {
+                        ReportEvent(context, e);
+                    }
+                    catch (Exception ex)
+                    {
+                        m_logger.ReportAuditProgramTransitionError(ex);
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -1216,7 +1258,7 @@ namespace Opc.Ua
             List<Variant> outputArguments)
         {
             return ExecuteSynchronousTransition(
-                () => DoTransitionCore(context, transitionId, causeId, inputArguments, outputArguments));
+                context, () => DoTransitionCore(context, transitionId, causeId, inputArguments, outputArguments));
         }
 
         /// <summary>
@@ -1276,14 +1318,11 @@ namespace Opc.Ua
             try
             {
                 ServiceResult result;
-                PreparedStateMachineTransition prepared;
+                PreparedStateMachineTransition prepared = default;
                 cancellationToken.ThrowIfCancellationRequested();
-                lock (m_transitionLock)
-                {
-                    result = PrepareTransitionCore(
-                        context, transitionId, causeId, inputArguments, outputArguments, out prepared,
-                        nativeAsync: true);
-                }
+                result = RunSerialized(context, () => PrepareTransitionCore(
+                    context, transitionId, causeId, inputArguments, outputArguments, out prepared,
+                    nativeAsync: true));
                 if (ServiceResult.IsBad(result))
                 {
                     return result;
@@ -1507,9 +1546,45 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Runs an operation that calls application code in the transition lock. If the machine belongs to a
+        /// condition, the operation is a transition of the condition: the condition changes its machines in its own
+        /// transitions, so its lock always comes first. What the callbacks change in the condition and the events
+        /// and changes of the machine are reported after the operation, when both locks are free.
+        /// </summary>
+        private ServiceResult RunSerialized(ISystemContext context, Func<ServiceResult> operation)
+        {
+            if (GetOwnerCondition() is not { } condition)
+            {
+                lock (m_transitionLock)
+                {
+                    return operation();
+                }
+            }
+            using ConditionState.TransitionScope transition = condition.EnterTransition(context);
+            using ConditionState.CallbackScope callback = condition.BeginCallback();
+            lock (m_transitionLock)
+            {
+                return operation();
+            }
+        }
+
+        /// <summary>
+        /// The condition this machine is a part of, or null.
+        /// </summary>
+        private ConditionState? GetOwnerCondition()
+        {
+            NodeState? owner = Parent;
+            while (owner is BaseInstanceState instance and not ConditionState)
+            {
+                owner = instance.Parent;
+            }
+            return owner as ConditionState;
+        }
+
+        /// <summary>
         /// Preserves legacy synchronous reentrancy while excluding awaited asynchronous notifications.
         /// </summary>
-        private ServiceResult ExecuteSynchronousTransition(Func<ServiceResult> operation)
+        private ServiceResult ExecuteSynchronousTransition(ISystemContext context, Func<ServiceResult> operation)
         {
             lock (m_transitionLock)
             {
@@ -1521,10 +1596,7 @@ namespace Opc.Ua
             }
             try
             {
-                lock (m_transitionLock)
-                {
-                    return operation();
-                }
+                return RunSerialized(context, operation);
             }
             finally
             {
@@ -1639,7 +1711,7 @@ namespace Opc.Ua
             uint causeId,
             Func<bool> isCurrent)
         {
-            return ExecuteSynchronousTransition(() =>
+            return ExecuteSynchronousTransition(context, () =>
             {
                 if (m_stateRevision != stateRevision || GetCurrentStateId() != fromState || !isCurrent())
                 {
@@ -1664,6 +1736,7 @@ namespace Opc.Ua
         {
             PreparedStateMachineTransition captured = default;
             ServiceResult result = ExecuteSynchronousTransition(
+                context,
                 () => PrepareTransitionCore(
                     context, transitionId, causeId, inputArguments, outputArguments, out captured));
             prepared = captured;
@@ -1679,7 +1752,7 @@ namespace Opc.Ua
             Action committed)
         {
             return ExecuteSynchronousTransition(
-                () => CommitTransitionCore(context, prepared, committed, suppressEvents: true));
+                context, () => CommitTransitionCore(context, prepared, committed, suppressEvents: true));
         }
 
         /// <summary>
@@ -1944,7 +2017,7 @@ namespace Opc.Ua
             // report the event.
             if (transitionEvent != null)
             {
-                ReportEvent(context, transitionEvent);
+                ReportTransitionEvent(context, transitionEvent);
             }
 
             return ServiceResult.Good;

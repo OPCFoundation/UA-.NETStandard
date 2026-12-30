@@ -160,6 +160,13 @@ namespace Opc.Ua.Interop.LegacyPeer
                     AttributeId = Attributes.Value
                 });
                 filter.AddSelectClause(ObjectTypeIds.ConditionType, BrowseNames.Retain);
+                // Null for a condition without the optional ConfirmedState.
+                filter.SelectClauses.Add(new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.AcknowledgeableConditionType,
+                    BrowsePath = [new QualifiedName(BrowseNames.ConfirmedState), new QualifiedName(BrowseNames.Id)],
+                    AttributeId = Attributes.Value
+                });
             }
             filter.WhereClause.Push(FilterOperator.OfType, new LiteralOperand(
                 new Variant(condition ? ObjectTypeIds.AcknowledgeableConditionType : ObjectTypeIds.BaseEventType)));

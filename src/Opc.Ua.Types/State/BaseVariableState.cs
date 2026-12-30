@@ -18,7 +18,7 @@ namespace Opc.Ua
     /// The base class for all variable nodes.
     /// </summary>
     [DataContract(Namespace = Namespaces.OpcUaXsd)]
-    public abstract class BaseVariableState : BaseInstanceState
+    public abstract partial class BaseVariableState : BaseInstanceState
     {
         /// <summary>
         /// Initializes the instance with its default attribute values.
@@ -2651,9 +2651,11 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="value">The reported value, status code and source timestamp.</param>
         /// <param name="reportingSource">The source the report comes from.</param>
+        /// <param name="order">The order of the report for the observers of the published values.</param>
         /// <returns>The value stamped the way a Read of the cache returns it: the cached
         /// source timestamp, and the time the server received it as server timestamp.</returns>
-        internal DataValue StoreReportedValue(DataValue value, VariableValueSource? reportingSource)
+        internal DataValue StoreReportedValue(
+            DataValue value, VariableValueSource? reportingSource, out long order)
         {
             Variant stored = value.WrappedValue;
             if (CopyPolicy is VariableCopyPolicy.CopyOnWrite or VariableCopyPolicy.Always)
@@ -2683,6 +2685,7 @@ namespace Opc.Ua
                 m_cachedSource = ReferenceEquals(reportingSource, m_valueSource) ? reportingSource : null;
                 m_statusCode = value.StatusCode;
                 m_timestamp = timestamp;
+                order = Volatile.Read(ref m_valueObservers)?.GetNextOrder() ?? 0;
             }
 
             return new DataValue(
