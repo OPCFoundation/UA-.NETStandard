@@ -764,74 +764,15 @@ stores distinct ordered graphs once; each Version observation keeps its own
 source/request/time/generation/digest and a `GraphIndex`. Invalid/conflicting or
 out-of-range indexes fail loading.
 
-Schema 8 keeps validation reason text and locale separately.
+Schema 8 stores `Validation` on each Version and keeps reason text and locale
+separately. The store rejects a non-null `Validation` on a Resource.
 As with OPC UA `LocalizedText`, empty text or locale is equivalent to an absent
 field; a locale without text is retained. [Prepared metadata commits](#prepared-registry-store)
 retain verified content evidence rather than rereading unchanged independent blobs;
 their immutable leases and commit outcomes are separate provider contracts.
 
-Group and Resource Xids use the declared collection names. Normal loading
-refuses older manifests and records without explicit collection-qualified Xids.
-
-<a id="offline-wot-registry-migration"></a>
-
-##### Migrate a schema 3–7 registry offline
-
-1. Stop every writer and take a consistent backup of the whole registry, including
-   `manifest.json`, `blobs/`, and any external document store. Keep the original
-   untouched for rollback. Make a separate, writable working copy. Resolve missing
-   primary manifests or interrupted commits with the old installation first.
-2. In a .NET 10 console project referencing this version of `Opc.Ua.WotCon.Server`,
-   use the following `Program.cs`. Run `dotnet run -- "<working-copy-folder>"`.
-   If documents live outside the registry folder, pass the same external
-   `IXRegistryResourceStore` to **both** constructors, pointed at the offline
-   document snapshot. The example uses the default `blobs/` layout.
-
-   ```csharp
-   using Opc.Ua.WotCon.Server.Registry;
-
-   string root = Path.GetFullPath(args.Single());
-   string primary = Path.Combine(root, "manifest.json");
-   string staged = Path.Combine(root, "manifest.json.migrated");
-   using (var source = new FileWotRegistryStore(root))
-   {
-       var bytes = await source.ExportMigratedManifestAsync();
-       await using var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write);
-       await file.WriteAsync(bytes.Memory);
-       file.Flush(flushToDisk: true);
-   }
-   File.Replace(staged, primary, null);
-   using var check = new FileWotRegistryStore(root);
-   var snapshot = await check.LoadAsync();
-   Console.WriteLine($"Generation {snapshot.Generation}, refresh {snapshot.RefreshGeneration}");
-   foreach (var resource in snapshot.AllResources())
-   {
-       Console.WriteLine($"{resource.Xid}: {resource.Versions.Length} versions, " +
-           $"default {resource.DefaultVersionId}, active {resource.ActiveVersionId}");
-   }
-   ```
-
-3. Compare generations, Version counts and selections with the old installation.
-   Rebind external selectors: for example, `/groups/g/resources/r` becomes
-   `/thingdescriptiongroups/g/thingdescriptions/r` for a TD or
-   `/thingmodelgroups/g/thingmodels/r` for a TM. Exact Version suffixes stay
-   `/versions/{versionId}`. Test recovery with the original logical server and
-   allocation namespaces before directing traffic to the new folder. If any check
-   fails, discard the working copy and restart the prior build on the original.
-
-Export verifies the referenced bytes, reconstructs earlier authority and Version
-metadata, moves inline dependency observations into the graph table and qualifies
-stored references, including retained inputs and canonical View links. It retains
-epochs, validation reasons, historical fingerprints and View versions. It neither
-publishes a new generation nor rewrites documents. The first service initialization
-can separately populate missing dependency indexes.
-
-Do not edit `SchemaVersion` or add Xid flags by hand. Export refuses contradictory
-records, graph identities it cannot map to a Resource, and document dependencies
-that still name `/groups/…`. For the latter, use the old installation to revise
-the affected documents to reference stable document URIs before retrying on a new
-copy. Check retained Versions as well as the current default. If the old references
-must remain immutable, keep that registry on the previous build.
+Group and Resource Xids use the declared collection names. The store rejects
+manifests other than schema 8 and records without explicit collection-qualified Xids.
 
 #### Deleting a document, and the documents that could not be read
 

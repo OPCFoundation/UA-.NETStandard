@@ -649,13 +649,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             if (manifest.SchemaVersion != CurrentSchemaVersion)
             {
-                string migration = manifest.SchemaVersion is >= 3 and <= 7
-                    ? $"Use {nameof(ExportMigratedManifestAsync)} on an offline copy. "
-                    : string.Empty;
                 throw new NotSupportedException(
                     $"WoT registry {manifestRole} '{manifestPath}' uses schema " +
                     $"{manifest.SchemaVersion}; expected schema {CurrentSchemaVersion}. " +
-                    migration + "The registry was left unchanged.");
+                    "The registry was left unchanged.");
             }
 
             List<string>? deferred = evidence is null ? null : [];
@@ -878,6 +875,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             CancellationToken cancellationToken)
         {
             RequireCollectionQualifiedXid(dto.UsesCollectionQualifiedXid);
+            if (dto.Validation is not null)
+            {
+                throw new InvalidDataException(
+                    $"WoT registry schema {CurrentSchemaVersion} does not support Resource-level Validation. " +
+                    "Validation belongs on each Version.");
+            }
             if (dto.AuthorityEstablished is null ||
                 dto.AuthorityEstablished.Value != WotRegistryIdentity.IsAbsoluteUri(dto.ThingId))
             {
@@ -1060,11 +1063,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             DateTime derivedMetaModifiedAt = loadedVersions.IsDefaultOrEmpty
                 ? derivedMetaCreatedAt
                 : loadedVersions.Max(version => version.ModifiedAt);
-            WoTValidationOutcomeDataType? validation = FromDto(dto.Validation) ??
-                loadedVersions.FirstOrDefault(version => string.Equals(
-                    version.VersionId,
-                    dto.DefaultVersionId ?? dto.DesiredVersionId,
-                    StringComparison.Ordinal))?.Validation;
             WotResourceVersion? selectedVersion = loadedVersions.FirstOrDefault(version =>
                 string.Equals(
                     version.VersionId,
@@ -1080,7 +1078,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 activeVersionId: dto.ActiveVersionId,
                 enabled: dto.Enabled,
                 loadState: (WoTLoadStateEnum)dto.LoadState,
-                validation: validation,
+                validation: selectedVersion?.Validation,
                 diagnostics: dto.Diagnostics is null
                     ? []
                     : ImmutableArray.Create(dto.Diagnostics),
@@ -3501,7 +3499,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             public string[]? Diagnostics { get; set; }
 
             /// <summary>
-            /// Gets or sets legacy schema-3 validation metadata for the default Version.
+            /// Gets or sets the unsupported Resource-level field so the loader can reject it.
             /// </summary>
             public ValidationDto? Validation { get; set; }
 

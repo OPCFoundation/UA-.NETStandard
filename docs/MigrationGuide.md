@@ -81,9 +81,6 @@ provide failure and message in `MissionResultDataType`, not as standalone
 profile instead of a `ConditionEvaluator` override.
 
 WoT Registry stores require schema 8 with collection-qualified identities.
-For schemas 3–7, stop all writers and run `FileWotRegistryStore.ExportMigratedManifestAsync`
-on a complete offline copy. Follow the [conversion and verification procedure](WotCon.md#offline-wot-registry-migration)
-before switching the server to that copy. Changing `SchemaVersion` alone does not migrate Xids or dependency graphs.
 
 In AI 0.7.0, `AIModelSnapshot.Publisher` replaces `PublisherId`: it is a string,
 not a NodeId. `ImportedVersionId` replaces `SourceId` and identifies an exact

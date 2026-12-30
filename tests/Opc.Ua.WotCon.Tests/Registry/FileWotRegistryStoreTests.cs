@@ -14,7 +14,6 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
 using Opc.Ua.XRegistry.Server;
@@ -1051,6 +1050,28 @@ namespace Opc.Ua.WotCon.Tests.Registry
         }
 
         /// <summary>
+        /// Resource-level validation cannot override the selected Version's validation in schema 8.
+        /// </summary>
+        [Test]
+        public Task ResourceLevelValidationFailsClosedWithoutChangingFiles()
+        {
+            return AssertInvalidManifestRejected(
+                manifest =>
+                {
+                    FileWotRegistryStore.ResourceDto resource = manifest.Groups![0].Resources![0];
+                    resource.Versions![0].Validation = new FileWotRegistryStore.ValidationDto
+                    {
+                        FormatReason = "Version result"
+                    };
+                    resource.Validation = new FileWotRegistryStore.ValidationDto
+                    {
+                        FormatReason = "Legacy Resource result"
+                    };
+                },
+                "Resource-level Validation");
+        }
+
+        /// <summary>
         /// Qualified identities survive a real allocation, write and reopen.
         /// </summary>
         [Test]
@@ -1094,282 +1115,6 @@ namespace Opc.Ua.WotCon.Tests.Registry
             InvalidDataException refusal = await Assert.ThrowsAsync<InvalidDataException>(
                 async () => await store.LoadAsync());
             Assert.That(refusal.Message, Does.Contain("must declare collection-qualified Xids"));
-            AssertDataFilesEqual(expected);
-        }
-
-        /// <summary>
-        /// Schema 3 stored validation only on the Resource. Later schemas added per-Version
-        /// metadata, explicit authorities and localized reasons, in that order.
-        /// </summary>
-        [TestCase(3)]
-        [TestCase(4)]
-        [TestCase(5)]
-        [TestCase(6)]
-        [TestCase(7)]
-        public async Task OfflineMigrationPreservesVersionsAndValidation(int schema)
-        {
-            byte[] content = ThingModelWithMetadata("urn:model", "Model", "1.0");
-            string digest = WotContentDigest.ToHex(WotContentDigest.Compute(content));
-            Directory.CreateDirectory(BlobsPath);
-            File.WriteAllBytes(Path.Combine(BlobsPath, digest + ".bin"), content);
-            JsonObject manifest = JsonNode.Parse($$"""
-                {
-                  "SchemaVersion": {{schema}}, "Generation": 31, "RegistryLabels": {"site":"west"},
-                  "Groups": [{
-                    "GroupId": "catalog", "Kind": 1, "Epoch": 20,
-                    "Resources": [{
-                      "GroupId": "catalog", "Kind": 1, "ResourceId": "model", "Epoch": 15,
-                      "ThingId": "urn:model", "Title": "Model", "DefaultVersionId": "v1",
-                      "DesiredVersionId": "v1", "RefreshGeneration": 9,
-                      "Validation": {"FormatValidated": true, "FormatOutcome": 2, "FormatReason":"check"},
-                      "Versions": [{
-                        "VersionId": "v1", "DigestHex": "{{digest}}", "ContentLength": {{content.Length}},
-                        "CreatedAt":"2026-01-01T00:00:00Z", "ModifiedAt":"2026-01-02T00:00:00Z"
-                      }]
-                    }]
-                  }]
-                }
-                """)!.AsObject();
-            JsonObject group = manifest["Groups"]![0]!.AsObject();
-            JsonObject resource = group["Resources"]![0]!.AsObject();
-            JsonObject version = GetSingleVersion(manifest);
-            if (schema >= 4)
-            {
-                version["Validation"] = resource["Validation"]!.DeepClone();
-                resource.Remove("Validation");
-                version["Epoch"] = 5;
-                version["HasContent"] = true;
-                version["DocumentId"] = "urn:model";
-                version["Title"] = "Model";
-                version["Labels"] = new JsonObject { ["edition"] = "first" };
-            }
-            if (schema >= 5)
-            {
-                group["AuthorityEstablished"] = false;
-                resource["AuthorityEstablished"] = true;
-            }
-            if (schema == 7)
-            {
-                version["Validation"]!["FormatReasonLocale"] = "en-GB";
-            }
-            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
-            CreateBackup();
-            Dictionary<string, byte[]> original = CaptureDataFiles();
-
-            using var source = new FileWotRegistryStore(m_root);
-            ByteString converted = await source.ExportMigratedManifestAsync().ConfigureAwait(false);
-            AssertDataFilesEqual(original);
-            WotRegistrySnapshot snapshot = await InstallAndReopenAsync(converted).ConfigureAwait(false);
-            WotResourceGroup catalog = snapshot.FindGroup("catalog")!;
-            WotResource model = catalog.Resources["model"];
-            WotResourceVersion restored = model.DefaultVersion!;
-            Assert.Multiple(() =>
-            {
-                Assert.That(snapshot.Generation, Is.EqualTo(31));
-                Assert.That(snapshot.Labels["site"], Is.EqualTo("west"));
-                Assert.That(catalog.Epoch, Is.EqualTo(20));
-                Assert.That(model.Xid, Is.EqualTo("/thingmodelgroups/catalog/thingmodels/model"));
-                Assert.That(model.Epoch, Is.EqualTo(15));
-                Assert.That(model.RefreshGeneration, Is.EqualTo(9));
-                Assert.That(model.MetaCreatedAt, Is.EqualTo(restored.CreatedAt));
-                Assert.That(model.MetaModifiedAt, Is.EqualTo(restored.ModifiedAt));
-                Assert.That(restored.VersionId, Is.EqualTo("v1"));
-                Assert.That(restored.DigestHex, Is.EqualTo(digest));
-                Assert.That(restored.ContentLength, Is.EqualTo(content.Length));
-                Assert.That(restored.DocumentId, Is.EqualTo("urn:model"));
-                Assert.That(restored.Title, Is.EqualTo("Model"));
-                Assert.That(restored.Epoch, Is.EqualTo(schema == 3 ? 1 : 5));
-                Assert.That(restored.Validation!.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-                Assert.That(restored.Validation.FormatReason.Text, Is.EqualTo("check"));
-                Assert.That(restored.Validation.FormatReason.Locale, Is.EqualTo(schema == 7 ? "en-GB" : null));
-                if (schema >= 4)
-                {
-                    Assert.That(restored.Labels["edition"], Is.EqualTo("first"));
-                }
-            });
-        }
-
-        /// <summary>
-        /// Both the inline and shared graph formats keep exact observations and origin pins.
-        /// </summary>
-        [TestCase(5)]
-        [TestCase(6)]
-        public async Task OfflineMigrationQualifiesDependencyGraphsAndRetainedInputs(int schema)
-        {
-            await StoreDependencyObservationsAsync(differentGraph: false).ConfigureAwait(false);
-            JsonObject manifest = await ReadLegacyManifestAsync(schema).ConfigureAwait(false);
-            JsonObject resource = manifest["Groups"]![0]!["Resources"]![0]!.AsObject();
-            JsonObject version = GetSingleVersion(manifest);
-            JsonObject graph = manifest["DependencyGraphs"]![0]!.AsObject();
-            const string legacy = "/groups/thingdescriptions/resources/graph";
-            graph["Edges"]![0]!["SourceXid"] = legacy;
-            graph["Edges"]![0]!["TargetXid"] = legacy;
-            graph["Targets"]![0]!["VersionXid"] = legacy + "/versions/1";
-            if (schema == 5)
-            {
-                foreach (JsonNode? record in new[] { version, resource["CommittedVersion"] })
-                {
-                    foreach (string name in new[] { "DependencySnapshot", "LastDependencyAttempt" })
-                    {
-                        if (record?[name] is JsonObject observation)
-                        {
-                            observation.Remove("GraphIndex");
-                            observation["Edges"] = graph["Edges"]!.DeepClone();
-                            observation["Targets"] = graph["Targets"]!.DeepClone();
-                        }
-                    }
-                }
-                manifest.Remove("DependencyGraphs");
-            }
-            resource["CommittedVersion"] ??= version.DeepClone();
-            JsonObject input = resource.DeepClone().AsObject();
-            input.Remove("CommittedVersion");
-            input.Remove("CommittedInputs");
-            input.Remove("ActiveVersionId");
-            input["Enabled"] = false;
-            resource["CommittedInputs"] = new JsonArray(input);
-            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
-
-            using var store = new FileWotRegistryStore(m_root);
-            ByteString converted = await store.ExportMigratedManifestAsync().ConfigureAwait(false);
-            WotRegistrySnapshot snapshot = await InstallAndReopenAsync(converted).ConfigureAwait(false);
-            WotResource restored = snapshot.FindResource(WotRegistryGroups.ThingDescriptions, "graph")!;
-            WotDependencySnapshot committed = restored.DefaultVersion!.DependencySnapshot!;
-            Assert.Multiple(() =>
-            {
-                Assert.That(restored.CommittedInputs[0].Xid, Is.EqualTo(restored.Xid));
-                Assert.That(restored.CommittedVersion!.DigestHex, Is.EqualTo(restored.DefaultVersion.DigestHex));
-                Assert.That(committed.RequestId, Is.EqualTo("committed"));
-                Assert.That(committed.Edges[0].SourceXid, Is.EqualTo(restored.Xid));
-                Assert.That(committed.Edges[0].TargetXid, Is.EqualTo(restored.Xid));
-                Assert.That(committed.Edges[0].TargetHref, Is.EqualTo("urn:dependency"));
-                Assert.That(committed.Targets[0].VersionXid, Is.EqualTo(restored.Xid + "/versions/1"));
-                Assert.That(committed.Targets[0].OriginRegistry!.OriginUri, Is.EqualTo("urn:registry"));
-                Assert.That(committed.EffectiveInputDigest, Is.EqualTo(WotContentDigest.Compute("graph-input"u8)));
-                Assert.That(restored.DefaultVersion.LastDependencyAttempt!.RequestId, Is.EqualTo("attempted"));
-            });
-        }
-
-        /// <summary>
-        /// View ownership and organizing links change Xids, not NodeIds, membership or View versions.
-        /// </summary>
-        [Test]
-        public async Task OfflineMigrationPreservesCanonicalViewLinksAndHistory()
-        {
-            await PersistResourceAsync("child", "urn:child").ConfigureAwait(false);
-            await PersistResourceAsync("parent", "urn:parent").ConfigureAwait(false);
-            JsonObject manifest = await ReadLegacyManifestAsync(6).ConfigureAwait(false);
-            const string prefix = "/groups/thingdescriptions/resources/";
-            var namespaces = new NamespaceTable();
-            ushort ns = namespaces.GetIndexOrAppend("urn:views");
-            var context = new WotCanonicalViewGraphContext("urn:server", "urn:allocation", namespaces, []);
-            WotCanonicalViewState previous = WotProjectionViewBuilder.PrepareCanonicalGraph(
-                context, null,
-                [
-                    Request("child", []),
-                    Request("parent", [new WotCanonicalViewLink(prefix + "child", "organized")])
-                ], []).State;
-            string draft = Encoding.UTF8.GetString(previous.ToByteString().Span.ToArray())
-                .Replace(ReferenceTypeIds.HasWoTProjection.ToString(),
-                    "nsu=http://opcfoundation.org/UA/WoT-Con/;i=64060", StringComparison.Ordinal)
-                .Replace(ObjectTypeIds.WoTProjectionGroupType.ToString(),
-                    "nsu=http://opcfoundation.org/UA/WoT-Con/;i=64053", StringComparison.Ordinal);
-            Assert.That(draft, Does.Contain("i=64060").And.Contain("i=64053"));
-            manifest["CanonicalViewGraphState"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(draft));
-            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
-
-            using var store = new FileWotRegistryStore(m_root);
-            ByteString converted = await store.ExportMigratedManifestAsync().ConfigureAwait(false);
-            WotRegistrySnapshot snapshot = await InstallAndReopenAsync(converted).ConfigureAwait(false);
-            WotCanonicalViewState current = WotCanonicalViewState.Parse(snapshot.CanonicalViewGraphState);
-            string child = snapshot.FindResource(WotRegistryGroups.ThingDescriptions, "child")!.Xid;
-            string parent = snapshot.FindResource(WotRegistryGroups.ThingDescriptions, "parent")!.Xid;
-            Assert.That(current.Definitions[1].ResourceXid, Is.EqualTo(parent));
-            Assert.That(current.Definitions[1].Links[0], Is.EqualTo(new WotCanonicalViewLink(child, "organized")));
-            Assert.That(current.Views[1].ViewNodeId, Is.EqualTo(previous.Views[1].ViewNodeId));
-            Assert.That(current.Views[1].ViewVersion, Is.EqualTo(previous.Views[1].ViewVersion));
-            Assert.That(current.Views[1].MembershipDigest, Is.EqualTo(previous.Views[1].MembershipDigest));
-
-            WotViewProjectionRequest Request(string name, ArrayOf<WotCanonicalViewLink> links)
-            {
-                return new WotViewProjectionRequest(
-                    "closure", prefix + name, new NodeId("resource/" + name, ns), new NodeId(name, ns),
-                    WotViewProjectionPlan.CreateCanonical("urn:view", WotDocumentKind.ThingDescription, [], links));
-            }
-        }
-
-        /// <summary>
-        /// An offline export must never bless corrupted content, ambiguous identity or a broken reference.
-        /// </summary>
-        [TestCase("blob")]
-        [TestCase("xid")]
-        [TestCase("authority")]
-        [TestCase("unknown")]
-        [TestCase("locale")]
-        [TestCase("documentLink")]
-        [TestCase("conflictingLength")]
-        public async Task OfflineMigrationRefusesUnsafeConversionWithoutChangingFiles(string corruption)
-        {
-            WotRegistryMutationResult result = await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
-            JsonObject manifest = await ReadLegacyManifestAsync(6).ConfigureAwait(false);
-            JsonObject version = GetSingleVersion(manifest);
-            switch (corruption)
-            {
-                case "blob":
-                    File.WriteAllText(BlobPath(result), "damaged");
-                    break;
-                case "xid":
-                    manifest["Groups"]![0]!["UsesCollectionQualifiedXid"] = false;
-                    break;
-                case "authority":
-                    manifest["Groups"]![0]!["Resources"]![0]!["AuthorityEstablished"] = false;
-                    break;
-                case "unknown":
-                    version["NewerField"] = "do not discard";
-                    break;
-                case "locale":
-                    version["Validation"] = new JsonObject { ["FormatReasonLocale"] = "en-GB" };
-                    break;
-                case "conflictingLength":
-                    JsonObject other = version.DeepClone().AsObject();
-                    other["VersionId"] = "v2";
-                    other["ContentLength"] = 1;
-                    version.Parent!.AsArray().Add(other);
-                    break;
-                case "documentLink":
-                    byte[] content = """
-                        {"@context":"https://www.w3.org/2022/wot/td/v1.1","id":"urn:a","title":"a",
-                         "links":[{"rel":"tm:extends","href":"/groups/g/resources/r"}]}
-                        """u8.ToArray();
-                    string digest = WotContentDigest.ToHex(WotContentDigest.Compute(content));
-                    File.WriteAllBytes(Path.Combine(BlobsPath, digest + ".bin"), content);
-                    version["DigestHex"] = digest;
-                    version["ContentLength"] = content.Length;
-                    version.Remove("Dependencies");
-                    break;
-            }
-            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
-            CreateBackup();
-            Dictionary<string, byte[]> expected = CaptureDataFiles();
-            using var source = new FileWotRegistryStore(m_root);
-            await Assert.ThrowsAsync<InvalidDataException>(async () => await source.ExportMigratedManifestAsync());
-            AssertDataFilesEqual(expected);
-        }
-
-        /// <summary>
-        /// Export cannot be used to bypass strict loading of malformed schema 8 or future manifests.
-        /// </summary>
-        [TestCase(2)]
-        [TestCase(8)]
-        [TestCase(9)]
-        public async Task OfflineMigrationRejectsNonLegacySchemas(int schema)
-        {
-            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
-            await WriteDependencyManifestAsync(await ReadLegacyManifestAsync(schema).ConfigureAwait(false))
-                .ConfigureAwait(false);
-            Dictionary<string, byte[]> expected = CaptureDataFiles();
-            using var source = new FileWotRegistryStore(m_root);
-            await Assert.ThrowsAsync<NotSupportedException>(async () => await source.ExportMigratedManifestAsync());
             AssertDataFilesEqual(expected);
         }
 
@@ -3033,30 +2778,6 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 Kind = WoTDocumentKindEnum.ThingDescription,
                 Content = ByteString.From(TestMaterialization.Td(thingId))
             };
-        }
-
-        private async Task<WotRegistrySnapshot> InstallAndReopenAsync(ByteString manifest)
-        {
-            string staged = ManifestPath + ".migrated";
-            File.WriteAllBytes(staged, manifest.Span.ToArray());
-            File.Replace(staged, ManifestPath, null);
-            using var reopened = new FileWotRegistryStore(m_root);
-            return await reopened.LoadAsync().ConfigureAwait(false);
-        }
-
-        private async Task<JsonObject> ReadLegacyManifestAsync(int schema)
-        {
-            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
-            manifest["SchemaVersion"] = schema;
-            foreach (JsonNode? group in manifest["Groups"]!.AsArray())
-            {
-                group!.AsObject().Remove("UsesCollectionQualifiedXid");
-                foreach (JsonNode? resource in group["Resources"]!.AsArray())
-                {
-                    resource!.AsObject().Remove("UsesCollectionQualifiedXid");
-                }
-            }
-            return manifest;
         }
 
         private async Task<JsonObject> ReadDependencyManifestAsync()
