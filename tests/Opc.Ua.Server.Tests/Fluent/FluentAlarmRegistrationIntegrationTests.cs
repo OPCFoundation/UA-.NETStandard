@@ -392,7 +392,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
         private static Harness CreateHarness()
         {
-            var server = new Mock<IServerInternal>();
+            var server = new Mock<IServerInternal>().WithServerDefaults();
             var logger = new Mock<ILogger>();
             var masterNodeManager = new Mock<IMasterNodeManager>();
             var namespaceMetadata = new Mock<INamespaceMetadataService>();

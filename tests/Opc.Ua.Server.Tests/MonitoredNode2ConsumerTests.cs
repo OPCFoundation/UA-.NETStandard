@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Tests
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             // An unknown session, such as a mock, gets no values.
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -163,7 +163,7 @@ namespace Opc.Ua.Server.Tests
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
             var monitoredNode = new MonitoredNode2(
-                nodeManager.Object, new Mock<IServerInternal>().Object, manager.Input);
+                nodeManager.Object, new Mock<IServerInternal>().WithServerDefaults().Object, manager.Input);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -233,7 +233,7 @@ namespace Opc.Ua.Server.Tests
             node.AddValueObserver(observer);
             Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
             item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(item.Object);
@@ -284,7 +284,7 @@ namespace Opc.Ua.Server.Tests
                 .Callback(() => thrown++)
                 .Throws(new InvalidOperationException("item"));
             Mock<ISampledDataChangeMonitoredItem> other = CreateItem(2);
-            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().WithServerDefaults().Object, node);
             try
             {
                 monitoredNode.Add(failing.Object);

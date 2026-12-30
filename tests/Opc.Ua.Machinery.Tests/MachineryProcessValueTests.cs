@@ -14,6 +14,7 @@ using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Tests;
 using PadimBrowseNames = Opc.Ua.PADIM.BrowseNames;
 
 namespace Opc.Ua.Machinery.Tests
@@ -446,7 +447,7 @@ namespace Opc.Ua.Machinery.Tests
             item.Setup(m => m.Id).Returns(1);
             item.Setup(m => m.AttributeId).Returns(Attributes.Value);
             await using var monitoredNode = new MonitoredNode2(
-                nodeManager.Object, new Mock<IServerInternal>().Object, handle.Signal);
+                nodeManager.Object, new Mock<IServerInternal>().WithServerDefaults().Object, handle.Signal);
             monitoredNode.Add(item.Object);
 
             await handle.SetValueAsync(70.0);

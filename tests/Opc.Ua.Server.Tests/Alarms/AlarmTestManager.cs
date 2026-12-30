@@ -177,7 +177,7 @@ namespace Opc.Ua.Server.Tests.Alarms
             server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
             server.SetupGet(s => s.Telemetry).Returns(telemetry.Object);
             server.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(telemetry.Object));
-            server.As<ITimeProviderProvider>().SetupGet(s => s.TimeProvider).Returns(clock);
+            server.WithServerDefaults(clock);
             server.SetupGet(s => s.DefaultSystemContext).Returns(() => new ServerSystemContext(server.Object));
             return server.Object;
         }

@@ -435,9 +435,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         private static void UseTimeProvider(INodeManagerBuilder builder, ConditionState alarm)
         {
-            if (((builder.Context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider is { } clock)
+            if (builder.Context is ServerSystemContext context)
             {
-                alarm.UseTimeProvider(clock);
+                alarm.UseTimeProvider(context.Server.TimeProvider);
             }
         }
 
