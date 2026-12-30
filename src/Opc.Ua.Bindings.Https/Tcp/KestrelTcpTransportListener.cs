@@ -436,7 +436,8 @@ namespace Opc.Ua.Bindings
             {
                 try
                 {
-                    if (Channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                    if (Channel.TryCloseForCertificateRotation(
+                            oldThumbprint, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
@@ -826,7 +827,7 @@ namespace Opc.Ua.Bindings
                 this,
                 m_bufferManager!,
                 m_quotas!,
-                m_serverCertificates!,
+                CurrentCertificateRegistry.Create(() => m_serverCertificates!),
                 m_descriptions!,
                 Telemetry);
         }
@@ -1115,7 +1116,7 @@ namespace Opc.Ua.Bindings
         private ChannelQuotas? m_quotas;
         private BufferManager? m_bufferManager;
         private readonly IBufferManagerFactory m_bufferManagerFactory;
-        private ICertificateRegistry? m_serverCertificates;
+        private volatile ICertificateRegistry? m_serverCertificates;
         private ITransportListenerCallback? m_callback;
         private ConcurrentDictionary<uint, (TcpListenerChannel Channel, TaskCompletionSource<bool> Done)>? m_channels;
         private int m_nextChannelId;

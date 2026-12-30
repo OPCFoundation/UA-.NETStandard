@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
+using Opc.Ua.Security.Certificates;
 
 namespace Opc.Ua.Bindings
 {
@@ -249,6 +250,32 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Test helper: whether the shared host of the listener serves the TLS certificate with
+        /// the given thumbprint. A rotation decides this in <see cref="RotateCertificateAsync"/>.
+        /// </summary>
+        internal async ValueTask<bool> IsServingCertificateAsync(
+            SharedHostKey key,
+            HttpsTransportListener listener,
+            string serverCertificateThumbprint,
+            CancellationToken ct = default)
+        {
+            await m_lock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                return m_hosts.TryGetValue(key, out SharedKestrelHost? host) &&
+                    host.ContainsListener(listener) &&
+                    string.Equals(
+                        host.ServerCertificateThumbprint,
+                        serverCertificateThumbprint,
+                        StringComparison.OrdinalIgnoreCase);
+            }
+            finally
+            {
+                m_lock.Release();
+            }
+        }
+
+        /// <summary>
         /// Moves the shared host for <paramref name="key"/> to a new TLS
         /// certificate (Part 12 certificate rotation). The TLS certificate is
         /// a property of the whole <c>(host, port)</c>, so the host is rebuilt
@@ -256,30 +283,43 @@ namespace Opc.Ua.Bindings
         /// every listener registered on the old host is moved to the new one.
         /// Leases stay valid: they are keyed by <c>(key, listener)</c>.
         /// </summary>
+        /// <remarks>
+        /// The callbacks run while no other listener can rotate the host. A listener
+        /// therefore never closes connections because of a certificate that another
+        /// listener has replaced in the meantime.
+        /// </remarks>
         /// <param name="key">The <c>(host, port)</c> of the shared host.</param>
         /// <param name="listener">The rotating listener.</param>
+        /// <param name="getCurrentThumbprint">
+        /// Returns the thumbprint of the certificate the host has to serve.
+        /// </param>
+        /// <param name="prepare">
+        /// Called only when the host serves another certificate, before the host stops:
+        /// closes the connections of the listener, prepares the new certificate and
+        /// returns its thumbprint.
+        /// </param>
         /// <param name="hostFactory">Builds the host with the new certificate.</param>
-        /// <param name="serverCertificateThumbprint">Thumbprint of the new certificate.</param>
         /// <param name="rollbackFactory">
-        /// Optional factory that builds the host with the previous
-        /// certificate. When the new host fails to start, a host is restarted
+        /// Optional factory that builds the host with the certificate the host served
+        /// until now. When the new host fails to start, a host is restarted
         /// with it for the same listeners before the error is rethrown.
         /// </param>
         /// <param name="ct">Cancellation token.</param>
         /// <returns>
-        /// <c>false</c> when <paramref name="listener"/> is not registered on a
-        /// shared host for <paramref name="key"/>; the caller then restarts on
-        /// its own.
+        /// <see cref="SharedHostRotation.NotShared"/> when <paramref name="listener"/> is
+        /// not registered on a shared host for <paramref name="key"/>; the caller then
+        /// restarts on its own.
         /// </returns>
         /// <exception cref="ArgumentNullException">
         /// <paramref name="hostFactory"/> compares equal to <see langword="null"/>.
         /// </exception>
-        internal async ValueTask<bool> RotateCertificateAsync(
+        internal async ValueTask<SharedHostRotation> RotateCertificateAsync(
             SharedHostKey key,
             HttpsTransportListener listener,
+            Func<string?> getCurrentThumbprint,
+            Func<string> prepare,
             Func<SharedHostAccessor, IHost> hostFactory,
-            string serverCertificateThumbprint,
-            Func<SharedHostAccessor, IHost>? rollbackFactory = null,
+            Func<SharedHostAccessor, Certificate, IHost>? rollbackFactory = null,
             CancellationToken ct = default)
         {
             if (hostFactory == null)
@@ -293,16 +333,22 @@ namespace Opc.Ua.Bindings
                 if (!m_hosts.TryGetValue(key, out SharedKestrelHost? oldHost) ||
                     !oldHost.ContainsListener(listener))
                 {
-                    return false;
+                    return SharedHostRotation.NotShared;
                 }
                 if (string.Equals(
                     oldHost.ServerCertificateThumbprint,
-                    serverCertificateThumbprint,
+                    getCurrentThumbprint(),
                     StringComparison.OrdinalIgnoreCase))
                 {
-                    // Another listener of this host already rotated it.
-                    return true;
+                    // Not changed, or another listener of this host rotated it already.
+                    return SharedHostRotation.Unchanged;
                 }
+
+                string serverCertificateThumbprint = prepare();
+
+                // The certificate a rollback restores. Taken from the host: after a
+                // failed rotation the listener has pinned the one that did not start.
+                using Certificate? servedCertificate = oldHost.ServerCertificate?.AddRef();
 
                 // Stop the old host first: the new one binds the same port. A
                 // TLS restart also forces every client to renegotiate (Part 12
@@ -326,7 +372,7 @@ namespace Opc.Ua.Bindings
                 {
                     await StartHostAsync(newHost, accessor, hostFactory, ct).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (rollbackFactory != null)
+                catch (Exception ex) when (rollbackFactory != null && servedCertificate != null)
                 {
                     // Keep the listeners served: restart a host with the
                     // previous certificate, then surface the rotation error.
@@ -342,8 +388,11 @@ namespace Opc.Ua.Bindings
                     }
                     try
                     {
-                        await StartHostAsync(restoredHost, restoredAccessor, rollbackFactory, CancellationToken.None)
-                            .ConfigureAwait(false);
+                        await StartHostAsync(
+                            restoredHost,
+                            restoredAccessor,
+                            restored => rollbackFactory(restored, servedCertificate),
+                            CancellationToken.None).ConfigureAwait(false);
                     }
                     catch (Exception rollbackError)
                     {
@@ -357,7 +406,7 @@ namespace Opc.Ua.Bindings
                     throw;
                 }
                 m_hosts[key] = newHost;
-                return true;
+                return SharedHostRotation.Rotated;
             }
             finally
             {
@@ -466,6 +515,27 @@ namespace Opc.Ua.Bindings
                 m_lock.Release();
             }
         }
+    }
+
+    /// <summary>
+    /// What a certificate rotation did with the shared host of a listener.
+    /// </summary>
+    internal enum SharedHostRotation
+    {
+        /// <summary>
+        /// The listener is not registered on a shared host.
+        /// </summary>
+        NotShared,
+
+        /// <summary>
+        /// The host serves the current certificate already.
+        /// </summary>
+        Unchanged,
+
+        /// <summary>
+        /// The host was rebuilt with the current certificate.
+        /// </summary>
+        Rotated
     }
 
     /// <summary>
@@ -661,11 +731,20 @@ namespace Opc.Ua.Bindings
         /// as long as the host and not as long as the listener that built it.
         /// Disposed when the host stops.
         /// </summary>
-        internal void OwnCertificate(IDisposable certificate)
+        /// <param name="certificate">The certificate handed to Kestrel.</param>
+        /// <param name="serverCertificate">
+        /// The same certificate as <see cref="ServerCertificate"/>. The host keeps its own handle.
+        /// </param>
+        internal void OwnCertificate(IDisposable certificate, Certificate? serverCertificate = null)
         {
-            IDisposable? previous = Interlocked.Exchange(ref m_ownedCertificate, certificate);
-            previous?.Dispose();
+            Interlocked.Exchange(ref m_ownedCertificate, certificate)?.Dispose();
+            Interlocked.Exchange(ref m_serverCertificate, serverCertificate?.AddRef())?.Dispose();
         }
+
+        /// <summary>
+        /// The TLS certificate the host serves, owned by the host until it stops.
+        /// </summary>
+        internal Certificate? ServerCertificate => m_serverCertificate;
 
         /// <summary>
         /// Returns the request pipeline of <paramref name="listener"/>,
@@ -727,6 +806,7 @@ namespace Opc.Ua.Bindings
                 m_host = null;
             }
             Interlocked.Exchange(ref m_ownedCertificate, null)?.Dispose();
+            Interlocked.Exchange(ref m_serverCertificate, null)?.Dispose();
         }
 
         private void RebuildRouteOrder()
@@ -774,6 +854,7 @@ namespace Opc.Ua.Bindings
 
         private IHost? m_host;
         private IDisposable? m_ownedCertificate;
+        private Certificate? m_serverCertificate;
         private readonly Lock m_lock = new();
 
         private readonly Dictionary<string, HttpsTransportListener> m_listeners =

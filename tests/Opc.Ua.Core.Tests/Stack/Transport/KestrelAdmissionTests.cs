@@ -1187,7 +1187,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// <summary>
         /// Owns cancellation completion so disposal cannot race queued abort callbacks.
         /// </summary>
-        private sealed class TestConnectionContext : DefaultConnectionContext
+        internal sealed class TestConnectionContext : DefaultConnectionContext
         {
             public TestConnectionContext()
             {

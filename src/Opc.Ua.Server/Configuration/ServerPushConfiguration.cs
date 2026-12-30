@@ -934,6 +934,7 @@ namespace Opc.Ua.Server
             {
                 // Already disposed; nothing to cancel.
             }
+            ApplyChanges.ReleaseDeferredWork();
         }
 
         /// <summary>
