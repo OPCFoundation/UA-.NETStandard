@@ -328,7 +328,7 @@ namespace Opc.Ua.Server.Tests.Alarms
                 states.Add(current);
                 return High with { State = current };
             });
-            Assert.That(states, Is.EqualTo(new[] { state }));
+            Assert.That(states, Is.EqualTo([state]));
             Assert.That(manager.Events, Is.Empty, "the state is unchanged");
 
             await reporter.ApplyAsync(Normal);
@@ -432,7 +432,7 @@ namespace Opc.Ua.Server.Tests.Alarms
             await reporter.ApplyAsync(Normal);
 
             Assert.That(
-                manager.Events.Select(e => e.EventId), Is.EqualTo(new[] { failed, alarm.EventId.Value }));
+                manager.Events.Select(e => e.EventId), Is.EqualTo([failed, alarm.EventId.Value]));
         }
 
         [Test]
@@ -490,7 +490,7 @@ namespace Opc.Ua.Server.Tests.Alarms
                 return state == LimitAlarmStates.Inactive ? Normal : High;
             });
 
-            Assert.That(evaluated, Is.EqualTo(new[] { LimitAlarmStates.High, LimitAlarmStates.Inactive }));
+            Assert.That(evaluated, Is.EqualTo([LimitAlarmStates.High, LimitAlarmStates.Inactive]));
             Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
         }
 
@@ -639,7 +639,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task EventIdOfABranchIsKeptUntilTheBranchEndsAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             await reporter.ApplyAsync(High);
             ByteString active = alarm.EventId!.Value;
             await reporter.ApplyAsync(HighHigh);
@@ -675,7 +675,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task EventDeliveredAfterItsStateBecameABranchAcknowledgesTheBranchAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
             Task delivery = reporter.ApplyAsync(High).AsTask();
@@ -699,7 +699,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task AcknowledgementDuringATransitionBelongsToTheBranchAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             await reporter.ApplyAsync(High);
             ByteString active = alarm.EventId!.Value;
             StatusCode result = default;
@@ -744,7 +744,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task QueuedEventsKeepTheirEventIdsWhenTheirStateBecomesABranchAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
             Task delivery = reporter.ApplyAsync(High).AsTask();
@@ -855,7 +855,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task CommentBelongsToTheStateThatBecameABranchAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             await reporter.ApplyAsync(High);
             alarm.OnAddComment = (_, _, _, _) =>
             {
@@ -874,7 +874,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task CommentsOfABranchDoNotFillTheQueueAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             await reporter.ApplyAsync(High);
             ByteString active = alarm.EventId!.Value;
             await reporter.ApplyAsync(HighHigh);
@@ -1298,7 +1298,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task SlowSinkGetsALimitedNumberOfEventsAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await using AlarmConditionReporter reporter = CreateBranchingReporter(manager, alarm);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
             Task delivery = reporter.ApplyAsync(High).AsTask();

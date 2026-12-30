@@ -121,9 +121,12 @@ namespace Opc.Ua.Server.Alarms
                 {
                     continue;
                 }
-                if (double.IsNaN(value) || double.IsInfinity(value) || double.IsNaN(release) ||
+                if (double.IsNaN(value) ||
+                    double.IsInfinity(value) ||
+                    double.IsNaN(release) ||
                     double.IsInfinity(release) ||
-                    Math.Min(value, release) <= previous || value <= previousRelease)
+                    Math.Min(value, release) <= previous ||
+                    value <= previousRelease)
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadConfigurationError,
@@ -140,7 +143,6 @@ namespace Opc.Ua.Server.Alarms
                     StatusCodes.BadConfigurationError, "Alarm '{0}' has no limit.", alarm.BrowseName);
             }
         }
-
 
         private static bool IsAbove(
             double value, PropertyState<double>? limit, PropertyState<double>? deadband, bool held, bool activeAtLimit)
