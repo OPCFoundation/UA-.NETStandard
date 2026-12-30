@@ -128,7 +128,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         /// Identifies the only supported interpretation of the exact document shape.
         /// </summary>
         internal static Edition BindingEdition { get; } = new(
-            "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+            "c20a51ec2cac97f71e7024294e335587203e193f",
             "7c84d94d49b3fad11312734158e63504dab38e4f",
             "6ac67d40c38e63621d32f29c9f1a0d69c2d583da");
 

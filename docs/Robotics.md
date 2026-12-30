@@ -1493,9 +1493,11 @@ space for mission steps and their possible automatic retries before committing a
 horizon update. It releases unused reservations when the mission ends. Arrange for an authorized
 client to retire old results; the host never evicts them under pressure. If it cannot allocate
 the necessary slots, this implementation reports a `Bad_ResourceUnavailable` operation error
-before creating an invocation. This is a local resource limit, **not** a draft-defined Robot
-Intent refusal or a use of `QueueFull`. The draft does not specify an interoperable admission
-outcome for exhausted result storage.
+before creating an invocation. This is a local resource limit, not `QueueFull`. The
+[target model](../tests/Conformance/sources.json) defines controller-wide `MaxInvocationSlots`
+and `AvailableInvocationSlots`, and a `ResultCapacityExceeded` refusal for admission and
+mission updates. The compiled model lacks these declarations. The local limits do not
+implement that wire contract.
 
 ### Pose maths
 

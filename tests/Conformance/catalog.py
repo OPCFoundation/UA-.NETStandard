@@ -17,7 +17,7 @@ LICENSE = {
     "SPDX-FileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
     "SPDX-License-Identifier": "MIT",
 }
-CASE = re.compile(r"(?:CTT-[A-Za-z0-9*-]+-\d{2,3}|CIT-VIS-RobotIntent-\d{2}|XREG-CTT-\d{3})")
+CASE = re.compile(r"(?:CTT-[A-Za-z0-9*-]+-\d{2,3}|CIT-VIS-[A-Za-z0-9-]+-\d{2}|XREG-CTT-\d{3})")
 
 
 def require(ok, reason):

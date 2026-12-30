@@ -293,7 +293,7 @@ Variable's complete `Value` to a selected Part 14 JSON-Minimal writer. It retain
 the native field GUID and type, typed publisher, writer and metadata versions.
 The single-Double processing-document check verifies exact URI and SHA-256 pins
 for the Descriptor, resolved TD, payload schema and projected source in the
-Binding archive `0a3a53ac` and its WoT `7c84d94` / CloudEvents `6ac67d40`
+Binding archive `c20a51ec` and its WoT `7c84d94` / CloudEvents `6ac67d40`
 dependencies. The WoT dependency is the revision named by the Binding, not
 the standalone WoT catalogue revision. The check correlates the form,
 writer and source field and checks the preserved live Double Scene annotations.

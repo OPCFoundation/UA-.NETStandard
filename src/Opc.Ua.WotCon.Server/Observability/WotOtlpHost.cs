@@ -83,7 +83,8 @@ namespace Opc.Ua.WotCon.Server.Observability
                 !Permits(binding, m_endpoints) ||
                 m_policy.Authorize(publication, binding) is not IWotCredentialProvider credentials)
             {
-                throw new UnauthorizedAccessException("The export is not approved for this publication.");
+                throw new UnauthorizedAccessException(
+                    $"Receiver '{binding.Receiver.Name}' is not approved for this publication.");
             }
             lock (m_gate)
             {

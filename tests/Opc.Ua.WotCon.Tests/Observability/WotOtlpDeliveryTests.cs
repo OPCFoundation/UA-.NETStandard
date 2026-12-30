@@ -62,10 +62,11 @@ namespace Opc.Ua.WotCon.Tests.Observability
             Assert.That(call.Bearer, Is.True);
             WotCredentialReference reference = fixture.Reference!;
             Assert.That(reference.Endpoint, Is.EqualTo(call.Path.AbsoluteUri));
-            Assert.That(reference.SchemeName, Is.EqualTo("q:p:outbound"));
+            Assert.That(reference.SchemeName, Is.EqualTo("outbound"));
+            Assert.That(reference.BindingUri, Is.EqualTo("http://opcfoundation.org/UA/WoT-Observability/OtlpHttp"));
             Assert.That(call.Points, Is.EqualTo(["1", "2"]));
             Assert.That(call.Body, Does.Contain("org.opcfoundation.wot.observability"));
-            Assert.That(call.Body, Does.Contain("opcua.subject"));
+            Assert.That(call.Body, Does.Contain("org.opcfoundation.wot.subject"));
             Assert.That(route.Inspect().WaitingBytes, Is.Zero);
         }
 
@@ -93,7 +94,7 @@ namespace Opc.Ua.WotCon.Tests.Observability
         [Test]
         public async Task RequiresOwnerSchemePublicationAndPinnedApprovedTarget()
         {
-            Assert.That(() => Binding(owner: "q:s:source:outbound"), Throws.TypeOf<FormatException>());
+            Assert.That(() => Binding(extras: ""","o:security":["outbound"]"""), Throws.TypeOf<FormatException>());
             Assert.That(() => Binding(signals: "\"metrics\",\"logs\""), Throws.TypeOf<FormatException>());
             var fixture = new Fixture();
             await using WotOtlpHost host = await fixture.StartAsync();
@@ -495,10 +496,14 @@ namespace Opc.Ua.WotCon.Tests.Observability
             await using WotOtlpHost host = await fixture.StartAsync();
             WotOtlpDelivery route = host.Activate(fixture.Owner,
                 Binding(useBase: true, signals: "\"logs\",\"traces\""));
-            using var log = JsonDocument.Parse("""{"timeUnixNano":"10","body":{"stringValue":"event"}}""");
+            using var log = JsonDocument.Parse("""
+                {"timeUnixNano":"10","body":{"stringValue":"event"},"attributes":[
+                  {"key":"org.opcfoundation.wot.source","value":{"stringValue":"urn:asset#/events/change"}}]}
+                """);
             using var span = JsonDocument.Parse("""
                 {"traceId":"01010101010101010101010101010101","spanId":"0202020202020202",
-                 "name":"operation","startTimeUnixNano":"20","endTimeUnixNano":"30"}
+                 "name":"operation","startTimeUnixNano":"20","endTimeUnixNano":"30","attributes":[
+                  {"key":"org.opcfoundation.wot.source","value":{"stringValue":"urn:asset#/actions/run"}}]}
                 """);
             JsonElement resource = Point(1).Resource;
             route.TryEnqueue(new WotOtlpRecord("event", WotOtlpSignal.Logs, resource, log.RootElement));
@@ -578,33 +583,107 @@ namespace Opc.Ua.WotCon.Tests.Observability
             Assert.That(fixture.Calls.Single().Points, Is.EqualTo(["2"]));
         }
 
+        [Test]
+        [Category("CTT-WOTOB-DELIVERY-002")]
+        public async Task ReceiverNameSelectsExactlyOneApprovedConfiguration()
+        {
+            var fixture = new Fixture { ApprovedOwnerOnly = true };
+            await using WotOtlpHost host = await fixture.StartAsync();
+            var receiver = new WotOtlpReceiver("local", "r1", "https://a.example/path", false, "receiver-auth",
+                [new KeyValuePair<string, string>("X-Plant", "test")]);
+            var different = new WotOtlpReceiver("Local", "r1", "https://b.example", false, "other");
+            Assert.That(() => Binding(receivers: [different]),
+                Throws.TypeOf<FormatException>().With.Message.Contains("local"));
+            Assert.That(() => Binding(receivers: [receiver, receiver]),
+                Throws.TypeOf<FormatException>().With.Message.Contains("local"));
+            Assert.That(() => Binding(extras: ""","o:endpoint":"https://b.example" """),
+                Throws.TypeOf<FormatException>());
+            WotOtlpBinding binding = Binding(receivers: [different, receiver]);
+            Assert.That(binding.Receiver, Is.SameAs(receiver));
+            Assert.That(() => host.Activate(fixture.OtherOwner, binding),
+                Throws.TypeOf<UnauthorizedAccessException>().With.Message.Contains("local"));
+            Assert.That(fixture.Lookups, Is.Zero);
+            Assert.That(fixture.Calls, Is.Empty);
+            WotOtlpDelivery route = host.Activate(fixture.Owner, binding);
+            Assert.That(route.TryEnqueue(Point(1)), Is.True);
+            await fixture.Clock.FireAsync(1000);
+            await UntilAsync(() => route.Inspect().Accepted == 1);
+            Assert.That(fixture.Calls.Single().Path.AbsoluteUri, Is.EqualTo("https://a.example/path"));
+            Assert.That(fixture.Calls.Single().Plant, Is.EqualTo("test"));
+            Assert.That(fixture.Reference!.SchemeName, Is.EqualTo("receiver-auth"));
+            fixture.ApprovedRevision = "r2";
+            Assert.That(route.TryEnqueue(Point(2)), Is.False);
+            Assert.That(fixture.Lookups, Is.EqualTo(1));
+        }
+
+        [Test]
+        [Category("CTT-WOTOB-DELIVERY-002")]
+        public void AdditionalHeadersCannotSupplyCredentialsOrChangeAuthority()
+        {
+            foreach (string header in new[] { "Authorization", "proxy-AUTHORIZATION", "COokie", "Host" })
+            {
+                Assert.That(() => new WotOtlpReceiver("local", "r1", "https://a.example", true, "ref",
+                    [new KeyValuePair<string, string>(header, "invalid")]), Throws.TypeOf<FormatException>(), header);
+            }
+        }
+
+        [Test]
+        [Category("CTT-WOTOB-SUBJECT-001")]
+        public void MetricPointMustMatchTheResourceSubjectAndIdentifyItsSource()
+        {
+            WotOtlpRecord valid = Point(1);
+            string original = valid.Resource.GetRawText();
+            foreach (string key in new[] { "service.name", "service.instance.id", "org.opcfoundation.wot.subject" })
+            {
+                using var missing = JsonDocument.Parse(original.Replace(key, "missing", StringComparison.Ordinal));
+                Assert.That(() => new WotOtlpRecord("value", valid.Signal, missing.RootElement, valid.Item),
+                    Throws.ArgumentException, key);
+            }
+            foreach (string invalid in new[]
+            {
+                original.Replace("service.name", "service.instance.id", StringComparison.Ordinal),
+                original.Replace("urn:asset", "urn:other", StringComparison.Ordinal)
+            })
+            {
+                using var resource = JsonDocument.Parse(invalid);
+                Assert.That(() => new WotOtlpRecord("value", valid.Signal, resource.RootElement, valid.Item),
+                    Throws.ArgumentException);
+            }
+            using var noPointer = JsonDocument.Parse(valid.Item.GetRawText()
+                .Replace("#/properties/p", string.Empty, StringComparison.Ordinal));
+            Assert.That(() => new WotOtlpRecord("value", valid.Signal, valid.Resource, noPointer.RootElement),
+                Throws.ArgumentException.With.Message.Contains("affordance pointer"));
+        }
+
         private static WotOtlpBinding Binding(
             string address = "https://a.example/site",
             bool useBase = false,
             string name = "A",
             string extras = "",
-            string owner = "q:p:outbound",
+            ArrayOf<WotOtlpReceiver> receivers = default,
             string signals = "\"metrics\"",
             string mode = "\"o:mode\":\"delivery\",",
             string extraExport = "",
             string kind = "\"Thing\"",
             string scenario = "http://opcfoundation.org/UA/WoT-Observability/Export")
         {
-            string key = useBase ? "base" : "endpoint";
+            if (receivers.IsNull)
+            {
+                receivers = [new WotOtlpReceiver("local", "r1", address, useBase, "outbound")];
+            }
             string json = $$$"""
                 {
                   "@context":{"o":"http://opcfoundation.org/UA/WoT-Observability/"},
                   "@type":[{{{kind}}}],"wot:scenario":"{{{scenario}}}",{{{mode}}}
-                  "securityDefinitions":{"{{{owner}}}":{"scheme":"bearer"}},
                   "o:settings":{"o:queueRecords":5,"o:maxRetries":3},
                   "o:exports":[{
-                    "@type":"o:OtlpHttp","o:name":"{{{name}}}","o:{{{key}}}":"{{{address}}}",
-                    "o:signals":[{{{signals}}}],"o:security":["outbound"],"o:encoding":"json"{{{extras}}}
+                    "@type":"o:OtlpHttp","o:name":"{{{name}}}","o:receiver":"local",
+                    "o:signals":[{{{signals}}}],"o:encoding":"json"{{{extras}}}
                   }{{{extraExport}}}]
                 }
                 """;
             using WotDocument view = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
-            return WotOtlpBinding.FromView(view, name);
+            return WotOtlpBinding.FromView(view, name, receivers);
         }
 
         private static WotOtlpRecord Point(int time, bool optional = false)
@@ -612,12 +691,18 @@ namespace Opc.Ua.WotCon.Tests.Observability
             string attribute = optional
                 ? """,{"key":"extra","value":{"stringValue":"restricted"}}"""
                 : string.Empty;
-            using var resource = JsonDocument.Parse(
-                """{"attributes":[{"key":"opcua.subject","value":{"stringValue":"urn:asset"}}]}""");
+            using var resource = JsonDocument.Parse("""
+                {"attributes":[
+                  {"key":"service.name","value":{"stringValue":"line"}},
+                  {"key":"service.instance.id","value":{"stringValue":"exporter-1"}},
+                  {"key":"org.opcfoundation.wot.subject","value":{"stringValue":"urn:asset"}}]}
+                """);
             using var metric = JsonDocument.Parse($$$"""
                 {"name":"pressure","gauge":{"dataPoints":[{
                   "attributes":[
-                    {"key":"opcua.source","value":{"stringValue":"urn:asset#/properties/p"}}{{{attribute}}}],
+                    {"key":"org.opcfoundation.wot.subject","value":{"stringValue":"urn:asset"}},
+                    {"key":"org.opcfoundation.wot.source","value":{"stringValue":"urn:asset#/properties/p"}}
+                    {{{attribute}}}],
                   "timeUnixNano":"{{{time}}}","asInt":"{{{time}}}"
                 }]}}
                 """);
@@ -680,6 +765,8 @@ namespace Opc.Ua.WotCon.Tests.Observability
             public Func<Call, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; } =
                 (_, _) => Task.FromResult(Reply());
             public bool Authorized { get; set; } = true;
+            public bool ApprovedOwnerOnly { get; set; }
+            public string ApprovedRevision { get; set; } = "r1";
             public bool OptionalAllowed { get; set; } = true;
             public bool InspectAllowed { get; set; } = true;
             public int Lookups => Volatile.Read(ref m_lookups);
@@ -705,7 +792,9 @@ namespace Opc.Ua.WotCon.Tests.Observability
 
             public IWotCredentialProvider? Authorize(WotOtlpPublication publication, WotOtlpBinding binding)
             {
-                return Authorized && publication.Generation == 7 && publication.ViewRevision == "view-1" ? this : null;
+                return Authorized && publication.Generation == 7 && publication.ViewRevision == "view-1" &&
+                    binding.Receiver.Revision == ApprovedRevision && (!ApprovedOwnerOnly || publication == Owner)
+                    ? this : null;
             }
 
             public bool CanSend(WotOtlpPublication publication, WotOtlpBinding binding, WotOtlpRecord record)
@@ -740,6 +829,8 @@ namespace Opc.Ua.WotCon.Tests.Observability
 
         private sealed record Call(Uri Path, HttpMethod Method, string? MediaType, bool Bearer, bool Gzip, string Body)
         {
+            public string? Plant { get; init; }
+
             public string?[] Points
             {
                 get
@@ -774,7 +865,11 @@ namespace Opc.Ua.WotCon.Tests.Observability
                     bytes = destination.ToArray();
                 }
                 var call = new Call(request.RequestUri!, request.Method, content.Headers.ContentType?.MediaType,
-                    request.Headers.Authorization?.Scheme == "Bearer", gzip, Encoding.UTF8.GetString(bytes));
+                    request.Headers.Authorization?.Scheme == "Bearer", gzip, Encoding.UTF8.GetString(bytes))
+                {
+                    Plant = request.Headers.TryGetValues("X-Plant", out IEnumerable<string>? values)
+                        ? values.Single() : null
+                };
                 fixture.Calls.Enqueue(call);
                 return await fixture.Respond(call, cancellationToken);
             }

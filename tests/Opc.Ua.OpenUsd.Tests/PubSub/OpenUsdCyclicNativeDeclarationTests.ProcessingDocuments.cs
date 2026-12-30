@@ -25,7 +25,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             (Processing.Selection selection, Processing.Representation descriptor, Processing.Representation view,
                 Processing.Representation schema, Processing.Representation source) = ReadShaftDocuments();
             var edition = new Processing.Edition(
-                "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
+                "c20a51ec2cac97f71e7024294e335587203e193f",
                 "7c84d94d49b3fad11312734158e63504dab38e4f",
                 "6ac67d40c38e63621d32f29c9f1a0d69c2d583da");
             Assert.That(() => Processing.Verify(edition, new DeclarationFixture().Select(),
@@ -169,9 +169,9 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             var selection = new Processing.Selection(
                 new DocumentPin(
                     descriptor.Location, "6c910e49c8695c02d1120797211edb0f26f5c0a64503e776a8f6ab9695244d07"),
-                new DocumentPin(view.Location, "cc0cb4eed93a2d4c45840ba2e493c1459fe273c9d2f250e3490f9e7f7c565880"),
+                new DocumentPin(view.Location, "f0bd2999bc3077f9d981be1bcfa348c05b8811a9370de70f45c2f96bc6daeb42"),
                 new DocumentPin(schema.Location, "6ecbb3a14b66d552c234c06c1bed72202d51f6a251523e207c13a5a910ab92fa"),
-                new DocumentPin(source.Location, "fca95176640b3410aaa62a31cb2eaaf54a6ef16e217c134401cdd7bf19ff9d9a"),
+                new DocumentPin(source.Location, "4603c9072a70fa46eb47983fe6bd99ea746243c129b589b26c36c21cf5189d17"),
                 "shaft-publication-1", "1", "urn:example:openusd:shaft:shaft-publication-1", "1",
                 "/properties/data", new ExpandedNodeId(60u, k_shaftNamespace),
                 "urn:example:openusd:shaft:equipment", "#/properties/angle");
