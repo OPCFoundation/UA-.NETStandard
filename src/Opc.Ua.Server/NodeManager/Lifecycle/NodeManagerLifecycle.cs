@@ -2129,6 +2129,7 @@ namespace Opc.Ua.Server
                                 entry.Prepared.PreparationFailure = null;
                                 ExceptionDispatchInfo.Capture(preparationFailure).Throw();
                             }
+                            preparation.PreparedProviders.Add(entry.Manager);
                             await ValidateDataTypeCompatibilityAsync(stagingServer, entry.Manager, cancellationToken)
                                 .ConfigureAwait(false);
                             if (current is not null && entry.Handoff is null)

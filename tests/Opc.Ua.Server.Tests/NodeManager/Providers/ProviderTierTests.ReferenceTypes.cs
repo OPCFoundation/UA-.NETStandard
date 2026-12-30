@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.TestFramework;
 
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
 {
@@ -108,6 +109,104 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                         typeId + " " + name);
                 }
             }
+        }
+
+        /// <summary>
+        /// The types of an in-memory node manager can derive from those of a provider that is added with it, when
+        /// the provider comes first.
+        /// </summary>
+        [Test]
+        public async Task TypeCanDeriveFromAProviderOfTheSameChangeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var provider = new DictionaryNodeProvider(SourceNamespaceUri);
+            TypeTable typeTree = m_server.CurrentInstance.TypeTree;
+
+            LifecycleResult added = await m_server.NodeManagerLifecycle
+                .ApplyAsync(
+                    CreateDerivingFactories(provider).ToList().ConvertAll(LifecycleChange.Add).ToArrayOf(),
+                    timeout.Token)
+                .ConfigureAwait(false);
+
+            NodeId derived = DerivedTypeId(m_server);
+            Assert.That(typeTree.IsTypeOf(derived, provider.Id("Flows")), Is.True);
+            Assert.That(
+                typeTree.FindReferenceTypeName(provider.Id("Feeds")),
+                Is.EqualTo(new QualifiedName("Feeds", provider.NamespaceIndex)));
+            foreach (NodeManagerRegistrationSnapshot registration in added.Registrations.ToList())
+            {
+                await m_server.NodeManagerLifecycle
+                    .ApplyAsync([LifecycleChange.Remove(registration.Slot)], timeout.Token)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The same holds for the node managers a server starts with.
+        /// </summary>
+        [Test]
+        public async Task TypeCanDeriveFromAProviderTheServerStartsWithAsync()
+        {
+            var provider = new DictionaryNodeProvider(SourceNamespaceUri);
+            var fixture = new ServerFixture<StandardServer>(telemetry =>
+            {
+                var server = new StandardServer(telemetry);
+                foreach (IAsyncNodeManagerFactory factory in CreateDerivingFactories(provider).ToList())
+                {
+                    server.AddNodeManager(factory);
+                }
+                return server;
+            })
+            {
+                SecurityNone = true
+            };
+            await fixture.LoadConfigurationAsync().ConfigureAwait(false);
+            StandardServer started = await fixture.StartAsync().ConfigureAwait(false);
+            try
+            {
+                Assert.That(
+                    started.CurrentInstance.TypeTree.IsTypeOf(DerivedTypeId(started), provider.Id("Flows")), Is.True);
+            }
+            finally
+            {
+                await fixture.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        private const string SourceNamespaceUri = "urn:opcfoundation.org:tests:providers:source";
+        private const string DerivedNamespaceUri = "urn:opcfoundation.org:tests:providers:derived";
+
+        /// <summary>
+        /// The factory of a provider, and the one of a node manager whose reference type derives from the type
+        /// "Feeds" of that provider.
+        /// </summary>
+        private static ArrayOf<IAsyncNodeManagerFactory> CreateDerivingFactories(DictionaryNodeProvider provider)
+        {
+            return
+            [
+                NodeProviders.CreateFactory((_, _) => provider, SourceNamespaceUri),
+                new FluentNodeManagerFactory(
+                    definition => definition.AddNodes(context =>
+                    {
+                        ushort ns = (ushort)context.NamespaceUris.GetIndexOrAppend(DerivedNamespaceUri);
+                        return
+                        [
+                            new ReferenceTypeState
+                            {
+                                NodeId = new NodeId("Supplies", ns),
+                                BrowseName = new QualifiedName("Supplies", ns),
+                                DisplayName = LocalizedText.From("Supplies"),
+                                SuperTypeId = provider.Id("Feeds")
+                            }
+                        ];
+                    }),
+                    DerivedNamespaceUri)
+            ];
+        }
+
+        private static NodeId DerivedTypeId(StandardServer server)
+        {
+            return new NodeId("Supplies", (ushort)server.CurrentInstance.NamespaceUris.GetIndex(DerivedNamespaceUri));
         }
 
         /// <summary>

@@ -595,8 +595,9 @@ time.
   what the user may do. The host requires both, and answers `Bad_UserAccessDenied`
   when only the user is denied. A `User` attribute that is not set does not limit the
   user any further, so leave them out when the provider does not distinguish users. The
-  context is null when the server asks for itself. The host checks `AccessLevel`,
-  `WriteMask` and `Executable` right before it calls the provider.
+  context is null when the server asks for itself. The host asks once more right
+  before it calls the provider: that answer counts for the access, the permissions
+  and the access restrictions.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -642,8 +643,8 @@ time.
   tree then takes over the type of the provider and its supertypes, as they are at that
   time, until the last type that needs them is deleted. As with all types, they stay
   when the node manager is removed at runtime. The registration asks the provider, so
-  register the provider before that node manager, and add such a type at runtime with
-  an asynchronous method.
+  register the provider before that node manager, in an earlier change or earlier in
+  the same one, and add such a type at runtime with an asynchronous method.
 - `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
   which `ResolveAsync` returns a handle, and no others.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference

@@ -18,7 +18,6 @@ namespace Opc.Ua
         public PropertyState(NodeState? parent)
             : base(parent)
         {
-            StatusCode = StatusCodes.BadWaitingForInitialData;
         }
 
         /// <summary>

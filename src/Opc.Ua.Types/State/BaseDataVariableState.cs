@@ -22,7 +22,6 @@ namespace Opc.Ua
         {
             if (parent != null)
             {
-                StatusCode = StatusCodes.BadWaitingForInitialData;
                 ReferenceTypeId = ReferenceTypeIds.HasComponent;
             }
         }

@@ -341,6 +341,38 @@ namespace Opc.Ua.Server.Tests.Fluent
             }
         }
 
+        /// <summary>
+        /// A status the application has assigned stays when a read handler is added, also when it is the one a
+        /// new variable has by itself.
+        /// </summary>
+        [Test]
+        public void ReadHandlerKeepsAnAssignedStatus([Values] bool isWaiting, [Values] bool isProperty)
+        {
+            StatusCode assigned = isWaiting ? StatusCodes.BadWaitingForInitialData : StatusCodes.UncertainInitialValue;
+            BaseVariableState variable = Create();
+            BaseVariableState untouched = Create();
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
+            variable.StatusCode = assigned;
+
+            FluentValueSlots.AddCallback(variable, ReadAsync, null);
+            FluentValueSlots.AddCallback(untouched, ReadAsync, null);
+
+            Assert.That(variable.StatusCode, Is.EqualTo(assigned));
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            BaseVariableState Create()
+            {
+                var parent = new BaseObjectState(null);
+                return isProperty ? new PropertyState(parent) : new BaseDataVariableState(parent);
+            }
+
+            static ValueTask<ValueReadResult> ReadAsync(
+                NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
+            {
+                return new ValueTask<ValueReadResult>(new ValueReadResult(Variant.From(42)));
+            }
+        }
+
         [Test]
         public async Task AuthoredNodesAreVisibleToBrowsePathAndNodeIdLookupsAsync()
         {

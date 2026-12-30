@@ -64,6 +64,7 @@ namespace Opc.Ua
                 // m_valueTouched without it left the copy reporting
                 // BadWaitingForInitialData forever.
                 m_statusCode = instance.m_statusCode;
+                m_statusAssigned = instance.m_statusAssigned;
                 m_dataType = instance.m_dataType;
                 m_valueRank = instance.m_valueRank;
                 m_arrayDimensions = instance.m_arrayDimensions;
@@ -261,6 +262,7 @@ namespace Opc.Ua
                 state.Value = Value.Copy();
                 state.Timestamp = Timestamp;
                 state.StatusCode = StatusCode;
+                state.m_statusAssigned = m_statusAssigned;
                 state.m_valueTouched = m_valueTouched;
                 state.DataType = DataType;
                 state.ValueRank = ValueRank;
@@ -411,7 +413,24 @@ namespace Opc.Ua
                     }
 
                     m_statusCode = value;
+                    m_statusAssigned = true;
                     Interlocked.Increment(ref m_valueVersion);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Sets the status code to Good when nothing has assigned one yet, for a variable whose value comes from
+        /// elsewhere from now on. A status code that was assigned stays, also
+        /// <see cref="StatusCodes.BadWaitingForInitialData"/>, which a new variable has by itself.
+        /// </summary>
+        internal void ReplaceInitialStatusCode()
+        {
+            lock (m_attributeLock)
+            {
+                if (!m_statusAssigned && m_statusCode == StatusCodes.BadWaitingForInitialData)
+                {
+                    StatusCode = StatusCodes.Good;
                 }
             }
         }
@@ -2711,6 +2730,7 @@ namespace Opc.Ua
                 // a late report of a replaced source does not make the cache of the new one fresh.
                 m_cachedSource = ReferenceEquals(reportingSource, m_valueSource) ? reportingSource : null;
                 m_statusCode = value.StatusCode;
+                m_statusAssigned = true;
                 m_timestamp = timestamp;
             }
 
@@ -2801,6 +2821,7 @@ namespace Opc.Ua
                         m_cachedSource = Volatile.Read(ref m_valueSource);
                     }
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = effectiveTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2865,6 +2886,7 @@ namespace Opc.Ua
                     m_value = target;
                     Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2878,6 +2900,7 @@ namespace Opc.Ua
                     m_value = value;
                     Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2959,6 +2982,7 @@ namespace Opc.Ua
         private long m_committedTicket;
         private bool m_valueTouched;
         private StatusCode m_statusCode;
+        private bool m_statusAssigned;
         private NodeId m_dataType;
         private int m_valueRank;
         private ArrayOf<uint> m_arrayDimensions;

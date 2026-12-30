@@ -1068,7 +1068,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// The access needs both what the node allows and what the user may do. The status tells
-        /// whether the node denies it for everybody or for this user only.
+        /// whether the node denies it for everybody or for this user only. The dispatcher has checked the
+        /// permissions and the access restrictions of the user before, but the provider can have changed them
+        /// since then, so its last answer counts for them too.
         /// </remarks>
         /// <param name="context">The context of the request.</param>
         /// <param name="handle">The handle of the node.</param>
@@ -1096,7 +1098,10 @@ namespace Opc.Ua.Server
             NodeMetadata? node;
             try
             {
-                node = await m_provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
+                node = NodeManagerServiceDispatcher.IsClientRequest(context)
+                    ? await GetNodeMetadataAsync(context, handle, BrowseResultMask.All, cancellationToken)
+                        .ConfigureAwait(false)
+                    : await m_provider.GetMetadataAsync(context, handle, cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException exception)
             {
@@ -1106,10 +1111,42 @@ namespace Opc.Ua.Server
             {
                 return StatusCodes.BadNodeIdUnknown;
             }
-            ServiceResult result = ValidateAccess(node, attributeId, access);
+            ServiceResult result = ValidatePermissions(
+                context,
+                node,
+                access == AccessLevels.CurrentRead
+                    ? NodeManagerServiceDispatcher.GetReadPermission(attributeId)
+                    : NodeManagerServiceDispatcher.GetWritePermission(attributeId));
+            if (ServiceResult.IsGood(result))
+            {
+                result = ValidateAccess(node, attributeId, access);
+            }
             return ServiceResult.IsBad(result) || writeDetails == 0
                 ? result
                 : ValidateAccess(node, attributeId, writeDetails);
+        }
+
+        /// <summary>
+        /// Checks the role permissions and the access restrictions in the metadata of a node, as the dispatcher
+        /// does for the request of a client.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="node">The metadata, with the defaults of the namespace.</param>
+        /// <param name="permission">The permission the request needs.</param>
+        private ServiceResult ValidatePermissions(
+            OperationContext context,
+            NodeMetadata node,
+            PermissionType permission)
+        {
+            if (!NodeManagerServiceDispatcher.IsClientRequest(context))
+            {
+                return ServiceResult.Good;
+            }
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
+                m_context.GetServer(), context, node, permission);
+            return ServiceResult.IsBad(result)
+                ? result
+                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, node, permission);
         }
 
         private static ServiceResult ValidateAccess(NodeMetadata node, uint attributeId, byte access)
@@ -1190,9 +1227,10 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Asks the owner of a method that has no <see cref="MethodState"/> whether it can be run now. The
-        /// owner can revoke that after the method was found, while the rest of the request is routed.
+        /// owner can revoke that or the permission of the user after the method was found, while the rest of
+        /// the request is routed.
         /// </summary>
-        private static async ValueTask<ServiceResult> UpdateAsync(
+        private async ValueTask<ServiceResult> UpdateAsync(
             MethodProxy method,
             OperationContext context,
             CancellationToken cancellationToken)
@@ -1213,7 +1251,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadMethodInvalid;
             }
             method.Update(metadata);
-            return ServiceResult.Good;
+            return ValidatePermissions(context, metadata, PermissionType.Call);
         }
 
         /// <summary>
@@ -1306,12 +1344,24 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The supertype of a type of the provider, or a null NodeId when it has none. It is the same
-        /// for every user.
+        /// What the type hierarchy needs to know about a type of the provider. It is the same for every user.
         /// </summary>
-        internal async ValueTask<NodeId> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
+        /// <returns>
+        /// The type, or null when the provider does not have it: a handle only claims the node, and another
+        /// node manager with the same namespace can own it.
+        /// </returns>
+        internal async ValueTask<ProviderType?> FindTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
         {
-            ArrayOf<ProviderReference> references = await GetReferencesAsync(null, handle, cancellationToken)
+            NodeMetadata? metadata = await m_provider
+                .GetMetadataAsync(null, handle, cancellationToken)
+                .ConfigureAwait(false);
+            if (metadata == null)
+            {
+                return null;
+            }
+            QualifiedName name = metadata.NodeClass == NodeClass.ReferenceType ? metadata.BrowseName : default;
+            ArrayOf<ProviderReference> references = await m_provider
+                .GetReferencesAsync(null, handle, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
             {
@@ -1320,23 +1370,10 @@ namespace Opc.Ua.Server
                     reference.ReferenceTypeId == ReferenceTypeIds.HasSubtype &&
                     !reference.TargetId.IsAbsolute)
                 {
-                    return (NodeId)reference.TargetId;
+                    return new ProviderType((NodeId)reference.TargetId, name);
                 }
             }
-            return NodeId.Null;
-        }
-
-        /// <summary>
-        /// The BrowseName of a ReferenceType of the provider, or a null name for another node.
-        /// </summary>
-        internal async ValueTask<QualifiedName> FindReferenceTypeNameAsync(
-            NodeHandle handle,
-            CancellationToken cancellationToken)
-        {
-            NodeMetadata? metadata = await m_provider
-                .GetMetadataAsync(null, handle, cancellationToken)
-                .ConfigureAwait(false);
-            return metadata?.NodeClass == NodeClass.ReferenceType ? metadata.BrowseName : default;
+            return new ProviderType(NodeId.Null, name);
         }
 
         /// <summary>

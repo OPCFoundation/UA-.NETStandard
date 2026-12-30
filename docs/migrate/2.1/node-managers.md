@@ -721,8 +721,9 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
   relied on a second, async slot taking precedence must pick one source.
 - A variable with a fluent `OnRead` handler that returns a plain value reads as
   `Good`. It used to report `Bad_WaitingForInitialData` without a value until
-  something was stored in the variable. A handler that has no data yet returns a
-  bad `ServiceResult` or a status of its own.
+  something was stored in the variable. A status that was assigned before stays, also
+  this one. A handler that has no data yet returns a bad `ServiceResult` or a status of
+  its own.
 - `Historize()` and `HistorizeEventsAsync()` register a node and its capabilities with an
   `InMemoryHistorianProvider` when the manager becomes part of the address space, not while
   it is configured. A reload that fails no longer changes the historian. Read the

@@ -5552,7 +5552,7 @@ namespace Opc.Ua.Server
         /// The permission a read of the attribute requires: Read for the Value,
         /// ReadRolePermissions for the RolePermissions and Browse for any other attribute.
         /// </summary>
-        private static PermissionType GetReadPermission(uint attributeId)
+        internal static PermissionType GetReadPermission(uint attributeId)
         {
             return attributeId switch
             {
@@ -5565,7 +5565,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The permission a write of the attribute requires.
         /// </summary>
-        private static PermissionType GetWritePermission(uint attributeId)
+        internal static PermissionType GetWritePermission(uint attributeId)
         {
             return attributeId switch
             {
@@ -5580,7 +5580,7 @@ namespace Opc.Ua.Server
         /// Whether the context is a client request, whose permissions are checked; an
         /// internal call without session, identity and secure channel is not checked.
         /// </summary>
-        private static bool IsClientRequest(OperationContext context)
+        internal static bool IsClientRequest(OperationContext context)
         {
             return context.Session != null || context.UserIdentity != null || context.ChannelContext != null;
         }
