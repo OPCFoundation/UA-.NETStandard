@@ -57,9 +57,9 @@ namespace Opc.Ua.AI.Server
                 (context, method, objectId) => GetCapabilitiesAsync(objectId, context.CancellationToken);
 
             Child<BeginTransferMethodState>(deployment, BrowseNames.BeginTransfer).OnCall =
-                (context, method, objectId, contentType, requestSize) =>
+                (context, method, objectId, contentType, _) =>
                     BeginTransferAsync(
-                        context.SystemContext, method, objectId, contentType, requestSize, null, context.CancellationToken);
+                        context.SystemContext, method, objectId, contentType, context.CancellationToken);
         }
 
         /// <summary>
@@ -67,11 +67,8 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The oversize check happens before the backend is touched. A payload the
-        /// Server has already said it will not take inline should be refused by the
-        /// Server, not discovered by a remote endpoint - and the refusal names the
-        /// transfer that will carry it, so a caller that reads the answer can act on
-        /// it without a second round trip to work out what to do.
+        /// An oversized request is an argument error. Only an explicit BeginTransfer
+        /// opens a writable exchange.
         /// </para>
         /// <para>
         /// When the primary fails and policy allows it, the fallback answers and
@@ -128,69 +125,17 @@ namespace Opc.Ua.AI.Server
                     .ConfigureAwait(false);
             }
 
-            if (!TryNormalizeParameters(parameters, out Dictionary<string, string>? normalized))
-            {
-                return new InvokeMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadInvalidArgument
-                };
-            }
-
-            ReadOnlyMemory<byte> body = payload.Memory;
-
-            if (body.Length > binding.Options.MaxInlinePayloadSize)
-            {
-                BeginTransferMethodStateResult transfer =
-                    await BeginTransferAsync(
-                        context,
-                        method,
-                        objectId,
-                        contentType,
-                        (ulong)body.Length,
-                        normalized,
-                        ct).ConfigureAwait(false);
-
-                if (!transfer.Accepted)
-                {
-                    // The refusal travels. Reporting Good with a null Transfer would
-                    // tell the caller "too large for inline, use transfer null",
-                    // which is indistinguishable from a real transfer it cannot
-                    // find - and once MaxConcurrentTransfers is reached that is the
-                    // ordinary outcome rather than an edge case.
-                    return new InvokeMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.IsGood(transfer.ServiceResult)
-                            ? new ServiceResult(StatusCodes.BadResourceUnavailable)
-                            : transfer.ServiceResult,
-                        ResponsePayload = ByteString.Empty,
-                        ResponseContentType = string.Empty,
-                        ModelUsed = NodeId.Null,
-                        Usage = new UsageDataType(),
-                        SafetyAssessment = [],
-                        TransferRequired = true,
-                        Transfer = NodeId.Null
-                    };
-                }
-
-                return new InvokeMethodStateResult
-                {
-                    ServiceResult = ServiceResult.Good,
-                    ResponsePayload = ByteString.Empty,
-                    ResponseContentType = string.Empty,
-                    ModelUsed = NodeId.Null,
-                    Usage = new UsageDataType(),
-                    FinishReason = FinishReasonEnum.Length,
-                    SafetyAssessment = [],
-                    TransferRequired = true,
-                    Transfer = transfer.Transfer
-                };
-            }
-
             ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
             if (!ServiceResult.IsGood(access))
             {
                 return new InvokeMethodStateResult { ServiceResult = access };
+            }
+
+            StatusCode validation = ValidateRequest(context, binding, payload, parameters, out var normalized);
+            if (StatusCode.IsBad(validation))
+            {
+                return new InvokeMethodStateResult { ServiceResult = validation };
             }
 
             InferenceOutcome outcome;
@@ -200,7 +145,7 @@ namespace Opc.Ua.AI.Server
                     context,
                     method.NodeId,
                     deployment,
-                    body,
+                    payload.Memory,
                     contentType,
                     normalized,
                     TimeoutOrDefault(timeout),
@@ -348,14 +293,23 @@ namespace Opc.Ua.AI.Server
             const int parametersIndex = 3;
             if (operation.StatusCode == StatusCodes.BadInvalidArgument &&
                 method is InvokeMethodState or InvokeAsyncMethodState &&
-                result.InputArgumentResults.Count > parametersIndex &&
-                StatusCode.IsGood(result.InputArgumentResults[parametersIndex]) &&
-                methodToCall.InputArguments[parametersIndex].TryGetStructure(
-                    context.AsMessageContext(), out ArrayOf<KeyValuePair> parameters) &&
-                !HasUniqueInlineParameterNames(parameters))
+                result.InputArgumentResults.Count > parametersIndex)
             {
-                result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(
-                    StatusCodes.BadInvalidArgument, parametersIndex);
+                if (StatusCode.IsGood(result.InputArgumentResults[0]) &&
+                    methodToCall.InputArguments[0].TryGetValue(out ByteString payload) && !payload.IsNull &&
+                    FindDeployment(methodToCall.ObjectId) is { } deployment &&
+                    ExceedsInlineLimit(BindingFor(deployment), payload))
+                {
+                    result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(StatusCodes.BadOutOfRange, 0);
+                }
+                if (StatusCode.IsGood(result.InputArgumentResults[parametersIndex]) &&
+                    methodToCall.InputArguments[parametersIndex].TryGetStructure(
+                        context.AsMessageContext(), out ArrayOf<KeyValuePair> parameters) &&
+                    !HasUniqueParameterKeys(context.NamespaceUris, parameters))
+                {
+                    result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(
+                        StatusCodes.BadInvalidArgument, parametersIndex);
+                }
             }
             return operation;
         }
@@ -365,25 +319,40 @@ namespace Opc.Ua.AI.Server
             return timeoutMilliseconds > 0 ? timeoutMilliseconds : 30000;
         }
 
-        private static bool TryNormalizeParameters(
+        private static bool ExceedsInlineLimit(AIInferenceBinding binding, ByteString payload)
+        {
+            uint limit = binding.Options.MaxInlinePayloadSize;
+            return limit == 0 || payload.Length > limit;
+        }
+
+        private static StatusCode ValidateRequest(
+            ISystemContext context,
+            AIInferenceBinding binding,
+            ByteString payload,
             ArrayOf<KeyValuePair> parameters,
             out Dictionary<string, string> normalized)
         {
-            normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (ExceedsInlineLimit(binding, payload) || !HasUniqueParameterKeys(context.NamespaceUris, parameters))
+            {
+                return StatusCodes.BadInvalidArgument;
+            }
 
             for (int ii = 0; ii < parameters.Count; ii++)
             {
                 KeyValuePair parameter = parameters[ii];
-                if (parameter == null || parameter.Key.NamespaceIndex != 0 ||
-                    string.IsNullOrWhiteSpace(parameter.Key.Name) ||
-                    !TryFormatParameterValue(parameter.Value, out string value) ||
-                    !normalized.TryAdd(parameter.Key.Name, value))
+                // The string-keyed backend contract can only represent namespace-zero options.
+                if (parameter.Key.NamespaceIndex != 0)
                 {
-                    return false;
+                    return StatusCodes.BadNotSupported;
                 }
+                if (!TryFormatParameterValue(parameter.Value, out string value))
+                {
+                    return StatusCodes.BadInvalidArgument;
+                }
+                normalized.Add(parameter.Key.Name!, value);
             }
-
-            return true;
+            return StatusCodes.Good;
         }
 
         private static bool TryFormatParameterValue(Variant value, out string formatted)

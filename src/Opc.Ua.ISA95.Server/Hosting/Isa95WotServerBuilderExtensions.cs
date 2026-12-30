@@ -29,7 +29,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(services));
             }
             services.TryAddSingleton<IIsa95WotMappingProvider>(provider =>
-                new Isa95WotMappingProvider(provider.GetService<IWotNodeResolver>()));
+                new Isa95WotMappingProvider(
+                    provider.GetService<IWotNodeResolver>(),
+                    currentAssignmentStart: provider.GetService<Isa95CurrentAssignmentStart>()));
             return services;
         }
 

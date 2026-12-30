@@ -47,8 +47,13 @@ bool admitted = route.TryEnqueue(item);
 WotOtlpDiagnostics counters = route.Inspect();
 ```
 
-`resolvedView` is a `WotDocument` containing the export declaration and
-qualified plan-owner security definition. The caller verifies the committed
+`resolvedView` is a resolved TD in the `http://opcfoundation.org/UA/WoT-Observability/Export`
+scenario. Bind `obs` to `http://opcfoundation.org/UA/WoT-Observability/` and declare
+`"obs:mode": "delivery"` at the root. A nested acquisition mode does not activate delivery.
+`FromView` requires one live OTLP/HTTP JSON binding and the qualified plan-owner security
+definition. It rejects mapping-only views, plans, templates, recording, replay and multiple
+bindings. Each queue is in memory; restarting the host discards pending records.
+The caller verifies the committed
 inputs, supplies the exact view revision and checks the complete output and
 route selection before activation. `FromView` reads one named declaration
 using expanded IRIs or prefixes bound at the document root. It is not a plan

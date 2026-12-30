@@ -945,14 +945,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The response byte budget of Browse, BrowseNext, Call, Read, Publish and HistoryRead: the
-        /// smaller of the server and negotiated channel message size limits
-        /// for a binary encoded request, whose results it bounds from below. Other encodings
-        /// can be smaller than that bound (JSON numbers), so they have no budget.
+        /// The response byte budget of Browse, BrowseNext, Call, Read, HistoryRead and binary
+        /// Publish: the smaller of the server and negotiated channel message size limits, which
+        /// applies to every encoding. The results are charged with a lower bound of their size
+        /// in the encoding of the request (<see cref="OperationContext.ResponseEncoding"/>). An
+        /// in-process call without a channel sends no response, so it has no budget.
         /// </summary>
         private int GetResponseByteBudget(SecureChannelContext secureChannelContext)
         {
-            if (secureChannelContext?.MessageEncoding != RequestEncoding.Binary)
+            if (secureChannelContext == null)
             {
                 return 0;
             }
@@ -1507,7 +1508,8 @@ namespace Opc.Ua.Server
                         request.nodesToRead.Count,
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
                         request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
-                        rawModified is { IsReadModified: true });
+                        rawModified is { IsReadModified: true },
+                        context.ResponseEncoding);
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();
@@ -1765,8 +1767,12 @@ namespace Opc.Ua.Server
                 (secureChannelContext, subscriptionAcknowledgements),
                 static async (server, context, header, lifetime, request) =>
                 {
-                    server.StartResponseBudget(
-                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
+                    // the notifications are fitted to the budget with their binary size.
+                    if (context.ResponseEncoding == RequestEncoding.Binary)
+                    {
+                        server.StartResponseBudget(
+                            context, header, server.GetResponseByteBudget(request.secureChannelContext));
+                    }
                     server.m_logger.PUBLISHRequestHandleRECEIVEDTIMETimestampHhMm(
                         context.SessionId,
                         header.RequestHandle,

@@ -210,8 +210,10 @@ The extension method on `IOpcUaServerBuilder` is:
 replaces the oldest completed job. If all slots are busy, `InvokeAsync` returns
 `BadTooManyOperations` without starting more work.
 
-`BeginTransfer` declines an authorized request that exceeds the byte or exchange
-limit with `Good`, `Accepted=false` and a null transfer identifier. A successful
+`RequestSize` is an estimate, not a reservation. `BeginTransfer` declines an
+authorized request when all exchange slots are occupied, returning `Good`,
+`Accepted=false` and a null transfer identifier. `MaxTransferSize` bounds the
+actual file extent, including writes made after repositioning. A successful
 admission records the submitting session and publishes `ExpiresAt`. Closing the
 request writer changes `Building` to `Ready` and seals the bytes. `Execute`
 accepts only `Ready`. A retry during or after execution returns `Good` with
@@ -487,8 +489,15 @@ does not advance `LastSuccessAt`; `ModelUsed` is null if its original node no lo
 `Invoke` and `InvokeAsync` accept an inline `Payload` or a `PayloadUri`, but the
 current server accepts inline payloads only. It returns `BadNotSupported` for
 URI-only input rather than accepting it and running a backend with no request
-body. A duplicate parameter name returns `BadInvalidArgument` both on the
-operation and on the `Parameters` input. It produces no outputs or job.
+body. An oversized inline request returns `BadInvalidArgument` with `BadOutOfRange`
+on `Payload`. It creates no job or transfer. Use `BeginTransfer` explicitly for
+a large body. An exchange carries no invocation options.
+
+The server compares parameter keys by exact namespace URI and name before
+checking support. Duplicate keys return `BadInvalidArgument` both on the
+operation and on the `Parameters` input, without outputs or a job. The
+string-keyed backend supports only namespace-zero options and returns
+`BadNotSupported` for a unique key from another namespace.
 
 Remote inference requires an authenticated user by default. This applies to
 `Invoke`, `InvokeAsync` and `BeginTransfer`. The server checks the deployment

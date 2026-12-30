@@ -962,7 +962,10 @@ namespace Opc.Ua.Server
                     error = await BrowseAsync(
                         context,
                         view,
-                        LimitReferencesPerNode(maxReferencesPerNode, context.Execution.ResponseBytesRemaining),
+                        LimitReferencesPerNode(
+                            maxReferencesPerNode,
+                            context.Execution.ResponseBytesRemaining,
+                            context.ResponseEncoding),
                         m_maxContinuationPointsPerBrowse == 0 ||
                         continuationPointsAssigned < m_maxContinuationPointsPerBrowse,
                         nodeToBrowse,
@@ -985,7 +988,8 @@ namespace Opc.Ua.Server
 
                 // a response that exceeds the message size limit cannot be sent.
                 if (hasResponseBudget &&
-                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                    !context.Execution.TryChargeResponse(
+                        ResponseSizeEstimator.Estimate(result.References, context.ResponseEncoding)))
                 {
                     throw ReleaseContinuationPoints(
                         context,
@@ -1028,13 +1032,19 @@ namespace Opc.Ua.Server
         /// <param name="requested">The limit of the client; zero means no limit.</param>
         /// <param name="remaining">The bytes left in the response byte budget; negative
         /// when the call has no budget.</param>
-        internal static uint LimitReferencesPerNode(uint requested, long remaining)
+        /// <param name="encoding">The encoding of the response.</param>
+        internal static uint LimitReferencesPerNode(
+            uint requested,
+            long remaining,
+            RequestEncoding encoding = RequestEncoding.Binary)
         {
             if (remaining < 0)
             {
                 return requested;
             }
-            long limit = Math.Min(uint.MaxValue, (remaining / ResponseSizeEstimator.MinReferenceDescriptionSize) + 1);
+            long limit = Math.Min(
+                uint.MaxValue,
+                (remaining / ResponseSizeEstimator.GetMinReferenceDescriptionSize(encoding)) + 1);
             return requested == 0 || requested > limit ? (uint)limit : requested;
         }
 
@@ -1193,7 +1203,9 @@ namespace Opc.Ua.Server
                             // the restored page keeps the limit of its Browse: an earlier page of
                             // this response can have used most of the budget.
                             cp.MaxResultsToReturn = LimitReferencesPerNode(
-                                cp.MaxResultsToReturn, context.Execution.ResponseBytesRemaining);
+                                cp.MaxResultsToReturn,
+                                context.Execution.ResponseBytesRemaining,
+                                context.ResponseEncoding);
                             ContinuationPoint fetching = cp;
                             cp = null;
                             try
@@ -1233,7 +1245,8 @@ namespace Opc.Ua.Server
 
                     // a response that exceeds the message size limit cannot be sent.
                     if (hasResponseBudget &&
-                        !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                        !context.Execution.TryChargeResponse(
+                            ResponseSizeEstimator.Estimate(result.References, context.ResponseEncoding)))
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadResponseTooLarge,
@@ -1987,7 +2000,7 @@ namespace Opc.Ua.Server
 
                         // A custom manager may have used SetResult directly. Include its
                         // eligible entries before returning the routing arrays.
-                        if (context.Execution.ResponseBytesRemaining >= 0)
+                        if (context.FitsOptionalResults)
                         {
                             inlineCosts = batch.InlineCosts;
                             for (int i = 0; i < count; i++)
@@ -2161,9 +2174,18 @@ namespace Opc.Ua.Server
             long[]? inlineCosts)
         {
             long remaining = context.Execution.ResponseBytesRemaining;
-            long responseBytes = ResponseSizeEstimator.ResponseFramingSize;
+            RequestEncoding encoding = context.ResponseEncoding;
+            long responseBytes = ResponseSizeEstimator.GetResponseFramingSize(encoding);
             StringTable? strings = context.Execution.CreatedStringTable;
-            if (inlineCosts == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
+            if (encoding != RequestEncoding.Binary)
+            {
+                // only the values count: the diagnostics are not bounded from below.
+                for (int i = 0; i < count && responseBytes <= remaining; i++)
+                {
+                    responseBytes += JsonResponseSizeEstimator.Estimate(values[i]);
+                }
+            }
+            else if (inlineCosts == null && diagnostics.IsEmpty && strings is not { Count: > 0 })
             {
                 for (int i = 0; i < count && responseBytes <= remaining; i++)
                 {
@@ -3005,8 +3027,8 @@ namespace Opc.Ua.Server
 
             int count = methodsToCall.Count;
             long responseLimit = context.Execution.ResponseBytesRemaining;
-            long framing = ResponseSizeEstimator.ResponseFramingSize +
-                ((long)count * ResponseSizeEstimator.MinCallMethodResultSize);
+            long framing = ResponseSizeEstimator.GetResponseFramingSize(context.ResponseEncoding) +
+                ((long)count * ResponseSizeEstimator.GetMinCallMethodResultSize(context.ResponseEncoding));
             if (responseLimit >= 0 && !context.Execution.TryChargeResponse(framing))
             {
                 throw new ServiceResultException(
@@ -3170,7 +3192,7 @@ namespace Opc.Ua.Server
 
                 UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
                 ArrayOf<DiagnosticInfo> diagnostics = diagnosticInfos.ToArrayOf();
-                if (responseLimit >= 0 &&
+                if (context.FitsOptionalResults &&
                     (requiresSizing || diagnosticInfos != null || context.Execution.CreatedStringTable?.Count > 0))
                 {
                     MethodCallResultBuilder.FitResponse(

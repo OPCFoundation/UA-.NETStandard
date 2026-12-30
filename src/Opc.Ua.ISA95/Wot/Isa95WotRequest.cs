@@ -41,6 +41,11 @@ namespace Opc.Ua.ISA95.Wot
         Template,
 
         /// <summary>
+        /// A projection must be resolved before its placement can be applied.
+        /// </summary>
+        Projection,
+
+        /// <summary>
         /// An instance request to be checked against the resolved model.
         /// </summary>
         Instance
@@ -95,12 +100,17 @@ namespace Opc.Ua.ISA95.Wot
         /// <summary>
         /// Model subject identity.
         /// </summary>
-        internal string Subject => Role ?? Thing;
+        internal string Subject => ExplicitSubject ?? Thing;
 
         /// <summary>
         /// Explicit ISA-95 identity, if present.
         /// </summary>
-        internal string? Role { get; private set; }
+        internal string? ExplicitSubject { get; private set; }
+
+        /// <summary>
+        /// Start instant declared for the current assignment, not a history entry.
+        /// </summary>
+        internal Isa95AssignmentTime? AssignedSince { get; private set; }
 
         /// <summary>
         /// Local ISA-95 identifier.
@@ -179,6 +189,10 @@ namespace Opc.Ua.ISA95.Wot
                 }
                 result.ReadRoot(root);
                 result.CheckChildren(root, true, true);
+                if (WotProjection.IsProjection(document))
+                {
+                    result.Disposition = Isa95WotDisposition.Projection;
+                }
                 return result;
             }
             catch (FormatException error) when (root.ValueKind == JsonValueKind.Object)
@@ -243,16 +257,22 @@ namespace Opc.Ua.ISA95.Wot
                 }
                 Context.Identifier(identity);
             }
+            string? otherValue = null;
             foreach (JsonProperty property in root.EnumerateObject())
             {
                 string? local = Context.Local(property.Name);
-                if (local is not ("roleId" or "id" or "partOf" or "implementedBy" or "definedBy" or "path"))
+                if (local == "roleId")
+                {
+                    throw new FormatException("Use isa95:subject to identify the ISA-95 Object.");
+                }
+                if (local is not ("subject" or "id" or "partOf" or "implementedBy" or "definedBy" or "path" or
+                    "assignedSince" or "otherValue"))
                 {
                     continue;
                 }
                 Context.CheckDefinition(property.Name, local);
                 if (template || (!instance && local != "id") ||
-                    (!equipment && local is "partOf" or "implementedBy" or "path"))
+                    (!equipment && local is "partOf" or "implementedBy" or "path" or "assignedSince" or "otherValue"))
                 {
                     throw new FormatException($"'{property.Name}' is not allowed for this subject.");
                 }
@@ -262,8 +282,19 @@ namespace Opc.Ua.ISA95.Wot
                     case "id":
                         Name = Merge(Name, Text(value), local);
                         break;
-                    case "roleId":
-                        Role = Merge(Role, Context.Identifier(value), local);
+                    case "subject":
+                        ExplicitSubject = Merge(ExplicitSubject, Context.Identifier(value), local);
+                        break;
+                    case "otherValue":
+                        otherValue = Merge(otherValue, Text(value), local);
+                        break;
+                    case "assignedSince":
+                        Isa95AssignmentTime time = Isa95AssignmentTime.Parse(Text(value));
+                        if (AssignedSince != null && AssignedSince != time)
+                        {
+                            throw new FormatException("Conflicting assignment starts.");
+                        }
+                        AssignedSince = time;
                         break;
                     case "partOf":
                         Parent = Merge(Parent, Context.Identifier(value), local);
@@ -286,6 +317,14 @@ namespace Opc.Ua.ISA95.Wot
                         Path = path;
                         break;
                 }
+            }
+            if ((Level == ISA95EquipmentElementLevelEnum.Other) != (otherValue != null))
+            {
+                throw new FormatException("isa95:otherValue is required exactly for isa95:Other.");
+            }
+            if (AssignedSince != null && Asset == null)
+            {
+                throw new FormatException("isa95:assignedSince requires isa95:implementedBy.");
             }
         }
 
@@ -368,7 +407,8 @@ namespace Opc.Ua.ISA95.Wot
             {
                 string? local = context.Local(member.Name);
                 if (!root && (local == "mapping" ||
-                    (active && local is "roleId" or "id" or "partOf" or "implementedBy" or "path" or "definedBy")))
+                    (active && local is "subject" or "roleId" or "id" or "partOf" or "implementedBy" or "path" or
+                        "definedBy" or "assignedSince" or "otherValue")))
                 {
                     throw new FormatException($"'{member.Name}' is not allowed here.");
                 }

@@ -923,6 +923,12 @@ no per-deployment NodeId mapping file is required.
 
 ## Robot Intent
 
+The [target inventory](../tests/Conformance/inventory/robot-intent.md) covers
+Part 16 invocations. The compiled model still uses Part 10 program controls.
+The retention and deletion behavior below applies to that build; the model
+and its state and transition identifiers are not interchangeable with the
+target declarations. Do not claim the Part 16 facet from these tests.
+
 The generated model is OPC 12001-2 draft **0.4.0** (2026-08-31), from Metaverse
 revision `ae2cf440101f16209033e82c35196edb05451e6a`. The NodeSet requires only the
 base UA model (1.05.04); OPC 40010, IA, and DI are not Robot Intent NodeSet

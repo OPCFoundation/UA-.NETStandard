@@ -13,7 +13,10 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
     /// limit only refuses responses that the encoder would refuse as well. A string counts
-    /// one byte per UTF-16 code unit, which UTF-8 never encodes in fewer bytes.
+    /// one byte per UTF-16 code unit, which UTF-8 never encodes in fewer bytes. The
+    /// estimates without an encoding are those of the binary encoding. The other
+    /// encodings can be smaller than these (numbers, fields left out), and use
+    /// <see cref="JsonResponseSizeEstimator"/>.
     /// </remarks>
     internal static class ResponseSizeEstimator
     {
@@ -236,21 +239,103 @@ namespace Opc.Ua.Server
             int maxMessageSize,
             int resultCount,
             bool returnsOperationDiagnostics = false,
-            bool returnsModifiedValues = false)
+            bool returnsModifiedValues = false,
+            RequestEncoding encoding = RequestEncoding.Binary)
         {
             if (maxMessageSize <= 0)
             {
                 return 0;
             }
-            int resultFraming = HistoryReadResultFramingSize +
-                (returnsOperationDiagnostics ? 1 : 0) +
-                (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
+            bool isBinary = encoding == RequestEncoding.Binary;
+            int responseFraming = isBinary
+                ? HistoryReadResponseFramingSize
+                : JsonResponseSizeEstimator.HistoryReadResponseFramingSize;
+            int resultFraming = isBinary
+                ? HistoryReadResultFramingSize +
+                    (returnsOperationDiagnostics ? 1 : 0) +
+                    (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0)
+                : JsonResponseSizeEstimator.HistoryReadResultFramingSize +
+                    (returnsOperationDiagnostics ? JsonResponseSizeEstimator.EmptyDiagnosticInfoSize : 0) +
+                    (returnsModifiedValues ? JsonResponseSizeEstimator.HistoryModifiedDataFramingSize : 0);
             long budget = maxMessageSize -
-                HistoryReadResponseFramingSize -
+                responseFraming -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete
             // results return to the budget would otherwise cover it.
             return budget < 1 ? -1 : (int)budget;
+        }
+
+        /// <summary>
+        /// The bytes a history continuation point adds to a result in the encoding
+        /// (<see cref="HistoryContinuationPointSize"/>).
+        /// </summary>
+        public static int GetHistoryContinuationPointSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? HistoryContinuationPointSize
+                : JsonResponseSizeEstimator.HistoryContinuationPointSize;
+        }
+
+        /// <summary>
+        /// The size of a response without results in the encoding
+        /// (<see cref="ResponseFramingSize"/>).
+        /// </summary>
+        public static int GetResponseFramingSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? ResponseFramingSize
+                : JsonResponseSizeEstimator.ResponseFramingSize;
+        }
+
+        /// <summary>
+        /// The smallest size of a method call result in the encoding.
+        /// </summary>
+        public static int GetMinCallMethodResultSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? MinCallMethodResultSize
+                : JsonResponseSizeEstimator.MinCallMethodResultSize;
+        }
+
+        /// <summary>
+        /// The smallest size of a reference description in the encoding.
+        /// </summary>
+        public static int GetMinReferenceDescriptionSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? MinReferenceDescriptionSize
+                : JsonResponseSizeEstimator.MinReferenceDescriptionSize;
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a browse result with the references in the encoding.
+        /// </summary>
+        public static long Estimate(ArrayOf<ReferenceDescription> references, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? Estimate(references)
+                : JsonResponseSizeEstimator.Estimate(references);
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a method call result with the outputs in the encoding.
+        /// </summary>
+        public static long Estimate(ArrayOf<Variant> outputs, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? Estimate(outputs)
+                : JsonResponseSizeEstimator.Estimate(outputs);
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a data value in the encoding that counts its value
+        /// only (<see cref="EstimateValue(in DataValue)"/>).
+        /// </summary>
+        public static long EstimateValue(in DataValue value, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? EstimateValue(value)
+                : JsonResponseSizeEstimator.EstimateValue(value);
         }
 
         /// <summary>

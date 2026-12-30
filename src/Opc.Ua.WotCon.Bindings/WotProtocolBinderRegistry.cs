@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.WotCon.Bindings.Planners;
 
 namespace Opc.Ua.WotCon.Bindings
 {
@@ -350,10 +351,12 @@ namespace Opc.Ua.WotCon.Bindings
         {
             IWotProtocolBinder? best = null;
             WotBindingMatch bestMatch = WotBindingMatch.NoMatch;
+            bool brokerRequired = MqttBindingPlanner.RequiresBrokerBinding(form);
             foreach (IWotProtocolBinder binder in m_ordered)
             {
                 WotBindingMatch match = binder.Identification.Match(form, selection);
-                if (!match.IsMatch)
+                // A classified broker interaction must never fall back to its descriptive href.
+                if (!match.IsMatch || (brokerRequired && match.Kind != WotBindingMatchKind.PinnedRule))
                 {
                     continue;
                 }

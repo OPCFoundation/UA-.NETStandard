@@ -3,6 +3,14 @@
 
 # xRegistry — abstract registry base model
 
+**Model qualification:** The [target artifact pins](../tests/Conformance/sources.json)
+and the model compiled into the SDK are not yet the same. Compare the complete
+NodeSet, allocation table and schemas before registering encodings. The namespace,
+version and publication date alone do not establish compatible field layouts.
+In particular, `DiagnosticDataType` (`i=170`) has the same field count and encoding
+identifiers in both inputs, but its `Detail` changes from `String` to `LocalizedText`.
+Do not use the compiled decoder as evidence for that target layout.
+
 The **xRegistry** libraries implement the generic, registry-agnostic *abstract registry base model*
 for OPC UA. They provide the substrate a concrete registry builds on: **structural xRegistry
 identity**, an **Opaque-NodeId content fast path** that reads a document directly without browsing, a

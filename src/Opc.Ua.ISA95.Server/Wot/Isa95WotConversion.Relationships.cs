@@ -213,7 +213,44 @@ namespace Opc.Ua.ISA95.Server.Wot
             {
                 throw new FormatException($"Incompatible reference '{type}' from '{source}' to '{target}'.");
             }
+            if (type == ReferenceTypeIds.MadeUpOfEquipment &&
+                m_levels.TryGetValue(source, out ISA95EquipmentElementLevelEnum parent) &&
+                m_levels.TryGetValue(target, out ISA95EquipmentElementLevelEnum child) &&
+                !AllowsPlacement(parent, child))
+            {
+                throw new FormatException($"{source}: incompatible hierarchy levels {parent} and {child}.");
+            }
             m_edges.Add(new Isa95WotReference(source, type, target));
+        }
+
+        /// <summary>
+        /// OPC 10101-6 ranks group alternatives at the same depth, not in enumeration order.
+        /// </summary>
+        internal static bool AllowsPlacement(
+            ISA95EquipmentElementLevelEnum parent,
+            ISA95EquipmentElementLevelEnum child)
+        {
+            return Rank(child) > Rank(parent) ||
+                (child == parent && child is ISA95EquipmentElementLevelEnum.EquipmentModule or
+                    ISA95EquipmentElementLevelEnum.ControlModule);
+
+            static int Rank(ISA95EquipmentElementLevelEnum level)
+            {
+                return level switch
+                {
+                    ISA95EquipmentElementLevelEnum.Enterprise => 0,
+                    ISA95EquipmentElementLevelEnum.Site => 1,
+                    ISA95EquipmentElementLevelEnum.Area => 2,
+                    ISA95EquipmentElementLevelEnum.ProcessCell or ISA95EquipmentElementLevelEnum.ProductionLine or
+                    ISA95EquipmentElementLevelEnum.ProductionUnit or ISA95EquipmentElementLevelEnum.StorageZone or
+                    ISA95EquipmentElementLevelEnum.WorkCenter or ISA95EquipmentElementLevelEnum.Other => 3,
+                    ISA95EquipmentElementLevelEnum.Unit or ISA95EquipmentElementLevelEnum.WorkCell or
+                    ISA95EquipmentElementLevelEnum.StorageUnit or ISA95EquipmentElementLevelEnum.WorkUnit => 4,
+                    ISA95EquipmentElementLevelEnum.EquipmentModule => 5,
+                    ISA95EquipmentElementLevelEnum.ControlModule => 6,
+                    _ => throw new ArgumentOutOfRangeException(nameof(level))
+                };
+            }
         }
 
         private string? ResolvePath(Isa95WotRequest request, ILookup<string, string> equipment)
@@ -228,8 +265,9 @@ namespace Opc.Ua.ISA95.Server.Wot
                 {
                     if (!m_objects.TryGetValue(iri, out BaseObjectState? item) || item is not EquipmentState ||
                         (selector.Name != null && selector.Name != item.BrowseName.Name) ||
-                        // Asserted EquipmentLevel cannot be materialized by the shipped model.
-                        selector.Level.HasValue ||
+                        (selector.Level.HasValue &&
+                            (!m_levels.TryGetValue(iri, out ISA95EquipmentElementLevelEnum actual) ||
+                             selector.Level != actual)) ||
                         (parent != null && (iri == request.Subject ||
                             !m_edges.Contains(new Isa95WotReference(
                                 parent, ReferenceTypeIds.MadeUpOfEquipment, iri)))))

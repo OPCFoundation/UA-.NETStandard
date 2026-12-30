@@ -533,24 +533,74 @@ namespace Opc.Ua.WotCon.Tests.Observability
             Assert.That(route.TryEnqueue(Point(1)), Is.False);
         }
 
+        [Test]
+        [Category("CTT-WOTOB-VIEW-004")]
+        public void OnlyExplicitLiveDeliveryCanSupplyAnOtlpRoute()
+        {
+            Assert.That(Binding().Name, Is.EqualTo("A"));
+            foreach (string declaration in new[]
+            {
+                string.Empty, "\"o:mode\":\"mapping\",", "\"o:mode\":\"minimal\",", "\"o:mode\":\"full\",",
+                "\"o:acquisition\":{\"o:mode\":\"delivery\"},", "\"o:mode\":\"delivery\",\"o:record\":{},",
+                "\"o:mode\":\"delivery\",\"o:replay\":{},",
+                "\"o:mode\":\"delivery\",\"http://opcfoundation.org/UA/WoT-Observability/mode\":\"delivery\","
+            })
+            {
+                Assert.That(() => Binding(mode: declaration), Throws.TypeOf<FormatException>(), declaration);
+            }
+            Assert.That(() => Binding(extras: ""","o:replayOnly":false"""), Throws.TypeOf<FormatException>());
+            Assert.That(() => Binding(extraExport: """,{"@type":"o:OtlpHttp","o:name":"B"}"""),
+                Throws.TypeOf<FormatException>());
+            Assert.That(() => Binding(scenario: "urn:not-export"), Throws.TypeOf<FormatException>());
+            Assert.That(() => Binding(kind: "\"Thing\",\"wot:projection\""), Throws.TypeOf<FormatException>());
+            Assert.That(() => Binding(kind: "\"tm:ThingModel\""), Throws.TypeOf<FormatException>());
+        }
+
+        [Test]
+        [Category("CTT-WOTOB-VIEW-004")]
+        public async Task RestartDiscardsWaitingRecordsBeforeDispatch()
+        {
+            var fixture = new Fixture();
+            WotOtlpBinding binding = Binding();
+            await using (WotOtlpHost first = await fixture.StartAsync())
+            {
+                WotOtlpDelivery route = first.Activate(fixture.Owner, binding);
+                Assert.That(route.TryEnqueue(Point(1)), Is.True);
+                await fixture.Clock.WaitUntilArmedAsync(1000);
+                Assert.That(route.Inspect().WaitingRecords, Is.EqualTo(1));
+            }
+            await using WotOtlpHost second = await fixture.StartAsync();
+            WotOtlpDelivery replacement = second.Activate(fixture.Owner, binding);
+            Assert.That(replacement.Inspect().WaitingRecords, Is.Zero);
+            Assert.That(replacement.TryEnqueue(Point(2)), Is.True);
+            await fixture.Clock.FireAsync(1000);
+            await UntilAsync(() => replacement.Inspect().Accepted == 1);
+            Assert.That(fixture.Calls.Single().Points, Is.EqualTo(["2"]));
+        }
+
         private static WotOtlpBinding Binding(
             string address = "https://a.example/site",
             bool useBase = false,
             string name = "A",
             string extras = "",
             string owner = "q:p:outbound",
-            string signals = "\"metrics\"")
+            string signals = "\"metrics\"",
+            string mode = "\"o:mode\":\"delivery\",",
+            string extraExport = "",
+            string kind = "\"Thing\"",
+            string scenario = "http://opcfoundation.org/UA/WoT-Observability/Export")
         {
             string key = useBase ? "base" : "endpoint";
             string json = $$$"""
                 {
-                  "@context":{"o":"http://opcfoundation.org/UA/WoT-Observability/1.1/"},
+                  "@context":{"o":"http://opcfoundation.org/UA/WoT-Observability/"},
+                  "@type":[{{{kind}}}],"wot:scenario":"{{{scenario}}}",{{{mode}}}
                   "securityDefinitions":{"{{{owner}}}":{"scheme":"bearer"}},
                   "o:settings":{"o:queueRecords":5,"o:maxRetries":3},
                   "o:exports":[{
                     "@type":"o:OtlpHttp","o:name":"{{{name}}}","o:{{{key}}}":"{{{address}}}",
                     "o:signals":[{{{signals}}}],"o:security":["outbound"],"o:encoding":"json"{{{extras}}}
-                  }]
+                  }{{{extraExport}}}]
                 }
                 """;
             using WotDocument view = WotDocument.Parse(Encoding.UTF8.GetBytes(json));

@@ -68,9 +68,11 @@ namespace Opc.Ua.Server
             {
                 // The dispatcher reserved every result's framing. Charge required output
                 // bytes now so an impossible batch stops before invoking more methods.
-                if (!canReduce && context != null && context.Execution.ResponseBytesRemaining >= 0 &&
+                if (!(canReduce && context is { FitsOptionalResults: true }) &&
+                    context != null && context.Execution.ResponseBytesRemaining >= 0 &&
                     !context.Execution.TryChargeResponse(
-                        ResponseSizeEstimator.Estimate(outputs) - ResponseSizeEstimator.MinCallMethodResultSize))
+                        ResponseSizeEstimator.Estimate(outputs, context.ResponseEncoding) -
+                        ResponseSizeEstimator.GetMinCallMethodResultSize(context.ResponseEncoding)))
                 {
                     return StatusCodes.BadResponseTooLarge;
                 }

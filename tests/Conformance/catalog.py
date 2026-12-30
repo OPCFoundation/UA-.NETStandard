@@ -181,6 +181,11 @@ def extract(source, data):
             ranges = by_id[key].setdefault("controls", [])
             require(control["lines"] not in ranges, f"{key}: duplicate control range at {first}")
             ranges.append(control["lines"])
+    for case in cases:
+        if "controls" in case:
+            # A changed prerequisite can invalidate a result even when the procedure row is identical.
+            controls = [lines[first - 1:last] for first, last in case["controls"]]
+            case["sha256"] = digest(json.dumps([case["sha256"], controls], ensure_ascii=False).encode())
     return cases
 
 

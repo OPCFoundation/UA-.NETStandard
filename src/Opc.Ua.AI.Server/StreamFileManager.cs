@@ -256,6 +256,7 @@ namespace Opc.Ua.AI.Server
         private ServiceResult Open(ISystemContext context, NodeId objectId, byte mode, ref uint fileHandle)
         {
             const byte read = 1;
+            const byte write = 2;
             const byte writeEraseExisting = 6;
 
             lock (m_lock)
@@ -270,13 +271,13 @@ namespace Opc.Ua.AI.Server
                     return StatusCodes.BadUserAccessDenied;
                 }
 
-                bool writing = mode == writeEraseExisting;
+                bool writing = mode is write or writeEraseExisting;
 
                 if (mode != read && !writing)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadNotSupported,
-                        "Only Read (1) and Write+EraseExisting (6) are supported.");
+                        "Only Read (1), Write (2) and Write+EraseExisting (6) are supported.");
                 }
 
                 if (writing && (!entry.Writable || entry.HasWriter))
@@ -289,8 +290,11 @@ namespace Opc.Ua.AI.Server
                 if (writing)
                 {
                     entry.HasWriter = true;
-                    entry.Content.SetLength(0);
-                    RefreshSize(entry);
+                    if (mode == writeEraseExisting)
+                    {
+                        entry.Content.SetLength(0);
+                        RefreshSize(entry);
+                    }
                 }
 
                 fileHandle = ++m_nextHandle;
@@ -399,7 +403,7 @@ namespace Opc.Ua.AI.Server
                     return ServiceResult.Good;
                 }
 
-                if ((ulong)(entry.Content.Length + data.Span.Length) > m_maxSize)
+                if ((ulong)handle.Position + (ulong)data.Length > m_maxSize)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadOutOfMemory,

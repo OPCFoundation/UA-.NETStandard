@@ -351,6 +351,12 @@ support gap.
 Implemented draft extensions are separate from the published-specification
 matrix. Generated declarations do not establish runtime conformance.
 
+The [companion inventory](../tests/Conformance/readme.md) distinguishes the
+reviewed target artifacts from those compiled into the SDK. An unchanged
+namespace, date or version does not establish an identical wire layout. Check
+the model pins before connecting applications that use different draft sources.
+The following rows describe the SDK build, not qualification against the target.
+
 | Extension | Implemented behavior and limits |
 | --- | --- |
 | [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback. Binary Call, Read and new Publish responses honor negotiated inline media limits; RTSP lease expiry is verified in a loopback fixture, not a production deployment. |

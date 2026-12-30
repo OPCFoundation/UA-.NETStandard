@@ -3,6 +3,12 @@
 
 # OPC UA WoT Connectivity (OPC 10100-1)
 
+The [companion inventory](../tests/Conformance/readme.md) targets the combined
+WoT Connectivity model with `NamespaceVersion` 1.1 and `ModelVersion` 2.0.0.
+The SDK build does not yet include that model. In particular, do not infer
+the parent of `i=66` or the type hierarchy of `i=105` from the namespace
+version alone. The combined model is not an erratum to the published 1.02 model.
+
 This repository implements the OPC UA **WoT Connectivity** companion specification (OPC 10100-1, "WoT Connectivity for OPC UA") through the model, client, server, and protocol-binding libraries plus integration tests and runnable aggregation samples:
 
 | Project                          | Purpose                                                       |

@@ -255,8 +255,10 @@ def compare_editions(previous_data, old_pins, current_pins, entries, transition,
     if old_pins == current_pins:
         compare(previous, entries)
         return
+    target = transition["toSources"]
+    transition = transition.get("checkpoints", {}).get(digest(old_pins), transition)
     expected = transition.get("stackEvidence", {}).get(base, transition["fromEvidence"])
-    require(digest(old_pins) == transition["fromSources"] and digest(current_pins) == transition["toSources"]
+    require(digest(old_pins) == transition["fromSources"] and digest(current_pins) == target
             and digest(previous_data) == expected,
             "Changed source pins or evidence require a fresh baseline review")
     revised = {key for key in entries.keys() & previous.keys()

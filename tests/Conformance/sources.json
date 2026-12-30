@@ -16,13 +16,52 @@
     "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "9628cc7070241c3f567e6c599121d2352dc804f9"
   },
   "targetModels": {
-    "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "56fb4417634cdd031119c8c153c1e8eb433d3473",
-    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "808eeddde8fd1c99caef0c186bb3a1a36f7e014f",
-    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "e4180bcb8e50248a566964294c3685c0fc4ecc02"
+    "src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml": "88949ce60db7ccb2c23f77d498551f56a65deed4",
+    "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "b7a977739320dd41812f5f331907b0e758cd83e9",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeSet2.xml": "63ebcedfe495e9745075d05f0ef798ae1a5f9f20",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeIds.csv": "18de9766bcab95f7c651c6d8f81675ceab064e2b",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.xml": "30ad6c186230d128bc2b61ca743394b50d13a9ba",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.csv": "bd54f4420e0ce0959599dbb70cae129bee04015e",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.xml": "259043e99d54342828f72466fd456038cdd0c883",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.csv": "81eaa781f82b58382c63b6b2a741aaadde536788",
+    "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "a94a7eb48c6f33e4c85c3ec4df935eb70015d06e",
+    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "6d87faf73fd64cf223475961bf5f07eb585e9384",
+    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "36c1189e4e35d3610da029469c102a4f5699f952"
   },
   "requiredArtifacts": {
+    "ai-model-management": {
+      "model/Opc.Ua.AiModelManagement.NodeIds.csv": "6e96327506e227b82df498273ff2843a9acaec9d",
+      "model/Opc.Ua.AiModelManagement.Types.bsd": "c3f47ffb2353b621a573942b356e1cc464b071fc",
+      "model/Opc.Ua.AiModelManagement.Types.xsd": "129651d952b05f12c81d61b636218874c63b65a7"
+    },
+    "robot-intent": {
+      "model/Opc.Ua.RobotIntent.NodeIds.csv": "c7367fe3f9da2ffe0b09e3fad72217198449638d",
+      "model/Opc.Ua.RobotIntent.Types.bsd": "ed3599c8999725b4a30fc8a3db7959878bcee7f3",
+      "model/Opc.Ua.RobotIntent.Types.xsd": "88c0092ffee69b4c696ece039b34f5ff2d6b0e1d"
+    },
+    "vision": {
+      "model/Opc.Ua.Vision.Types.bsd": "3f9880efa5707dcffd7be003135187330319f7ca",
+      "model/Opc.Ua.Vision.Types.xsd": "b85739677d41dff9e30720b2d2e7b4f28611da79"
+    },
+    "openusd-binding": {
+      "model/Opc.Ua.OpenUsd.Types.bsd": "749729d4bb885ad4e903afd419e5124a6adbf100",
+      "model/Opc.Ua.OpenUsd.Types.xsd": "49126487c6f9434b90ccff8d6e18b8d03a7a2152"
+    },
+    "openusd-scene": {
+      "model/Opc.Ua.OpenUsdScene.Types.bsd": "c964c0649e505539cb4edd16139d5f7c4609cc0e",
+      "model/Opc.Ua.OpenUsdScene.Types.xsd": "df842210c72e5263616a775002037d97fac667f6"
+    },
+    "xregistry": {
+      "model/Opc.Ua.XRegistry.NodeIds.csv": "216fafc569fbd83c5e01eced39a882b3f336ca0a",
+      "model/Opc.Ua.XRegistry.Types.bsd": "a2b6e413a90cbd0a07e54a9c3d41781224cb6bb9",
+      "model/Opc.Ua.XRegistry.Types.xsd": "6e6fe2e1870f445f3212120cd43b051ab3a6c137"
+    },
+    "WoT-Connectivity": {
+      "model/Opc.Ua.WoTCon.Types.bsd": "b7f1ede50790e9c51dfe963c4177a023d4a75694",
+      "model/Opc.Ua.WoTCon.Types.xsd": "8eae3617b9a68232ab345e1725dd2ca447bd9062"
+    },
     "WoT-ModelExchange": {
-      "model/Opc.Ua.WoT.NodeSet2.xml": "1cea44f1182bde872d473836fa3b50232228dcea",
+      "model/Opc.Ua.WoT.NodeSet2.xml": "d16f9bf57de7a2643ecd95fe2462e4ea4b3aa98c",
       "model/Opc.Ua.WoT.NodeIds.csv": "181e71b97047d554876e1a7e9259e9c7deef0803",
       "model/Opc.Ua.WoT.Types.bsd": "7465e9397977f404ce3eefeefea2889f7b21187f",
       "model/Opc.Ua.WoT.Types.xsd": "e404e3a4862cc6a7e5b88d509bfa68bcb68dbfb6"
@@ -32,37 +71,37 @@
     "ai-model-management": {
       "document": "OPC 12001-1",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "e467fc9485e4484604de930a056c6c3014edaa8b",
+      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
       "path": "source/ai-model-management/ctt-tests.md",
-      "blob": "97ad66d3a8099d0f8eaf3497947eb78a65ae4df7",
-      "sha256": "f8a7e2fe47ea9ee2b27f0d51a00ed3ad4a319c6d90d26485cada54b9af76a015",
-      "count": 134,
+      "blob": "a81fba2bd76b89fab12a2acb2466846e59e25f89",
+      "sha256": "17798b5ed857c6c72cc6e86163ef456ac6e35fc7e6a702b7bd389b6b5e5e2d9f",
+      "count": 140,
       "supplements": {
         "CTT-AI-Learning-Promotion-01": [
-          301,
-          302,
-          303
+          321,
+          322,
+          323
         ],
         "CTT-AI-Invoke-11": [
-          394,
-          395,
-          396,
-          397,
-          398
+          428,
+          429,
+          430,
+          431,
+          432
         ],
         "CTT-AI-InvokeAsync-10": [
-          394,
-          395,
-          396,
-          397,
-          398
+          428,
+          429,
+          430,
+          431,
+          432
         ]
       },
       "controls": [
         {
           "lines": [
-            72,
-            72
+            83,
+            83
           ],
           "cases": [
             "CTT-AI-Transfer-01"
@@ -70,8 +109,18 @@
         },
         {
           "lines": [
-            188,
-            188
+            97,
+            97
+          ],
+          "cases": [
+            "CTT-AI-Federation-15",
+            "CTT-AI-OffServer-03"
+          ]
+        },
+        {
+          "lines": [
+            204,
+            204
           ],
           "cases": [
             "CTT-AI-Base-06"
@@ -79,8 +128,8 @@
         },
         {
           "lines": [
-            293,
-            305
+            313,
+            325
           ],
           "cases": [
             "CTT-AI-Learning-Promotion-01",
@@ -93,8 +142,8 @@
         },
         {
           "lines": [
-            333,
-            333
+            353,
+            353
           ],
           "cases": [
             "CTT-AI-Transfer-05",
@@ -103,8 +152,46 @@
         },
         {
           "lines": [
-            382,
-            398
+            363,
+            363
+          ],
+          "cases": [
+            "CTT-AiModelManagement-12"
+          ]
+        },
+        {
+          "lines": [
+            384,
+            384
+          ],
+          "cases": [
+            "CTT-AI-Invoke-07",
+            "CTT-AI-InvokeAsync-10"
+          ]
+        },
+        {
+          "lines": [
+            392,
+            392
+          ],
+          "cases": [
+            "CTT-AI-InvokeAsync-01",
+            "CTT-AI-InvokeAsync-02",
+            "CTT-AI-InvokeAsync-03",
+            "CTT-AI-InvokeAsync-04",
+            "CTT-AI-InvokeAsync-05",
+            "CTT-AI-InvokeAsync-06",
+            "CTT-AI-InvokeAsync-07",
+            "CTT-AI-InvokeAsync-08",
+            "CTT-AI-InvokeAsync-09",
+            "CTT-AI-InvokeAsync-10",
+            "CTT-AI-InvokeAsync-11"
+          ]
+        },
+        {
+          "lines": [
+            416,
+            432
           ],
           "cases": [
             "CTT-AI-Invoke-11",
@@ -113,8 +200,17 @@
         },
         {
           "lines": [
-            471,
-            473
+            440,
+            440
+          ],
+          "cases": [
+            "CTT-AI-Transfer-02"
+          ]
+        },
+        {
+          "lines": [
+            513,
+            515
           ],
           "cases": [
             "CTT-AI-Residency-06"
@@ -122,8 +218,8 @@
         },
         {
           "lines": [
-            500,
-            502
+            544,
+            554
           ],
           "cases": [
             "CTT-AI-Import-01",
@@ -139,25 +235,26 @@
             "CTT-AI-Import-11",
             "CTT-AI-Import-12",
             "CTT-AI-Import-13",
-            "CTT-AI-Import-14"
+            "CTT-AI-Import-14",
+            "CTT-AI-Import-15"
           ]
         }
       ],
-      "indexSha256": "82776a8993fc4f090a71a65ab6cfe4747b4508e2e43662dda3a3477a12133014"
+      "indexSha256": "a8abb6618bffbe80a6a68e9f4b23a4f5d4e70b919f8e41396ee78c723b18b6c6"
     },
     "robot-intent": {
       "document": "OPC 12001-2",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "e467fc9485e4484604de930a056c6c3014edaa8b",
+      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
       "path": "source/robot-intent/ctt-tests.md",
-      "blob": "0851494ecd5522177c2a28e4c0c4abc661cd36c5",
-      "sha256": "4181156ee1b031763b8378b414f02741ebba3adb3f79b455f3e70acc0c26f2bc",
-      "count": 316,
+      "blob": "fd396f9458dcfbbfec4740a83d24f191b8f52f41",
+      "sha256": "b3fe34bbc801f2902b3403b878f6f34097fb6ae3d724937d1250c40f040d468a",
+      "count": 325,
       "controls": [
         {
           "lines": [
-            99,
-            105
+            113,
+            119
           ],
           "cases": [
             "CTT-RobotIntent-01",
@@ -167,6 +264,7 @@
             "CTT-RobotIntent-05",
             "CTT-RobotIntent-06",
             "CTT-RobotIntent-07",
+            "CTT-RobotIntent-08",
             "CTT-RobotIntent-DataTypes-01",
             "CTT-RobotIntent-DataTypes-02",
             "CTT-RobotIntent-DataTypes-03",
@@ -176,6 +274,7 @@
             "CTT-RobotIntent-Events-01",
             "CTT-RobotIntent-Events-02",
             "CTT-RobotIntent-Events-03",
+            "CTT-RobotIntent-Events-04",
             "CTT-RobotIntent-ReferenceTypes-01",
             "CTT-RobotIntent-ReferenceTypes-02",
             "CTT-RobotIntent-ReferenceTypes-03"
@@ -183,8 +282,8 @@
         },
         {
           "lines": [
-            186,
-            186
+            202,
+            202
           ],
           "cases": [
             "CTT-RI-Base-01",
@@ -245,25 +344,68 @@
             "CTT-RI-Base-56",
             "CTT-RI-Base-57",
             "CTT-RI-Base-58",
-            "CTT-RI-Base-59"
+            "CTT-RI-Base-59",
+            "CTT-RI-Base-60",
+            "CTT-RI-Base-61",
+            "CTT-RI-Base-62"
+          ]
+        },
+        {
+          "lines": [
+            204,
+            209
+          ],
+          "cases": [
+            "CTT-RI-Base-51"
+          ]
+        },
+        {
+          "lines": [
+            814,
+            816
+          ],
+          "cases": [
+            "CTT-RI-Mission-06"
           ]
         }
       ],
-      "indexSha256": "398785ca2f974d771263ab7836c01f9b4b9974b1e8b76c5989dadc817c923f3e"
+      "indexSha256": "cb82d4ef5c8cf0d6c7975563a1f831a5ac197dbe7e0ed1b34ee84a06ac00189c"
     },
     "vision": {
       "document": "OPC 12001-3",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "e467fc9485e4484604de930a056c6c3014edaa8b",
+      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
       "path": "source/vision/ctt-tests.md",
-      "blob": "c94bc661dc96c386db0362966fcb9d0dfc9be5ae",
-      "sha256": "f8fbb105c788b26e82a79ef271791a23be805b86518dab646264f136d90d449d",
-      "count": 183,
+      "blob": "ae2acc1ba221c07a11056f40c43201d8ee1545f0",
+      "sha256": "175c1133e518c24a573b7f105b572f974a11f752778e3c811cc055cd93e3eaa4",
+      "count": 190,
       "controls": [
         {
           "lines": [
-            460,
-            460
+            457,
+            457
+          ],
+          "cases": [
+            "CTT-VIS-Inference-OnServer-04",
+            "CTT-VIS-Inference-OnServer-07",
+            "CTT-VIS-Inference-OnServer-08",
+            "CTT-Vision-04"
+          ]
+        },
+        {
+          "lines": [
+            459,
+            459
+          ],
+          "cases": [
+            "CTT-VIS-Inference-OnServer-13",
+            "CTT-VIS-Inference-OnServer-14"
+          ]
+        },
+        {
+          "lines": [
+            490,
+            490
           ],
           "cases": [
             "CTT-VIS-Inference-OffServer-01",
@@ -290,8 +432,8 @@
         },
         {
           "lines": [
-            570,
-            594
+            600,
+            624
           ],
           "cases": [
             "CIT-VIS-RobotIntent-01",
@@ -299,21 +441,21 @@
           ]
         }
       ],
-      "indexSha256": "57f8e0e7bd0b5943b61d40edee0d6fd86dbdc31484c9e46c85fbd8a1dcb092dc"
+      "indexSha256": "5de231f2813ffccd8e34f3c41bfd3aa6ee379fa86b3cf35cc9a5c014b89235ad"
     },
     "openusd-binding": {
       "document": "OPC 12000-1",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "e467fc9485e4484604de930a056c6c3014edaa8b",
+      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
       "path": "source/openusd-binding/ctt-tests.md",
-      "blob": "5635e7a0edf38800cd0c1d74aad14c3a70e3548e",
-      "sha256": "a3b744461f32e6b2cdeb8b75fa38c7900b512a8a65118e69130bdd609ec39531",
-      "count": 234,
+      "blob": "6917e36b346d1266a300546e5ddad8b0a3637af8",
+      "sha256": "801855e633e551a5d744ab4451e70b8e7a85d636f3722817b661b96a86373d08",
+      "count": 243,
       "controls": [
         {
           "lines": [
-            57,
-            57
+            58,
+            58
           ],
           "cases": [
             "CTT-OU-PubSub-Descriptor-01",
@@ -337,8 +479,8 @@
         },
         {
           "lines": [
-            235,
-            235
+            246,
+            246
           ],
           "cases": [
             "CTT-OU-Conversion-Transform-01",
@@ -366,8 +508,8 @@
         },
         {
           "lines": [
-            345,
-            345
+            359,
+            359
           ],
           "cases": [
             "CTT-OU-History-01",
@@ -389,8 +531,8 @@
         },
         {
           "lines": [
-            401,
-            401
+            415,
+            415
           ],
           "cases": [
             "CTT-OU-Composition-01",
@@ -406,13 +548,15 @@
             "CTT-OU-Composition-11",
             "CTT-OU-Composition-12",
             "CTT-OU-Composition-13",
-            "CTT-OU-Composition-14"
+            "CTT-OU-Composition-14",
+            "CTT-OU-Composition-15",
+            "CTT-OU-Composition-16"
           ]
         },
         {
           "lines": [
-            443,
-            443
+            459,
+            459
           ],
           "cases": [
             "CTT-OU-CrossServerComposition-01",
@@ -432,48 +576,50 @@
           ]
         }
       ],
-      "indexSha256": "e505e37d562104ec9e1e79948cac53bc3b635d5ab2cf84e04f05d8ff064bc055"
+      "indexSha256": "872465f49e5d7d871bc8f2b58fbdaa589fd45261810536b64d17f60e918c0abc"
     },
     "openusd-scene": {
       "document": "OPC 12000-2",
       "repository": "OPCF-Members/OPC12000-Metaverse",
-      "commit": "e467fc9485e4484604de930a056c6c3014edaa8b",
+      "commit": "0a3a53ac8f5025bdb012714d085e99284ad3be0a",
       "path": "source/openusd-scene/ctt-tests.md",
-      "blob": "d6e1da9f75a32ba01f85503357233e9c532a8608",
-      "sha256": "e06287403cf6f7e5f35ac55b4cdb388a97724db5435fed86ae9b9599fcb33342",
-      "count": 81,
+      "blob": "4be3ac6ac572921f930d3cb9b19fe65176d90763",
+      "sha256": "63dab62a413f4152731fd251d37b3a03a92f8ead0afda1a69a07c069de7a44c1",
+      "count": 85,
       "supplements": {
         "CTT-OUS-CompositionProvenance-02": [
-          109
+          370
         ],
         "CTT-OUS-CompositionProvenance-04": [
-          113
+          129
         ],
         "CTT-OUS-LiveAttributes-05": [
-          186
+          217
         ],
         "CTT-OUS-LiveAttributes-08": [
-          190,
-          194
+          229,
+          233,
+          252,
+          254
         ],
         "CTT-OUS-Conversion-12": [
-          233
+          307
         ],
         "CTT-OUS-Conversion-14": [
-          233
+          307
         ],
         "CTT-OUS-Conversion-15": [
-          233
+          307
         ],
         "CTT-OUS-Authoring-08": [
-          254
+          328
         ]
       },
       "controls": [
         {
           "lines": [
-            59,
-            59
+            61,
+            61
           ],
           "cases": [
             "CTT-OUS-CompositionProvenance-07"
@@ -481,61 +627,208 @@
         },
         {
           "lines": [
-            190,
-            205
+            119,
+            119
+          ],
+          "cases": [
+            "CTT-OUS-CompositionProvenance-01"
+          ]
+        },
+        {
+          "lines": [
+            123,
+            125
+          ],
+          "cases": [
+            "CTT-OUS-CompositionProvenance-07"
+          ]
+        },
+        {
+          "lines": [
+            219,
+            225
+          ],
+          "cases": [
+            "CTT-OUS-LiveAttributes-08",
+            "CTT-OUS-LiveAttributes-09",
+            "CTT-OUS-LiveAttributes-10"
+          ]
+        },
+        {
+          "lines": [
+            229,
+            248
           ],
           "cases": [
             "CTT-OUS-LiveAttributes-08"
           ]
+        },
+        {
+          "lines": [
+            252,
+            254
+          ],
+          "cases": [
+            "CTT-OUS-LiveAttributes-08",
+            "CTT-OUS-LiveAttributes-10"
+          ]
+        },
+        {
+          "lines": [
+            288,
+            303
+          ],
+          "cases": [
+            "CTT-OUS-Conversion-08"
+          ]
+        },
+        {
+          "lines": [
+            351,
+            353
+          ],
+          "cases": [
+            "CTT-OUS-Part1Interop-02"
+          ]
+        },
+        {
+          "lines": [
+            357,
+            361
+          ],
+          "cases": [
+            "CTT-OUS-Part1Interop-06"
+          ]
         }
       ],
-      "indexSha256": "8ee8a10f6772d7afb83d5ab1521ec197495935b5ab8b6039d18e48fdc4d3ddca"
+      "indexSha256": "82861afa4669402da353659e87c0e862ec6f7f9c8c39eb94ae926d133e06b2c0"
     },
     "xregistry": {
       "document": "OPC 30460-1",
       "repository": "OPCF-Members/OPC30450-CloudIntegration",
-      "commit": "67db23bb24cf872aefc921176dcdb46a8207b9e2",
+      "commit": "f1119d37fafa060d25b91c3e62719cbf727e5430",
       "path": "source/xregistry/ctt-tests.md",
-      "blob": "ab83b75aa97156d5fb44a045cbf1ecffbf206e3a",
-      "sha256": "9d1d0f8834a737b8504442bf051917e560c1e26d90b14d38aeeeb17bc930ea46",
+      "blob": "71dc8380bed72747138435f6210390b2731f6697",
+      "sha256": "2cd33007df2760a2cb9e772daac8cc652687f5607ee3d969528fb0eb4752b733",
       "count": 223,
       "supplements": {
+        "XREG-CTT-001": [
+          76
+        ],
+        "XREG-CTT-009": [
+          103
+        ],
+        "XREG-CTT-013": [
+          105
+        ],
+        "XREG-CTT-021": [
+          146
+        ],
         "XREG-CTT-110": [
-          356,
-          358
+          378,
+          380
+        ],
+        "XREG-CTT-126": [
+          471,
+          473
         ],
         "XREG-CTT-127": [
-          435
+          467,
+          469,
+          471,
+          473,
+          475
         ],
-        "XREG-CTT-129": [
-          437
+        "XREG-CTT-136": [
+          518
+        ],
+        "XREG-CTT-140": [
+          483,
+          485
+        ],
+        "XREG-CTT-142": [
+          520
+        ],
+        "XREG-CTT-158": [
+          557,
+          559
+        ],
+        "XREG-CTT-163": [
+          561
+        ],
+        "XREG-CTT-165": [
+          607
+        ],
+        "XREG-CTT-172": [
+          609
+        ],
+        "XREG-CTT-182": [
+          615
         ],
         "XREG-CTT-184": [
-          360
+          382,
+          384
         ],
         "XREG-CTT-188": [
-          511
+          563
         ],
         "XREG-CTT-199": [
-          399,
-          401,
-          403
+          423,
+          425,
+          427,
+          429,
+          431
         ],
         "XREG-CTT-201": [
-          395,
-          397,
-          405,
-          407
+          419,
+          421,
+          433,
+          435,
+          437,
+          439
         ],
         "XREG-CTT-213": [
-          241
+          259
+        ],
+        "XREG-CTT-218": [
+          561
+        ],
+        "XREG-CTT-219": [
+          483
+        ],
+        "XREG-CTT-221": [
+          121
+        ],
+        "XREG-CTT-223": [
+          105
         ]
       },
       "controls": [
         {
           "lines": [
-            196,
-            196
+            180,
+            182
+          ],
+          "cases": [
+            "XREG-CTT-033",
+            "XREG-CTT-034",
+            "XREG-CTT-035",
+            "XREG-CTT-036",
+            "XREG-CTT-037",
+            "XREG-CTT-038",
+            "XREG-CTT-039",
+            "XREG-CTT-040",
+            "XREG-CTT-041",
+            "XREG-CTT-042",
+            "XREG-CTT-043",
+            "XREG-CTT-044",
+            "XREG-CTT-220"
+          ]
+        },
+        {
+          "lines": [
+            212,
+            212
           ],
           "cases": [
             "XREG-CTT-045",
@@ -568,8 +861,8 @@
         },
         {
           "lines": [
-            198,
-            198
+            214,
+            214
           ],
           "cases": [
             "XREG-CTT-045",
@@ -602,8 +895,8 @@
         },
         {
           "lines": [
-            200,
-            200
+            216,
+            216
           ],
           "cases": [
             "XREG-CTT-045",
@@ -636,8 +929,8 @@
         },
         {
           "lines": [
-            202,
-            202
+            218,
+            218
           ],
           "cases": [
             "XREG-CTT-045",
@@ -670,8 +963,8 @@
         },
         {
           "lines": [
-            204,
-            204
+            220,
+            220
           ],
           "cases": [
             "XREG-CTT-045",
@@ -704,8 +997,52 @@
         },
         {
           "lines": [
-            474,
-            474
+            222,
+            222
+          ],
+          "cases": [
+            "XREG-CTT-045",
+            "XREG-CTT-046",
+            "XREG-CTT-047",
+            "XREG-CTT-048",
+            "XREG-CTT-049",
+            "XREG-CTT-050",
+            "XREG-CTT-051",
+            "XREG-CTT-052",
+            "XREG-CTT-053",
+            "XREG-CTT-054",
+            "XREG-CTT-055",
+            "XREG-CTT-056",
+            "XREG-CTT-057",
+            "XREG-CTT-058",
+            "XREG-CTT-059",
+            "XREG-CTT-060",
+            "XREG-CTT-061",
+            "XREG-CTT-062",
+            "XREG-CTT-063",
+            "XREG-CTT-064",
+            "XREG-CTT-065",
+            "XREG-CTT-204",
+            "XREG-CTT-205",
+            "XREG-CTT-206",
+            "XREG-CTT-211",
+            "XREG-CTT-213"
+          ]
+        },
+        {
+          "lines": [
+            335,
+            337
+          ],
+          "cases": [
+            "XREG-CTT-091",
+            "XREG-CTT-093"
+          ]
+        },
+        {
+          "lines": [
+            516,
+            516
           ],
           "cases": [
             "XREG-CTT-132",
@@ -772,18 +1109,28 @@
             "XREG-CTT-219",
             "XREG-CTT-220"
           ]
+        },
+        {
+          "lines": [
+            565,
+            569
+          ],
+          "cases": [
+            "XREG-CTT-154",
+            "XREG-CTT-218"
+          ]
         }
       ],
-      "indexSha256": "e88e70f59f6b1aea8851cb5adebc5af73fe4c77fe04414cca2bbea2abc133b34"
+      "indexSha256": "3a366f703fabe176bc3d7eff9d67a6c4c85973e99ea2bc3a614977956a0b0e8e"
     },
     "WoT-Connectivity": {
       "document": "OPC 10100-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Connectivity/ctt-tests.md",
-      "blob": "0f8b0805e7570d4fd8833b5d52573c78068b5d7b",
-      "sha256": "302212e1638a06183d97ecfccceb08b13e2bd0abb8d68e479471aca563610418",
-      "count": 85,
+      "blob": "d836b582cb4d49525964014015ee1bcdd2756953",
+      "sha256": "d0be5a33c99c3242d747f82be68997d211152756de585608d2d1fd83d7add0c0",
+      "count": 89,
       "controls": [
         {
           "lines": [
@@ -845,6 +1192,10 @@
             1351
           ],
           "cases": [
+            "CTT-WOTC-ASSET-001",
+            "CTT-WOTC-ASSET-002",
+            "CTT-WOTC-ASSET-003",
+            "CTT-WOTC-ASSET-004",
             "CTT-WOTC-COMPOSE-001",
             "CTT-WOTC-EVENTS-001",
             "CTT-WOTC-EVENTS-002",
@@ -904,8 +1255,8 @@
         },
         {
           "lines": [
-            1557,
-            1557
+            1563,
+            1563
           ],
           "cases": [
             "CTT-WOTC-MODEL-006"
@@ -913,8 +1264,8 @@
         },
         {
           "lines": [
-            1589,
-            1589
+            1595,
+            1595
           ],
           "cases": [
             "CTT-WOTC-MODEL-007"
@@ -922,8 +1273,8 @@
         },
         {
           "lines": [
-            1663,
-            1665
+            1670,
+            1672
           ],
           "cases": [
             "CTT-WOTC-MODEL-009"
@@ -931,8 +1282,8 @@
         },
         {
           "lines": [
-            1963,
-            1963
+            1975,
+            1975
           ],
           "cases": [
             "CTT-WOTC-MODEL-016"
@@ -940,8 +1291,8 @@
         },
         {
           "lines": [
-            2032,
-            2034
+            2044,
+            2046
           ],
           "cases": [
             "CTT-WOTC-MODEL-018"
@@ -949,29 +1300,29 @@
         },
         {
           "lines": [
-            2579,
-            2579
+            2668,
+            2668
           ],
           "cases": [
             "CTT-WOTC-EVENTS-010"
           ]
         }
       ],
-      "indexSha256": "242ea7df0b41fb1e09b99f8935c9af327696e6d85ddf63f1fc8c0b091349bcee"
+      "indexSha256": "f4d4dc340606a0aea057d60e5b2e3e21a59a9ee104f2630fd8f2e2b8e71718ea"
     },
     "WoT-PubSub": {
       "document": "OPC 10100-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-PubSub/ctt-tests.md",
-      "blob": "2f644ee83ab0d8faae65b3585d3f4908c0d817ab",
-      "sha256": "b997fa1f2368a759413df20afd79a05dd01c53b51eff50b7b3e6db81d2e067a0",
+      "blob": "5879c47eaf7062ab7e6716f1dde197057a76d3d1",
+      "sha256": "88d18ba7694d5e8dde9b4640bd32701bcf7d742cac4f623805a1eb50c82900d5",
       "count": 35,
       "controls": [
         {
           "lines": [
-            370,
-            370
+            375,
+            375
           ],
           "cases": [
             "CTT-WOTPS-PREPARE-001"
@@ -979,8 +1330,8 @@
         },
         {
           "lines": [
-            517,
-            517
+            522,
+            522
           ],
           "cases": [
             "CTT-WOTPS-FRAMES-001"
@@ -988,8 +1339,8 @@
         },
         {
           "lines": [
-            549,
-            549
+            554,
+            554
           ],
           "cases": [
             "CTT-WOTPS-EVENTS-001"
@@ -997,33 +1348,33 @@
         },
         {
           "lines": [
-            584,
-            584
+            589,
+            589
           ],
           "cases": [
             "CTT-WOTPS-QUALITY-001"
           ]
         }
       ],
-      "indexSha256": "1831c793ea9eca437ceeb028d6e113ca5a7f9cd51a5ca6ebb35c6f2feb7b14d6"
+      "indexSha256": "ef58f7f7fdaa9c009b31ae2958316e4afba250a33eb5bbcd360dc2df82e48b5f"
     },
     "WoT-Observability": {
       "document": "OPC 10100-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Observability/ctt-tests.md",
-      "blob": "2bfb3153dd9b2cf052f5391561753867bbc80b5d",
-      "sha256": "5c0890f4a44d35cc7d37d03f1f3ce9d08d875819bc05dc53aa5765a6389257d1",
+      "blob": "7762be8a04645fac912223025a6675ffa69e5010",
+      "sha256": "ed9d5cbb21d929d1feff2aecf0d58ca4bb4ed987eeecaee5b8b7ada6aa02b156",
       "count": 19,
-      "indexSha256": "19145daa3a48abd94f1f5976e9dac60ddb0777e9019e8346fd7c6a8b8e5966d7"
+      "indexSha256": "74f4cd92202d68c34d40847181f0e080732516004d68b6666c484ecd2004098f"
     },
     "WoT-Binding": {
       "document": "OPC 10101-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Binding/ctt-tests.md",
-      "blob": "79adb4943baac4d38b7244259fbe3f1e757d2476",
-      "sha256": "fd4bfa873682a527a0b262f90c2d3aea8b95a2700bf1b975816b5993cc8b9039",
+      "blob": "c0c48d3bfbd559c895e0b65f47a6bddf1964fa08",
+      "sha256": "81e5f22fba9eb2282854a85d713d89aaf75ca242046011f5620738dbcde245ac",
       "count": 57,
       "controls": [
         {
@@ -1046,8 +1397,8 @@
         },
         {
           "lines": [
-            1198,
-            1198
+            1194,
+            1194
           ],
           "cases": [
             "CTT-WOTB-DTD-PART1-006"
@@ -1055,8 +1406,8 @@
         },
         {
           "lines": [
-            1253,
-            1253
+            1249,
+            1249
           ],
           "cases": [
             "CTT-WOTB-VALIDATION-PART1-011"
@@ -1064,8 +1415,8 @@
         },
         {
           "lines": [
-            1286,
-            1286
+            1282,
+            1282
           ],
           "cases": [
             "CTT-WOTB-VALIDATION-PART1-016"
@@ -1073,8 +1424,8 @@
         },
         {
           "lines": [
-            1319,
-            1319
+            1315,
+            1315
           ],
           "cases": [
             "CTT-WOTB-VALIDATION-PART1-027"
@@ -1082,29 +1433,29 @@
         },
         {
           "lines": [
-            1894,
-            1903
+            1890,
+            1899
           ],
           "cases": [
             "CTT-WOTB-VERSION-102"
           ]
         }
       ],
-      "indexSha256": "b83cad50a7bc0c0286eb7a7a698874f9bb34de8a10c8d2cc8b6ea9133dc1bb58"
+      "indexSha256": "5fa0ff9f588c7610872e097133f7f9bad1222fef1659ef7a2a5b9ce02dee48b8"
     },
     "WoT-ModelMapping": {
       "document": "OPC 10101-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ModelMapping/ctt-tests.md",
-      "blob": "6be2d2087444ab7fc50a8e96de4a3494093b0ff6",
-      "sha256": "758ae948ee714d0688083cf915624009d2c1c712ea4021b5c2055a012633d896",
-      "count": 169,
+      "blob": "ea7eb2e1485ebcfc148dae46ab516edaf51d8d97",
+      "sha256": "6279432ea9eb54b446f038373e3a9efadb9257bfb475c22348446b0f197e9900",
+      "count": 170,
       "controls": [
         {
           "lines": [
-            125,
-            125
+            129,
+            129
           ],
           "cases": [
             "CTT-WOTB-IDENTITY-009"
@@ -1112,8 +1463,8 @@
         },
         {
           "lines": [
-            152,
-            152
+            156,
+            156
           ],
           "cases": [
             "CTT-WOTB-PROTOCOL-PART2-006"
@@ -1121,8 +1472,8 @@
         },
         {
           "lines": [
-            454,
-            454
+            458,
+            458
           ],
           "cases": [
             "CTT-WOTB-EVENT-003"
@@ -1130,8 +1481,8 @@
         },
         {
           "lines": [
-            542,
-            542
+            546,
+            546
           ],
           "cases": [
             "CTT-WOTB-EVENT-006"
@@ -1139,8 +1490,8 @@
         },
         {
           "lines": [
-            698,
-            698
+            702,
+            702
           ],
           "cases": [
             "CTT-WOTB-EVENT-011"
@@ -1148,8 +1499,8 @@
         },
         {
           "lines": [
-            2098,
-            2098
+            2104,
+            2104
           ],
           "cases": [
             "CTT-WOTB-VERSION-201"
@@ -1157,8 +1508,8 @@
         },
         {
           "lines": [
-            2125,
-            2125
+            2131,
+            2131
           ],
           "cases": [
             "CTT-WOTB-VERSION-202"
@@ -1166,29 +1517,29 @@
         },
         {
           "lines": [
-            4103,
-            4103
+            4112,
+            4112
           ],
           "cases": [
             "CTT-WOTP-ROUTING-003"
           ]
         }
       ],
-      "indexSha256": "c5714423c5f12ca2fbd10a5175944f8d50b871d56e63089e179b041ec74fb05e"
+      "indexSha256": "cb94e5da91d286625bcc1a8bb26e0cb5b7480b1a7a94d57a753315b17c719a6e"
     },
     "WoT-ModelExchange": {
       "document": "OPC 10101-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ModelExchange/ctt-tests.md",
-      "blob": "bfd56806d79589a223934415755881c2dec46a1e",
-      "sha256": "8e538b67f0f3877b2c622127da45b1d9e1f603ba6603e79e5ee3193dd33d2346",
+      "blob": "e28892c94d6239a568016937a37982789fadf4ec",
+      "sha256": "508855bcb7edb102cd90c379dd0e3038c65e40ec8acfc5d581b60d682a9d6179",
       "count": 25,
       "controls": [
         {
           "lines": [
-            145,
-            145
+            147,
+            147
           ],
           "cases": [
             "CTT-WOTB-ANNOTATIONS-001"
@@ -1196,8 +1547,8 @@
         },
         {
           "lines": [
-            177,
-            177
+            179,
+            179
           ],
           "cases": [
             "CTT-WOTB-ANNOTATIONS-002"
@@ -1205,56 +1556,56 @@
         },
         {
           "lines": [
-            335,
-            335
+            337,
+            337
           ],
           "cases": [
             "CTT-WOTB-ANNOTATIONS-007"
           ]
         }
       ],
-      "indexSha256": "e9467abad2cc9c912e62fa2605ec99c1bcf57a46a93ea3baa6533164bd2f3c72"
+      "indexSha256": "17a6d4a09e549736d42a527bd6c76ad86052ee82f5320a7ab69f99cb21ee98a1"
     },
     "WoT-PubSubBinding": {
       "document": "OPC 10101-4",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-PubSubBinding/ctt-tests.md",
-      "blob": "ec2aabb20e27bb0e257788fbcb9e787a34aea557",
-      "sha256": "e7f1782038ba2da4bdd6da86c19847f7f40dd52ddb3c90ac56f0842bb5d8918d",
+      "blob": "7538ef7f695ade668ef37483b70270792ff95ecf",
+      "sha256": "25d6950b69ef59bf5883e8eb0586b23965afb677a3f772289d2e38a81022a3b4",
       "count": 43,
       "controls": [
         {
           "lines": [
-            296,
-            296
+            302,
+            302
           ],
           "cases": [
             "CTT-WOTB-PUBSUB-003"
           ]
         }
       ],
-      "indexSha256": "f19690ba4faa8be9aec9d3e2c193f08fa80ab14f3c708c0dd24a869f2abc4d0b"
+      "indexSha256": "1c056e8b6552fce14a3ba8a7c13e8d14e1dc159789b34effc36e33ee63f9df70"
     },
     "WoT-ObservabilityBinding": {
       "document": "OPC 10101-5",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ObservabilityBinding/ctt-tests.md",
-      "blob": "f13df88a1654b5540abe749ba6e6e60458010bdb",
-      "sha256": "3908445df980f227b7edb2ca5bb9a05790593f67b251ca2cdc67a708f7aecff0",
-      "count": 19,
-      "indexSha256": "2c74396d4c9593f4f27860442bee7b4f7ae5723b12a71433bd49745096ef10bf"
+      "blob": "0a9606449a1b0f01f7e7cba50a2ef66c4dc6df07",
+      "sha256": "0c474f6d26a015f1dc00cdc8a6bfa130d5076fa0cd1e2dc2ed2c0a220673fdd4",
+      "count": 20,
+      "indexSha256": "2c7129149fab5d7c605e1072c55ec77456eb10db541fb03c4e3d271922ba1cc9"
     },
     "WoT-ISA95": {
       "document": "OPC 10101-6",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "b8681d7fcb00c53173d95cb557c019c10e9a0134",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ISA95/ctt-tests.md",
-      "blob": "a3f4d609bf990e0c8ce6f5cf85ca4327dcaadf1b",
-      "sha256": "aca7c274d8c8354f609b0a43851d8bcfe0070f5da6721dc1b990cda8541468ce",
-      "count": 17,
-      "indexSha256": "c0e7416557b96644d9fc189d2a0e829eddb15eae6503686019ba0a81b1abf7fb"
+      "blob": "25334664618cb483e8cc6155315928af06898fe1",
+      "sha256": "8e56f0a00d1a6a495c66da5d291e9ee2369182f2eeeaf33c6bcf802668b0d336",
+      "count": 18,
+      "indexSha256": "f1dc64a967b503c0d28dc34372f7a926c5cd759c045022be039101c40427c762"
     }
   }
 }

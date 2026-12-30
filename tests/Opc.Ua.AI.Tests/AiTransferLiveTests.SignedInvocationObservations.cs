@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -36,13 +37,100 @@ namespace Opc.Ua.AI.Tests
                 string name = createJob ? BrowseNames.InvokeAsync : BrowseNames.Invoke;
                 NodeId method = await client.Operations.ResolveChildAsync(deployment, name, ct).ConfigureAwait(false);
                 var option = new KeyValuePair { Key = new QualifiedName("temperature"), Value = Variant.From(0.25) };
-                ArrayOf<NodeId> before = await client.DiscoverInferenceJobsAsync(ct).ConfigureAwait(false);
-                Assert.That(before.IsEmpty, Is.True);
-                ArrayOf<KeyValuePair> duplicate = [option, option];
+                var unsupported = new KeyValuePair
+                {
+                    Key = new QualifiedName("temperature", deployment.NamespaceIndex),
+                    Value = Variant.From(0.25)
+                };
+                await CheckAcceptedAsync([]).ConfigureAwait(false);
+                await CheckAcceptedAsync([option]).ConfigureAwait(false);
+                Assert.That(backend.Requests, Has.Count.EqualTo(2));
+                Assert.That(backend.Requests[0].Parameters, Is.Empty);
+                Assert.That(backend.Requests[1].Parameters["temperature"], Is.EqualTo("0.25"));
+                await CheckRejectedAsync([unsupported], StatusCodes.BadNotSupported).ConfigureAwait(false);
+                await CheckRejectedAsync([option, unsupported], StatusCodes.BadNotSupported).ConfigureAwait(false);
+                await CheckRejectedAsync([unsupported, unsupported], StatusCodes.BadInvalidArgument)
+                    .ConfigureAwait(false);
+                await CheckRejectedAsync([option, option], StatusCodes.BadInvalidArgument).ConfigureAwait(false);
+
+                async Task CheckRejectedAsync(ArrayOf<KeyValuePair> parameters, StatusCode expected)
+                {
+                    ArrayOf<NodeId> before = await client.DiscoverInferenceJobsAsync(ct).ConfigureAwait(false);
+                    Assert.That(before.Count, Is.EqualTo(createJob ? 2 : 0));
+                    ArrayOf<Variant> arguments =
+                    [
+                        Variant.From(s_holdLastBody), Variant.From(string.Empty), Variant.From(k_holdLastMedia),
+                        Variant.FromStructure(parameters)
+                    ];
+                    CallResponse response = await session.CallAsync(null,
+                        [new CallMethodRequest
+                        {
+                            ObjectId = deployment,
+                            MethodId = method,
+                            InputArguments = createJob ? arguments : arguments.AddItem(Variant.From(5000.0))
+                        }], ct).ConfigureAwait(false);
+                    Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.Good));
+                    CallMethodResult result = response.Results.ToList().Single();
+                    Assert.That(result.StatusCode, Is.EqualTo(expected));
+                    Assert.That(result.OutputArguments.Count, Is.Zero);
+                    ArrayOf<NodeId> after = await client.DiscoverInferenceJobsAsync(ct).ConfigureAwait(false);
+                    Assert.That(after.ToList(), Is.EquivalentTo(before.ToList()));
+                    Assert.That(backend.Requests, Has.Count.EqualTo(2));
+                    if (expected == StatusCodes.BadInvalidArgument)
+                    {
+                        Assert.That(result.InputArgumentResults.Count, Is.EqualTo(createJob ? 4 : 5));
+                        Assert.That(result.InputArgumentResults[3], Is.EqualTo(StatusCodes.BadInvalidArgument));
+                    }
+                }
+
+                async Task CheckAcceptedAsync(ArrayOf<KeyValuePair> parameters)
+                {
+                    if (createJob)
+                    {
+                        NodeId job = await client.Deployment(deployment).InvokeAsyncAsync(
+                            s_holdLastBody, k_holdLastMedia, parameters, cancellationToken: ct).ConfigureAwait(false);
+                        Assert.That(job.IsNull, Is.False);
+                        using var watchdog = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        watchdog.CancelAfter(TimeSpan.FromSeconds(10));
+                        AIInferenceJobClient reader = client.InferenceJob(job);
+                        while ((await reader.ReadAsync(watchdog.Token).ConfigureAwait(false)).ResponsePayload.IsEmpty)
+                        {
+                            await Task.Delay(25, watchdog.Token).ConfigureAwait(false);
+                        }
+                        return;
+                    }
+                    AIInvokeResult accepted = await client.Deployment(deployment).InvokeAsync(
+                        s_holdLastBody, k_holdLastMedia, parameters, 5000, cancellationToken: ct).ConfigureAwait(false);
+                    Assert.That(accepted.FinishReason, Is.EqualTo(FinishReasonEnum.Stop));
+                }
+            }, configureServices: services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend));
+                services.Configure<AIOptions>(options => options.AsyncInferenceDelay = TimeSpan.Zero);
+            });
+        }
+
+        /// <summary>
+        /// An oversized input produces only an argument error, never an implicit exchange or job.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Integration")]
+        public Task SignedInlineRequestBoundaryRejectsOnlyTheExcessAsync(bool createJob)
+        {
+            const int limit = 128;
+            var backend = new FakeInferenceBackend("boundary");
+            return RunSignedAiFixtureAsync(async (session, _, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                NodeId deployment = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false)).ToList().Single();
+                string name = createJob ? BrowseNames.InvokeAsync : BrowseNames.Invoke;
+                NodeId method = await client.Operations.ResolveChildAsync(deployment, name, ct).ConfigureAwait(false);
+                NodeId jobs = await client.GetJobsFolderIdAsync(ct).ConfigureAwait(false);
                 ArrayOf<Variant> arguments =
                 [
-                    Variant.From(s_holdLastBody), Variant.From(string.Empty), Variant.From(k_holdLastMedia),
-                    Variant.FromStructure(duplicate)
+                    Variant.From(ByteString.From(new byte[limit + 1])), Variant.From(string.Empty),
+                    Variant.From(k_holdLastMedia), Variant.FromStructure(ArrayOf<KeyValuePair>.Empty)
                 ];
                 CallResponse response = await session.CallAsync(null,
                     [new CallMethodRequest
@@ -55,27 +143,34 @@ namespace Opc.Ua.AI.Tests
                 CallMethodResult result = response.Results.ToList().Single();
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
                 Assert.That(result.OutputArguments.Count, Is.Zero);
-                Assert.That((await client.DiscoverInferenceJobsAsync(ct).ConfigureAwait(false)).IsEmpty, Is.True);
+                Assert.That((await BrowseDiscoveryReferencesAsync(session, jobs, Ua.ReferenceTypeIds.HasComponent, ct)
+                    .ConfigureAwait(false)).IsEmpty, Is.True);
                 Assert.That(backend.Requests, Is.Empty);
                 Assert.That(result.InputArgumentResults.Count, Is.EqualTo(createJob ? 4 : 5));
-                Assert.That(result.InputArgumentResults[3], Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(result.InputArgumentResults[0], Is.EqualTo(StatusCodes.BadOutOfRange));
 
-                if (createJob)
+                for (int size = limit - 1; size <= limit; size++)
                 {
-                    NodeId job = await client.Deployment(deployment).InvokeAsyncAsync(
-                        s_holdLastBody, k_holdLastMedia, [option], cancellationToken: ct).ConfigureAwait(false);
-                    Assert.That(job.IsNull, Is.False);
-                    ArrayOf<NodeId> jobs = await client.DiscoverInferenceJobsAsync(ct).ConfigureAwait(false);
-                    Assert.That(jobs.ToList().Single(), Is.EqualTo(job));
+                    ByteString body = ByteString.From(new byte[size]);
+                    if (createJob)
+                    {
+                        NodeId job = await client.Deployment(deployment).InvokeAsyncAsync(
+                            body, k_holdLastMedia, [], cancellationToken: ct).ConfigureAwait(false);
+                        Assert.That(job.IsNull, Is.False);
+                    }
+                    else
+                    {
+                        AIInvokeResult accepted = await client.Deployment(deployment).InvokeAsync(
+                            body, k_holdLastMedia, [], 5000, cancellationToken: ct).ConfigureAwait(false);
+                        Assert.That(accepted.FinishReason, Is.EqualTo(FinishReasonEnum.Stop));
+                        Assert.That(backend.Requests[^1].Payload.Length, Is.EqualTo(size));
+                    }
                 }
-                else
-                {
-                    AIInvokeResult accepted = await client.Deployment(deployment).InvokeAsync(
-                        s_holdLastBody, k_holdLastMedia, [option], 5000, cancellationToken: ct).ConfigureAwait(false);
-                    Assert.That(accepted.FinishReason, Is.EqualTo(FinishReasonEnum.Stop));
-                    Assert.That(backend.Requests.Single().Parameters["temperature"], Is.EqualTo("0.25"));
-                }
-            }, configureServices: services => services.AddSingleton(new InferenceBackends(backend)));
+            }, configureServices: services =>
+            {
+                services.AddSingleton(new InferenceBackends(backend));
+                services.Configure<InferenceBackendOptions>(options => options.MaxInlinePayloadSize = limit);
+            });
         }
 
         /// <summary>
@@ -309,7 +404,7 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(await transfer.ExecuteAsync(ct).ConfigureAwait(false), Is.False);
                 Assert.That(backend.Requests, Is.Empty);
                 var file = new FileTypeClient(session, nodes[3], telemetry);
-                uint handle = await file.OpenAsync(6, ct).ConfigureAwait(false);
+                uint handle = await file.OpenAsync(2, ct).ConfigureAwait(false);
                 try
                 {
                     await file.WriteAsync(handle, body.Slice(0, 5), ct).ConfigureAwait(false);
@@ -331,6 +426,7 @@ namespace Opc.Ua.AI.Tests
                     Is.EqualTo(body));
                 Assert.That(await transfer.ExecuteAsync(ct).ConfigureAwait(false), Is.True);
                 Assert.That(await StateAsync().ConfigureAwait(false), Is.EqualTo(TransferStateEnum.Completed));
+                await AssertNoFailureFieldsAsync(client, id, ct).ConfigureAwait(false);
                 Assert.That(await transfer.AbortAsync(ct).ConfigureAwait(false), Is.False);
                 ByteString response = await transfer.ReadResponseAsync(5, ct).ConfigureAwait(false);
                 Assert.That(response, Is.EqualTo(ByteString.From("{\"answeredBy\":\"transfer\"}"u8)));
@@ -354,6 +450,47 @@ namespace Opc.Ua.AI.Tests
                         .ConfigureAwait(false);
                     return (TransferStateEnum)value.GetInt32();
                 }
+            }, configureServices: services => services.AddSingleton(new InferenceBackends(backend)));
+        }
+
+        /// <summary>
+        /// The request estimate does not identify an exchange or determine the committed length.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        [Category("CTT-AI-Transfer-02")]
+        public Task SignedTransferEstimatesDoNotChangeWrittenBytesOrExchangeIdentityAsync()
+        {
+            var backend = new FakeInferenceBackend("estimates");
+            return RunSignedAiFixtureAsync(async (session, _, telemetry, ct) =>
+            {
+                var client = new AIClient(session, telemetry);
+                NodeId deployment = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false)).ToList().Single();
+                ByteString body = ByteString.From("{}"u8);
+                var identifiers = new HashSet<string>(StringComparer.Ordinal);
+                var exchanges = new HashSet<NodeId>();
+                foreach (ulong estimate in new ulong[] { 0, 1, 2, 3 })
+                {
+                    AIBeginTransferResult begun = await client.Deployment(deployment)
+                        .BeginTransferAsync("application/json", estimate, ct).ConfigureAwait(false);
+                    Assert.That(begun.Accepted, Is.True);
+                    Assert.That(exchanges.Add(begun.TransferId), Is.True);
+                    AIInferenceTransferClient transfer = client.Transfer(begun.TransferId);
+                    AITransferSnapshot initial = await transfer.ReadAsync(ct).ConfigureAwait(false);
+                    Assert.That(initial.TransferId, Is.Not.Null.And.Not.Empty);
+                    Assert.That(identifiers.Add(initial.TransferId!), Is.True);
+                    await transfer.WriteRequestAsync(body, 1, ct).ConfigureAwait(false);
+                    AITransferSnapshot ready = await transfer.ReadAsync(ct).ConfigureAwait(false);
+                    Assert.That(ready.TransferId, Is.EqualTo(initial.TransferId));
+                    Assert.That(ready.State, Is.EqualTo(TransferStateEnum.Ready));
+                    NodeId request = await client.Operations.ResolveChildAsync(
+                        begun.TransferId, BrowseNames.Request, ct).ConfigureAwait(false);
+                    Assert.That(await client.Operations.ReadFileAsync(request, 1, ct).ConfigureAwait(false),
+                        Is.EqualTo(body));
+                    Assert.That(await transfer.ExecuteAsync(ct).ConfigureAwait(false), Is.True);
+                    Assert.That(backend.Requests[^1].Payload.Span.SequenceEqual(body.Span), Is.True);
+                }
+                Assert.That(backend.Requests, Has.Count.EqualTo(4));
             }, configureServices: services => services.AddSingleton(new InferenceBackends(backend)));
         }
 
@@ -424,8 +561,10 @@ namespace Opc.Ua.AI.Tests
                         .ConfigureAwait(false);
                 }
                 ArrayOf<NodeId> nodes = await client.Operations.ResolveChildrenAsync(
-                    begun.TransferId, [BrowseNames.State, BrowseNames.ExpiresAt], ct).ConfigureAwait(false);
-                ArrayOf<DataValue> initial = await client.Operations.ReadValuesAsync(nodes, ct).ConfigureAwait(false);
+                    begun.TransferId, [BrowseNames.State, BrowseNames.ExpiresAt, BrowseNames.Execute], ct)
+                    .ConfigureAwait(false);
+                ArrayOf<DataValue> initial = await client.Operations.ReadValuesAsync([nodes[0], nodes[1]], ct)
+                    .ConfigureAwait(false);
                 Assert.That(initial[0].WrappedValue.GetInt32(),
                     Is.EqualTo((int)(ready ? TransferStateEnum.Ready : TransferStateEnum.Building)));
                 DateTime deadline = initial[1].WrappedValue.GetDateTime().ToDateTime();
@@ -446,7 +585,11 @@ namespace Opc.Ua.AI.Tests
                     await Task.Delay(25, watchdog.Token).ConfigureAwait(false);
                 }
                 Assert.That(DateTime.UtcNow, Is.GreaterThanOrEqualTo(deadline));
-                Assert.That(await transfer.ExecuteAsync(ct).ConfigureAwait(false), Is.False);
+                CallResponse late = await session.CallAsync(null,
+                    [new CallMethodRequest { ObjectId = begun.TransferId, MethodId = nodes[2] }], ct)
+                    .ConfigureAwait(false);
+                Assert.That(late.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(late.Results[0].OutputArguments.ToList().Single().GetBoolean(), Is.False);
                 Assert.That(await transfer.AbortAsync(ct).ConfigureAwait(false), Is.False);
                 Assert.That((await transfer.ReadAsync(ct).ConfigureAwait(false)).State,
                     Is.EqualTo(TransferStateEnum.Expired));
@@ -458,6 +601,12 @@ namespace Opc.Ua.AI.Tests
                 ReadResponse after = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                     [new ReadValueId { NodeId = nodes[0], AttributeId = Attributes.Value }], ct).ConfigureAwait(false);
                 Assert.That(after.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                AIInferenceTransferClient control = client.Transfer(replacement.TransferId);
+                await control.WriteRequestAsync(ByteString.From("{}"u8), cancellationToken: ct).ConfigureAwait(false);
+                Assert.That(await control.ExecuteAsync(ct).ConfigureAwait(false), Is.True);
+                Assert.That((await control.ReadAsync(ct).ConfigureAwait(false)).State,
+                    Is.EqualTo(TransferStateEnum.Completed));
+                Assert.That(backend.Requests, Has.Count.EqualTo(1));
             }, configureServices: services =>
             {
                 services.AddSingleton(new InferenceBackends(backend));
@@ -490,6 +639,7 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(await transfer.AbortAsync(ct).ConfigureAwait(false), Is.True);
                 Assert.That((await transfer.ReadAsync(ct).ConfigureAwait(false)).State,
                     Is.EqualTo(TransferStateEnum.Cancelled));
+                await AssertNoFailureFieldsAsync(client, begun.TransferId, ct).ConfigureAwait(false);
                 Assert.That(await transfer.AbortAsync(ct).ConfigureAwait(false), Is.False);
                 Assert.That((await transfer.ReadAsync(ct).ConfigureAwait(false)).State,
                     Is.EqualTo(TransferStateEnum.Cancelled));
@@ -503,8 +653,18 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(await ready.AbortAsync(ct).ConfigureAwait(false), Is.True);
                 Assert.That((await ready.ReadAsync(ct).ConfigureAwait(false)).State,
                     Is.EqualTo(TransferStateEnum.Cancelled));
+                await AssertNoFailureFieldsAsync(client, second.TransferId, ct).ConfigureAwait(false);
                 Assert.That(await ready.ExecuteAsync(ct).ConfigureAwait(false), Is.False);
             });
+        }
+
+        private static async Task AssertNoFailureFieldsAsync(AIClient client, NodeId id, CancellationToken ct)
+        {
+            ArrayOf<NodeId> failures = await client.Operations.ResolveChildrenAsync(
+                id, [BrowseNames.FailureCategory, BrowseNames.FailureStatusCode], ct).ConfigureAwait(false);
+            Assert.That(failures.Count, Is.EqualTo(2));
+            Assert.That(failures[0].IsNull, Is.True);
+            Assert.That(failures[1].IsNull, Is.True);
         }
 
         /// <summary>

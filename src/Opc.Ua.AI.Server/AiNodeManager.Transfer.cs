@@ -37,8 +37,6 @@ namespace Opc.Ua.AI.Server
             MethodState invocationMethod,
             NodeId objectId,
             string contentType,
-            ulong requestSize,
-            IReadOnlyDictionary<string, string>? parameters,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -78,7 +76,7 @@ namespace Opc.Ua.AI.Server
 
             lock (m_sync)
             {
-                if (requestSize > m_options.MaxTransferSize || m_transfers.Count >= m_options.MaxConcurrentTransfers)
+                if (m_transfers.Count >= m_options.MaxConcurrentTransfers)
                 {
                     return new BeginTransferMethodStateResult
                     {
@@ -108,8 +106,7 @@ namespace Opc.Ua.AI.Server
                     DeploymentId = deployment.NodeId,
                     InvocationMethodId = invocationMethod.NodeId,
                     Owner = owner,
-                    ContentType = contentType,
-                    Parameters = parameters ?? new Dictionary<string, string>()
+                    ContentType = contentType
                 };
 
                 SetTransferDeadline(entry, Context.TimeProvider.GetUtcNow().UtcDateTime);
@@ -127,8 +124,6 @@ namespace Opc.Ua.AI.Server
                     Child<PropertyState<UsageDataType>>(node, BrowseNames.Usage),
                     Child<PropertyState<FinishReasonEnum>>(node, BrowseNames.FinishReason),
                     Child<PropertyState<ArrayOf<SafetyAssessmentDataType>>>(node, BrowseNames.SafetyAssessment),
-                    Child<PropertyState<StatusCode>>(node, BrowseNames.FailureStatusCode),
-                    Child<PropertyState<FailureCategoryEnum>>(node, BrowseNames.FailureCategory),
                     Child<PropertyState<LocalizedText>>(node, BrowseNames.LastError)
                 ];
                 foreach (BaseVariableState result in results)
@@ -302,7 +297,7 @@ namespace Opc.Ua.AI.Server
                     deployment,
                     payload,
                     entry.ContentType,
-                    entry.Parameters,
+                    new Dictionary<string, string>(),
                     m_options.TransferInferenceTimeout.TotalMilliseconds,
                     ct).ConfigureAwait(false);
             }
@@ -394,8 +389,12 @@ namespace Opc.Ua.AI.Server
             RetainedInferenceModel? model = null,
             UsageDataType? usage = null)
         {
-            entry.Node.FailureStatusCode!.Value = code;
-            entry.Node.FailureCategory!.Value = category;
+            var status = Child<PropertyState<StatusCode>>(entry.Node, BrowseNames.FailureStatusCode);
+            var cause = Child<PropertyState<FailureCategoryEnum>>(entry.Node, BrowseNames.FailureCategory);
+            status.Value = code;
+            cause.Value = category;
+            AddressSpace.AddNode(status, new AddNodeOptions { EmitModelChange = false });
+            AddressSpace.AddNode(cause, new AddNodeOptions { EmitModelChange = false });
             entry.Node.LastError!.Value = new LocalizedText($"Inference transfer failed: {category}.");
             entry.Node.ResponseContentType!.Value = string.Empty;
             SetTransferOutcome(entry, model, usage ?? new UsageDataType(), FinishReasonEnum.Error);
