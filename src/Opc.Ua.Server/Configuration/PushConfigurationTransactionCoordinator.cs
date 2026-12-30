@@ -32,6 +32,9 @@ namespace Opc.Ua.Server
         /// <param name="timeProvider">
         /// Optional time provider for deterministic tests. Defaults to <see cref="TimeProvider.System"/>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PushConfigurationTransactionCoordinator(
             ITelemetryContext telemetry,
             TimeProvider? timeProvider = null)

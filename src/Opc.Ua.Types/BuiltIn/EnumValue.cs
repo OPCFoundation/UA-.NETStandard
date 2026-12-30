@@ -126,7 +126,8 @@ namespace Opc.Ua
                     case IEnumeratedType enumeratedType:
                         return (enumeratedType.Type is { IsEnum: true } clrType
                             ? TypeInfo.GetXmlName(clrType)
-                            : null) ?? enumeratedType.XmlName;
+                            : null) ??
+                            enumeratedType.XmlName;
                     case Type enumType:
                         return TypeInfo.GetXmlName(enumType);
                     default:

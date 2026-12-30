@@ -41,7 +41,7 @@ namespace UaLens.Tests.Diagnose
                 await using (context.ConfigureAwait(true))
                 {
                     await context.ShowAsync().ConfigureAwait(true);
-                    var selector = Find<ComboBox>(context.View, "ContinuityScenario");
+                    ComboBox selector = Find<ComboBox>(context.View, "ContinuityScenario");
                     foreach (ContinuityScenarioChoice choice in context.Plugin.Scenarios)
                     {
                         selector.SelectedItem = choice;
@@ -51,7 +51,7 @@ namespace UaLens.Tests.Diagnose
                     Assert.That(context.Plugin.SupportsDuplicate, Is.False);
                     Assert.That(context.Plugin.HeaderToolbar, Is.Null);
                     Assert.That(context.Plugin.ContributeMenuItems(), Is.Empty);
-                    var targets = Find<TextBox>(context.View, "ContinuityTargets");
+                    TextBox targets = Find<TextBox>(context.View, "ContinuityTargets");
                     targets.Text = string.Empty;
                     Assert.That(context.Plugin.CanStart, Is.False);
                     Press(Find<Button>(context.View, "ContinuityUseSelection"));

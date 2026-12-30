@@ -34,7 +34,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
             StackElementLightState? light = null;
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .WithModes().AddLight(fixture.Name("Lamp"), item => light = item);
             IaStacklightSnapshot snapshot = Snapshot(mode, false, level);
             using IaStacklight binding = builder.Build(Provider(snapshot).Object);
@@ -286,7 +286,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
             StackElementAcousticState? acoustic = null;
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddAcoustic(fixture.Name("Sound"), fixture.Name("Warning"), item => acoustic = item);
             IaStacklightSnapshot snapshot = new(Sample(StacklightOperationMode.Segmented),
                 [new IaStacklightAcousticSnapshot(null, Sample(0u), null)], null, null, null);
@@ -317,7 +317,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
                 browseName: fixture.Name("Stacklight"));
             BaseVariableState? audioSample = null;
             QualifiedName signalName = fixture.Name("Warning");
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddAcoustic(fixture.Name("Sound"), signalName,
                     configureSignal: signal =>
                     {
@@ -362,7 +362,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             var fixture = new IaTestContext();
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddLight(fixture.Name("First"))
                 .AddLight(fixture.Name("Second"), light => light.NumberInList!.Value = 0u);
             Assert.That(() => builder.Build(Mock.Of<IIaStacklightProvider>()),
@@ -383,7 +383,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
                 browseName: fixture.Name("Stacklight"));
             StackElementLightState? lower = null;
             StackElementLightState? upper = null;
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddLight(fixture.Name("Lower"), light =>
                 {
                     lower = light;
@@ -420,7 +420,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
             StackElementLightState? element = null;
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddLight(fixture.Name("Lamp"), light =>
                 {
                     element = light;
@@ -458,7 +458,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
             ControlChannelState? channel = null;
-            var builder = new IaStacklightBuilder(fixture.Context, state)
+            IaStacklightBuilder builder = new IaStacklightBuilder(fixture.Context, state)
                 .AddLight(fixture.Name("Lamp"), light =>
                 {
                     light.SignalOn = null;
@@ -551,7 +551,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
             BasicStacklightState state = fixture.Context.CreateInstanceOfBasicStacklightType(
                 browseName: fixture.Name("Stacklight"));
             using var cancellation = new CancellationTokenSource();
-            var provider = Provider(Snapshot(StacklightOperationMode.Segmented, false));
+            Mock<IIaStacklightProvider> provider = Provider(Snapshot(StacklightOperationMode.Segmented, false));
             using IaStacklight binding = new IaStacklightBuilder(fixture.Context, state).WithModes()
                 .AddLight(fixture.Name("Lamp")).Build(provider.Object);
             await binding.RefreshAsync().ConfigureAwait(false);
@@ -696,6 +696,7 @@ namespace Opc.Ua.IA.Tests.Stacklights
         /// <summary>
         /// Creates a source-quality-preserving typed sample.
         /// </summary>
+        /// <typeparam name="T">The sampled value type.</typeparam>
         private static IaStacklightSample<T> Sample<T>(T value)
         {
             return new IaStacklightSample<T>(value, StatusCodes.UncertainLastUsableValue, IaTestContext.Timestamp);

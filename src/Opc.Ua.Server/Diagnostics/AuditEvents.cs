@@ -739,11 +739,11 @@ namespace Opc.Ua.Server
                     break;
                 case UpdateStructureDataDetails updateAnnotation when isAnnotationUpdate:
                     server.ReportAuditHistoryAnnotationUpdateEvent(
-                        systemContext, updateAnnotation, default(ArrayOf<Annotation>), statusCode, logger);
+                        systemContext, updateAnnotation, default, statusCode, logger);
                     break;
                 case UpdateStructureDataDetails updateStructure:
                     server.ReportAuditHistoryValueUpdateEvent(
-                        systemContext, updateStructure, default(ArrayOf<DataValue>), statusCode, logger);
+                        systemContext, updateStructure, default, statusCode, logger);
                     break;
                 case UpdateEventDetails updateEvent:
                     server.ReportAuditHistoryEventUpdateEvent(
@@ -1008,6 +1008,9 @@ namespace Opc.Ua.Server
         /// <param name="requestHandle">The requestHandle parameter of the Cancel call.</param>
         /// <param name="statusCode">The resulted status code of cancel request.</param>
         /// <param name="logger">A contextual logger to log to</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void ReportAuditCancelEvent(
             this IAuditEventServer? server,
             OperationContext context,

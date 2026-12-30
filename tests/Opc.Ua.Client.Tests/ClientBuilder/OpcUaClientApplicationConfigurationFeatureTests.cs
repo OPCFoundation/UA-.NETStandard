@@ -25,7 +25,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         [Test]
         public void ApplyDefaultsFillsUnsetPropertiesFromClientOptions()
         {
-            var feature = CreateFeature(new OpcUaClientOptions
+            OpcUaClientApplicationConfigurationFeature feature = CreateFeature(new OpcUaClientOptions
             {
                 ApplicationName = "ClientName",
                 ApplicationUri = "urn:localhost:ClientName",
@@ -54,7 +54,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         [Test]
         public void ApplyDefaultsLeavesAlreadySetPropertiesUnchanged()
         {
-            var feature = CreateFeature(new OpcUaClientOptions
+            OpcUaClientApplicationConfigurationFeature feature = CreateFeature(new OpcUaClientOptions
             {
                 ApplicationName = "ClientName",
                 ApplicationUri = "urn:localhost:ClientName",
@@ -93,7 +93,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         [Test]
         public void ConfigureReturnsClientSecurityBuilder()
         {
-            var feature = CreateFeature(new OpcUaClientOptions());
+            OpcUaClientApplicationConfigurationFeature feature = CreateFeature(new OpcUaClientOptions());
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var appInstance = new ApplicationInstance(telemetry);
             IApplicationConfigurationBuilderTypes builder = appInstance.Build(

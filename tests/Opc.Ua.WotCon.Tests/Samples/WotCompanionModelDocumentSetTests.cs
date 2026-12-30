@@ -94,7 +94,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             Assert.That(File.Exists(sourcePath), Is.True, $"'{sourcePath}' should exist.");
 
             using FileStream stream = File.OpenRead(sourcePath);
-            UANodeSet? source = UANodeSet.Read(stream);
+            var source = UANodeSet.Read(stream);
             Assert.That(source, Is.Not.Null);
 
             var options = new WotNodeSetConverterOptions

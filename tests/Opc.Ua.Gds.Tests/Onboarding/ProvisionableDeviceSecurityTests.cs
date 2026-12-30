@@ -83,7 +83,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 m_installer.As<IProvisionableDeviceSecurityDefaults>();
             defaults.Setup(value => value.PreserveDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             await security.RecoverAsync().ConfigureAwait(false);
 
@@ -103,7 +103,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task PullInstallationUsesActualRegistrarAndRetainsBorrowedSession(bool managed)
         {
             await using SessionRequestContextTestContext session = PullSession();
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             ProvisionableDeviceCredentials credentials = Credentials();
             m_certificates.Setup(value => value.ValidateAsync(
                     It.Is<CertificateCollection>(chain => chain[0].Thumbprint == m_firstRegistrar.Thumbprint),
@@ -169,7 +169,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 default:
                     throw new ArgumentOutOfRangeException(nameof(scenario));
             }
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.InstallFromPullAsync(session.ManagedSession, expectedUri, Credentials())
@@ -208,7 +208,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     }
                 })
                 .ReturnsAsync(CertificateValidationResult.Success);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.InstallFromPullAsync(session.ManagedSession, "urn:first:registrar", Credentials())
@@ -234,7 +234,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.Is<ValidationOptions>(options => options.TrustScope == null),
                     It.IsAny<CancellationToken>()))
                 .ThrowsAsync(expected);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.InstallFromPullAsync(session.ManagedSession, "urn:first:registrar", Credentials())
@@ -258,7 +258,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_installer.Setup(value => value.InstallAsync(
                     It.IsAny<ProvisionableDeviceCredentials>(), It.IsAny<CancellationToken>()))
                 .Throws(expected);
-            using (var security = Create())
+            using (ProvisionableDeviceSecurity security = Create())
             {
                 IOException? failure = await Assert.ThrowsAsync<IOException>(async () =>
                     await security.InstallFromPullAsync(session.ManagedSession, "urn:first:registrar", Credentials())
@@ -274,7 +274,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_installer.Setup(value => value.InstallAsync(
                     It.IsAny<ProvisionableDeviceCredentials>(), It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             await restarted.RecoverAsync().ConfigureAwait(false);
 
@@ -303,9 +303,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ApplicationDescription secondCandidate = Registrar("urn:second:registrar");
             secondCandidate.ApplicationType = ApplicationType.ClientAndServer;
 
-            using (var initial = Create(storage.Object))
+            using (ProvisionableDeviceSecurity initial = Create(storage.Object))
             {
-                var runtime = CreateRuntime(store.Object, initial);
+                ProvisionableDeviceRuntime runtime = CreateRuntime(store.Object, initial);
                 await runtime.SetRegistrarEndpointsAsync(
                     Context(m_otherRegistrar), [candidate, secondCandidate]).ConfigureAwait(false);
                 Assert.That(await initial.GetStageAsync().ConfigureAwait(false),
@@ -316,7 +316,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             candidate.ApplicationUri = "urn:mutated:registrar";
             candidate.DiscoveryUrls = ["opc.tcp://mutated:4840"];
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
             ArrayOf<ApplicationDescription> retained =
                 await store.Object.ReadAsync().ConfigureAwait(false);
@@ -382,13 +382,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ? ProvisionableDeviceSecurityStage.Installed
                 : ProvisionableDeviceSecurityStage.Unconfigured;
 
-            using (var initial = Create())
+            using (ProvisionableDeviceSecurity initial = Create())
             {
                 if (installed)
                 {
                     await initial.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
                 }
-                var runtime = CreateRuntime(store.Object, initial);
+                ProvisionableDeviceRuntime runtime = CreateRuntime(store.Object, initial);
                 await runtime.SetRegistrarEndpointsAsync(
                     Context(m_firstRegistrar), [Registrar("urn:previous:registrar")]).ConfigureAwait(false);
                 failPublication = true;
@@ -400,7 +400,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(failure, Is.SameAs(expected));
                 Assert.That(await initial.GetStageAsync().ConfigureAwait(false), Is.EqualTo(expectedStage));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             ArrayOf<ApplicationDescription> retained =
                 await store.Object.ReadAsync().ConfigureAwait(false);
 
@@ -425,7 +425,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ProvisionableDeviceSecurityStage expectedStage = installing
                 ? ProvisionableDeviceSecurityStage.Installing
                 : ProvisionableDeviceSecurityStage.Configuring;
-            using (var initial = Create())
+            using (ProvisionableDeviceSecurity initial = Create())
             {
                 if (installing)
                 {
@@ -451,7 +451,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(otherFailure!.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(await initial.GetStageAsync().ConfigureAwait(false), Is.EqualTo(expectedStage));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await restarted.RequireRegistrarAsync(Context(m_otherRegistrar)).ConfigureAwait(false));
@@ -474,7 +474,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var store = new Mock<IProvisionableDeviceRegistrarStore>(MockBehavior.Strict);
             m_installer.Setup(value => value.ResetToServerDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Throws(new IOException("Reset remains pending."));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await Assert.ThrowsAsync<IOException>(async () =>
                 await security.ResetToServerDefaultsAsync().ConfigureAwait(false));
             Certificate peer = otherPeer ? m_otherRegistrar : m_firstRegistrar;
@@ -503,7 +503,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RegistrarConfigurationRejectsInvalidEvidenceBeforePublication(string scenario)
         {
             var store = new Mock<IProvisionableDeviceRegistrarStore>(MockBehavior.Strict);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             ProvisionableDeviceSecurity configuration = security;
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -536,8 +536,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<ArrayOf<ApplicationDescription>>(), It.IsAny<CancellationToken>()))
                 .Callback<ArrayOf<ApplicationDescription>, CancellationToken>((values, _) => published = values)
                 .Returns(default(ValueTask));
-            using var security = Create();
-            var runtime = CreateRuntime(store.Object, security);
+            using ProvisionableDeviceSecurity security = Create();
+            ProvisionableDeviceRuntime runtime = CreateRuntime(store.Object, security);
             await runtime.SetRegistrarEndpointsAsync(
                 Context(m_otherRegistrar), [Registrar()]).ConfigureAwait(false);
             m_certificates.Setup(value => value.ValidateAsync(
@@ -574,7 +574,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task InstalledAdminCandidatePublicationDoesNotRequireRegistrarTrust(bool trusted)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             m_certificates.Invocations.Clear();
             ValidationOptions? observedOptions = null;
@@ -619,7 +619,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
             ValidationOptions validation = observedOptions ??
                 throw new AssertionException("The authenticated caller was not validated.");
-            var trust = validation.TrustScope ??
+            CertificateValidationScope trust = validation.TrustScope ??
                 throw new AssertionException("Installed trust was not supplied to the validator.");
             Assert.That(observedThumbprint, Is.EqualTo(caller.Thumbprint));
             Assert.That(trust.TrustedCertificates,
@@ -646,7 +646,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledAdminCandidatePublicationRequiresCompletedRecovery()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             m_certificates.Setup(value => value.ValidateAsync(
                     It.IsAny<CertificateCollection>(), TrustListIdentifier.Peers,
@@ -702,7 +702,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     break;
             }
             var store = new Mock<IProvisionableDeviceRegistrarStore>(MockBehavior.Strict);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             ArrayOf<ApplicationDescription> candidates = scenario == "later"
                 ? [Registrar(), candidate]
                 : [candidate];
@@ -731,7 +731,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<ArrayOf<ApplicationDescription>>(), It.IsAny<CancellationToken>()))
                 .Callback<ArrayOf<ApplicationDescription>, CancellationToken>((values, _) => published = values)
                 .Returns(default(ValueTask));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             await security.ReplaceRegistrarEndpointsAsync(
                 Context(m_firstRegistrar), store.Object, ArrayOf<ApplicationDescription>.Empty).ConfigureAwait(false);
@@ -753,7 +753,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Mock<ISecretStore> storage = ForwardStorage();
             var store = new Mock<IProvisionableDeviceRegistrarStore>(MockBehavior.Strict);
-            using var security = Create(storage.Object);
+            using ProvisionableDeviceSecurity security = Create(storage.Object);
             using var cancellation = new CancellationTokenSource();
             await cancellation.CancelAsync().ConfigureAwait(false);
 
@@ -817,8 +817,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     token.ThrowIfCancellationRequested();
                     storeCompleted = true;
                 });
-            using var security = Create(storage.Object);
-            var runtime = CreateRuntime(store.Object, security);
+            using ProvisionableDeviceSecurity security = Create(storage.Object);
+            ProvisionableDeviceRuntime runtime = CreateRuntime(store.Object, security);
             Task publication = runtime.SetRegistrarEndpointsAsync(
                 Context(m_otherRegistrar), [Registrar()]).AsTask();
             await WaitForStoreEntryAsync(entered.Task, publication).ConfigureAwait(false);
@@ -880,8 +880,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 });
             store.Setup(value => value.ReadAsync(It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<ArrayOf<ApplicationDescription>>(previous));
-            using var security = Create();
-            var runtime = CreateRuntime(store.Object, security);
+            using ProvisionableDeviceSecurity security = Create();
+            ProvisionableDeviceRuntime runtime = CreateRuntime(store.Object, security);
             Task publication = runtime.SetRegistrarEndpointsAsync(
                 Context(m_otherRegistrar), [Registrar()]).AsTask();
             await WaitForStoreEntryAsync(entered.Task, publication).ConfigureAwait(false);
@@ -951,7 +951,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_installer.Setup(value => value.ResetToServerDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Callback(() => resetObservedCompletedStore = storeCompleted)
                 .Returns(default(ValueTask));
-            using var security = Create(storage.Object);
+            using ProvisionableDeviceSecurity security = Create(storage.Object);
             Task publication = security.ReplaceRegistrarEndpointsAsync(
                 Context(m_otherRegistrar), store.Object, [Registrar()]).AsTask();
             await WaitForStoreEntryAsync(entered.Task, publication).ConfigureAwait(false);
@@ -1002,7 +1002,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     It.IsAny<ArrayOf<ApplicationDescription>>(), It.IsAny<CancellationToken>()))
                 .Callback<ArrayOf<ApplicationDescription>, CancellationToken>((values, _) => published = values)
                 .Returns(default(ValueTask));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             Task first = security.ReplaceRegistrarEndpointsAsync(
                 Context(m_firstRegistrar), holdingStore.Object, [Registrar("urn:holding:registrar")]).AsTask();
             await WaitForStoreEntryAsync(entered.Task, first).ConfigureAwait(false);
@@ -1060,7 +1060,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task InstalledRegistrarCheckNeverClaimsAnUnconfiguredDevice(bool configuring)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             if (configuring)
             {
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
@@ -1085,7 +1085,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ResetWaitsForApplicationOperationToComplete()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             IApplicationConfigurationPushOperations operations = security.CreateApplicationOperations();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1124,7 +1124,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task ResetRevokesApplicationOperationsAcrossReinstallation(bool reinstall)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             IApplicationConfigurationPushOperations previous = security.CreateApplicationOperations();
             await security.ResetToServerDefaultsAsync().ConfigureAwait(false);
@@ -1160,7 +1160,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task FailedApplicationOperationPreservesFailureAndAllowsReset()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             IApplicationConfigurationPushOperations operations = security.CreateApplicationOperations();
             var expected = new InvalidOperationException("Application activation failed.");
@@ -1181,7 +1181,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledRegistrarCheckRejectsResetWithoutRecapturingOwnership()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             Assert.That(await security.GetStageAsync().ConfigureAwait(false),
                 Is.EqualTo(ProvisionableDeviceSecurityStage.Installed));
@@ -1205,7 +1205,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledRegistrarCheckRevalidatesPeerWithoutInstallingCredentials()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             m_certificates.Invocations.Clear();
 
@@ -1227,7 +1227,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task InstalledRegistrarCheckRejectsInterruptedSecurityTransition(bool reset)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             var transitionFailure = new IOException("The platform security transition was interrupted.");
             if (reset)
             {
@@ -1271,7 +1271,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledRegistrarCheckPreservesTrustFailure()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             var rejection = new ServiceResultException(StatusCodes.BadCertificateUntrusted);
             m_certificates.Setup(value => value.ValidateAsync(
@@ -1299,7 +1299,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Mock<IProvisionableDeviceSecurityDefaults> defaults =
                 m_installer.As<IProvisionableDeviceSecurityDefaults>();
             defaults.Setup(value => value.PreserveDefaultsAsync(It.IsAny<CancellationToken>())).Throws(failure);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                 await security.RecoverAsync().ConfigureAwait(false));
@@ -1322,7 +1322,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Mock<IProvisionableDeviceSecurityDefaults> defaults =
                 m_installer.As<IProvisionableDeviceSecurityDefaults>();
             defaults.Setup(value => value.PreserveDefaultsAsync(It.IsAny<CancellationToken>())).Throws(failure);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
             {
@@ -1362,7 +1362,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             defaults.Setup(value => value.PreserveDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             defaults.Setup(value => value.VerifyDefaultsAsync(It.IsAny<CancellationToken>())).Throws(failure);
-            using (var first = Create())
+            using (ProvisionableDeviceSecurity first = Create())
             {
                 if (installed)
                 {
@@ -1373,7 +1373,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     await first.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 }
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                 await restarted.RecoverAsync().ConfigureAwait(false));
@@ -1402,13 +1402,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Returns(default(ValueTask));
             defaults.Setup(value => value.VerifyDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            using (var first = Create())
+            using (ProvisionableDeviceSecurity first = Create())
             {
                 await first.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 Assert.That(await first.GetStageAsync().ConfigureAwait(false),
                     Is.EqualTo(ProvisionableDeviceSecurityStage.Configuring));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
             await restarted.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -1445,7 +1445,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     checkpoint = bytes.ToArray();
                     return m_secrets.SetAsync(id, bytes, ct);
                 });
-            using (var first = Create(storage.Object))
+            using (ProvisionableDeviceSecurity first = Create(storage.Object))
             {
                 await first.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
@@ -1460,7 +1460,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     captured ?? throw new AssertionException("Installation did not publish its checkpoint."),
                     checkpoint).ConfigureAwait(false);
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             await restarted.RecoverAsync().ConfigureAwait(false);
 
@@ -1478,7 +1478,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Mock<IProvisionableDeviceAppliedSecurity> applied = m_installer.As<IProvisionableDeviceAppliedSecurity>();
             applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Credentials());
-            using (var security = Create())
+            using (ProvisionableDeviceSecurity security = Create())
             {
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 await ((IPushConfigurationCompletion)security).CompleteAsync(Context(m_firstRegistrar))
@@ -1487,7 +1487,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Is.EqualTo(ProvisionableDeviceSecurityStage.Installed));
                 await security.RequireRegistrarAsync(Context(m_otherRegistrar)).ConfigureAwait(false);
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
 
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -1506,7 +1506,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Mock<IProvisionableDeviceAppliedSecurity> applied = m_installer.As<IProvisionableDeviceAppliedSecurity>();
             applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync((ProvisionableDeviceCredentials?)null);
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             await ((IPushConfigurationCompletion)security).CompleteAsync(Context(m_firstRegistrar))
                 .ConfigureAwait(false);
@@ -1528,11 +1528,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             Mock<IProvisionableDeviceAppliedSecurity> applied = m_installer.As<IProvisionableDeviceAppliedSecurity>();
             applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Credentials());
-            using (var security = Create())
+            using (ProvisionableDeviceSecurity security = Create())
             {
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
 
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -1550,7 +1550,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ProvisionableDeviceCredentials current = Credentials();
             Mock<IProvisionableDeviceAppliedSecurity> applied = m_installer.As<IProvisionableDeviceAppliedSecurity>();
             applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
-            using (var security = Create())
+            using (ProvisionableDeviceSecurity security = Create())
             {
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 await ((IPushConfigurationCompletion)security).CompleteAsync(Context(m_firstRegistrar))
@@ -1558,7 +1558,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             current = Credentials();
             current.TrustList.TrustedCertificates = [Encoded(m_dca), Encoded(m_firstRegistrar)];
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
 
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -1580,7 +1580,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ProvisionableDeviceCredentials? current = original;
             Mock<IProvisionableDeviceAppliedSecurity> applied = m_installer.As<IProvisionableDeviceAppliedSecurity>();
             applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => current);
-            using (var security = Create())
+            using (ProvisionableDeviceSecurity security = Create())
             {
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
                 await ((IPushConfigurationCompletion)security).CompleteAsync(Context(m_firstRegistrar))
@@ -1597,7 +1597,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 "issuers" => original with { IssuerCertificates = [Encoded(m_otherRegistrar)] },
                 _ => throw new ArgumentOutOfRangeException(nameof(change))
             };
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await restarted.RecoverAsync().ConfigureAwait(false));
 
@@ -1627,7 +1627,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         throw new IOException("The device checkpoint response was lost.");
                     }
                 });
-            using var security = Create(storage.Object);
+            using ProvisionableDeviceSecurity security = Create(storage.Object);
             await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             loseResponse = true;
             await Assert.ThrowsAsync<IOException>(async () =>
@@ -1651,7 +1651,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ResetReleasesConfigurationOwnerBeforeCredentialInstallation()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
 
             await security.ResetToServerDefaultsAsync().ConfigureAwait(false);
@@ -1673,7 +1673,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task MissingSecurityAdminCannotClaimConfigurationOwnership()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.RequireRegistrarAsync(Context(m_firstRegistrar, "role")).ConfigureAwait(false));
@@ -1696,7 +1696,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             storage.Setup(value => value.SetAsync(
                     It.IsAny<SecretIdentifier>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
                 .Throws(failure);
-            using (var first = Create(storage.Object))
+            using (ProvisionableDeviceSecurity first = Create(storage.Object))
             {
                 IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                     await first.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false));
@@ -1704,7 +1704,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(await first.GetStageAsync().ConfigureAwait(false),
                     Is.EqualTo(ProvisionableDeviceSecurityStage.Unconfigured));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RequireRegistrarAsync(Context(m_otherRegistrar)).ConfigureAwait(false);
 
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -1723,7 +1723,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_installer.Setup(i => i.InstallAsync(
                     It.IsAny<ProvisionableDeviceCredentials>(), It.IsAny<CancellationToken>()))
                 .Throws(failure);
-            using (var first = Create())
+            using (ProvisionableDeviceSecurity first = Create())
             {
                 IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                     await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false));
@@ -1731,7 +1731,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(await first.GetStageAsync().ConfigureAwait(false),
                     Is.EqualTo(ProvisionableDeviceSecurityStage.Installing));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RequireRegistrarAsync(Context(m_firstRegistrar)).ConfigureAwait(false);
             ServiceResultException? denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await restarted.RequireRegistrarAsync(Context(m_otherRegistrar)).ConfigureAwait(false));
@@ -1757,7 +1757,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_installer.Setup(i => i.InstallAsync(
                     It.IsAny<ProvisionableDeviceCredentials>(), It.IsAny<CancellationToken>()))
                 .Throws(new IOException("Pending install."));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await Assert.ThrowsAsync<IOException>(async () =>
                 await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false));
             ProvisionableDeviceCredentials changed = Credentials();
@@ -1780,7 +1780,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task SubsequentRegistrarUsesInstalledTrustRatherThanPermanentFirstLeafPin(bool trusted)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             int peerChecks = 0;
             m_certificates.Setup(c => c.ValidateAsync(
@@ -1845,7 +1845,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     }
                     return m_secrets.SetAsync(id, bytes, ct);
                 });
-            using (var first = Create(storage.Object))
+            using (ProvisionableDeviceSecurity first = Create(storage.Object))
             {
                 IOException? actual = await Assert.ThrowsAsync<IOException>(async () =>
                     await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false));
@@ -1854,7 +1854,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Is.EqualTo(failWrite == 1 ? ProvisionableDeviceSecurityStage.Unconfigured :
                         ProvisionableDeviceSecurityStage.Installing));
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
 
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -1871,7 +1871,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InterruptedResetIsRecoveredBeforeAnotherRegistrarCanInstall()
         {
-            using (var first = Create())
+            using (ProvisionableDeviceSecurity first = Create())
             {
                 await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
                 m_installer.Setup(i => i.ResetToServerDefaultsAsync(It.IsAny<CancellationToken>()))
@@ -1888,7 +1888,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
             m_installer.Setup(i => i.ResetToServerDefaultsAsync(It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             await restarted.RecoverAsync().ConfigureAwait(false);
 
@@ -1910,7 +1910,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             storage.Setup(s => s.SetAsync(
                     It.IsAny<SecretIdentifier>(), It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
                 .Throws(new IOException("Reset checkpoint unavailable."));
-            using var security = Create(storage.Object);
+            using ProvisionableDeviceSecurity security = Create(storage.Object);
 
             await Assert.ThrowsAsync<IOException>(async () =>
                 await security.ResetToServerDefaultsAsync().ConfigureAwait(false));
@@ -1944,7 +1944,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     }
                     await m_secrets.SetAsync(id, bytes, ct).ConfigureAwait(false);
                 });
-            using (var first = Create(storage.Object))
+            using (ProvisionableDeviceSecurity first = Create(storage.Object))
             {
                 IOException? actual = await Assert.ThrowsAsync<IOException>(async () =>
                     await first.ResetToServerDefaultsAsync().ConfigureAwait(false));
@@ -1959,7 +1959,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     Assert.That(denied!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
                 }
             }
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             await restarted.RecoverAsync().ConfigureAwait(false);
 
@@ -1983,7 +1983,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Callback<ProvisionableDeviceCredentials, CancellationToken>((credentials, _) =>
                     credentials.TrustList.TrustedCertificates = [])
                 .Returns(default(ValueTask));
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await security.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             ArrayOf<ByteString> observed = default;
             m_certificates.Setup(c => c.ValidateAsync(
@@ -2006,7 +2006,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("chain")]
         public async Task InvalidCredentialsDoNotClaimOrInstall(string failure)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             ProvisionableDeviceCredentials credentials = failure == "uri"
                 ? Credentials() with { Certificate = Encoded(m_otherRegistrar) }
                 : Credentials();
@@ -2045,7 +2045,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task PreCancelledOperationsDoNotChangeDeviceSecurity()
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             using var cancellation = new CancellationTokenSource();
             await cancellation.CancelAsync().ConfigureAwait(false);
             await Assert.CatchAsync<OperationCanceledException>(async () =>
@@ -2076,7 +2076,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     await release.Task.ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                 });
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             Task install = security.InstallAsync(Context(m_firstRegistrar), Credentials()).AsTask();
             await entered.Task.ConfigureAwait(false);
             Task reset = security.ResetToServerDefaultsAsync().AsTask();
@@ -2114,7 +2114,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     original = bytes.ToArray();
                     return m_secrets.SetAsync(id, bytes, ct);
                 });
-            using (var first = Create(storage.Object))
+            using (ProvisionableDeviceSecurity first = Create(storage.Object))
             {
                 await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             }
@@ -2152,7 +2152,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 throw new AssertionException("Installation did not publish its checkpoint.");
             await m_secrets.SetAsync(identifier, damaged).ConfigureAwait(false);
             m_installer.Invocations.Clear();
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
 
             await Assert.ThrowsAsync<InvalidDataException>(async () =>
                 await restarted.RecoverAsync().ConfigureAwait(false));
@@ -2180,7 +2180,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("session")]
         public async Task InstallationRequiresAuthenticatedEncryptedSessionAndSecurityAdmin(string failure)
         {
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             SessionSystemContext context = Context(m_firstRegistrar, failure);
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.InstallAsync(context, Credentials()).ConfigureAwait(false));
@@ -2256,7 +2256,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task HostedPreStartupTaskRecoversBeforeOpeningEndpoints(bool installerFails)
         {
-            using (var first = Create())
+            using (ProvisionableDeviceSecurity first = Create())
             {
                 await first.InstallAsync(Context(m_firstRegistrar), Credentials()).ConfigureAwait(false);
             }

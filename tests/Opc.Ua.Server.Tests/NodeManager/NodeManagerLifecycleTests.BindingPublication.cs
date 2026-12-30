@@ -740,7 +740,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int eventCallbacks = 0;
                 candidate.AllEventsCallback = async (item, unsubscribe, token) =>
                 {
-                    if (!unsubscribe && item.Id == existingItemId &&
+                    if (!unsubscribe &&
+                        item.Id == existingItemId &&
                         Interlocked.Increment(ref eventCallbacks) == 1)
                     {
                         reconciliationEntered.TrySetResult(true);

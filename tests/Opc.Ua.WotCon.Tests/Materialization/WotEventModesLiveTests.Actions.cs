@@ -53,7 +53,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeConditionEvents events = await NativeConditionEvents.OpenAsync(
                     destination.Session, ct).ConfigureAwait(false);
-                ByteString sourceEventId = ByteString.From(new byte[] { 0xD3, 0xA0, 0x01, 0x01 });
+                var sourceEventId = ByteString.From(new byte[] { 0xD3, 0xA0, 0x01, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", false, true, sourceEventId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> notification = await events.ReadAsync(ct).ConfigureAwait(false);
@@ -78,7 +78,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(call.SessionId, Is.EqualTo(source.Session.SessionId));
                 Assert.That(call.Comment, Is.EqualTo(comment));
 
-                ByteString otherId = ByteString.From(new byte[] { 0xD3, 0xA0, 0x01, 0x02 });
+                var otherId = ByteString.From(new byte[] { 0xD3, 0xA0, 0x01, 0x02 });
                 await ReportConditionAsync(source, "ConditionB", "PumpB", true, false, otherId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> other = await events.ReadAsync(ct).ConfigureAwait(false);
@@ -158,7 +158,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     new QualifiedName("Availability", metadata), ct).ConfigureAwait(false);
                 var client = new WoTEventBindingTypeClient(
                     destination.Session, descriptor, NUnitTelemetryContext.Create());
-                ByteString branchSourceId = ByteString.From(new byte[] { 0xD3, 0xB0, 0x01, 0x02 });
+                var branchSourceId = ByteString.From(new byte[] { 0xD3, 0xB0, 0x01, 0x02 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", true, false, branchSourceId, ct)
                     .ConfigureAwait(false);
                 Assert.That((await publisher.ReadAsync(ct).ConfigureAwait(false)).Status, Is.EqualTo(StatusCodes.Good));
@@ -177,7 +177,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(call.ObjectId, Is.EqualTo(new ExpandedNodeId("ConditionA", SourceNamespace)));
                 Assert.That(call.SessionId, Is.EqualTo(source.Session.SessionId));
                 Assert.That(calls.Reader.TryRead(out _), Is.False);
-                ByteString excessId = ByteString.From(new byte[] { 0xD3, 0xB0, 0x02, 0x01 });
+                var excessId = ByteString.From(new byte[] { 0xD3, 0xB0, 0x02, 0x01 });
                 await ReportConditionAsync(source, "ConditionB", "PumpB", false, true, excessId, ct)
                     .ConfigureAwait(false);
                 Assert.That((await publisher.ReadAsync(ct).ConfigureAwait(false)).Status,

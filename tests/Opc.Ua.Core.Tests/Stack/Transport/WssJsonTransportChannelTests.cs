@@ -857,11 +857,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private static readonly TimeSpan s_waitTimeout = TimeSpan.FromSeconds(10);
 
             private readonly HttpListener m_listener;
+
             private readonly TaskCompletionSource<bool>[] m_requestsReceived =
             [
                 NewSignal(),
                 NewSignal()
             ];
+
             private readonly TaskCompletionSource<bool> m_releaseFirstResponse = NewSignal();
             private readonly bool m_holdFirstResponse;
             private readonly byte[] m_response;

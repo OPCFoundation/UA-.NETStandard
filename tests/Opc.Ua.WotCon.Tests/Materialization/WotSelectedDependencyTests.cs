@@ -704,9 +704,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     ResourceId = resourceId,
                     VersionId = versionId,
                     Kind = kind,
-                    Content = ByteString.From(content ?? (kind == WoTDocumentKindEnum.ThingModel
-                        ? TestMaterialization.Tm("urn:" + resourceId, versionId)
-                        : TestMaterialization.Td("urn:" + resourceId, versionId)))
+                    Content = ByteString.From(content ??
+                        (kind == WoTDocumentKindEnum.ThingModel
+                            ? TestMaterialization.Tm("urn:" + resourceId, versionId)
+                            : TestMaterialization.Td("urn:" + resourceId, versionId)))
                 });
                 Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), result.Message);
                 return result.Resource!;

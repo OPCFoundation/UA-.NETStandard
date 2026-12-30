@@ -807,7 +807,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             {
                 Assert.That(content, Does.Not.Contain("DraftMachineTypeClient"));
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kTestNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kTestNamespacePrefix +
                     ".MachineBaseTypeClient"));
             });
         }
@@ -838,7 +839,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kForeignNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kForeignNamespacePrefix +
                     ".DeprecatedDeviceTypeClient"));
                 Assert.That(content, Does.Contain("GetLegacyAsync("));
             });
@@ -869,7 +871,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kForeignNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kForeignNamespacePrefix +
                     ".DeviceBaseTypeClient"));
                 Assert.That(content, Does.Not.Contain("DraftDeviceTypeClient"));
                 Assert.That(content, Does.Not.Contain("GetDraftAsync("));

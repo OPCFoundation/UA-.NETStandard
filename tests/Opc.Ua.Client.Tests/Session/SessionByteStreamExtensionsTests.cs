@@ -344,6 +344,7 @@ namespace Opc.Ua.Client.Tests
         [
             StatusCodes.BadUserAccessDenied, StatusCodes.BadNodeIdUnknown
         ];
+
         private static readonly string[] s_shortReadRanges = ["0:3", "2:5", "3:6", "5:8"];
         private static readonly string[] s_singleByteRange = ["0:0"];
         private static readonly string[] s_cumulativeRanges = ["0:3", "3:6"];

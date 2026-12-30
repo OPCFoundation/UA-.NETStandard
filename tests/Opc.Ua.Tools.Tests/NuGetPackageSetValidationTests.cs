@@ -169,7 +169,7 @@ namespace Opc.Ua.Tools.Tests
             string[] expected = [prefix, prefix + ".win-x64", prefix + ".linux-x64", prefix + ".osx-arm64"];
 
             Assert.That(actual, Is.EquivalentTo(expected));
-            XDocument project = XDocument.Load(
+            var project = XDocument.Load(
                 Path.Combine(FindRepositoryRoot(), "tools", "Opc.Ua.Lens", "Opc.Ua.Lens.csproj"));
             string[] runtimeIdentifiers = project.Descendants("ToolPackageRuntimeIdentifiers").Single().Value
                 .Split(';', StringSplitOptions.RemoveEmptyEntries);
@@ -473,7 +473,7 @@ namespace Opc.Ua.Tools.Tests
         [TestCase("osx-arm64")]
         public async Task RequireDebugAcceptsARuntimeSpecificDebugToolPayloadAsync(string runtimeIdentifier)
         {
-            using PackageSetFixture fixture = PackageSetFixture.Create();
+            using var fixture = PackageSetFixture.Create();
             fixture.AddPackage("OPCFoundation.NetStandard.Opc.Ua.Core", "2.0.0");
             fixture.AddPackage($"OPCFoundation.NetStandard.Opc.Ua.Lens.Debug.{runtimeIdentifier}", "2.0.0");
 
@@ -496,7 +496,7 @@ namespace Opc.Ua.Tools.Tests
         [TestCase("osx-arm64")]
         public async Task RequireDebugRejectsADebugOnlySetWithRuntimeToolPayloadAsync(string runtimeIdentifier)
         {
-            using PackageSetFixture fixture = PackageSetFixture.Create();
+            using var fixture = PackageSetFixture.Create();
             fixture.AddPackage("OPCFoundation.NetStandard.Opc.Ua.Core.Debug", "2.0.0");
             fixture.AddPackage($"OPCFoundation.NetStandard.Opc.Ua.Lens.Debug.{runtimeIdentifier}", "2.0.0");
 

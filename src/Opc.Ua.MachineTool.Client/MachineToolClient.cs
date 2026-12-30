@@ -196,8 +196,8 @@ namespace Opc.Ua.MachineTool.Client
                 await foreach (ReferenceDescription reference in BrowseChildrenAsync(root, cancellationToken)
                     .ConfigureAwait(false))
                 {
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
-                    NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                     if (node.IsNull || type.IsNull || !seen.Add(node))
                     {
                         continue;
@@ -275,7 +275,7 @@ namespace Opc.Ua.MachineTool.Client
                     positions.Add(index);
                 }
             }
-            ArrayOf<ReadValueId> requestedValues = requests.ToArrayOf();
+            var requestedValues = requests.ToArrayOf();
             ReadResponse response = await Session.ReadAsync(
                 null, 0, TimestampsToReturn.Both, requestedValues, cancellationToken).ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, requestedValues);
@@ -304,17 +304,20 @@ namespace Opc.Ua.MachineTool.Client
         {
             MachineToolTypeClient machine = GetMachineProxy(machineId);
             MonitoringTypeClient monitoring = await machine.GetMonitoringAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.Monitoring);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.Monitoring);
             MachineOperationMonitoringTypeClient operation = await monitoring
                 .GetMachineToolAsync(Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw MissingMandatory(BrowseNames.MachineTool);
             ProductionTypeClient production = await machine.GetProductionAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.Production);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.Production);
             ProductionActiveProgramTypeClient program = await production
                 .GetActiveProgramAsync(Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw MissingMandatory(BrowseNames.ActiveProgram);
             ProductionProgramStateMachineTypeClient state = await program.GetStateAsync(Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw MissingMandatory(BrowseNames.State);
+                .ConfigureAwait(false) ??
+                throw MissingMandatory(BrowseNames.State);
             ArrayOf<NodeId> operationValues = await ResolveChildNodesAsync(operation.ObjectId,
                 [
                     Name(BrowseNames.OperationMode, Namespaces.MachineTool),
@@ -384,7 +387,7 @@ namespace Opc.Ua.MachineTool.Client
                     throw new ServiceResultException(StatusCodes.BadUnexpectedError,
                         "A successful variable translation must resolve exactly one complete target.");
                 }
-                NodeId target = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
                 RequireNode(target);
                 nodes[index] = target;
             }

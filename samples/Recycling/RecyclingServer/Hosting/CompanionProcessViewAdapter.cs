@@ -564,30 +564,43 @@ namespace Opc.Ua.Recycling
 
         /// <summary>Host identity and recipe layout.</summary>
         private readonly RecyclingHostOptions m_options;
+
         /// <summary>Authenticated read authorization.</summary>
         private readonly RecyclingAuthorization m_authorization;
+
         /// <summary>Explicit synthetic coefficients.</summary>
         private readonly RecyclingSignalDefaults m_defaults;
+
         /// <summary>Explicit synthetic native-equipment coefficients.</summary>
         private readonly RecyclingNativeProcessOptions m_nativeOptions;
+
         /// <summary>Original-user-aware refusal until production forwarding is configured.</summary>
         private readonly RecyclingNativeCommandRefusal m_nativeCommands;
+
         /// <summary>Serialized application and availability changes.</summary>
         private readonly SemaphoreSlim m_gate = new(1, 1);
+
         /// <summary>Native runtime time is derived from commits.</summary>
         private readonly ProjectionClock m_clock = new();
+
         /// <summary>Registered process assets.</summary>
         private readonly Dictionary<int, StageBinding> m_stages = [];
+
         /// <summary>Variables whose reads come from an atomic source image.</summary>
         private readonly Dictionary<NodeId, BaseVariableState> m_projected = [];
+
         /// <summary>Field-specific committed sample times; never projection/reconnect wall time.</summary>
         private readonly Dictionary<NodeId, DateTime> m_signalTimestamps = [];
+
         /// <summary>Result methods already wrapped with authenticated read-only access.</summary>
         private readonly HashSet<NodeId> m_readMethods = [];
+
         /// <summary>The only DI/Machinery address-space owner.</summary>
         private IMachineryBuildContext? m_context;
+
         /// <summary>Detached source image, atomically replaced.</summary>
         private ProjectionImage? m_image;
+
         /// <summary>Idempotent host/direct lifetime cleanup.</summary>
         private int m_disposed;
     }

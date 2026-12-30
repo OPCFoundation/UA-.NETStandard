@@ -137,7 +137,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             var scalar = new McpToolProfileSet(profile);
             var sequence = new McpToolProfileSet([profile]);
             McpToolProfileSet converted = profile;
-            McpToolProfileSet explicitConversion = McpToolProfileSet.FromMcpToolProfile(profile);
+            var explicitConversion = McpToolProfileSet.FromMcpToolProfile(profile);
 
             AssertSet(scalar, [profile], expectedDisplay);
             AssertSet(sequence, [profile], expectedDisplay);

@@ -658,8 +658,10 @@ namespace UaLens.Plugins.Companions.Providers
             Add("C", frame.Orientation.C, angleMetadata);
         }
 
-        private CompanionTarget Target(PositioningObjectEntry entry, string kind) =>
-            new(Descriptor.Id, entry.NodeId, entry.DisplayName.Text ?? entry.BrowseName.Name ?? kind, kind);
+        private CompanionTarget Target(PositioningObjectEntry entry, string kind)
+        {
+            return new(Descriptor.Id, entry.NodeId, entry.DisplayName.Text ?? entry.BrowseName.Name ?? kind, kind);
+        }
 
         private static CancellationTokenSource Begin(CompanionContext context, CancellationToken cancellationToken)
         {

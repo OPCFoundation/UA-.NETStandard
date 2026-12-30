@@ -116,7 +116,9 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             retrieved: Retrieved,
             note: "uav: terms (id, callObjectId, mapToNodeId, mapToType, mapByFieldPath) " +
                 "per the official OPC UA WoT Connectivity binding (OPC 10101), plus the " +
-                "WoT Binding " + WotBindingConformance.CurrentRevision + " terms " +
+                "WoT Binding " +
+                WotBindingConformance.CurrentRevision +
+                " terms " +
                 "uav:eventSelectClauses (Section 6.1) and uav:minimumSecurity (Section 5.7.1).");
     }
 }

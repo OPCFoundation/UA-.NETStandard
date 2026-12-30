@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 
@@ -27,7 +28,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             Assert.That(sampled.Stages[10].Ph, Is.EqualTo(9.25));
             Assert.That(sampled.Stages.Span.ToArray().Where(static stage => stage.Index != 10)
                 .All(static stage => !stage.PhAvailable), Is.True);
-            ArrayOf<RecyclingProcess> disconnected = AllProcesses().Span.ToArray()
+            var disconnected = AllProcesses().Span.ToArray()
                 .Where(static process => process != RecyclingProcess.Washing).ToArrayOf();
             CommittedSnapshot held = engine.Advance(sampled, DateTime.UnixEpoch.AddMinutes(1), disconnected);
             Assert.That(held.Stages[10].PhSourceTimestampUtc, Is.EqualTo(DateTime.UnixEpoch));
@@ -61,7 +62,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             Assert.That(collection.ColorColoredPolymerMilligrams, Is.EqualTo(300_000));
             Assert.That(collection.ColorMaterialId, Is.EqualTo(state.Parcels[0].Id));
             Assert.That(collection.ColorSourceTimestampUtc, Is.EqualTo(DateTime.UnixEpoch));
-            ArrayOf<RecyclingProcess> disconnected = AllProcesses().Span.ToArray()
+            var disconnected = AllProcesses().Span.ToArray()
                 .Where(static process => process != RecyclingProcess.Collection).ToArrayOf();
             CommittedSnapshot held = engine.Advance(state, DateTime.UnixEpoch.AddMinutes(5), disconnected);
             Assert.That(held.Stages[0].Color, Is.EqualTo(collection.Color));
@@ -123,7 +124,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             Assert.That(
                 state.Sources.Span.ToArray().Single(static source => source.SourceId == "wash-water").SourceZone,
                 Is.EqualTo("utility-water"));
-            var zones = state.Sources.Span.ToArray().ToDictionary(
+            Dictionary<string, string> zones = state.Sources.Span.ToArray().ToDictionary(
                 static source => source.SourceId, static source => source.SourceZone, StringComparer.Ordinal);
             MaterialParcel[] retained = state.Parcels.Span.ToArray()
                 .Concat(state.Packages.Span.ToArray().Select(static package => package.Material))

@@ -3,8 +3,8 @@
 
 using System;
 using System.Collections.Generic;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Server.Scene
 {
@@ -300,6 +300,12 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// <param name="ns">The OpenUSD Scene companion namespace index.</param>
         /// <param name="options">Which conformance units to materialize; defaults to all.</param>
         /// <returns>The materialized stage and its prim/attribute indexes.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="parent"/> is <see langword="null"/>;
+        /// <paramref name="stage"/> is <see langword="null"/>.
+        /// </exception>
         public static UsdMaterializationResult MaterializeUsdStage(
             this ISystemContext context,
             NodeState parent,

@@ -818,7 +818,7 @@ namespace Opc.Ua.Server.Tests
                 bool encrypted, bool sameChannel = false)
             {
                 string policyUri = encrypted ? SecurityPolicies.None : SecurityPolicies.Basic256Sha256;
-                var endpoint = sameChannel
+                EndpointDescription endpoint = sameChannel
                     ? m_channel.EndpointDescription!
                     : new EndpointDescription
                     {
@@ -958,10 +958,8 @@ namespace Opc.Ua.Server.Tests
             /// <summary>The event field localization service.</summary>
             private readonly ResourceManager m_resources;
 
-
             /// <summary>The real role configuration owner.</summary>
             private readonly RoleManager m_roles = new();
-
 
             /// <summary>The real value owner.</summary>
             // The dispatcher owns this registration and awaits its disposal. TODO: model transitive ownership in CA2213.
@@ -969,42 +967,32 @@ namespace Opc.Ua.Server.Tests
                 Justification = "MasterNodeManager.DisposeAsync disposes its registered node managers.")]
             private readonly TestableAsyncCustomNodeManager m_owner;
 
-
             /// <summary>The real protected value.</summary>
             private readonly BaseDataVariableState m_value;
-
 
             /// <summary>The service dispatcher.</summary>
             private readonly MasterNodeManager m_dispatcher;
 
-
             /// <summary>The subscription and retransmission owner.</summary>
             private readonly SubscriptionManager m_subscriptions;
-
 
             /// <summary>The application certificate owned by this fixture.</summary>
             private readonly Certificate m_certificate;
 
-
             /// <summary>The confidential same-channel transport evidence.</summary>
             private readonly SecureChannelContext m_channel;
-
 
             /// <summary>The queue factory.</summary>
             private readonly MonitoredItemQueueFactory m_queues;
 
-
             /// <summary>The production event monitored-item factory and owner.</summary>
             private readonly EventManager m_events;
-
 
             /// <summary>The ordinary notifier protected independently of event source/type role ACLs.</summary>
             private BaseObjectState? m_notifier;
 
-
             /// <summary>The registered ordinary event type used for ReceiveEvents permission evaluation.</summary>
             private BaseObjectTypeState? m_eventType;
-
 
             /// <summary>The original application key presented on the independent Sign channel.</summary>
             private readonly Certificate m_destinationCertificate =

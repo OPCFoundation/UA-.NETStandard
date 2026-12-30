@@ -52,8 +52,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
                     It.IsAny<string>(), It.IsAny<ByteString>(), It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
                 .Returns((string key, ByteString expected, ByteString value, CancellationToken ct) =>
                     backend.CompareAndSwapAsync(key, expected, value, ct));
-            Guid deployment = Guid.NewGuid();
-            Guid epoch = Guid.NewGuid();
+            var deployment = Guid.NewGuid();
+            var epoch = Guid.NewGuid();
             var primaryStore = new FreshnessProtectedKeyValueStore(payload, store.Object, protector, deployment, epoch);
             var standbyStore = new FreshnessProtectedKeyValueStore(payload, backend, protector, deployment, epoch);
             await primaryStore.EnrollAsync().ConfigureAwait(false);

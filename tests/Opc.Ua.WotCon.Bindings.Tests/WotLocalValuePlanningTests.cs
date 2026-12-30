@@ -62,7 +62,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "metadata", WoTDocumentKindEnum.ThingDescription, document);
 
             WotBindingPlan plan = new WotProtocolBinderRegistry([]).Prepare(request);

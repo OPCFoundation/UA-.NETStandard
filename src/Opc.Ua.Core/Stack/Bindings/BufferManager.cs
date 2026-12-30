@@ -136,8 +136,10 @@ namespace Opc.Ua.Bindings
 
         private const int kMaxRecycledCapacity = 4;
 
-        // as many as messages can be between encoding and sending at once on a busy
-        // machine without the scan becoming long; a miss allocates, as before.
+        /// <summary>
+        /// as many as messages can be between encoding and sending at once on a busy
+        /// machine without the scan becoming long; a miss allocates, as before.
+        /// </summary>
         private static readonly BufferCollection?[] s_recycled =
             new BufferCollection?[Math.Min(Math.Max(Environment.ProcessorCount * 4, 16), 128)];
     }

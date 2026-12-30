@@ -68,7 +68,6 @@ namespace Opc.Ua.Pcap.Formats
         }
     }
 
-
     internal sealed record FrameJsonDto(
         string Timestamp,
         string Direction,
@@ -105,5 +104,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as JSON.")]
         public static partial void FormattingCaptureAsJson(this ILogger logger);
     }
-
 }

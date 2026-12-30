@@ -99,7 +99,7 @@ namespace Opc.Ua.Bindings
                 lock (m_lock)
                 {
                     Entry[] entries = m_entries;
-                    Entry[] updated = new Entry[entries.Length + 1];
+                    var updated = new Entry[entries.Length + 1];
                     int count = 0;
                     foreach (Entry entry in entries)
                     {
@@ -124,7 +124,7 @@ namespace Opc.Ua.Bindings
                     {
                         return;
                     }
-                    Entry[] updated = new Entry[entries.Length - 1];
+                    var updated = new Entry[entries.Length - 1];
                     Array.Copy(entries, 0, updated, 0, index);
                     Array.Copy(entries, index + 1, updated, index, entries.Length - index - 1);
                     Volatile.Write(ref m_entries, updated);

@@ -284,7 +284,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 [DataTypeIds.Structure, DataTypeIds.Enumeration], [ReferenceTypeIds.HasSubtype],
                 false, false, cancellation.Token).AsTask();
 
-            ByteString point = ByteString.From("more"u8);
+            var point = ByteString.From("more"u8);
             var firstPage = new BrowseResponse
             {
                 Results = [new BrowseResult { References = [], ContinuationPoint = point }]
@@ -500,13 +500,13 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 });
 
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using var backingCache = injectedCache
+            using NodeCache? backingCache = injectedCache
                 ? new NodeCache(new NodeCacheContext(session), telemetry, capacity: capacity)
                 : null;
             Mock<INodeCache>? decoratedCache = backingCache == null
                 ? null
                 : CreateCacheDecorator(backingCache);
-            using var resolver = decoratedCache == null
+            using NodeCacheResolver resolver = decoratedCache == null
                 ? new NodeCacheResolver(session, TimeSpan.FromMinutes(5), capacity, telemetry)
                 : new NodeCacheResolver(session, decoratedCache.Object, telemetry);
             using var system = new ComplexTypeSystem(resolver, telemetry);

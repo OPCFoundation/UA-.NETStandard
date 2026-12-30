@@ -937,6 +937,9 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="lowerLimit">The lower limit, which takes precedence at a shared boundary.</param>
         /// <param name="upperLimit">The upper limit.</param>
         /// <param name="engineeringUnits">The unit of both limits.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="product"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ZoneState AddZone(
             CatchweigherProductState product,
             LocalizedText zoneName,

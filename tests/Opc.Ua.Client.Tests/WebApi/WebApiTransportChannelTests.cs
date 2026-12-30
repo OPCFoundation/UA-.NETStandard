@@ -419,7 +419,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         public async Task CompactCallOutputCanBeForwardedAndEditedAsync(
             ComplexTypeMode? delivery, bool unsetNestingLimit = false)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             WriteRequest? written = null;
             using var handler = new StubHandler(async (request, ct) =>
             {
@@ -682,7 +682,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         public async Task ExplicitRelayIncludesTraceInEachBatchQuotaAsync(
             int limit, bool fits, bool customParameter = false)
         {
-            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             var writes = new List<WriteRequest>();
             using var handler = new StubHandler(async (request, ct) =>
             {
@@ -815,7 +815,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         [TestCase(ComplexTypeMode.OnDemand)]
         public async Task LazyBatchedReadPreservesCallerHeaderAsync(ComplexTypeMode delivery)
         {
-            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             var handles = new List<uint>();
             using var handler = new StubHandler(async (request, ct) =>
             {
@@ -1052,7 +1052,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 SubscriptionId = 7,
                 NotificationMessage = CreateNotificationWithUnknownField()
             };
-            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             byte[] payload = WebApiBodyCodec.EncodeBody(response, wire, JsonEncoderOptions.Compact);
             using var handler = new StubHandler((_, _) => Task.FromResult(
                 new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }));
@@ -1086,7 +1086,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                 .Callback<ISubscriptionEngineContext>(c => context = c)
                 .Returns(Mock.Of<ISubscriptionEngine>());
             var response = new RepublishResponse { NotificationMessage = CreateNotificationWithUnknownField() };
-            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             byte[] payload = WebApiBodyCodec.EncodeBody(response, wire, JsonEncoderOptions.Compact);
             int requests = 0;
             using var handler = new StubHandler(async (request, ct) =>
@@ -1289,7 +1289,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         public async Task TruncatedHistoryCleanupDoesNotReportSuccessAsync()
         {
             int releases = 0;
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var handler = new StubHandler(async (request, ct) =>
             {
                 if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
@@ -1327,7 +1327,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         public async Task FailedHistoryPageReleasesRevisedAndUnansweredPointsTogetherAsync()
         {
             var requests = new List<HistoryReadRequest>();
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var handler = new StubHandler(async (request, ct) =>
             {
                 if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
@@ -1402,7 +1402,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         {
             using var stopping = new CancellationTokenSource();
             var releases = new List<HistoryReadRequest>();
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var handler = new StubHandler(async (request, ct) =>
             {
                 if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
@@ -1528,7 +1528,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         {
             var points = new List<byte>();
             int browses = 0;
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var handler = new StubHandler(async (request, ct) =>
             {
                 if (request.RequestUri!.AbsolutePath.EndsWith("/browsenext", StringComparison.Ordinal))

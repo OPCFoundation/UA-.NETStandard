@@ -78,7 +78,7 @@ internal static class BenchmarkArchiveCodec
     {
         ArgumentNullException.ThrowIfNull(archive);
         archive.Validate();
-        var csv = new StringBuilder(BenchmarkRun.CsvHeader).Append("\r\n");
+        StringBuilder csv = new StringBuilder(BenchmarkRun.CsvHeader).Append("\r\n");
         foreach (BenchmarkRun run in archive.Runs)
         {
             csv.Append(run.ToCsvRow()).Append("\r\n");

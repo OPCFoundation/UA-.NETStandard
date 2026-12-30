@@ -753,8 +753,11 @@ namespace Opc.Ua.Bindings
                 if (chunksToProcess.Count == 1 && Volatile.Read(ref m_activeWriteRequests) > 0)
                 {
                     ArraySegment<byte> body = chunksToProcess[0];
-                    int required = headerSize + body.Count + paddingCountSize +
-                        signatureSize + (2 * EncryptionBlockSize);
+                    int required = headerSize +
+                        body.Count +
+                        paddingCountSize +
+                        signatureSize +
+                        (2 * EncryptionBlockSize);
                     if (required <= sendBufferSize / kSmallMessageFraction)
                     {
                         byte[] large = body.GetArray();

@@ -337,7 +337,8 @@ namespace Opc.Ua
         /// Per-client dispatch, defaulting to a direct send on the current transport.
         /// </summary>
         internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
-            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
+            ServiceDispatch
+        { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
 
         /// <summary>
         /// Updates the header of a service request.

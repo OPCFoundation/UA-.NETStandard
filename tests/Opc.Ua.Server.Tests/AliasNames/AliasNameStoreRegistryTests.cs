@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             using InMemoryAliasNameStore original = Store(s_a, "A");
             using InMemoryAliasNameStore distinct = Store(s_a, "A2");
             InMemoryAliasNameStore replacement = sharedStore ? original : distinct;
-            Guid owner = Guid.NewGuid();
+            var owner = Guid.NewGuid();
             using IDisposable first = registry.AcquireRegistration(original, owner);
             using IDisposable second = registry.AcquireRegistration(replacement, owner);
 
@@ -170,7 +170,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             using var registry = new AliasNameStoreRegistry();
             using InMemoryAliasNameStore original = Store(s_a, "A");
             using InMemoryAliasNameStore replacement = Store(s_a, "A2");
-            Guid owner = Guid.NewGuid();
+            var owner = Guid.NewGuid();
             using IDisposable first = registry.AcquireRegistration(original, owner);
             using IDisposable other = registry.AcquireRegistration(original, Guid.NewGuid());
             if (manual)
@@ -226,7 +226,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 new AliasNameCategoryDescriptor(s_a, new QualifiedName("A2", 2)),
                 new AliasNameCategoryDescriptor(s_b, new QualifiedName("B2", 2))
             ]);
-            Guid owner = Guid.NewGuid();
+            var owner = Guid.NewGuid();
             using IDisposable first = registry.AcquireRegistration(original, owner);
             using IDisposable other = registry.AcquireRegistration(independent, Guid.NewGuid());
 
@@ -251,7 +251,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                 s_a, new QualifiedName("A", 2), AliasNameCapabilities.All);
             using var original = new InMemoryAliasNameStore([descriptor]);
             using var replacement = new InMemoryAliasNameStore([descriptor]);
-            Guid owner = Guid.NewGuid();
+            var owner = Guid.NewGuid();
             using IDisposable first = registry.AcquireRegistration(original, owner);
             using IDisposable second = registry.AcquireRegistration(replacement, owner);
             int changes = 0;

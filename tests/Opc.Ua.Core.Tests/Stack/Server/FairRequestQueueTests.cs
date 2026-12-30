@@ -5,8 +5,8 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -28,7 +28,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A", weight: 2);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             for (uint ii = 1; ii <= 6; ii++)
             {
                 Enqueue(queue, new TestRequest(ii <= 4 ? a : b, ii));
@@ -85,7 +85,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { UseFairScheduling = false };
             NodeId a = provider.AddOwner("A", weight: 3);
             NodeId b = provider.AddOwner("B", weight: 2);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(a, 1));
             Enqueue(queue, new TestRequest(b, 2));
             Enqueue(queue, new TestRequest(a, 3));
@@ -110,7 +110,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider(executionCapacity: 2) { UseFairScheduling = false };
             NodeId a = provider.AddOwner("A", executionLimit: 1);
             NodeId b = provider.AddOwner("B", weight: 3, ownerClass: ResourceIsolationClass.Trusted);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Enqueue(queue, new TestRequest(a));
             using FairRequestQueue.Entry running = await queue.DequeueAsync(deadline.Token).ConfigureAwait(false);
@@ -148,7 +148,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider(executionCapacity: 2) { UseFairScheduling = false };
             NodeId a = provider.AddOwner("A", executionLimit: 1);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             using var cancellation = new CancellationTokenSource();
             Enqueue(queue, new TestRequest(a));
@@ -187,7 +187,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             NodeId a = provider.AddOwner("A");
             NodeId b = provider.AddOwner("B");
             NodeId trusted = provider.AddOwner("trusted", ownerClass: ResourceIsolationClass.Trusted);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             Enqueue(queue, new TestRequest(a, 1));
             using FairRequestQueue.Entry running = await queue.DequeueAsync(deadline.Token).ConfigureAwait(false);
@@ -218,7 +218,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A", queueLimit: 2, executionLimit: 1);
             NodeId b = provider.AddOwner("B", queueLimit: 2, executionLimit: 1);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(a));
             using FairRequestQueue.Entry runningA = Dequeue(queue);
             Enqueue(queue, new TestRequest(a, 2));
@@ -239,7 +239,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 3);
             NodeId a = provider.AddOwner("A", executionLimit: 3);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             for (uint ii = 1; ii <= 4; ii++)
             {
                 Enqueue(queue, new TestRequest(a, ii));
@@ -267,7 +267,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 : new TestProvider(costCapacity: 20);
             provider.UseFairScheduling = useFairScheduling;
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider, requestCost: 10);
+            using FairRequestQueue queue = CreateQueue(provider, requestCost: 10);
             Enqueue(queue, new TestRequest(token));
             using FairRequestQueue.Entry executing = Dequeue(queue);
             Enqueue(queue, new TestRequest(token));
@@ -287,7 +287,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         public void UnknownOwnerChurnCannotGrowQueueStatePastTheCountLimit()
         {
             var provider = new TestProvider();
-            using var queue = CreateQueue(provider, maxQueued: 3);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 3);
             for (int round = 0; round < 20; round++)
             {
                 using var cancellation = new CancellationTokenSource();
@@ -316,7 +316,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             provider.UseFairScheduling = useFairScheduling;
             NodeId token = provider.AddOwner("A");
             using var cancellation = new CancellationTokenSource();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var request = new TestRequest(token, park: true);
             Enqueue(queue, request, cancellation.Token);
             cancellation.Cancel();
@@ -339,7 +339,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new ReservingTestProvider(costCapacity: 10) { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider, requestCost: 10);
+            using FairRequestQueue queue = CreateQueue(provider, requestCost: 10);
             var parked = new TestRequest(token, park: true);
             Enqueue(queue, parked);
             Assert.That(queue.TryEnqueue(new TestRequest(token), default, out StatusCode status), Is.False);
@@ -364,7 +364,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         public void PrecancelledRequestDoesNotClassifyOrAcquire()
         {
             var provider = new TestProvider();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
             Assert.That(
@@ -382,7 +382,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
             using var cancellation = new CancellationTokenSource();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             provider.BeforeCostGrant = cancellation.Cancel;
             var request = new TestRequest(token, park: true);
             Assert.That(queue.TryEnqueue(request, cancellation.Token, out StatusCode status), Is.False);
@@ -398,7 +398,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider, maxQueued: 1);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1);
             var admitted = new TestRequest(token);
             provider.BeforeCostGrant = () =>
             {
@@ -426,7 +426,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             provider.BeforeCostGrant = queue.Dispose;
             Assert.That(
                 queue.TryEnqueue(new TestRequest(token, park: true), default, out StatusCode status),
@@ -443,7 +443,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
             using var cancellation = new CancellationTokenSource();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var request = new TestRequest(token);
             Enqueue(queue, request, cancellation.Token);
             provider.BeforeExecutionGrant = cancellation.Cancel;
@@ -463,7 +463,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 2) { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(token, 1));
             Enqueue(queue, new TestRequest(token, 2));
             bool nested = false;
@@ -503,7 +503,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 1);
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(token, 1));
             FairRequestQueue.Entry running = Dequeue(queue);
             Enqueue(queue, new TestRequest(token, 2));
@@ -546,6 +546,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             }
             Assert.That(provider.TotalUsed, Is.Zero);
         }
+
         /// <summary>
         /// A queue stopped while a selected request's admission runs completes that request
         /// once with Bad_ServerHalted and returns all of its accounting.
@@ -574,7 +575,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
             using var cancellation = new CancellationTokenSource();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var request = new TestRequest(token);
             Enqueue(queue, request, cancellation.Token);
             using FairRequestQueue.Entry entry = Dequeue(queue);
@@ -597,7 +598,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("trusted", ownerClass: ResourceIsolationClass.Trusted);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var request = new TestRequest(token);
             Enqueue(queue, request);
             provider.ReplaceBinding(token, transfer ? "new-channel" : "channel");
@@ -618,7 +619,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("trusted", ownerClass: ResourceIsolationClass.Trusted);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var request = new TestRequest(token);
             Enqueue(queue, request);
             provider.RemoveBinding(token);
@@ -635,7 +636,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("tenant-A", executionLimit: 1);
             NodeId b = provider.AddOwner("tenant-B", executionLimit: 1);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(a));
             using FairRequestQueue.Entry runningA = Dequeue(queue);
             Enqueue(queue, new TestRequest(a));
@@ -670,7 +671,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 _ => throw new ArgumentException("Unexpected test service.", nameof(service))
             };
             var provider = new TestProvider();
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(new NodeId(999), serviceRequest: request));
             Assert.That(provider.LastRecoveryIntent, Is.EqualTo(recoveryIntent));
             Assert.That(provider.LastControlIntent, Is.EqualTo(controlIntent));
@@ -696,7 +697,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             const int dispatched = 20;
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(token, park: true));
             Enqueue(queue, new TestRequest(token));
             FairRequestQueue.Entry held = Dequeue(queue);
@@ -772,8 +773,9 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             server.Enqueue(request);
             await request.Started.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
-            for (int ii = 0; ii < 500 && (provider.Used(ResourceIsolationStage.RequestExecution) != 0 ||
-                provider.Used(ResourceIsolationStage.RequestQueueBytes) != expected); ii++)
+            for (int ii = 0; ii < 500 &&
+                (provider.Used(ResourceIsolationStage.RequestExecution) != 0 ||
+                    provider.Used(ResourceIsolationStage.RequestQueueBytes) != expected); ii++)
             {
                 await Task.Delay(10, deadline.Token).ConfigureAwait(false);
             }
@@ -803,7 +805,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 ? new ReservingTestProvider(costCapacity: requestCost)
                 : new TestProvider(costCapacity: requestCost);
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider, requestCost: requestCost);
+            using FairRequestQueue queue = CreateQueue(provider, requestCost: requestCost);
             var request = new TestRequest(token, serviceRequest: new PublishRequest(), payloadReleasingSink: true);
             Enqueue(queue, request);
             FairRequestQueue.Entry entry = Dequeue(queue);
@@ -877,7 +879,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider(executionCapacity: 1);
             NodeId a = provider.AddOwner("A", parkedLimit: 1);
             NodeId b = provider.AddOwner("B", parkedLimit: 1);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(a, park: true));
             using FairRequestQueue.Entry parked = Dequeue(queue);
             parked.ReleaseExecution();
@@ -902,7 +904,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A", executionLimit: 1);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(a));
             using FairRequestQueue.Entry running = Dequeue(queue);
             Enqueue(queue, new TestRequest(a));
@@ -925,7 +927,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { BlockSharedExecution = true };
             NodeId shared = provider.AddOwner("shared");
             NodeId protectedOwner = provider.AddOwner("protected", ownerClass: protectedClass);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var pending = new TestRequest(shared);
             Enqueue(queue, pending);
             var protectedRequest = new TestRequest(protectedOwner);
@@ -945,7 +947,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A", weight: 2);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
             Enqueue(queue, new TestRequest(a, 1), cancellation.Token);
             Enqueue(queue, new TestRequest(a, 2));
@@ -966,8 +968,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 1) { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var firstQueue = CreateQueue(provider);
-            using var secondQueue = CreateQueue(provider);
+            using FairRequestQueue firstQueue = CreateQueue(provider);
+            using FairRequestQueue secondQueue = CreateQueue(provider);
             Enqueue(firstQueue, new TestRequest(token));
             using FairRequestQueue.Entry first = Dequeue(firstQueue);
             Enqueue(secondQueue, new TestRequest(token, 2));
@@ -987,7 +989,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 1);
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(token));
             using FairRequestQueue.Entry running = Dequeue(queue);
             Enqueue(queue, new TestRequest(token, 2));
@@ -1040,7 +1042,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             NodeId token = provider.AddOwner("A");
             ResourceIsolationOwner owner = provider.Classify(
                 new SecureChannelContext("channel", null, RequestEncoding.Binary), token);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             var waiters = new Task<FairRequestQueue.Entry>[8];
             for (int ii = 0; ii < waiters.Length; ii++)
@@ -1078,7 +1080,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 1) { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             Enqueue(queue, new TestRequest(token));
             using FairRequestQueue.Entry running = Dequeue(queue);
             Enqueue(queue, new TestRequest(token, 2));
@@ -1177,7 +1179,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId a = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             var expired = new QueueAwareRequest(a, 1, timeoutHint: 1000, age: TimeSpan.FromSeconds(5));
             var withinHint = new QueueAwareRequest(a, 2, timeoutHint: 60_000, age: TimeSpan.FromSeconds(5));
             Assert.That(queue.TryEnqueue(expired, default, out StatusCode status), Is.True, status.ToString());
@@ -1560,7 +1562,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             Assert.Throws<ArgumentOutOfRangeException>(() =>
             {
-                using var queue = CreateQueue(provider, requestCost: 0);
+                using FairRequestQueue queue = CreateQueue(provider, requestCost: 0);
             });
         }
 
@@ -1574,7 +1576,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId heavy = provider.AddOwner("heavy", weight: 1_000_000);
             NodeId light = provider.AddOwner("light", weight: 2);
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             for (uint ii = 1; ii <= 3; ii++)
             {
                 Enqueue(queue, new TestRequest(heavy, ii));
@@ -1606,7 +1608,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A", weight: 3);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
             for (uint ii = 1; ii <= 4; ii++)
             {
@@ -1672,7 +1674,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider();
             NodeId a = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
             Enqueue(queue, new TestRequest(a, 1));
             var cancelled = new TestRequest(a, 2);
@@ -1714,7 +1716,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider(executionCapacity: 1000);
             NodeId light = provider.AddOwner("light", weight: 1, queueLimit: 2 * perOwner);
             NodeId heavy = provider.AddOwner("heavy", weight: 3, queueLimit: 2 * perOwner);
-            using var queue = CreateQueue(provider, maxQueued: 2 * perOwner);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 2 * perOwner);
             for (uint ii = 0; ii < perOwner; ii++)
             {
                 Enqueue(queue, new TestRequest(light, 2 * ii));
@@ -1743,7 +1745,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 }
             };
 
-            Task heldSelection = Task.Run(() =>
+            var heldSelection = Task.Run(() =>
             {
                 using FairRequestQueue.Entry entry = Dequeue(queue);
                 Assert.That(entry.Owner.Key, Is.EqualTo("heavy"));
@@ -1756,7 +1758,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 int reserved = 0;
                 int lightServed = 0;
                 int heavyServed = 0;
-                Task[] workers = new Task[7];
+                var workers = new Task[7];
                 for (int w = 0; w < workers.Length; w++)
                 {
                     workers[w] = Task.Run(async () =>
@@ -1854,12 +1856,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             const int producers = 4;
             const int perProducer = 1500;
             var provider = new TestProvider(executionCapacity: 1000) { UseFairScheduling = useFairScheduling };
-            NodeId[] owners = new NodeId[8];
+            var owners = new NodeId[8];
             for (int ii = 0; ii < owners.Length; ii++)
             {
                 owners[ii] = provider.AddOwner($"owner-{ii}", weight: 1 + (ii % 3), queueLimit: 1000);
             }
-            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1000);
             if (spinMicroseconds >= 0)
             {
                 // -1 keeps the defaults
@@ -1872,7 +1874,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             int dispatched = 0;
             var drained = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            Task[] workers = new Task[8];
+            var workers = new Task[8];
             for (int w = 0; w < workers.Length; w++)
             {
                 workers[w] = Task.Run(async () =>
@@ -1900,7 +1902,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 });
             }
 
-            Task[] producerTasks = new Task[producers];
+            var producerTasks = new Task[producers];
             for (int p = 0; p < producers; p++)
             {
                 int producer = p;
@@ -1954,7 +1956,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             provider.UseFairScheduling = useFairScheduling;
             NodeId a = provider.AddOwner("A", weight: 2, queueLimit: 1000);
             NodeId b = provider.AddOwner("B", queueLimit: 1000);
-            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1000);
             for (int round = 0; round < 200; round++)
             {
                 var cancellations = new CancellationTokenSource[8];
@@ -1966,14 +1968,14 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     Enqueue(queue, requests[ii], cancellations[ii].Token);
                 }
                 var dispatched = new System.Collections.Concurrent.ConcurrentBag<FairRequestQueue.Entry>();
-                Task cancel = Task.Run(() =>
+                var cancel = Task.Run(() =>
                 {
                     for (int ii = requests.Length - 1; ii >= 0; ii--)
                     {
                         cancellations[ii].Cancel();
                     }
                 });
-                Task[] dequeuers = new Task[3];
+                var dequeuers = new Task[3];
                 for (int d = 0; d < dequeuers.Length; d++)
                 {
                     dequeuers[d] = Task.Run(() =>
@@ -2037,13 +2039,13 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 // one request runs, so the waiting workers find the rest blocked
                 Enqueue(queue, new TestRequest(a, 0));
                 FairRequestQueue.Entry running = Dequeue(queue);
-                Task<FairRequestQueue.Entry>[] waiters = new Task<FairRequestQueue.Entry>[4];
+                var waiters = new Task<FairRequestQueue.Entry>[4];
                 for (int w = 0; w < waiters.Length; w++)
                 {
                     waiters[w] = queue.DequeueAsync(deadline.Token).AsTask();
                 }
                 var requests = new System.Collections.Concurrent.ConcurrentBag<(TestRequest Request, bool Admitted)>();
-                Task[] producers = new Task[3];
+                var producers = new Task[3];
                 for (int p = 0; p < producers.Length; p++)
                 {
                     int producer = p;
@@ -2056,7 +2058,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                         }
                     });
                 }
-                Task stop = Task.Run(queue.Dispose);
+                var stop = Task.Run(queue.Dispose);
                 await Task.WhenAll(producers).WaitAsync(deadline.Token).ConfigureAwait(false);
                 await stop.WaitAsync(deadline.Token).ConfigureAwait(false);
 
@@ -2091,7 +2093,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             // long enough that the spinning reader is still looking when the request arrives
             queue.SpinDuration = System.Diagnostics.Stopwatch.Frequency * 10;
             queue.MaxSpinningReaders = 1;
@@ -2128,7 +2130,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             queue.SpinDuration = System.Diagnostics.Stopwatch.Frequency * 10;
             queue.MaxSpinningReaders = 1;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -2168,7 +2170,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider();
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             queue.SpinDuration = System.Diagnostics.Stopwatch.Frequency / 10_000;
             queue.MaxSpinningReaders = 1;
             Assert.That(queue.SpinScore, Is.EqualTo(FairRequestQueue.kMaxSpinScore));
@@ -2213,7 +2215,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider { UseFairScheduling = useFairScheduling };
             NodeId token = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             if (!spin)
             {
                 queue.SpinDuration = 0;
@@ -2233,12 +2235,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 }
                 var request = new TestRequest(token, (uint)round);
                 using var start = new Barrier(2);
-                Task cancel = Task.Run(() =>
+                var cancel = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     leaving.Cancel();
                 });
-                Task admit = Task.Run(() =>
+                var admit = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     Enqueue(queue, request);
@@ -2290,10 +2292,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 requests[ii] = new TestRequest(token, (uint)ii + 1);
                 server.Enqueue(requests[ii]);
             }
-            int Started()
-            {
-                return Array.FindAll(requests, request => request.Started.Task.IsCompleted).Length;
-            }
+            int Started() => Array.FindAll(requests, request => request.Started.Task.IsCompleted).Length;
             while (Started() < workers)
             {
                 await Task.Delay(1, deadline.Token).ConfigureAwait(false);
@@ -2360,7 +2359,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             const int ownerCount = 50;
             const int total = 6000;
             var provider = new TestProvider(executionCapacity: 16);
-            NodeId[] owners = new NodeId[ownerCount];
+            var owners = new NodeId[ownerCount];
             for (int ii = 0; ii < ownerCount; ii++)
             {
                 owners[ii] = provider.AddOwner($"owner-{ii}", weight: 1 + (ii % 4), queueLimit: 1000);
@@ -2387,7 +2386,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     End();
                 });
 
-            Task[] workers = new Task[16];
+            var workers = new Task[16];
             for (int w = 0; w < workers.Length; w++)
             {
                 workers[w] = Task.Run(async () =>
@@ -2415,7 +2414,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 });
             }
 
-            Task[] producers = new Task[4];
+            var producers = new Task[4];
             for (int p = 0; p < producers.Length; p++)
             {
                 int producer = p;
@@ -2487,16 +2486,16 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             int executionCapacity)
         {
             var provider = new TestProvider(executionCapacity: executionCapacity);
-            NodeId[] owners = new NodeId[ownerCount];
+            var owners = new NodeId[ownerCount];
             for (int ii = 0; ii < ownerCount; ii++)
             {
                 owners[ii] = provider.AddOwner($"owner-{ii}", weight: 1 + (ii % 3), queueLimit: 1000);
             }
-            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1000);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             int dispatched = 0;
 
-            Task[] workers = new Task[16];
+            var workers = new Task[16];
             for (int w = 0; w < workers.Length; w++)
             {
                 workers[w] = Task.Run(async () =>
@@ -2522,7 +2521,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             }
 
             // each client keeps inFlight requests of its owner in flight, like a session pipeline
-            Task[] clients = new Task[ownerCount * inFlight];
+            var clients = new Task[ownerCount * inFlight];
             for (int c = 0; c < clients.Length; c++)
             {
                 NodeId owner = owners[c % ownerCount];
@@ -2560,13 +2559,13 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             const int rounds = 500;
             var provider = new TestProvider(executionCapacity: 1000) { UseFairScheduling = useFairScheduling };
             NodeId owner = provider.AddOwner("shared", queueLimit: 1000);
-            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1000);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var inFlight = new ConcurrentDictionary<FairRequestQueue.Entry, byte>();
             int dispatched = 0;
             int shared = 0;
 
-            Task[] workers = new Task[8];
+            var workers = new Task[8];
             for (int w = 0; w < workers.Length; w++)
             {
                 workers[w] = Task.Run(async () =>
@@ -2595,7 +2594,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 });
             }
 
-            Task[] clients = new Task[producers];
+            var clients = new Task[producers];
             for (int c = 0; c < clients.Length; c++)
             {
                 clients[c] = Task.Run(async () =>
@@ -2633,17 +2632,17 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             const int producers = 16;
             const int rounds = 400;
             var provider = new TestProvider(executionCapacity: 1000) { UseFairScheduling = useFairScheduling };
-            NodeId[] owners = new NodeId[4];
+            var owners = new NodeId[4];
             for (int ii = 0; ii < owners.Length; ii++)
             {
                 owners[ii] = provider.AddOwner("O" + ii, queueLimit: 1000);
             }
-            using var queue = CreateQueue(provider, maxQueued: 1000);
+            using FairRequestQueue queue = CreateQueue(provider, maxQueued: 1000);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var dispatchedRequests = new ConcurrentDictionary<TestRequest, byte>();
             int wrongDispatches = 0;
 
-            Task[] workers = new Task[6];
+            var workers = new Task[6];
             for (int w = 0; w < workers.Length; w++)
             {
                 workers[w] = Task.Run(async () =>
@@ -2671,7 +2670,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             }
 
             var admitted = new ConcurrentBag<TestRequest>();
-            Task[] clients = new Task[producers];
+            var clients = new Task[producers];
             for (int c = 0; c < clients.Length; c++)
             {
                 int client = c;
@@ -2716,7 +2715,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             var provider = new TestProvider(executionCapacity: 10) { UseFairScheduling = true };
             NodeId a = provider.AddOwner("A", executionLimit: 1);
             NodeId b = provider.AddOwner("B");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
 
             Enqueue(queue, new TestRequest(a, 1));
@@ -2752,7 +2751,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             var provider = new TestProvider(executionCapacity: 10) { UseFairScheduling = true };
             NodeId a = provider.AddOwner("A");
-            using var queue = CreateQueue(provider);
+            using FairRequestQueue queue = CreateQueue(provider);
             using var cancellation = new CancellationTokenSource();
             var cancelled = new TestRequest(a, 1);
             queue.BeforeAppend = _ =>
@@ -2900,6 +2899,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public long ReceivedTimestamp { get; }
             public StatusCode Status { get; private set; }
             public ServiceResultException? Fault { get; private set; }
+
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -2944,10 +2944,13 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public IServiceRequest Request { get; }
             public SecureChannelContext SecureChannelContext { get; }
             public RequestParkSink ParkSink { get; } = null!;
+
             public TaskCompletionSource<bool> Started { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public int CompletionCount => Volatile.Read(ref m_completionCount);
             public StatusCode Status { get; private set; }
 
@@ -2973,6 +2976,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
             private readonly TaskCompletionSource<bool> m_released =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_completionCount;
         }
 
@@ -3091,6 +3095,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             public int ClassificationCount { get; private set; }
             public bool LastRecoveryIntent { get; private set; }
             public bool LastControlIntent { get; private set; }
+
             public long TotalUsed
             {
                 get
@@ -3104,7 +3109,6 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                         }
                         return used;
                     }
-
                 }
             }
 
@@ -3263,11 +3267,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                     {
                         ExecutionAttempts++;
                     }
-                    var key = (owner.Key, stage);
+                    (string Key, ResourceIsolationStage stage) key = (owner.Key, stage);
                     m_ownerUsed.TryGetValue(key, out long ownerUsed);
                     bool sharedCost = stage == ResourceIsolationStage.RequestQueueBytes &&
                         owner.Class == ResourceIsolationClass.Established;
-                    if ((BlockSharedExecution && stage == ResourceIsolationStage.RequestExecution &&
+                    if ((BlockSharedExecution &&
+                        stage == ResourceIsolationStage.RequestExecution &&
                         owner.Class == ResourceIsolationClass.Established) ||
                         (sharedCost && amount > m_capacity[(int)stage] - m_reservedCostCapacity - m_sharedCostUsed) ||
                         amount > m_capacity[(int)stage] - m_used[(int)stage] ||
@@ -3358,6 +3363,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             private readonly Dictionary<NodeId, (ResourceIsolationOwner Owner, string Channel)> m_bindings = [];
             private readonly Dictionary<(string Owner, ResourceIsolationStage Stage), long> m_ownerUsed = [];
             private long m_sharedCostUsed;
+
             /// <summary>
             /// The evidence the provider issues: the owner it classified.
             /// </summary>

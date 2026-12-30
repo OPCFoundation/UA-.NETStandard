@@ -426,7 +426,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var authorization = new DeviceRegistrarAuthorization(
                 lifecycle, Mock.Of<IDeviceRegistrarApplicationAuthorization>());
             var application = new ApplicationRecordDataType { ApplicationId = SharedId };
-            ByteString replacement = ByteString.From(new byte[] { 7, 8, 9 });
+            var replacement = ByteString.From(new byte[] { 7, 8, 9 });
 
             await authorization.RecordCertificateIssuedAsync(
                 CreateContext(OtherCertificate), application, replacement).ConfigureAwait(false);
@@ -474,7 +474,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
             await lifecycle.RecordCandidateAsync(Device, SharedId, SelectedCertificate, false).ConfigureAwait(false);
             await lifecycle.RegisterDeviceAsync(Device, SharedId, OtherCertificate).ConfigureAwait(false);
-            ByteString replacement = ByteString.From(new byte[] { 7, 8, 9 });
+            var replacement = ByteString.From(new byte[] { 7, 8, 9 });
             await lifecycle.RecordIssuedDcaCertificateAsync(Device, SharedId, replacement).ConfigureAwait(false);
             var authorization = new DeviceRegistrarAuthorization(
                 lifecycle, Mock.Of<IDeviceRegistrarApplicationAuthorization>());
@@ -625,7 +625,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ValidSelectedIdentitySurvivesAdjacentEmptyAndMalformedEntries()
         {
             var harness = new Harness();
-            ByteString malformed = ByteString.From(new byte[] { 0x30, 0xFF });
+            var malformed = ByteString.From(new byte[] { 0x30, 0xFF });
             ArrayOf<ByteString> identities =
             [
                 ByteString.Empty,
@@ -955,7 +955,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             bool missingSession = false)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messages = ServiceMessageContext.Create(telemetry);
+            var messages = ServiceMessageContext.Create(telemetry);
             messages.NamespaceUris.GetIndexOrAppend(Opc.Ua.Gds.Namespaces.OpcUaGds);
             messages.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             var identity = new Mock<IUserIdentity>();

@@ -27,7 +27,7 @@ namespace Opc.Ua.OpenUsd.Connector.Viewer
                 throw new NotSupportedException("This viewport requires bounded, non-deforming mesh pages.");
             }
             long bytes = checked(((long)points * 512) + ((long)indices * 16) + 4096);
-            var key = (hash, instance);
+            (ulong hash, int instance) key = (hash, instance);
             bool replacing = m_meshes.TryGetValue(key, out long previous);
             long total = checked(Bytes - previous + bytes);
             if ((!replacing && m_meshes.Count >= limits.MaximumMeshes) || total > limits.MaximumGeometryBytes)

@@ -146,8 +146,10 @@ namespace Opc.Ua.MachineTool.Tests
                 equipment.Samples[name] = equipment.Sample(values[index]);
                 builder.AddMeasurement(WmtpTestEquipment.Definition() with
                 {
-                    Name = name, DataType = values[index].TypeInfo.BuiltInType,
-                    Delta = values[index], SampleKind = (WmtpSampleKind)(index % 7)
+                    Name = name,
+                    DataType = values[index].TypeInfo.BuiltInType,
+                    Delta = values[index],
+                    SampleKind = (WmtpSampleKind)(index % 7)
                 });
             }
             await using WmtpPeripheral peripheral = await builder.BuildAsync().ConfigureAwait(false);

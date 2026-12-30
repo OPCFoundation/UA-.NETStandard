@@ -144,7 +144,7 @@ namespace Opc.Ua.XRegistry.Tests
         public void GeneratedResourceUpdatedDecoderPopulatesTypedXRegistryFields()
         {
             QualifiedName[][] layout = ResourceUpdatedEventTypeRecord.Decoder.GetStandardFields(null);
-            var fields = Enumerable.Repeat(Variant.Null, layout.Length).ToArray();
+            Variant[] fields = Enumerable.Repeat(Variant.Null, layout.Length).ToArray();
             fields[IndexOf(layout, BrowseNames.SourceUrl)] =
                 new Variant("https://registry.example.test");
             fields[IndexOf(layout, BrowseNames.Subject)] =

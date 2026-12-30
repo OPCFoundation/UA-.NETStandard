@@ -89,7 +89,8 @@ namespace Opc.Ua.GMS.Server
             Nonnegative(value.CalibrationPreptime);
             Strings(value.CalibrationCertificate);
             if (value.CalibrationInterval.WrappedValue.TryGetValue(out double interval) &&
-                value.CalibrationPreptime.WrappedValue.TryGetValue(out double preparation) && preparation > interval)
+                value.CalibrationPreptime.WrappedValue.TryGetValue(out double preparation) &&
+                preparation > interval)
             {
                 throw Invalid("Calibration preparation lead time cannot exceed its reported calibration interval.");
             }
@@ -99,20 +100,26 @@ namespace Opc.Ua.GMS.Server
             {
                 throw Invalid("The last actual calibration date cannot be unspecified or after its acquisition time.");
             }
-            if (value.Calibrated.WrappedValue.TryGetValue(out bool calibrated) && calibrated &&
-                !StatusCode.IsBad(value.Calibrated.StatusCode) && !dated)
+            if (value.Calibrated.WrappedValue.TryGetValue(out bool calibrated) &&
+                calibrated &&
+                !StatusCode.IsBad(value.Calibrated.StatusCode) &&
+                !dated)
             {
                 throw Invalid("A usable calibrated state requires the actual last calibration date.");
             }
             GmsCalibrationObservation? previous = Observation?.Calibration;
-            if (dated && previous != null &&
+            if (dated &&
+                previous != null &&
                 !StatusCode.IsBad(previous.DateOfCalibration.StatusCode) &&
-                previous.DateOfCalibration.WrappedValue.TryGetValue(out DateTimeUtc last) && date < last)
+                previous.DateOfCalibration.WrappedValue.TryGetValue(out DateTimeUtc last) &&
+                date < last)
             {
                 throw Invalid("The observed last calibration date cannot move backwards.");
             }
-            if (dated && value.PredictedTime.WrappedValue.TryGetValue(out DateTimeUtc predicted) &&
-                !StatusCode.IsBad(value.PredictedTime.StatusCode) && predicted < date)
+            if (dated &&
+                value.PredictedTime.WrappedValue.TryGetValue(out DateTimeUtc predicted) &&
+                !StatusCode.IsBad(value.PredictedTime.StatusCode) &&
+                predicted < date)
             {
                 throw Invalid("The next reported calibration cannot precede the last actual calibration.");
             }

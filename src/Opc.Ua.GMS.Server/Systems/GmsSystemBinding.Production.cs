@@ -52,7 +52,7 @@ namespace Opc.Ua.GMS.Server
                     cancellationToken.ThrowIfCancellationRequested();
                     GMSJobState job = Ancestor<GMSJobState>(parent);
                     ProductionPartSetState set = Ancestor<ProductionPartSetState>(parent);
-                    var key = (job.BrowseName.Name!, set.BrowseName.Name!, name.Name!);
+                    (string, string, string) key = (job.BrowseName.Name!, set.BrowseName.Name!, name.Name!);
                     GMSPartState node = context.CreateInstanceOfGMSPartType(parent, name);
                     GmsPartObservation value = m_partInput.TryGetValue(key, out GmsPartObservation? sample)
                         ? sample : s_emptyPart;
@@ -124,7 +124,7 @@ namespace Opc.Ua.GMS.Server
                 {
                     foreach (MachineToolProductionPart part in set.Parts)
                     {
-                        var partKey = (key, set.Key, part.Key);
+                        (string key, string, string) partKey = (key, set.Key, part.Key);
                         GmsPartObservation metadata = m_partInput.TryGetValue(partKey, out GmsPartObservation? supplied)
                             ? supplied : s_emptyPart;
                         if (!m_parts.TryGetValue(partKey, out GMSPartState? partNode))
@@ -134,7 +134,7 @@ namespace Opc.Ua.GMS.Server
                         PlanFields(partNode, PartFields(metadata), writes);
                         foreach ((string name, GmsCatalogObservation? catalog) in Catalogs(metadata))
                         {
-                            CatalogState? child = partNode.FindChild(m_context.Context, GmsName(name)) as CatalogState;
+                            var child = partNode.FindChild(m_context.Context, GmsName(name)) as CatalogState;
                             if (child == null && catalog == null)
                             {
                                 continue;
@@ -361,38 +361,46 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Gets the shared stable slot identity without introducing a new standard property.
         /// </summary>
-        private static string JobKey(MachineToolProductionJob job) =>
-            string.IsNullOrEmpty(job.Key) ? job.Identifier : job.Key;
+        private static string JobKey(MachineToolProductionJob job)
+        {
+            return string.IsNullOrEmpty(job.Key) ? job.Identifier : job.Key;
+        }
 
         /// <summary>
         /// Lists native optional job fields.
         /// </summary>
-        private static ArrayOf<(string Name, DataValue Value)> JobFields(GmsJobObservation value) =>
-        [
+        private static ArrayOf<(string Name, DataValue Value)> JobFields(GmsJobObservation value)
+        {
+            return [
             (BrowseNames.BatchIdentifier, value.BatchIdentifier), (BrowseNames.Duration, value.Duration),
             (BrowseNames.RemainingTime, value.RemainingTime), (BrowseNames.MeasurementReason, value.MeasurementReason)
         ];
+        }
 
         /// <summary>
         /// Lists native optional part properties.
         /// </summary>
-        private static ArrayOf<(string Name, DataValue Value)> PartFields(GmsPartObservation value) =>
-        [
+        private static ArrayOf<(string Name, DataValue Value)> PartFields(GmsPartObservation value)
+        {
+            return [
             (BrowseNames.PartDescription, value.PartDescription),
             (BrowseNames.PartAmendmentStatus, value.PartAmendmentStatus),
             (BrowseNames.ProductionNumber, value.ProductionNumber)
         ];
+        }
 
         /// <summary>
         /// Lists all released native catalog descendants, including the array-valued ProcessParameter.
         /// </summary>
-        private static ArrayOf<(string Name, GmsCatalogObservation? Value)> Catalogs(GmsPartObservation value) =>
-        [
+        private static ArrayOf<(string Name, GmsCatalogObservation? Value)> Catalogs(GmsPartObservation value)
+        {
+            return [
             (BrowseNames.NestIdentifier, value.NestIdentifier), (BrowseNames.Operator, value.Operator),
             (BrowseNames.PartCarrierIdentifier, value.PartCarrierIdentifier),
             (BrowseNames.ProcessingMachineIdentifier, value.ProcessingMachineIdentifier),
             (BrowseNames.ProcessParameter, value.ProcessParameter)
         ];
+        }
 
         /// <summary>Optional metadata for this serialized prospective production update.</summary>
         private Dictionary<string, GmsJobObservation> m_jobInput = new(StringComparer.Ordinal);

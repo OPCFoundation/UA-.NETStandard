@@ -110,7 +110,7 @@ namespace Opc.Ua.Schema.OpenApi
             string? serverUrl = null)
         {
             ArrayOf<WebApiServiceRoute> routes = WebApiServiceRoutes.GetRoutes(serviceSet);
-            var components = includeSchemas ? new ComponentSchemas(m_resolver.Value) : null;
+            ComponentSchemas? components = includeSchemas ? new ComponentSchemas(m_resolver.Value) : null;
 
             var paths = new JsonObject();
             for (int i = 0; i < routes.Count; i++)

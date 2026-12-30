@@ -322,7 +322,8 @@ namespace Opc.Ua.Mcp
                         "The registry hierarchy exceeds the 10000-reference scan budget.");
                 }
                 NodeId type = reference.ReferenceTypeId;
-                if (type != ReferenceTypeIds.Organizes && type != ReferenceTypeIds.HasComponent &&
+                if (type != ReferenceTypeIds.Organizes &&
+                    type != ReferenceTypeIds.HasComponent &&
                     !await session.NodeCache.IsTypeOfAsync(type, ReferenceTypeIds.Organizes, ct)
                         .ConfigureAwait(false) &&
                     !await session.NodeCache.IsTypeOfAsync(type, ReferenceTypeIds.HasComponent, ct)

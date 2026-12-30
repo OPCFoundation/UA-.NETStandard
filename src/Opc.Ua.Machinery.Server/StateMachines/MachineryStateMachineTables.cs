@@ -41,7 +41,7 @@ namespace Opc.Ua.Machinery.Server.StateMachines
                 new(
                     ItemIds.StateIds.OutOfService,
                     "OutOfService",
-                    ItemIds.StateNumbers.OutOfService),
+                    ItemIds.StateNumbers.OutOfService)
             };
 
         public static IReadOnlyList<Def.TransitionDefinition> ItemTransitions { get; } =
@@ -142,7 +142,7 @@ namespace Opc.Ua.Machinery.Server.StateMachines
                     "FromOutOfServiceToOutOfService",
                     ItemIds.TransitionNumbers.FromOutOfServiceToOutOfService,
                     ItemIds.StateIds.OutOfService,
-                    ItemIds.StateIds.OutOfService),
+                    ItemIds.StateIds.OutOfService)
             };
 
         public static IReadOnlyList<Def.StateDefinition> OperationModeStates { get; } =
@@ -163,7 +163,7 @@ namespace Opc.Ua.Machinery.Server.StateMachines
                 new(
                     ModeIds.StateIds.Setup,
                     "Setup",
-                    ModeIds.StateNumbers.Setup),
+                    ModeIds.StateNumbers.Setup)
             };
 
         public static IReadOnlyList<Def.TransitionDefinition> OperationModeTransitions { get; } =
@@ -264,7 +264,7 @@ namespace Opc.Ua.Machinery.Server.StateMachines
                     "FromSetupToSetup",
                     ModeIds.TransitionNumbers.FromSetupToSetup,
                     ModeIds.StateIds.Setup,
-                    ModeIds.StateIds.Setup),
+                    ModeIds.StateIds.Setup)
             };
 
         public static uint ToStateId(MachineryItemStateValue state)

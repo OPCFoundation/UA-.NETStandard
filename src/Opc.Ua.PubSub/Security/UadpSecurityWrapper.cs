@@ -68,6 +68,14 @@ namespace Opc.Ua.PubSub.Security
         /// Creates a resolver-owned wrapper whose authenticated provider tokens can enter its private replay window.
         /// Registration must be idempotent and must not reset existing sequence or nonce history.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="keyProvider"/> is <see langword="null"/>;
+        /// <paramref name="nonceProvider"/> is <see langword="null"/>;
+        /// <paramref name="policy"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>;
+        /// <paramref name="tokenWindow"/> is <see langword="null"/>.
+        /// </exception>
         internal UadpSecurityWrapper(
             IPubSubSecurityPolicy policy,
             IPubSubSecurityKeyProvider keyProvider,
@@ -130,7 +138,9 @@ namespace Opc.Ua.PubSub.Security
             PubSubSecurityKey? key = m_keyProvider is Sks.PushSecurityKeyProvider
                 ? ownedKey
                 : await m_keyProvider.TryGetKeyAsync(header.SecurityTokenId, cancellationToken).ConfigureAwait(false);
-            return key is not null && key.TokenId != 0 && key.TokenId == header.SecurityTokenId &&
+            return key is not null &&
+                key.TokenId != 0 &&
+                key.TokenId == header.SecurityTokenId &&
                 Policy.Verify(frame.Span[..^Policy.SignatureLength], frame.Span[^Policy.SignatureLength..],
                     key.SigningKey.Span);
         }

@@ -16,6 +16,11 @@ namespace Opc.Ua.Pumps.Client
         /// </summary>
         /// <param name="session">The connected session.</param>
         /// <param name="telemetry">The telemetry context.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public static PumpsClient Pumps(
             this ISession session,
             ITelemetryContext telemetry)

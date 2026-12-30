@@ -85,7 +85,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
 
             IServerInternal server = m_server.CurrentInstance;
-            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
+            var registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, server.NamespaceUris);
             m_wotConNamespaceIndex = registryNodeId.NamespaceIndex;
 
@@ -162,7 +162,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             _ = await m_viewHost.ApplyAsync(request).ConfigureAwait(false);
 
-            NodeId hasWoTProjection = ExpandedNodeId.ToNodeId(
+            var hasWoTProjection = ExpandedNodeId.ToNodeId(
                 ReferenceTypeIds.HasWoTProjection, m_server.CurrentInstance.NamespaceUris);
             List<ReferenceDescription> inverse = await BrowseAsync(
                 viewNodeId, hasWoTProjection, BrowseDirection.Inverse).ConfigureAwait(false);

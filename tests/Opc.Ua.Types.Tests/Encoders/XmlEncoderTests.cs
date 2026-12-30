@@ -1903,7 +1903,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(xml, Does.Contain(">9999-12-31T23:59:59Z</Latest>"));
 
             using var decoder = new XmlDecoder(
-                XmlReader.Create(new StringReader("<Root xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                XmlReader.Create(new StringReader("<Root xmlns=\"" +
+                    Namespaces.OpcUaXsd +
+                    "\">" +
                     "<Earliest>0001-01-01T00:00:00Z</Earliest></Root>")),
                 messageContext);
             decoder.PushNamespace(Namespaces.OpcUaXsd);

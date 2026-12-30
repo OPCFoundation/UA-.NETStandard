@@ -92,6 +92,9 @@ namespace Opc.Ua.PubSub.Application
         /// <see langword="null"/> to use
         /// <see cref="PubSubSecurityPolicyRegistry.Default"/>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public PubSubApplicationBuilder(
             ITelemetryContext telemetry,
             IPubSubSecurityPolicyRegistry? securityPolicies = null)

@@ -48,7 +48,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void ADeclaredNameResolvesToWhatTheDocumentBoundItTo()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromDeclarations(
+            var aliases = NodeSetDeclaredAliases.FromDeclarations(
                 [new NodeIdAlias { Alias = "Double", Value = "i=11" }]);
 
             Assert.That(aliases.TryResolve("Double", out string nodeId), Is.True);
@@ -58,7 +58,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void AnUndeclaredNameIsUnresolvedWithoutAPolicy()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromNodeSet(new UANodeSet());
+            var aliases = NodeSetDeclaredAliases.FromNodeSet(new UANodeSet());
 
             Assert.That(aliases.TryResolve("HasComponent", out string nodeId), Is.False);
             Assert.That(nodeId, Is.Empty);
@@ -67,7 +67,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void AnUndeclaredNameIsAnsweredByThePolicy()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromNodeSet(
+            var aliases = NodeSetDeclaredAliases.FromNodeSet(
                 new UANodeSet(),
                 new SingleNameAliasResolver("HasComponent", "i=47"));
 
@@ -78,7 +78,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void ADeclarationWinsOverThePolicy()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromDeclarations(
+            var aliases = NodeSetDeclaredAliases.FromDeclarations(
                 [new NodeIdAlias { Alias = "HasComponent", Value = "ns=1;i=4711" }],
                 new SingleNameAliasResolver("HasComponent", "i=47"));
 
@@ -96,7 +96,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void ARepeatedDeclarationKeepsTheFirst()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromDeclarations(
+            var aliases = NodeSetDeclaredAliases.FromDeclarations(
             [
                 new NodeIdAlias { Alias = "Double", Value = "i=11" },
                 new NodeIdAlias { Alias = "Double", Value = "i=12" }
@@ -113,7 +113,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void ADeclarationWithoutAValueDeclaresNothing()
         {
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromDeclarations(
+            var aliases = NodeSetDeclaredAliases.FromDeclarations(
                 [new NodeIdAlias { Alias = "Double", Value = string.Empty }],
                 new SingleNameAliasResolver("Double", "i=11"));
 
@@ -124,7 +124,7 @@ namespace Opc.Ua.Types.Tests.Schema
         [Test]
         public void ASerializedDocumentIsReadThroughItsOwnTable()
         {
-            XElement root = XElement.Parse(
+            var root = XElement.Parse(
                 """
                 <UANodeSet xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
                   <Aliases>
@@ -134,7 +134,7 @@ namespace Opc.Ua.Types.Tests.Schema
                 </UANodeSet>
                 """);
 
-            NodeSetDeclaredAliases aliases = NodeSetDeclaredAliases.FromDocument(root);
+            var aliases = NodeSetDeclaredAliases.FromDocument(root);
 
             Assert.Multiple(() =>
             {

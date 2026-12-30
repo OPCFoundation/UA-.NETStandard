@@ -238,7 +238,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 r => FormatBrowseName(ToBrowseNameKey(session, r.BrowseName)),
                 StringComparer.Ordinal))
             {
-                NodeId childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 if (childNodeId.IsNull)
                 {
                     continue;
@@ -313,7 +313,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
             ReferenceDescription[] referenceArray = references.ToArray() ?? [];
             foreach (ReferenceDescription reference in referenceArray)
             {
-                NodeId childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var childNodeId = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 if (childNodeId.IsNull)
                 {
                     continue;
@@ -459,7 +459,8 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 // Sample-specific source controls and proxy Conditions are exercised by the control round-trip test.
                 const string eventBindings = "http://opcfoundation.org/UA/WoT-Con/:EventBindings";
                 if (path.Contains(kWotPumpNamespaceUri, StringComparison.Ordinal) ||
-                    path == eventBindings || path.StartsWith(eventBindings + "/", StringComparison.Ordinal))
+                    path == eventBindings ||
+                    path.StartsWith(eventBindings + "/", StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -574,8 +575,10 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
         private const int kMaxTreeDepth = 6;
         private const int kMaxTypeDepth = 30;
+
         private const string kWotPumpNamespaceUri =
             "urn:opcfoundation.org:UA:WotAggregation:PumpInstance";
+
         private const string kPumpsNamespaceUri = "http://opcfoundation.org/UA/Pumps/";
         private const string kMachineryNamespaceUri = "http://opcfoundation.org/UA/Machinery/";
         private const string kDiNamespaceUri = "http://opcfoundation.org/UA/DI/";

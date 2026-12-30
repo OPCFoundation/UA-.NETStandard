@@ -33,6 +33,9 @@ namespace Opc.Ua
         /// <summary>
         /// Create a new encoder over a <see cref="IBufferWriter{T}"/>
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="writer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public JsonEncoder(
             IBufferWriter<byte> writer,
             IServiceMessageContext context,
@@ -1548,7 +1551,7 @@ namespace Opc.Ua
             int maxBodyDepth = GetMaxNestingDepth() - m_writer.CurrentDepth + 1;
             try
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     rawJson,
                     new JsonDocumentOptions { MaxDepth = maxBodyDepth });
                 if (document.RootElement.ValueKind != JsonValueKind.Object)
@@ -1620,7 +1623,7 @@ namespace Opc.Ua
         {
             try
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     rawJson,
                     new JsonDocumentOptions { MaxDepth = int.MaxValue });
                 return true;
@@ -2734,7 +2737,8 @@ namespace Opc.Ua
             // identifier) is omitted. It is only unencodable when there is no body either,
             // because then the envelope would collapse to {} and the type identity would be
             // lost entirely.
-            if (!hasTypeId && !typeId.IsNull &&
+            if (!hasTypeId &&
+                !typeId.IsNull &&
                 (value.CapturePolicy != null ||
                     (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
             {

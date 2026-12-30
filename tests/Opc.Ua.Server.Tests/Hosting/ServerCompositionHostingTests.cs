@@ -690,7 +690,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             try
             {
                 await fixture.StartAsync().ConfigureAwait(false);
-                var hostedService = fixture.Services.GetServices<IHostedService>()
+                BackgroundService hostedService = fixture.Services.GetServices<IHostedService>()
                     .OfType<BackgroundService>()
                     .Single();
                 HostedNodeManagerLifecycle lifecycle =
@@ -730,7 +730,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             try
             {
                 await fixture.StartAsync().ConfigureAwait(false);
-                var hostedService = fixture.Services.GetServices<IHostedService>()
+                BackgroundService hostedService = fixture.Services.GetServices<IHostedService>()
                     .OfType<BackgroundService>()
                     .Single();
                 HostedNodeManagerLifecycle lifecycle =

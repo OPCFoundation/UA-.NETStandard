@@ -61,6 +61,6 @@ public sealed partial class GdsPushWorkflowTests
 
     private static readonly string[] s_endpointNotificationsFollowWorkspaceChangesOnlyUntilAsyncDispExpected =
     [
-        "opc.tcp://new.test:4841",
+        "opc.tcp://new.test:4841"
     ];
 }

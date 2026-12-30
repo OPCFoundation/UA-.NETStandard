@@ -253,9 +253,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     firstClient.Config.SecurityConfiguration.ApplicationCertificates[0];
                 using ICertificateStore registrarStore = new CertificateStoreIdentifier(
                     registrarIdentifier.StorePath ??
-                        throw new AssertionException("The registrar certificate store path is missing."),
+                    throw new AssertionException("The registrar certificate store path is missing."),
                     registrarIdentifier.StoreType ??
-                        throw new AssertionException("The registrar certificate store type is missing."))
+                    throw new AssertionException("The registrar certificate store type is missing."))
                     .OpenStore(telemetry);
                 using CertificateCollection registrarCertificates =
                     await registrarStore.EnumerateAsync().ConfigureAwait(false);

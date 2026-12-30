@@ -227,7 +227,10 @@ namespace Opc.Ua.Mcp.Tools
         /// <summary>
         /// Bounds error text even when the remote server supplied a much longer diagnostic.
         /// </summary>
-        private static string ShortMessage(string value) => value.Length <= 128 ? value : value[..128];
+        private static string ShortMessage(string value)
+        {
+            return value.Length <= 128 ? value : value[..128];
+        }
 
         /// <summary>The native server namespace and value encoding context.</summary>
         private readonly IServiceMessageContext m_context;

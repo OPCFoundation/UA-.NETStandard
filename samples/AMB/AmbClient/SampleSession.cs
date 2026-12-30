@@ -96,7 +96,8 @@ namespace AmbSample.Client
                     useSecurity: true,
                     discoverTimeout: 15000,
                     telemetry,
-                    cancellationToken).ConfigureAwait(false) ?? throw ServiceResultException.Create(
+                    cancellationToken).ConfigureAwait(false) ??
+                    throw ServiceResultException.Create(
                         StatusCodes.BadTimeout,
                         "Could not reach {0}.",
                         options.ServerUrl);

@@ -309,7 +309,7 @@ namespace Opc.Ua.PubSub.Redundancy
                     return default;
                 }
 
-                using var deadline = m_owner.m_timeProvider.CreateCancellationTokenSource(budget);
+                using CancellationTokenSource deadline = m_owner.m_timeProvider.CreateCancellationTokenSource(budget);
                 using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(m_token, deadline.Token);
                 Task<(PubSubLease? Lease, Exception? Failure)> renewal = TryUpdateLeaseAsync(
                     held.Lease, cancellation.Token);

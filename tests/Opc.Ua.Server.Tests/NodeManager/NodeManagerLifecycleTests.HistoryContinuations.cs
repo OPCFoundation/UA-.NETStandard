@@ -1485,7 +1485,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var context = new HistorianOperationContext(
                 new ServerSystemContext(m_server.CurrentInstance, operation), operation, variable,
                 HistoryUpdateType.Insert);
-            var statuses = await provider.InsertAsync(context, variable.NodeId,
+            HistorianUpdateOutcome<DataValue> statuses = await provider.InsertAsync(context, variable.NodeId,
                 [
                     new DataValue(
                         new Variant(firstValue), StatusCodes.Good, s_historyTime, s_historyTime.AddSeconds(10)),

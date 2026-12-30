@@ -423,7 +423,7 @@ namespace Opc.Ua.Server.Tests.Configuration
         public void ClearDropsEveryEntry()
         {
             var cache = new NamespaceDefaultPermissionCache();
-            var metadata = NamespaceMetadataNode.From(new NamespaceMetadataState(null))!;
+            NamespaceMetadataNode metadata = NamespaceMetadataNode.From(new NamespaceMetadataState(null))!;
             cache.TryAdd(metadata, null, null, null, new NamespaceDefaultPermissions(
                 300, AccessRestrictionType.None, default, default), true, default);
             Assert.That(cache.TryGet(300, out _), Is.True, "indices beyond the initial size grow the cache");

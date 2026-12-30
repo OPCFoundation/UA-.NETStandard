@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     release.TrySetResult(true);
                     await monitored.DisposeAsync().ConfigureAwait(false);
                 }
-                var delivered = late.Invocations.Where(value =>
+                IInvocation[] delivered = late.Invocations.Where(value =>
                     value.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).ToArray();
                 Assert.That(delivered, Has.Length.EqualTo(1),
                     "Only the change captured after this subscriber joined belongs to this subscriber.");

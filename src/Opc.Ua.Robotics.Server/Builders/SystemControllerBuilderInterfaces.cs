@@ -88,7 +88,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         /// </summary>
         IControllerBuilder WithComponentName(LocalizedText componentName);
 
-
         /// <summary>
         /// Adds the optional standard SystemOperation facet.
         /// </summary>
@@ -184,7 +183,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         IControllerBuilder IsConnectedTo<TState>(IRoboticsNodeBuilder<TState> other)
             where TState : NodeState;
     }
-
 
     /// <summary>
     /// Builds a standard Robotics user descriptor.

@@ -57,7 +57,7 @@ namespace Opc.Ua.PubSub.Udp.Tests
         [CancelAfter(kTestTimeoutMilliseconds)]
         public async Task ThreeRepeats_SendsFourTimes_FakeTimerAdvanced()
         {
-            TimeSpan repeatDelay = TimeSpan.FromMilliseconds(100);
+            var repeatDelay = TimeSpan.FromMilliseconds(100);
             using var fake = new TrackingFakeTimeProvider(repeatDelay);
             var repeater = new UdpMessageRepeater(3, repeatDelay, fake);
             int count = 0;
@@ -166,7 +166,7 @@ namespace Opc.Ua.PubSub.Udp.Tests
         [CancelAfter(kTestTimeoutMilliseconds)]
         public async Task CancellationBetweenRepeats_StopsLoop()
         {
-            TimeSpan repeatDelay = TimeSpan.FromMilliseconds(50);
+            var repeatDelay = TimeSpan.FromMilliseconds(50);
             using var fake = new TrackingFakeTimeProvider(repeatDelay);
             var repeater = new UdpMessageRepeater(5, repeatDelay, fake);
             int count = 0;
@@ -273,6 +273,7 @@ namespace Opc.Ua.PubSub.Udp.Tests
         }
 
         private const int kTestTimeoutMilliseconds = 10000;
+
         private static readonly TimeSpan s_completionTimeout =
             TimeSpan.FromMilliseconds(kTestTimeoutMilliseconds / 2);
     }

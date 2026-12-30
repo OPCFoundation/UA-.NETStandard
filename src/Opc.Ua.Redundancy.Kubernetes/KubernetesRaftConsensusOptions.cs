@@ -69,7 +69,8 @@ namespace Opc.Ua.Redundancy.Kubernetes
         /// token so startup and shutdown do not wait indefinitely.
         /// </summary>
         public Func<IServiceProvider, ulong, bool, CancellationToken, ValueTask<X509Certificate2>>?
-            ResolveMemberCertificateAsync { get; set; }
+            ResolveMemberCertificateAsync
+        { get; set; }
 
         /// <summary>
         /// Gets or sets an optional peer endpoint resolver. It receives the service provider, remote member id and
@@ -77,7 +78,8 @@ namespace Opc.Ua.Redundancy.Kubernetes
         /// Service address when pod IPs can change; never use a Service that can route to different Raft members.
         /// </summary>
         public Func<IServiceProvider, ulong, DnsEndPoint, CancellationToken, ValueTask<IPEndPoint>>?
-            ResolvePeerEndPointAsync { get; set; }
+            ResolvePeerEndPointAsync
+        { get; set; }
 
         /// <summary>
         /// Gets or sets the framing, admission, and additional certificate policy for the mutual TLS transport.

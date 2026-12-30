@@ -241,9 +241,10 @@ namespace Opc.Ua.Recycling.Samples.Tests
             await foreach (CoordinatorNotification notification in client.WatchAsync(cancellationToken)
                 .ConfigureAwait(false))
             {
-                if (notification.IsAvailable && notification.Snapshot.Participants.Span.ToArray().Any(
-                    participant => participant.Process == process &&
-                        participant.Initialized))
+                if (notification.IsAvailable &&
+                    notification.Snapshot.Participants.Span.ToArray().Any(
+                        participant => participant.Process == process &&
+                            participant.Initialized))
                 {
                     return notification.Snapshot;
                 }
@@ -271,7 +272,8 @@ namespace Opc.Ua.Recycling.Samples.Tests
                 if (StatusCode.IsGood(change.Value.StatusCode) &&
                     change.Value.WrappedValue.TryGetValue<SnapshotDataType>(
                         out SnapshotDataType? wire, connection.Session.MessageContext) &&
-                    wire != null && wire.Revision >= minimumRevision)
+                    wire != null &&
+                    wire.Revision >= minimumRevision)
                 {
                     return RecyclingModelMapping.FromWire(wire);
                 }

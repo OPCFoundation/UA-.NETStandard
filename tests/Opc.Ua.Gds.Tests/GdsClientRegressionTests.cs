@@ -34,7 +34,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task TrustListReadContinuesAfterShortReadAsync()
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             byte[] certificate = new byte[700];
             for (int i = 0; i < certificate.Length; i++)
             {
@@ -95,7 +95,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task TrustListReadToleratesSizeLimitRejectionOfEndOfFileReadAsync()
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             var expected = new TrustListDataType
             {
                 SpecifiedLists = (uint)TrustListMasks.TrustedCertificates,
@@ -216,7 +216,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task AuthorizationServiceShortOutputThrowsServiceResultException()
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             var session = new Mock<ISession>();
             session.SetupGet(s => s.MessageContext).Returns(messageContext);
             session.SetupGet(s => s.NamespaceUris).Returns(messageContext.NamespaceUris);
@@ -252,7 +252,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task AuthorizationServiceWronglyTypedServiceDataThrowsTypeMismatch()
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var messageContext = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             var session = new Mock<ISession>();
             session.SetupGet(s => s.MessageContext).Returns(messageContext);
             session.SetupGet(s => s.NamespaceUris).Returns(messageContext.NamespaceUris);

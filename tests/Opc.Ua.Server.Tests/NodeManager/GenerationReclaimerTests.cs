@@ -1387,7 +1387,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer(new FakeTimeProvider());
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             var failure = new OutOfMemoryException("The retirement callback failed.");
             var handle = new NodeManagerCleanupFailureHandle(
                 retired.Generation.CleanupRecoveryId, Guid.NewGuid(), Guid.NewGuid());
@@ -1476,8 +1476,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var first = context.CreateRetirement();
-            var second = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration first = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration second = context.CreateRetirement();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Assert.That(first.Generation.Gate.TryEnter(out int admission), Is.True);
@@ -1540,7 +1540,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             var epoch = new AddressSpaceEpoch();
             Assert.That(epoch.TryPin(out int pin), Is.True);
             retired.Generation.RegisterViewEpoch(epoch);
@@ -1665,15 +1665,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             Mock<IAsyncDisposable> disposal = Mock.Get(retired.NodeManager).As<IAsyncDisposable>();
             int calls = 0;
             var failure = new InvalidOperationException(stage + " failed.");
-            ValueTask FailOnce()
-            {
-                return ++calls == 1 ? new ValueTask(Task.FromException(failure)) : default;
-            }
-            Mock<IMasterNodeManager> master = Mock.Get(retired.Server.NodeManager);
+            ValueTask FailOnce() => ++calls == 1 ? new ValueTask(Task.FromException(failure)) : default;
+            var master = Mock.Get(retired.Server.NodeManager);
             retired.PendingReferences.Add(new LocalReference(
                 new NodeId(1), ReferenceTypeIds.HasComponent, false, new NodeId(2)));
             switch (stage)
@@ -1769,7 +1766,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var clock = new FakeTimeProvider();
             using var reclaimer = new GenerationReclaimer(clock);
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             int attempts = 0;
             var failure = new InvalidOperationException("Transient destruction failure.");
             context.Host.Setup(value => value.DestroyAddressSpaceAsync(
@@ -1805,8 +1802,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var first = context.CreateRetirement();
-            var second = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration first = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration second = context.CreateRetirement();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Assert.That(first.Generation.Gate.TryEnter(out int admission), Is.True);
@@ -1865,7 +1862,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             context.Host.Setup(value => value.DestroyAddressSpaceAsync(
@@ -1906,7 +1903,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             var item = new Mock<IMonitoredItem>();
             item.SetupGet(value => value.NodeId).Returns(new NodeId(1));
             Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
@@ -1982,7 +1979,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var reclaimer = new GenerationReclaimer();
             var context = new ReclamationContext();
-            var retired = context.CreateRetirement();
+            GenerationReclaimer.RetiredGeneration retired = context.CreateRetirement();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Mock<IAsyncDisposable> disposal = Mock.Get(retired.NodeManager).As<IAsyncDisposable>();
@@ -2093,7 +2090,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private static NodeManagerGeneration CreateLiveGeneration(IServerInternal server, IAsyncNodeManager manager)
         {
-            NodeManagerGenerationRegistry registry = NodeManagerGenerationRegistry.Of(server);
+            var registry = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration generation = registry.CreateAddition(manager);
             generation.Gate.Activate();
             Assert.That(registry.TryGet(manager, out NodeManagerGeneration? associated), Is.True);

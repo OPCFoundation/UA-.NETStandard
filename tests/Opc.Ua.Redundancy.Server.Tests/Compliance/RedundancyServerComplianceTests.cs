@@ -586,7 +586,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Compliance
             foreach (RedundantSetMember member in set.Members)
             {
                 ArrayOf<ApplicationDescription> servers = await set.FindServersAsync(member, ct).ConfigureAwait(false);
-                List<ApplicationDescription> list = servers.ToList();
+                var list = servers.ToList();
                 Assert.That(list.Select(server => server.ApplicationUri), Is.EquivalentTo(set.ServerUris),
                     "FindServers on " + member.ApplicationUri + " returns every Server of the RedundantServerSet.");
                 foreach (RedundantSetMember other in set.Members)

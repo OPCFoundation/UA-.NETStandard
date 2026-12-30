@@ -89,7 +89,7 @@ namespace Opc.Ua.MachineTool.Tests
                     Programs = [program],
                     PartSets = [set]
                 };
-                var initial = example with
+                MachineToolSnapshot initial = example with
                 {
                     ActiveProgram = program,
                     Production = example.Production with { Jobs = [job], Statistics = null }
@@ -223,7 +223,8 @@ namespace Opc.Ua.MachineTool.Tests
                 .WithProvider(provider)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
                         MachineToolFeatures.ProductionStatistics,
                     CreateJobAsync = (context, parent, name, _) =>
                     {

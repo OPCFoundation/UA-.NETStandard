@@ -871,10 +871,15 @@ namespace Opc.Ua.WotCon.Server.Registry
             var identities = new HashSet<string>(StringComparer.Ordinal);
             foreach (WotResource input in inputs)
             {
-                if (input is null || input.Enabled || input.ActiveVersionId is not null ||
-                    input.CommittedVersion is not null || !input.CommittedInputs.IsNull ||
-                    input.Versions.Length != 1 || input.DefaultVersionId != input.Versions[0].VersionId ||
-                    input.DesiredVersionId != input.DefaultVersionId || !input.Versions[0].HasContent ||
+                if (input is null ||
+                    input.Enabled ||
+                    input.ActiveVersionId is not null ||
+                    input.CommittedVersion is not null ||
+                    !input.CommittedInputs.IsNull ||
+                    input.Versions.Length != 1 ||
+                    input.DefaultVersionId != input.Versions[0].VersionId ||
+                    input.DesiredVersionId != input.DefaultVersionId ||
+                    !input.Versions[0].HasContent ||
                     !identities.Add(input.Xid))
                 {
                     throw new ArgumentException(
@@ -887,6 +892,7 @@ namespace Opc.Ua.WotCon.Server.Registry
         }
 
         private readonly WoTValidationOutcomeDataType? m_validation;
+
         private static readonly DateTime s_unixEpoch =
             new(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
     }

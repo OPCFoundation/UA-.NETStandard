@@ -32,6 +32,7 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
+
         /// <summary>
         /// Pumps the fixture's server materialises, which is the
         /// PumpDeviceIntegrationOptions default.
@@ -69,7 +70,8 @@ namespace Opc.Ua.Di.Tests
                         Opc.Ua.Identity.AuthenticationResult.NotHandled);
                 }
                 byte[]? password = handler.DecryptedPassword;
-                if (handler.UserName != UserName || password == null ||
+                if (handler.UserName != UserName ||
+                    password == null ||
                     System.Text.Encoding.UTF8.GetString(password) != Password)
                 {
                     return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
@@ -253,7 +255,7 @@ namespace Opc.Ua.Di.Tests
             // Resolved from the generated symbolic constant (an ExpandedNodeId carrying
             // the namespace URI) rather than a numeric literal, so a model renumbering
             // can never silently invalidate this assertion.
-            NodeId repType = ExpandedNodeId.ToNodeId(
+            var repType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRepresentationType, m_session!.NamespaceUris);
             var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             string bn = connector.ReadBrowseNameAsync(repType, CancellationToken.None)
@@ -293,7 +295,7 @@ namespace Opc.Ua.Di.Tests
             Assert.That(openUsd, Is.Not.Null, "OpenUSD facility is not browsable from the Server Object.");
 
             // ... and Representations is reachable one hop below it.
-            NodeId openUsdId = ExpandedNodeId.ToNodeId(openUsd!.NodeId, m_session!.NamespaceUris);
+            var openUsdId = ExpandedNodeId.ToNodeId(openUsd!.NodeId, m_session!.NamespaceUris);
             var browseRoot = new BrowseDescription
             {
                 NodeId = openUsdId,
@@ -338,7 +340,7 @@ namespace Opc.Ua.Di.Tests
             var connector = new OpenUsdConnector(m_session, new MockUsdSink());
             OpenUsdConnector.RepresentationInfo? representation = await PumpRepAsync(connector).ConfigureAwait(false);
             Assert.That(representation, Is.Not.Null);
-            NodeId stageId = ExpandedNodeId.ToNodeId(
+            var stageId = ExpandedNodeId.ToNodeId(
                 stageChildren.Results[0].References[0].NodeId, m_session.NamespaceUris);
             Assert.That(stageId, Is.EqualTo(representation!.StageNodeId),
                 "The registered stage must match the representation's Stage value.");
@@ -354,7 +356,7 @@ namespace Opc.Ua.Di.Tests
                 Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(groups, Has.Count.EqualTo(1));
             Assert.That(groups[0].BrowseName.Name, Is.EqualTo("pumps"));
-            NodeId groupId = ExpandedNodeId.ToNodeId(groups[0].NodeId, m_session.NamespaceUris);
+            var groupId = ExpandedNodeId.ToNodeId(groups[0].NodeId, m_session.NamespaceUris);
             ArrayOf<ReferenceDescription> resources = await BrowseObjectsAsync(
                 groupId, Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(resources, Has.Count.EqualTo(2));
@@ -586,7 +588,7 @@ namespace Opc.Ua.Di.Tests
 
             var toRead = new ReadValueId[]
             {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
+                new() { NodeId = target, AttributeId = Attributes.Value }
             };
             ReadResponse rr = await m_privilegedSession!.ReadAsync(
                 null!, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
@@ -619,7 +621,7 @@ namespace Opc.Ua.Di.Tests
 
             var toRead = new ReadValueId[]
             {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
+                new() { NodeId = target, AttributeId = Attributes.Value }
             };
             ReadResponse before = await m_session!.ReadAsync(
                 null!, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)
@@ -1025,8 +1027,8 @@ namespace Opc.Ua.Di.Tests
                 Assert.Multiple(() =>
                 {
                     Assert.That(assets, Has.Count.EqualTo(2), "Expected 2 served layers.");
-                    Assert.That(assets.Exists(a => a.Identifier == "Plant.usda"
-                        && a.Kind == OpenUsdAssetKind.RootLayer), Is.True, "Plant.usda RootLayer not served.");
+                    Assert.That(assets.Exists(a => a.Identifier == "Plant.usda" &&
+                        a.Kind == OpenUsdAssetKind.RootLayer), Is.True, "Plant.usda RootLayer not served.");
                     Assert.That(assets.Exists(a => a.Identifier == "pump.usda"), Is.True, "pump.usda not served.");
                     Assert.That(assets.TrueForAll(a => a.DigestVerified), Is.True,
                         "A served layer failed digest verification.");

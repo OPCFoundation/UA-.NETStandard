@@ -54,7 +54,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 generation = response.NewGeneration;
             }
             await AwaitStockRegistryProjectionAsync().ConfigureAwait(false);
-            NodeId registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
+            var registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
             var properties = (await BrowseStockAsync(registry, Ua.ReferenceTypeIds.HasProperty).ConfigureAwait(false))
                 .ToDictionary(reference => reference.BrowseName.Name!);
             Assert.That(properties.ContainsKey("RefreshGeneration"), Is.True);
@@ -281,7 +281,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             await ConfigureStockViewsAsync(views, allowNativeRefresh: true).ConfigureAwait(false);
             await UpsertStockSourceAsync(false).ConfigureAwait(false);
             WotRegistryClient client = await CreateRefreshStateClientAsync().ConfigureAwait(false);
-            NodeId registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
+            var registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
             var properties = (await BrowseStockAsync(registry, Ua.ReferenceTypeIds.HasProperty).ConfigureAwait(false))
                 .ToDictionary(reference => reference.BrowseName.Name!);
             CreateSubscriptionResponse subscription = await m_session.CreateSubscriptionAsync(
@@ -330,7 +330,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                         {
                             if (item.Value.StatusCode == StatusCodes.Good &&
                                 (item.ClientHandle != 1 ||
-                                 item.Value.WrappedValue.TryGetValue(out uint generation) && generation == 1))
+                                    (item.Value.WrappedValue.TryGetValue(out uint generation) && generation == 1)))
                             {
                                 values[item.ClientHandle] = item.Value;
                             }
@@ -385,7 +385,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
         private async Task<ReadResponse> ReadRefreshStateAsync()
         {
-            NodeId registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
+            var registry = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_session.NamespaceUris);
             var properties = (await BrowseStockAsync(registry, Ua.ReferenceTypeIds.HasProperty).ConfigureAwait(false))
                 .ToDictionary(reference => reference.BrowseName.Name!);
             return await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,

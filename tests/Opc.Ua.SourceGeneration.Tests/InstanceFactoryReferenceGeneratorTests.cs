@@ -9,6 +9,7 @@ using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 
 namespace Opc.Ua.SourceGeneration
@@ -129,9 +130,9 @@ namespace Opc.Ua.SourceGeneration
                 new CSharpParseOptions(LanguageVersion.CSharp11)));
 
             using var stream = new MemoryStream();
-            var emitted = output.Emit(stream);
+            EmitResult emitted = output.Emit(stream);
             Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
-            Assembly assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(stream.ToArray());
             bool preserved = (bool)assembly.GetType("OptionalChildProbe")!.GetMethod("Run")!
                 .Invoke(null, null)!;
             Assert.That(preserved, Is.True);
@@ -264,9 +265,9 @@ namespace Opc.Ua.SourceGeneration
                 new CSharpParseOptions(LanguageVersion.CSharp11)));
 
             using var stream = new MemoryStream();
-            var emitted = output.Emit(stream);
+            EmitResult emitted = output.Emit(stream);
             Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
-            Assembly assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(stream.ToArray());
             string result = (string)assembly.GetType("SemanticReferenceProbe")!.GetMethod("Run")!
                 .Invoke(null, [initialize])!;
             Assert.That(result, Is.Empty);

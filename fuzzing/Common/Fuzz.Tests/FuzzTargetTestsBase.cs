@@ -264,7 +264,10 @@ namespace Opc.Ua.Fuzzing
                     {
                         failures.Add(
                             $"{stackTestcase}: exit 0x{exitCode:X8}, timed out {timedOut}" +
-                            Environment.NewLine + standardOutput + Environment.NewLine + standardError);
+                            Environment.NewLine +
+                            standardOutput +
+                            Environment.NewLine +
+                            standardError);
                     }
                 }
                 finally
@@ -293,8 +296,8 @@ namespace Opc.Ua.Fuzzing
                         !f.ContainsGenericParameters &&
                         f.GetParameters().Length == 1 &&
                         (f.GetParameters()[0].ParameterType == typeof(Stream) ||
-                         f.GetParameters()[0].ParameterType == typeof(string) ||
-                         f.GetParameters()[0].ParameterType == typeof(ReadOnlySpan<byte>)))
+                            f.GetParameters()[0].ParameterType == typeof(string) ||
+                            f.GetParameters()[0].ParameterType == typeof(ReadOnlySpan<byte>)))
                     .Select(f => new FuzzTargetFunction(f))
             ];
         }

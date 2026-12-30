@@ -71,10 +71,13 @@ namespace Opc.Ua.WotCon.Tests.Client
         public async Task LocalHeaderFailureReleasesOnlyAnUnreturnedOpenAsync(bool opening)
         {
             var failure = new ComplexTypeDeliveryException(
-                new CallResponse { Results = [new CallMethodResult
+                new CallResponse
+                {
+                    Results = [new CallMethodResult
                 {
                     OutputArguments = opening ? [Variant.From(kHandle)] : []
-                }] },
+                }]
+                },
                 ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
             m_beforeCall = (request, _) =>
             {
@@ -319,14 +322,20 @@ namespace Opc.Ua.WotCon.Tests.Client
         }
 
         private const uint kHandle = 47;
+
+
         private static readonly StatusCode[] s_goodStatuses =
         [
             StatusCodes.Good, StatusCodes.GoodResultsMayBeIncomplete
         ];
+
+
         private static readonly StatusCode[] s_badStatuses =
         [
             StatusCodes.BadInvalidState, StatusCodes.BadMethodInvalid, StatusCodes.BadUserAccessDenied
         ];
+
+
         private Mock<ISessionClient> m_session = null!;
         private WoTAssetFileTypeClient m_file = null!;
         private NodeId m_commitId;

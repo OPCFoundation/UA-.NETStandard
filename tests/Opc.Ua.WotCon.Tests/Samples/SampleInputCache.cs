@@ -109,8 +109,10 @@ namespace Opc.Ua.WotCon.Tests.Samples
 
         private static readonly ConcurrentDictionary<string, Lazy<IWotNodeResolver>> s_companionNodeResolvers =
             new(StringComparer.Ordinal);
+
         private static readonly ConcurrentDictionary<string, Lazy<ArrayOf<SampleDocument>>> s_manifestDocuments =
             new(StringComparer.Ordinal);
+
         private static readonly ConcurrentDictionary<string, Lazy<ArrayOf<SampleDocument>>> s_pumpDeclarationDocuments =
             new(StringComparer.Ordinal);
     }

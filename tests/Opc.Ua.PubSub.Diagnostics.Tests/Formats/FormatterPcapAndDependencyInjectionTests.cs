@@ -169,10 +169,11 @@ namespace Opc.Ua.PubSub.Pcap.Tests.Formats
                     Assert.That(services, Has.Some.Matches<ServiceDescriptor>(
                         d => d is not null && d.ServiceType == typeof(IHostedService)));
                     Assert.That(services, Has.Some.Matches<ServiceDescriptor>(
-                        d => d is not null && d.ImplementationInstance is PubSubPcapEnvironmentOptions
-                        {
-                            PcapFilePath: not null
-                        }));
+                        d => d is not null &&
+                            d.ImplementationInstance is PubSubPcapEnvironmentOptions
+                            {
+                                PcapFilePath: not null
+                            }));
                 });
             }
             finally

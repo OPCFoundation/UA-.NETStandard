@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public void NativeSnapshotRetainsCapturedMembership()
         {
-            var item = Mock.Of<IMonitoredItem>();
+            IMonitoredItem item = Mock.Of<IMonitoredItem>();
             var membership = new ConcurrentDictionary<uint, IMonitoredItem>();
             membership[1] = item;
             var monitoredItems = new Mock<IMonitoredItemManager>();

@@ -182,7 +182,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             m_context = ServiceMessageContext.Create(telemetry);
             m_defaultsIdentifier = new SecretIdentifier(
                 "ProvisionableDeviceDefaults-" +
-                    Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(scope))),
+                Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(scope))),
                 secrets.StoreType);
             m_pendingKeyContext = new PendingCertificateKeyContext(
                 new CertificateStoreIdentifier(
@@ -303,7 +303,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 throw new ArgumentException("A pull attempt is required.", nameof(attemptId));
             }
             certificate = CopyByteString(certificate);
-            using Certificate publicCertificate = Certificate.FromRawData(certificate);
+            using var publicCertificate = Certificate.FromRawData(certificate);
             ValidateCertificate(publicCertificate);
             using Certificate paired = await CreatePullCertificateWithPrivateKeyAsync(
                 attemptId, publicCertificate, cancellationToken).ConfigureAwait(false);
@@ -312,6 +312,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Snapshots public credentials and serializes installation with reset.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="credentials"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private async ValueTask InstallAsync(
             ProvisionableDeviceCredentials credentials,
             Guid? attemptId,
@@ -362,10 +365,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
             await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                using Certificate expected = Certificate.FromRawData(certificate);
+                using var expected = Certificate.FromRawData(certificate);
                 using CertificateEntry? current = m_certificates
                     .AcquireApplicationCertificateByType(ApplicationCertificateType);
-                if (current == null || !current.Certificate.HasPrivateKey ||
+                if (current == null ||
+                    !current.Certificate.HasPrivateKey ||
                     !current.Certificate.RawData.AsSpan().SequenceEqual(certificate.Span))
                 {
                     throw new ServiceResultException(
@@ -493,7 +497,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             Guid? attemptId,
             CancellationToken ct)
         {
-            using Certificate publicCertificate = Certificate.FromRawData(credentials.Certificate);
+            using var publicCertificate = Certificate.FromRawData(credentials.Certificate);
             ValidateCertificate(publicCertificate);
             ValidateTrustList(credentials.TrustList);
             if (m_softwareUpdates != null)
@@ -908,7 +912,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 foreach (ByteString value in encoded)
                 {
-                    using Certificate certificate = Certificate.FromRawData(value);
+                    using var certificate = Certificate.FromRawData(value);
                     certificates.Add(certificate);
                 }
                 return certificates;
@@ -1036,7 +1040,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             using Certificate? stored = await store.LoadPrivateKeyAsync(
                 expected.Thumbprint, null, m_applicationUri,
                 ApplicationCertificateType, password, ct).ConfigureAwait(false);
-            if (stored == null || !stored.HasPrivateKey ||
+            if (stored == null ||
+                !stored.HasPrivateKey ||
                 !stored.RawData.AsSpan().SequenceEqual(expected.RawData) ||
                 !X509Utils.VerifyKeyPair(expected, stored))
             {

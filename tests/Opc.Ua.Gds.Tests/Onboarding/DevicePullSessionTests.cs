@@ -6,6 +6,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
+using Moq.Language.Flow;
 using NUnit.Framework;
 using OnboardingDevice;
 using Opc.Ua.Client;
@@ -37,9 +38,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 created++;
                 return Task.FromResult(context.ManagedSession);
             });
-            ByteString identity = ByteString.From(new byte[] { 1 });
-            ByteString csr = ByteString.From(new byte[] { 2 });
-            ByteString certificate = ByteString.From(new byte[] { 3 });
+            var identity = ByteString.From(new byte[] { 1 });
+            var csr = ByteString.From(new byte[] { 2 });
+            var certificate = ByteString.From(new byte[] { 3 });
             var applicationId = new NodeId("device", 1);
             var requestId = new NodeId("request", 1);
             var profile = new PullDcaCertificateProfile(new NodeId("group", 1),

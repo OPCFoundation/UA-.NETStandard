@@ -242,7 +242,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <param name="resourceId">The resource identifier selected by the operation.</param>
         /// <param name="nodeCount">The number of nodes to generate for the test resource.</param>
         public void SetNodeCount(string resourceId, int nodeCount)
-            => m_nodeCounts[resourceId] = nodeCount;
+        {
+            m_nodeCounts[resourceId] = nodeCount;
+        }
 
         /// <summary>
         /// Sets the projected root node identifier returned for the specified resource.
@@ -250,25 +252,36 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <param name="resourceId">The resource identifier selected by the operation.</param>
         /// <param name="rootNodeId">The projected root node identifier to return for the resource.</param>
         public void SetRootNodeId(string resourceId, ExpandedNodeId rootNodeId)
-            => m_rootNodeIds[resourceId] = rootNodeId;
+        {
+            m_rootNodeIds[resourceId] = rootNodeId;
+        }
 
         /// <summary>
         /// Configures the specified resource to fail document conversion.
         /// </summary>
         /// <param name="resourceId">The resource identifier selected by the operation.</param>
-        public void MarkInvalid(string resourceId) => m_invalid.Add(resourceId);
+        public void MarkInvalid(string resourceId)
+        {
+            m_invalid.Add(resourceId);
+        }
 
         /// <summary>
         /// Configures the specified resource to fail in the projection phase.
         /// </summary>
         /// <param name="resourceId">The resource identifier selected by the operation.</param>
-        public void MarkProjectionInvalid(string resourceId) => m_projectionInvalid.Add(resourceId);
+        public void MarkProjectionInvalid(string resourceId)
+        {
+            m_projectionInvalid.Add(resourceId);
+        }
 
         /// <summary>
         /// Removes an injected document-conversion failure for the specified resource.
         /// </summary>
         /// <param name="resourceId">The resource identifier selected by the operation.</param>
-        public void ClearInvalid(string resourceId) => m_invalid.Remove(resourceId);
+        public void ClearInvalid(string resourceId)
+        {
+            m_invalid.Remove(resourceId);
+        }
 
         /// <summary>
         /// When set, every converted NodeSet declares a dependency on this namespace, so the

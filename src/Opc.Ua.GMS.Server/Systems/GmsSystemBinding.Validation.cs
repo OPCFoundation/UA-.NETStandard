@@ -58,8 +58,10 @@ namespace Opc.Ua.GMS.Server
                 GmsSensor sensor = sensors[i] ?? throw Invalid("A sensor observation cannot be null.");
                 MachineToolTool tool = sensor.Tool ?? throw Invalid("A sensor needs its inherited tool observation.");
                 Text(tool.Key, true);
-                if (index.Count >= m_options.MaximumSensors || !index.TryAdd(tool.Key, sensor) ||
-                    !tool.Tools.IsEmpty || !tool.CompanionTypeId.IsNull ||
+                if (index.Count >= m_options.MaximumSensors ||
+                    !index.TryAdd(tool.Key, sensor) ||
+                    !tool.Tools.IsEmpty ||
+                    !tool.CompanionTypeId.IsNull ||
                     tool.Kind is not (MachineToolToolKind.Tool or MachineToolToolKind.MultiTool) ||
                     (constituent && tool.Kind != MachineToolToolKind.Tool))
                 {
@@ -95,7 +97,8 @@ namespace Opc.Ua.GMS.Server
                     status == ToolIsQualifiedStatus.Qualified &&
                     !StatusCode.IsBad(sensor.IsQualifiedStatus.StatusCode) &&
                     qualified.RemainingHours.WrappedValue.TryGetValue(out double hours) &&
-                    !StatusCode.IsBad(qualified.RemainingHours.StatusCode) && hours <= 0)
+                    !StatusCode.IsBad(qualified.RemainingHours.StatusCode) &&
+                    hours <= 0)
                 {
                     throw Invalid(
                         "A usable Qualified observation cannot report an already expired qualification time.");
@@ -134,9 +137,14 @@ namespace Opc.Ua.GMS.Server
             Strings(sensor.Axes);
             if (sensor.Tool.Kind == MachineToolToolKind.MultiTool)
             {
-                if (sensor.Qualified != null || !sensor.Capabilities.IsNull || !sensor.IsQualifiedStatus.IsNull ||
-                    !sensor.AbsoluteProbe.IsNull || !sensor.EngineeringUnit.IsNull ||
-                    !sensor.MeasuringRange.IsNull || !sensor.WorkingRange.IsNull || !sensor.Resolution.IsNull ||
+                if (sensor.Qualified != null ||
+                    !sensor.Capabilities.IsNull ||
+                    !sensor.IsQualifiedStatus.IsNull ||
+                    !sensor.AbsoluteProbe.IsNull ||
+                    !sensor.EngineeringUnit.IsNull ||
+                    !sensor.MeasuringRange.IsNull ||
+                    !sensor.WorkingRange.IsNull ||
+                    !sensor.Resolution.IsNull ||
                     !sensor.Class.WrappedValue.IsNull)
                 {
                     throw Invalid("A multisensor exposes only its own Alignment and Axes, not single-sensor values.");
@@ -157,7 +165,8 @@ namespace Opc.Ua.GMS.Server
             Nonnegative(sensor.WorkingRange);
             Nonnegative(sensor.Resolution, positive: true);
             if (sensor.MeasuringRange.WrappedValue.TryGetValue(out double measuring) &&
-                sensor.WorkingRange.WrappedValue.TryGetValue(out double working) && measuring > working)
+                sensor.WorkingRange.WrappedValue.TryGetValue(out double working) &&
+                measuring > working)
             {
                 throw Invalid("The measuring range cannot exceed the reported working range.");
             }
@@ -188,7 +197,8 @@ namespace Opc.Ua.GMS.Server
                 return;
             }
             TypeInfo info = sample.WrappedValue.TypeInfo;
-            if (info.BuiltInType != type || info.ValueRank != rank ||
+            if (info.BuiltInType != type ||
+                info.ValueRank != rank ||
                 (sample.WrappedValue.TryGetValue(out double number) &&
                     (double.IsNaN(number) || double.IsInfinity(number))) ||
                 (sample.WrappedValue.TryGetValue(out float real) && (float.IsNaN(real) || float.IsInfinity(real))))

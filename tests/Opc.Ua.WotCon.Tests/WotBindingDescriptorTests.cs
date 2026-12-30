@@ -44,7 +44,7 @@ namespace Opc.Ua.WotCon.Tests
         [SetUp]
         public void RecordExecutionRuntime()
         {
-            using Process process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             TestContext.Out.WriteLine(
                 $"WOT-R36-RUNTIME;pid={process.Id};framework={RuntimeInformation.FrameworkDescription};" +
                 $"clr={Environment.Version};entry={typeof(WotBindingDescriptorTests).Assembly.Location};" +
@@ -110,7 +110,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             await WithRegistryAsync(async (manager, root) =>
             {
-                ByteString content = ByteString.From(Encoding.UTF8.GetBytes(
+                var content = ByteString.From(Encoding.UTF8.GetBytes(
                     /*lang=json,strict*/ """
                     {
                       "@context":"https://www.w3.org/2022/wot/td/v1.1",
@@ -181,7 +181,7 @@ namespace Opc.Ua.WotCon.Tests
         [Test]
         public async Task RegisteredVersionsHaveDistinctIndexedDescriptorProperties()
         {
-            var first = new MemoryWotBinder().Capability.ToDataType();
+            WoTBindingCapabilityDataType first = new MemoryWotBinder().Capability.ToDataType();
             var second = new WoTBindingCapabilityDataType
             {
                 BindingUri = first.BindingUri,
@@ -521,13 +521,13 @@ namespace Opc.Ua.WotCon.Tests
                         ?? throw new InvalidOperationException("The registry returned no child reference array.");
                     ReferenceDescription folder = registryChildren.Single(
                         reference => reference.BrowseName.Name == "SupportedBindings");
-                    NodeId folderId = ExpandedNodeId.ToNodeId(folder.NodeId, session.NamespaceUris);
+                    var folderId = ExpandedNodeId.ToNodeId(folder.NodeId, session.NamespaceUris);
                     ArrayOf<ReferenceDescription> descriptors = await BrowseAsync(session, folderId)
                         .ConfigureAwait(false);
                     Assert.That(descriptors.Count, Is.EqualTo(1));
                     Assert.That(ExpandedNodeId.ToNodeId(descriptors[0].TypeDefinition, session.NamespaceUris),
                         Is.EqualTo(ExpandedNodeId.ToNodeId(ObjectTypeIds.WoTBindingType, session.NamespaceUris)));
-                    NodeId descriptorId = ExpandedNodeId.ToNodeId(descriptors[0].NodeId, session.NamespaceUris);
+                    var descriptorId = ExpandedNodeId.ToNodeId(descriptors[0].NodeId, session.NamespaceUris);
                     ReferenceDescription[] properties = (await BrowseAsync(session, descriptorId)
                         .ConfigureAwait(false)).ToArray()
                         ?? throw new InvalidOperationException("The descriptor returned no property reference array.");
@@ -610,7 +610,7 @@ namespace Opc.Ua.WotCon.Tests
                         ExpandedNodeId.ToNodeId(descriptors[0].NodeId, session.NamespaceUris))
                         .ConfigureAwait(false)).ToArray()
                         ?? throw new InvalidOperationException("The descriptor returned no property reference array.");
-                    NodeId capabilityType = ExpandedNodeId.ToNodeId(
+                    var capabilityType = ExpandedNodeId.ToNodeId(
                         DataTypeIds.WoTBindingCapabilityDataType, session.NamespaceUris);
                     (string Name, NodeId DataType, int Rank)[] expected =
                     [
@@ -628,7 +628,7 @@ namespace Opc.Ua.WotCon.Tests
                     {
                         ReferenceDescription property = (name == "SelectedBindings" ? registryChildren : properties)
                             .Single(reference => reference.BrowseName.Name == name);
-                        NodeId nodeId = ExpandedNodeId.ToNodeId(property.NodeId, session.NamespaceUris);
+                        var nodeId = ExpandedNodeId.ToNodeId(property.NodeId, session.NamespaceUris);
                         uint[] attributes =
                         [
                             Attributes.DataType, Attributes.ValueRank,
@@ -825,8 +825,9 @@ namespace Opc.Ua.WotCon.Tests
                 preparedStorage = new PreparedWotTestStorage(Path.Combine(directory, "registry"));
                 store = preparedStorage.OpenStore();
                 registry = new WotRegistryService(store);
-                IWotBinderRegistry binders = registeredBinders ?? new WotProtocolBinderRegistry([new MemoryWotBinder()],
-                    executable ? [new MemoryWotBindingExecutor(new MemoryWotStore())] : null);
+                IWotBinderRegistry binders = registeredBinders ??
+                    new WotProtocolBinderRegistry([new MemoryWotBinder()],
+                        executable ? [new MemoryWotBindingExecutor(new MemoryWotStore())] : null);
                 coordinator = new WotMaterializationCoordinator(
                     registry, new LifecycleWotProjectionHost(server.NodeManagerLifecycle), binders);
                 LifecycleResult publication = await server.NodeManagerLifecycle.ApplyAsync(

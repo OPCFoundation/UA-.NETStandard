@@ -21,6 +21,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Selects one explicit runtime provider for the GDS ManagedApplications folder.
         /// This does not register software approval, metadata-only stores or a new certificate manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddManagedApplicationPush(
             this IGdsServerBuilder builder,
             Func<IServiceProvider, IManagedApplicationPushProvider> factory)
@@ -37,6 +40,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Selects independent application push management on a regular server.
         /// Device hosts bind applicable configurations to their existing ProvisionableDevice before publication.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddManagedApplicationPush(
             this IOpcUaServerBuilder builder,
             Func<IServiceProvider, IManagedApplicationPushProvider> factory)
@@ -55,6 +61,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Fails on ambiguous provider ownership rather than silently selecting the last registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="factory"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void RegisterProvider(
             IServiceCollection services,
             Func<IServiceProvider, IManagedApplicationPushProvider> factory)

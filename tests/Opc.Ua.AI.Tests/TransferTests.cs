@@ -34,7 +34,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
             byte[] oversize = new byte[InlineLimit + 1];
 
             InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
@@ -145,7 +145,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -156,7 +156,7 @@ namespace Opc.Ua.AI.Tests
 
             Assert.That(begun.Accepted, Is.True);
 
-            var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
 
             WriteRequest(nm, transfer, "{\"prompt\":\"hello\"}");
 
@@ -184,7 +184,7 @@ namespace Opc.Ua.AI.Tests
                 new AIOptions { MaxTransferSize = 4096 })
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -208,7 +208,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -217,7 +217,7 @@ namespace Opc.Ua.AI.Tests
                 "application/json",
                 16).ConfigureAwait(false);
 
-            var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
 
             uint handle = 0;
             const byte writeEraseExisting = 6;
@@ -245,7 +245,7 @@ namespace Opc.Ua.AI.Tests
                     new InferenceBackendOptions { MaxInlinePayloadSize = InlineLimit })
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -254,7 +254,7 @@ namespace Opc.Ua.AI.Tests
                 "application/json",
                 64).ConfigureAwait(false);
 
-            var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
             WriteRequest(nm, transfer, "{}");
 
             // Execute starts and blocks inside the backend.

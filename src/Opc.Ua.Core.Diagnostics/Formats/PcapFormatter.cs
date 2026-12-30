@@ -67,7 +67,6 @@ namespace Opc.Ua.Pcap.Formats
                 FramesFormatted = frameCount
             };
         }
-
     }
 
     /// <summary>
@@ -79,5 +78,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as libpcap.")]
         public static partial void FormattingCaptureAsLibpcap(this ILogger logger);
     }
-
 }

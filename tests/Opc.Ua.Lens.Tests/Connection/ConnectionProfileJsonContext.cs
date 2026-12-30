@@ -15,9 +15,10 @@ using Opc.Ua.Client;
 using Opc.Ua.Identity;
 using UaLens.Connection;
 
-namespace UaLens.Tests.Connection;
-
-[JsonSerializable(typeof(ConnectionProfile))]
-internal sealed partial class ConnectionProfileJsonContext : JsonSerializerContext
+namespace UaLens.Tests.Connection
 {
+    [JsonSerializable(typeof(ConnectionProfile))]
+    internal sealed partial class ConnectionProfileJsonContext : JsonSerializerContext
+    {
+    }
 }

@@ -247,7 +247,8 @@ namespace OnboardingRegistrar
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (certificate.IsEmpty || !certificateUris.Contains(m_product) ||
+            if (certificate.IsEmpty ||
+                !certificateUris.Contains(m_product) ||
                 !certificateUris.Contains(m_application))
             {
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
@@ -347,7 +348,7 @@ namespace OnboardingRegistrar
                 throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
             }
             var targetUri = new Uri(m_endpoint);
-            EndpointConfiguration endpointConfiguration = EndpointConfiguration.Create(configuration);
+            var endpointConfiguration = EndpointConfiguration.Create(configuration);
             endpointConfiguration.OperationTimeout = 15000;
             using DiscoveryClient discovery = await DiscoveryClient.CreateAsync(
                 configuration, targetUri, endpointConfiguration, ct: ct).ConfigureAwait(false);
@@ -359,7 +360,8 @@ namespace OnboardingRegistrar
                     offered.SecurityPolicyUri != SecurityPolicies.Basic256Sha256 ||
                     offered.Server?.ApplicationUri != m_application ||
                     !Uri.TryCreate(offered.EndpointUrl, UriKind.Absolute, out Uri? offeredUri) ||
-                    offeredUri.Scheme != targetUri.Scheme || offeredUri.Port != targetUri.Port ||
+                    offeredUri.Scheme != targetUri.Scheme ||
+                    offeredUri.Port != targetUri.Port ||
                     offeredUri.PathAndQuery != targetUri.PathAndQuery)
                 {
                     continue;
@@ -407,8 +409,9 @@ namespace OnboardingRegistrar
         /// </summary>
         private static ExpandedNodeId ReadAddress(IConfiguration configuration, string name)
         {
-            ExpandedNodeId address = ExpandedNodeId.Parse(Required(configuration, name));
-            if (address.IsNull || address.ServerIndex != 0 ||
+            var address = ExpandedNodeId.Parse(Required(configuration, name));
+            if (address.IsNull ||
+                address.ServerIndex != 0 ||
                 (address.NamespaceIndex != 0 && string.IsNullOrEmpty(address.NamespaceUri)))
             {
                 throw new ArgumentException($"--{name} requires a local nsu= URI or namespace-zero address.");

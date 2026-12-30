@@ -409,5 +409,4 @@ namespace Opc.Ua.PubSub.Eth.Channels
             Message = "AF_PACKET membership (type={Type}) failed (errno={Errno}).")]
         public static partial void AfPacketMembershipFailed(this ILogger logger, ushort type, int errno);
     }
-
 }

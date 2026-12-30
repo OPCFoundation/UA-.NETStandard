@@ -91,6 +91,9 @@ namespace Opc.Ua
         /// Records the nested capture count for retained decoding. Ordinary decoding needs no check.
         /// </summary>
         /// <param name="decoder">The decoder positioned at the start of the inherited fields.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="decoder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public BaseFieldCaptureGuard(IDecoder decoder)
         {
             if (decoder == null)
@@ -129,6 +132,11 @@ namespace Opc.Ua
         /// Visits a child, retaining the same box for the call and the write-back.
         /// </summary>
         /// <typeparam name="T">The declared encodeable type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="fieldName"/> is <see langword="null"/>;
+        /// <paramref name="visitor"/> is <see langword="null"/>.
+        /// </exception>
         public static T VisitEncodeable<T>(IEncodeableVisitor visitor, string fieldName, T value)
             where T : IEncodeable?
         {

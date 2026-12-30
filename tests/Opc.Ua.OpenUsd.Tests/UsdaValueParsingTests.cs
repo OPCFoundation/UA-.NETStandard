@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 using Opc.Ua;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {

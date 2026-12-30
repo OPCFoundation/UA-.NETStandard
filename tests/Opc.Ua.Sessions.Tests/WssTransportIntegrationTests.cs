@@ -125,10 +125,11 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(
                 endpoints.ToArray(),
                 Has.Some.Matches<EndpointDescription>(
-                    ep => ep is not null && string.Equals(
-                        ep.TransportProfileUri,
-                        Profiles.UaWssTransport,
-                        StringComparison.Ordinal)));
+                    ep => ep is not null &&
+                        string.Equals(
+                            ep.TransportProfileUri,
+                            Profiles.UaWssTransport,
+                            StringComparison.Ordinal)));
         }
 
         [Test]
@@ -191,7 +192,7 @@ namespace Opc.Ua.Sessions.Tests
             certificateManager.AcceptError = (_, _) => false;
             try
             {
-                ConfiguredEndpoint endpoint = new ConfiguredEndpoint(
+                var endpoint = new ConfiguredEndpoint(
                     null!,
                     new EndpointDescription
                     {

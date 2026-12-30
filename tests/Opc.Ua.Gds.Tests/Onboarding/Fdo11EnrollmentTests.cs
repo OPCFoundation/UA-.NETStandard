@@ -6,15 +6,17 @@ using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Fdo.Rendezvous;
+using FdoOnboarding;
 using global::Fdo.Enrollment;
 using global::Fdo.Transport.Http;
-using FdoOnboarding;
 using Moq;
 using NUnit.Framework;
 using OnboardingClientSample;
@@ -75,14 +77,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var ownerNames = new ConcurrentQueue<string?>();
             LoopbackFdoHost http = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct)
                 .ConfigureAwait(false);
-            await using var lifetime = http.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = http.ConfigureAwait(false);
             LoopbackFdoHost rendezvousHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct,
                 SelectCertificate(rendezvousCertificate, rendezvousNames)).ConfigureAwait(false);
-            await using var rendezvousLifetime = rendezvousHost.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable rendezvousLifetime = rendezvousHost.ConfigureAwait(false);
             LoopbackFdoHost ownerHost = await LoopbackFdoHost.StartAsync(FdoBootstrap.MaxMessageSize, ct,
                 SelectCertificate(ownerCertificate, ownerNames))
                 .ConfigureAwait(false);
-            await using var ownerLifetime = ownerHost.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable ownerLifetime = ownerHost.ConfigureAwait(false);
             Uri rendezvousAddress = useHttps
                 ? new UriBuilder(rendezvousHost.Address) { Host = rendezvousName }.Uri : rendezvousHost.Address;
             Uri ownerAddress = useHttps ? new UriBuilder(ownerHost.Address) { Host = ownerName }.Uri : ownerHost.Address;
@@ -94,10 +96,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             const string application = "urn:test:fdo11:dca";
             const string subject = "CN=FDO 1.1 test";
             using Certificate issued = CertificateBuilder.Create(subject).CreateForRSA();
-            ByteString csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(issued));
-            ByteString leaf = ByteString.From(issued.RawData.AsSpan());
-            ByteString guid = ByteString.From(credential.DeviceGuid.Span);
-            ByteString pin = ByteString.From(scenario == "wrong-attestation"
+            var csr = ByteString.From(DefaultCertificateFactory.Instance.CreateSigningRequest(issued));
+            var leaf = ByteString.From(issued.RawData.AsSpan());
+            var guid = ByteString.From(credential.DeviceGuid.Span);
+            var pin = ByteString.From(scenario == "wrong-attestation"
                 ? new byte[SHA256.HashSizeInBytes]
                 : SHA256.HashData(bootstrap.Attestation.Span));
             var issuer = new Mock<ICertificateGroupWithAuthenticatedSigningRequest>(MockBehavior.Strict);
@@ -148,9 +150,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         MaxMessageSize = FdoBootstrap.MaxMessageSize,
                         UseProvisionalPairedProfile = false
                     });
-                using var lookupRole = bootstrap.CreateLookup();
+                using FdoRendezvousServerSession lookupRole = bootstrap.CreateLookup();
                 using var lookup = FdoHttpServerSession.ForRendezvous(lookupRole, FdoBootstrap.MaxMessageSize);
-                var redirect = await rendezvousHost.RunAsync(lookup,
+                FdoDeviceRendezvousResult redirect = await rendezvousHost.RunAsync(lookup,
                     token => FdoHttp.RunDeviceRendezvousAsync(lookupSession, rendezvousAddress,
                         FdoBootstrap.MaxMessageSize, token), ct).ConfigureAwait(false);
                 var unconfigured = new Fdo11DeviceReuseSession(
@@ -291,7 +293,6 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                                     Assert.That(id, Is.EqualTo(guid));
                                     return ValueTask.FromResult(handler);
                                 }, ownerToken), token)), deviceCancellation.Token);
-
                 }
                 finally
                 {
@@ -354,7 +355,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static X509Certificate2 CreateTlsRoot()
         {
-            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var request = new CertificateRequest("CN=FDO test TLS authority", key, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign, true));
@@ -364,7 +365,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static X509Certificate2 CreateServerCertificate(X509Certificate2 authority, string name)
         {
-            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
             var names = new SubjectAlternativeNameBuilder();
             names.AddDnsName(name);

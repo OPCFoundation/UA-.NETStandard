@@ -163,7 +163,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             for (int ii = 0; ii < depth; ii++)
             {
                 value = shape == Shape.VariantArray
-                    ? new Variant(new Variant[] { value, new Variant(ii) })
+                    ? new Variant(new Variant[] { value, new(ii) })
                     : new Variant(new DataValue(value));
             }
             return value;
@@ -173,6 +173,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         /// Runs <paramref name="action"/> on a new thread after using up its stack to the
         /// point where the runtime reports that too little stack is left.
         /// </summary>
+        /// <typeparam name="T">The action's result type.</typeparam>
         private static T RunAtStackLimit<T>(Func<T> action)
         {
             T result = default!;
@@ -200,6 +201,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         /// Runs <paramref name="action"/> on a new thread with a 1 MB stack,
         /// the smallest default stack of a thread pool thread.
         /// </summary>
+        /// <typeparam name="T">The action's result type.</typeparam>
         private static T RunOnThread<T>(Func<T> action)
         {
             T result = default!;

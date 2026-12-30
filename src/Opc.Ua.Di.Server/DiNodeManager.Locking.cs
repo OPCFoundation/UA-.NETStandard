@@ -21,6 +21,11 @@ namespace Opc.Ua.Di.Server
         /// <param name="service">The existing lock service with request-activity support.</param>
         /// <param name="cancellationToken">The registration cancellation token.</param>
         /// <returns>A registration owned until the element's cleanup has finished.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="element"/> compares equal to <see langword="null"/>;
+        /// <paramref name="service"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<IDisposable> RegisterLockableElementAsync(
             TopologyElementState element,
             ILockActivityService service,
@@ -34,7 +39,8 @@ namespace Opc.Ua.Di.Server
             {
                 throw new ArgumentNullException(nameof(service));
             }
-            if (element.NodeId.IsNull || element.Lock == null ||
+            if (element.NodeId.IsNull ||
+                element.Lock == null ||
                 service.LockDuration <= TimeSpan.Zero)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);

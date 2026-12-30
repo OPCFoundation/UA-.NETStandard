@@ -361,11 +361,12 @@ public sealed class BrowseDialogWorkflowTests
         true,
         false,
         false,
-        false,
+        false
     ];
+
     private static readonly string[] s_flattenedBrowseDeduplicatesCyclesAndKeepsBreadthFirstPathsExpected =
     [
         "/Bravo",
-        "/Folder/Delta",
+        "/Folder/Delta"
     ];
 }

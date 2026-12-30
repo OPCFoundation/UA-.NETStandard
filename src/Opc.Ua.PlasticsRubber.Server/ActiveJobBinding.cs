@@ -103,8 +103,11 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentNullException(nameof(provider));
             }
-            if (node.StartJob == null || node.InterruptJob == null || node.FinishJob == null ||
-                node.CurrentLotName == null || node.JobStatus == null)
+            if (node.StartJob == null ||
+                node.InterruptJob == null ||
+                node.FinishJob == null ||
+                node.CurrentLotName == null ||
+                node.JobStatus == null)
             {
                 throw new ArgumentException("Mandatory active-job members are missing.", nameof(node));
             }

@@ -311,7 +311,7 @@ namespace Opc.Ua.Types.Tests.Utils
                 if (rank == 1)
                 {
                     ArrayOf<ExtensionObject> copy = CoreUtils.Clone(elements);
-                    Variant variant = Variant.From(elements);
+                    var variant = Variant.From(elements);
                     Assert.That(variant.TryGetValue(out ArrayOf<ExtensionObject> wrapped), Is.True);
                     Assert.That(copy.Count, Is.EqualTo(2));
                     Assert.That(copy[1].IsNull, Is.True);
@@ -323,7 +323,7 @@ namespace Opc.Ua.Types.Tests.Utils
                 {
                     MatrixOf<ExtensionObject> matrix = elements.ToMatrix(1, 2);
                     MatrixOf<ExtensionObject> copy = CoreUtils.Clone(matrix);
-                    Variant variant = Variant.From(matrix);
+                    var variant = Variant.From(matrix);
                     Assert.That(variant.TryGetValue(out MatrixOf<ExtensionObject> wrapped), Is.True);
                     Assert.That(matrix.Dimensions, Is.EqualTo(s_expectedEnvelopeMatrixDimensions));
                     Assert.That(copy.Dimensions, Is.EqualTo(s_expectedEnvelopeMatrixDimensions));

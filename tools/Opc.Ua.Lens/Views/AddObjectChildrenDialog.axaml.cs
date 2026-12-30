@@ -44,19 +44,19 @@ internal sealed partial class AddObjectChildrenDialog : Window
         this.RequiredControl<TextBlock>("EventInfoLabel").Text = eventNotifier.HasValue
             ? $"0x{eventNotifier.Value:X2} (SubscribeToEvents={(eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0})"
             : "(unread)";
-        this.RequiredControl<TextBlock>("VariablesInfoLabel").Text = childVariableCount.ToString(CultureInfo.InvariantCulture)
-            + " HasComponent variable(s) (HasProperty children excluded)";
+        this.RequiredControl<TextBlock>("VariablesInfoLabel").Text = childVariableCount.ToString(CultureInfo.InvariantCulture) +
+            " HasComponent variable(s) (HasProperty children excluded)";
 
-        bool hasEvents = eventNotifier.HasValue
-            && (eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0;
+        bool hasEvents = eventNotifier.HasValue &&
+            (eventNotifier.Value & Opc.Ua.EventNotifiers.SubscribeToEvents) != 0;
         bool hasVars = childVariableCount > 0;
 
-        var eventsRadio = this.RequiredControl<RadioButton>("EventsRadio");
-        var varsRadio = this.RequiredControl<RadioButton>("VariablesRadio");
-        var bothRadio = this.RequiredControl<RadioButton>("BothRadio");
-        var samplingMs = this.RequiredControl<TextBox>("SamplingMs");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        RadioButton eventsRadio = this.RequiredControl<RadioButton>("EventsRadio");
+        RadioButton varsRadio = this.RequiredControl<RadioButton>("VariablesRadio");
+        RadioButton bothRadio = this.RequiredControl<RadioButton>("BothRadio");
+        TextBox samplingMs = this.RequiredControl<TextBox>("SamplingMs");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
 
         eventsRadio.IsEnabled = hasEvents;
         varsRadio.IsEnabled = hasVars;

@@ -18,7 +18,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
     {
         public required byte[] Raw { get; init; }
 
-        // NetworkMessage header (Table 154).
+        /// <summary>
+        /// NetworkMessage header (Table 154).
+        /// </summary>
         public byte UadpVersionFlags { get; init; }
         public int UadpVersion => UadpVersionFlags & 0x0F;
         public bool PublisherIdFlag => (UadpVersionFlags & 0x10) != 0;
@@ -41,7 +43,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         public ulong? PublisherId { get; init; }
         public int NetworkMessageHeaderSize { get; init; }
 
-        // GroupHeader.
+        /// <summary>
+        /// GroupHeader.
+        /// </summary>
         public byte GroupFlags { get; init; }
         public ushort? WriterGroupId { get; init; }
         public uint? GroupVersion { get; init; }
@@ -49,11 +53,15 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         public ushort? SequenceNumber { get; init; }
         public int GroupHeaderSize { get; init; }
 
-        // PayloadHeader.
+        /// <summary>
+        /// PayloadHeader.
+        /// </summary>
         public ushort? ChunkDataSetWriterId { get; init; }
         public IReadOnlyList<ushort> PayloadHeaderWriterIds { get; init; } = [];
 
-        // SecurityHeader.
+        /// <summary>
+        /// SecurityHeader.
+        /// </summary>
         public byte SecurityFlags { get; init; }
         public bool Signed => (SecurityFlags & 0x01) != 0;
         public bool Encrypted => (SecurityFlags & 0x02) != 0;
@@ -69,7 +77,9 @@ namespace Opc.Ua.PubSub.Tests.Compliance
         /// <summary>Length of the signature at the end of a signed message.</summary>
         public int SignatureLength { get; init; }
 
-        // Chunk payload (Table 159).
+        /// <summary>
+        /// Chunk payload (Table 159).
+        /// </summary>
         public ushort ChunkMessageSequenceNumber { get; init; }
         public uint ChunkOffset { get; init; }
         public uint ChunkTotalSize { get; init; }

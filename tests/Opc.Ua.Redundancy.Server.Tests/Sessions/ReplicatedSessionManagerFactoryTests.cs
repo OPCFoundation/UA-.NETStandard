@@ -96,7 +96,7 @@ namespace Opc.Ua.Redundancy.Server.Tests
         [Test]
         public async Task FactoryRejectsFastReconnectWithProcessLocalRaftAsync()
         {
-            var registrations = new ServiceCollection()
+            IServiceCollection registrations = new ServiceCollection()
                 .AddSingleton<IRecordProtector>(NullRecordProtector.Instance);
             registrations.AddOpcUa().AddServer(_ => { })
                 .UseRedundancyConsistency();

@@ -15,8 +15,8 @@ using Opc.Ua;
 using Opc.Ua.Client;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
-using Di = Opc.Ua.Di;
 using static UaLens.Tests.Companions.IndustrialCompanionTestSession;
+using Di = Opc.Ua.Di;
 
 namespace UaLens.Tests.Companions;
 
@@ -183,8 +183,10 @@ internal sealed class DeviceUpdateTestContext
     {
         var qualifiedName = new QualifiedName(name, (ushort)Server.NamespaceUris.GetIndex(namespaceUri));
         Server.TranslateHandler = (path, _) =>
-            path.StartingNode == parent && path.RelativePath.Elements.Count == 1 &&
-                path.RelativePath.Elements[0].TargetName == qualifiedName
+
+            path.StartingNode == parent &&
+            path.RelativePath.Elements.Count == 1 &&
+            path.RelativePath.Elements[0].TargetName == qualifiedName
                 ? new BrowsePathResult { StatusCode = StatusCodes.BadNoMatch }
                 : Server.Translate(path);
     }

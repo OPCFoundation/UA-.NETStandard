@@ -823,7 +823,7 @@ namespace Opc.Ua.Server.Tests
         {
             var startTime = new DateTimeUtc(2024, 1, 1, 0, 0, 0);
             DateTimeUtc endTime = startTime.AddMilliseconds(10000);
-            List<(NodeId AggregateId, string BrowseName)> aggregates = AggregateFunctionIds.All.ToList();
+            var aggregates = AggregateFunctionIds.All.ToList();
 
             Assert.That(aggregates, Is.Not.Empty);
             Assert.Multiple(() =>
@@ -848,7 +848,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void DeclaredAggregateFunctionsAreUniqueAndNamedByBrowseName()
         {
-            List<(NodeId AggregateId, string BrowseName)> aggregates = AggregateFunctionIds.All.ToList();
+            var aggregates = AggregateFunctionIds.All.ToList();
 
             Assert.That(aggregates, Has.Count.EqualTo(37));
             Assert.That(aggregates, Is.Unique);

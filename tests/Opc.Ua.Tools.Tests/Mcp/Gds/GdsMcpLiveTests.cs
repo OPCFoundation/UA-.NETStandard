@@ -27,6 +27,7 @@ using Opc.Ua.Mcp;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 using UaRole = Opc.Ua.Server.Role;
@@ -76,7 +77,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 DatabaseStorePath = Path.Combine(m_root, "database.json")
             });
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            var userManagement = m_server.CurrentInstance!.UserManagement
+            IUserManagement userManagement = m_server.CurrentInstance!.UserManagement
                 ?? throw new AssertionException("The reference server must provide user management.");
             ServiceResult provisioned = userManagement.AddUser(
                 "gds-test-operator", password, UserConfigurationMask.None, string.Empty);
@@ -117,10 +118,10 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             ICertificateManager clientCertificates = m_client.Config.CertificateManager!;
             await clientCertificates.UpdateAsync(
                 m_client.Config.SecurityConfiguration, m_client.Config.ApplicationUri).ConfigureAwait(false);
-            using var serverCertificate = m_fixture.Config.CertificateManager!
+            using CertificateEntry serverCertificate = m_fixture.Config.CertificateManager!
                 .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Basic256Sha256)
                 ?? throw new AssertionException("The local server must provide its secure endpoint certificate.");
-            using Certificate trustedCertificate = Certificate.FromRawData(serverCertificate.Certificate.RawData);
+            using var trustedCertificate = Certificate.FromRawData(serverCertificate.Certificate.RawData);
             await using (ITrustListTransaction trust = await clientCertificates
                 .BeginUpdateAsync(TrustListIdentifier.Peers).ConfigureAwait(false))
             {
@@ -401,6 +402,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         private CertificateGroup? m_certificateGroups;
         private ServiceProvider? m_services;
         private OpcUaSessionManager? m_sessions;
+
         /// <summary>The fixture-owned client configuration and application certificates.</summary>
         private ClientFixture? m_client;
         private const string kAudience = "urn:test:mcp:gds:token-audience";

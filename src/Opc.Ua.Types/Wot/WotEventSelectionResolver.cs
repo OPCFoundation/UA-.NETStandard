@@ -634,8 +634,8 @@ namespace Opc.Ua.Wot
         /// and the explicit clauses are appended in the order they are written.
         /// </summary>
         /// <param name="explicitClauses">The explicit clauses.</param>
-        /// <param name="resolvePrefix">The resolve prefix.</param>
         /// <param name="baseline">The baseline clauses; those named by an explicit clause are removed.</param>
+        /// <param name="resolvePrefix">The resolve prefix.</param>
         internal static ArrayOf<WotResolvedEventSelectClause> Overlay(
             List<WotResolvedEventSelectClause> baseline,
             List<WotResolvedEventSelectClause> explicitClauses,

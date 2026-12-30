@@ -35,7 +35,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("urn%3Atest%3Apump")]
         public async Task UriQualifiedBrowseNamesResolveTypesAndReferencesAsync(string namespaceForm)
         {
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -43,7 +43,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "uav:browseName": "nsu={{namespaceForm}};TankType"
                 }
                 """));
-            using WotDocument referenceType = WotDocument.Parse(WotTestData.Utf8(
+            using var referenceType = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:referenceType"],
@@ -88,7 +88,7 @@ namespace Opc.Ua.Types.Tests.Wot
             bool binds)
         {
             const string typeId = "nsu=urn:test:variable-type;i=200";
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "{{nodeKind}}"],
@@ -96,7 +96,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "uav:browseName": "nsu=urn:test:variable-type;CustomType"
                 }
                 """));
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": { "v": "urn:outer:" },
@@ -150,7 +150,7 @@ namespace Opc.Ua.Types.Tests.Wot
             const string typeId = "nsu=urn:test:parts;i=1000";
             const string typeUri = "https://models.example/MotorType.json";
             string href = documentReference ? typeUri : typeId;
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -158,7 +158,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "uav:browseName": "nsu=urn:test:parts;MotorType"
                 }
                 """));
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@context": { "m": "urn:test:assembly" },
@@ -227,7 +227,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true)]
         public async Task AVariableTemplateCreatesAVariableWithTheTypesValueShapeAsync(bool nativeDefinition)
         {
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:variableType"],
@@ -238,7 +238,7 @@ namespace Opc.Ua.Types.Tests.Wot
                   "uav:arrayDimensions": [2,3]
                 }
                 """));
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": { "m": "urn:test:assembly" },
@@ -326,7 +326,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     }
                 ]
             };
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -349,7 +349,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject readable = JsonNode.Parse(document.Utf8Json.Span)!.AsObject();
             readable.Remove("uav:nodes");
             readable.Remove("uav:nodeSet");
-            using WotDocument readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
+            using var readableDocument = WotDocument.Parse(WotTestData.Utf8(readable.ToJsonString()));
             WotConversionResult<UANodeSet> restored = await WotNodeSetConverter.ToNodeSetResultAsync(
                 readableDocument, null, null, null, new WotDocumentNodeResolver([type])).ConfigureAwait(false);
 
@@ -368,7 +368,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true)]
         public async Task AComponentTypeNeedsAnExplicitlyNamedInstanceDeclarationAsync(bool unnamedDeclaration)
         {
-            using WotDocument type = WotDocument.Parse(WotTestData.Utf8(
+            using var type = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -377,7 +377,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 }
                 """));
             string declaration = unnamedDeclaration ? ",\"uav:declaration\":{}" : string.Empty;
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -772,15 +772,20 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
                 "\"saref\":\"https://saref.etsi.org/core/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
-                "\"@type\":[\"Thing\",\"uav:object\"," + typeToken + "]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
+                "\"@type\":[\"Thing\",\"uav:object\"," +
+                typeToken +
+                "]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}" +
-                links + "}");
+                links +
+                "}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return await WotNodeSetConverter.ToNodeSetResultAsync(
                 document, null, null, null, resolver).ConfigureAwait(false);
         }
@@ -798,15 +803,19 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
-                "\"@type\":[" + typeTokens + "]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
+                "\"@type\":[" +
+                typeTokens +
+                "]," +
                 "\"title\":\"Tank\",\"uav:browseName\":\"pump:Tank\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5001\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"links\":[{\"rel\":\"tm:extends\",\"href\":\"thing-model.json\"}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return await WotNodeSetConverter.ToNodeSetResultAsync(
                 document, null, thingResolver, null, nodeResolver).ConfigureAwait(false);
         }
@@ -822,14 +831,20 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
                 "\"ua\":\"http://opcfoundation.org/UA/\"," +
-                "\"pump\":\"" + PumpNamespace + "\"}]," +
-                "\"@type\":[\"tm:ThingModel\",\"" + projectedType + "\"," + typeToken + "]," +
+                "\"pump\":\"" +
+                PumpNamespace +
+                "\"}]," +
+                "\"@type\":[\"tm:ThingModel\",\"" +
+                projectedType +
+                "\"," +
+                typeToken +
+                "]," +
                 "\"title\":\"TankType\",\"uav:browseName\":\"pump:TankType\"," +
                 "\"uav:id\":\"nsu=urn:test:pump;i=5002\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return await WotNodeSetConverter.ToNodeSetResultAsync(
                 document, null, null, null, resolver).ConfigureAwait(false);
         }
@@ -884,10 +899,14 @@ namespace Opc.Ua.Types.Tests.Wot
                     "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                     "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                     "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"," +
-                    "\"pump\":\"" + PumpNamespace + "\"}]," +
+                    "\"pump\":\"" +
+                    PumpNamespace +
+                    "\"}]," +
                     "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                     "\"title\":\"TankType\",\"uav:browseName\":\"pump:TankType\"," +
-                    "\"uav:id\":\"" + projectedTypeId + "\"," +
+                    "\"uav:id\":\"" +
+                    projectedTypeId +
+                    "\"," +
                     "\"security\":\"nosec_sc\"," +
                     "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}}");
                 return new ValueTask<WotResolverResult>(WotResolverResult.FromBytes(json));

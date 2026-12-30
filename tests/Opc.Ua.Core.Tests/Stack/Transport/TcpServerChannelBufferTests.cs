@@ -1347,7 +1347,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await channel.FeedReceivedChunkAsync(
                 channel.CreateRequestChunkForTest(TcpMessageType.Message, false, 1, 1)).ConfigureAwait(false);
             ChannelGate.Releaser gate = channel.Gate.Enter();
-            Task advance = Task.Run(() => clock.Advance(TimeSpan.FromMilliseconds(3000)));
+            var advance = Task.Run(() => clock.Advance(TimeSpan.FromMilliseconds(3000)));
             bool timerReturned;
             try
             {
@@ -2992,6 +2992,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private sealed class RecordingIsolation : IServerResourceIsolationProvider
         {
             public bool UseFairScheduling { get; set; } = true;
+
             public event Action<ResourceIsolationStage>? CapacityAvailable
             {
                 add { }
@@ -3054,6 +3055,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         owner.OutstandingBytes -= amount;
                     }
                 }
+
                 private int m_released;
             }
         }
@@ -3106,6 +3108,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private sealed class TrackingArrayPool : ArrayPool<byte>
         {
+            /// <summary>
+            /// Creates a pool that tracks rentals and can detect reads after return.
+            /// </summary>
             /// <param name="poisonOnReturn">
             /// Zeroes a returned array, so that anything still reading it
             /// afterwards sees different data from what was written instead of

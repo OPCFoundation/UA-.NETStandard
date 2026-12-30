@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Tests
             setup.Parent.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
             var metadata = new NamespaceMetadataState(null);
             metadata.AddDefaultRolePermissions(setup.Manager.SystemContext);
-            NamespaceMetadataNode? node = NamespaceMetadataNode.From(metadata);
+            var node = NamespaceMetadataNode.From(metadata);
             var configuration = new Mock<INamespaceMetadataService>();
             configuration.As<INamespaceMetadataSnapshot>()
                 .Setup(value => value.TryGetNamespaceMetadataState(It.IsAny<ushort>(), out node))

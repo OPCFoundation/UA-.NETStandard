@@ -255,7 +255,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonNode measurement = root["properties"]!["Measurement"]!;
             measurement["qudt:hasUnit"] = new JsonObject { ["@id"] = "urn:test:authored-unit" };
             measurement["qudt:hasQuantityKind"] = "urn:test:authored-kind";
-            using WotDocument authored = WotDocument.Parse(
+            using var authored = WotDocument.Parse(
                 System.Text.Encoding.UTF8.GetBytes(root.ToJsonString()));
             UANodeSet source = WotNodeSetConverter.ToNodeSet(authored);
 
@@ -733,7 +733,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 : string.Empty;
             WotConversionResult<UANodeSet> result = Convert(
                 "\"properties\":{\"speed\":{\"type\":\"number\"," +
-                "\"uav:euRange\":{\"minimum\":10,\"maximum\":0}" + instrumentRange + "}}");
+                "\"uav:euRange\":{\"minimum\":10,\"maximum\":0}" +
+                instrumentRange +
+                "}}");
 
             Assert.That(result.Diagnostics.Any(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.InvalidRangeValue &&

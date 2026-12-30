@@ -86,7 +86,7 @@ namespace Opc.Ua.IA.Client
             {
                 throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid);
             }
-            NodeId type = ExpandedNodeId.ToNodeId(types[0][0].NodeId, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(types[0][0].NodeId, Session.NamespaceUris);
             ArrayOf<(ExpandedNodeId Type, IaTargetCategory Category)> candidates =
             [
                 (ObjectTypeIds.ReusableDeviceCalibrationTargetCategoryType, IaTargetCategory.ReusableDevice),
@@ -96,7 +96,7 @@ namespace Opc.Ua.IA.Client
             ];
             for (int i = 0; i < candidates.Count; i++)
             {
-                NodeId expected = ExpandedNodeId.ToNodeId(candidates[i].Type, Session.NamespaceUris);
+                var expected = ExpandedNodeId.ToNodeId(candidates[i].Type, Session.NamespaceUris);
                 if (!expected.IsNull &&
                     await Session.NodeCache.IsTypeOfAsync(type, expected, cancellationToken).ConfigureAwait(false))
                 {
@@ -133,7 +133,7 @@ namespace Opc.Ua.IA.Client
             for (int i = 0; i < children.Count; i++)
             {
                 ReferenceDescription child = children[i];
-                NodeId node = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(child.NodeId, Session.NamespaceUris);
                 if (node.IsNull)
                 {
                     throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);

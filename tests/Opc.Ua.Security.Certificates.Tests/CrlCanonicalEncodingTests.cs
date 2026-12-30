@@ -190,7 +190,7 @@ namespace Opc.Ua.Security.Certificates.Tests
             decoded.DecodeCrl(input);
             AssertRichFields(decoded, issuer, new HashAlgorithmName(hashName));
 
-            CrlBuilder builder = CrlBuilder.Create(decoded);
+            var builder = CrlBuilder.Create(decoded);
             Assert.That(builder.HashAlgorithmName, Is.EqualTo(new HashAlgorithmName(hashName)));
             byte[] canonical = builder.Encode(algorithmIdentifier);
             var roundTripped = new X509CRL();

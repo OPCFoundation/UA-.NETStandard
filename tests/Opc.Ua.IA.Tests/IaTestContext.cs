@@ -19,8 +19,8 @@ namespace Opc.Ua.IA.Tests
         public IaTestContext()
         {
             var namespaces = new NamespaceTable();
-            var telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messages = ServiceMessageContext.Create(telemetry);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var messages = ServiceMessageContext.Create(telemetry);
             InstanceNamespace = namespaces.GetIndexOrAppend("urn:tests:ia:instances");
             namespaces.GetIndexOrAppend(Opc.Ua.Di.Namespaces.OpcUaDi);
             namespaces.GetIndexOrAppend(Namespaces.IA);

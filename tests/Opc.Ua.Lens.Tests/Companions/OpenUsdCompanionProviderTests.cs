@@ -427,7 +427,7 @@ public sealed class OpenUsdCompanionProviderTests
         var session = new CellProviderTestSession(ModelUri);
         var folder = new NodeId("assets", session.NamespaceIndex);
         session.Children[(s_stage, "Assets")] = folder;
-        ByteString continuation = ByteString.From([1, 2, 3]);
+        var continuation = ByteString.From([1, 2, 3]);
         session.Session.Setup(item => item.BrowseAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ViewDescription>(), It.IsAny<uint>(),
                 It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))
@@ -591,6 +591,7 @@ public sealed class OpenUsdCompanionProviderTests
     private static readonly NodeId s_asset = new("asset", 2);
     private static readonly NodeId s_source = new("temperature", 2);
     private static readonly ByteString s_content = new(Encoding.UTF8.GetBytes("#usda 1.0\n\ndef Xform \"World\" {}\n"));
+
     private static readonly CompanionTarget s_target =
         new("openusd", s_representation, "Robot", "OpenUsdRepresentation");
 }

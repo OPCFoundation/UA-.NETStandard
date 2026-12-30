@@ -2787,7 +2787,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 .ConfigureAwait(false)).Resource!;
             ByteString digest = WotContentDigest.Compute("graph-input"u8);
             const string versionXid = "/groups/thingdescriptions/resources/pinned/versions/1";
-            ExpandedNodeId versionNodeId = ExpandedNodeId.Parse("nsu=urn:registry;s=version");
+            var versionNodeId = ExpandedNodeId.Parse("nsu=urn:registry;s=version");
             var committed = new WotDependencySnapshot(
                 resource.DefaultVersionId!, 1, "committed", DateTime.UtcNow, true, digest,
                 [new WotDependency(resource.Xid, "urn:dependency", resource.Xid, "tm:extends", true)],

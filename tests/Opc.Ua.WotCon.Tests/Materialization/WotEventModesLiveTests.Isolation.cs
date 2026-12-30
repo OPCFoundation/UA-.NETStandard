@@ -88,7 +88,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString firstId = ByteString.From(new byte[] { 0xD3, 0xE0, 0x01, 0x01 });
+                var firstId = ByteString.From(new byte[] { 0xD3, 0xE0, 0x01, 0x01 });
                 await first.ReportAsync(firstId, ct).ConfigureAwait(false);
                 ArrayOf<Variant> accepted = await events.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(accepted[0].TryGetValue(out ByteString acceptedId), Is.True);
@@ -120,7 +120,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     "Different authenticated authorities must not publish one aliased semantic source NodeId.");
                 if (requireSourceContinuity)
                 {
-                    ByteString nextId = ByteString.From(new byte[] { 0xD3, 0xE0, 0x01, 0x02 });
+                    var nextId = ByteString.From(new byte[] { 0xD3, 0xE0, 0x01, 0x02 });
                     await first.ReportAsync(nextId, ct).ConfigureAwait(false);
                     using var delivery = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     delivery.CancelAfter(TimeSpan.FromSeconds(5));
@@ -180,7 +180,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xE1, 0x01, 0x01 });
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xE1, 0x01, 0x01 });
                 await source.ReportAsync(sourceId, ct).ConfigureAwait(false);
                 ArrayOf<Variant> fields = await events.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(fields[0].TryGetValue(out ByteString observedId), Is.True);
@@ -254,7 +254,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeConditionEvents events = await NativeConditionEvents.OpenAsync(
                     destination.Session, ct).ConfigureAwait(false);
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xB3, 0x01, 0x01 });
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xB3, 0x01, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", true, true, sourceId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> fields = await events.ReadAsync(ct).ConfigureAwait(false);
@@ -332,7 +332,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId action = ExpandedNodeId.Parse(
                     "nsu=" + LocalNamespace + ";s=Ack", destination.Session.NamespaceUris);
                 retained = await NativeConditionEvents.OpenAsync(destination.Session, ct, owner).ConfigureAwait(false);
-                ByteString firstSourceId = ByteString.From(new byte[] { 0xD3, 0xF0, 0x01, 0x01 });
+                var firstSourceId = ByteString.From(new byte[] { 0xD3, 0xF0, 0x01, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", true, true, firstSourceId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> oldFields = await retained.ReadAsync(ct).ConfigureAwait(false);
@@ -381,7 +381,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
                 await using NativeConditionEvents current = await NativeConditionEvents.OpenAsync(
                     destination.Session, ct, owner).ConfigureAwait(false);
-                ByteString currentSourceId = ByteString.From(new byte[] { 0xD3, 0xF0, 0x01, 0x02 });
+                var currentSourceId = ByteString.From(new byte[] { 0xD3, 0xF0, 0x01, 0x02 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", false, true, currentSourceId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> currentFields = await current.ReadAsync(ct).ConfigureAwait(false);

@@ -45,7 +45,7 @@ namespace Opc.Ua.Mcp.Tools
             var local = new List<ReferenceDescription>();
             foreach (ReferenceDescription reference in variables)
             {
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 if (reference.NodeId.ServerIndex == 0 && !node.IsNull && seen.Add(node))
                 {
                     local.Add(reference);
@@ -72,12 +72,12 @@ namespace Opc.Ua.Mcp.Tools
                     AttributeId = Attributes.Value
                 });
             }
-            ArrayOf<ReadValueId> request = reads.ToArrayOf();
+            var request = reads.ToArrayOf();
             ReadResponse response = await session.ReadAsync(
                 null, 0, TimestampsToReturn.Both, request, ct).ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, request);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, request);
-            JsonArray items = (JsonArray)page["items"]!;
+            var items = (JsonArray)page["items"]!;
             for (int index = 0; index < items.Count; index++)
             {
                 items[index]!["value"] = McpCompanionJson.DataValue(
@@ -109,7 +109,7 @@ namespace Opc.Ua.Mcp.Tools
                 registry, client.Session.NamespaceUris);
             EventFilter filter = V2.ISA95JobOrderStatusEventTypeRecord.EventFilters.Build(
                 client.Session.NamespaceUris, registry);
-            NodeId declaredType = ExpandedNodeId.ToNodeId(
+            var declaredType = ExpandedNodeId.ToNodeId(
                 V2.ObjectTypeIds.ISA95JobOrderStatusEventType, client.Session.NamespaceUris);
             await foreach (EventNotification notification in streaming.SubscribeEventsAsync(
                 notifier, filter, null, ct).ConfigureAwait(false))
@@ -176,7 +176,7 @@ namespace Opc.Ua.Mcp.Tools
             {
                 foreach ((ExpandedNodeId declared, Isa95CommonObjectKind kind) in s_commonKinds)
                 {
-                    NodeId node = ExpandedNodeId.ToNodeId(declared, session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(declared, session.NamespaceUris);
                     if (!node.IsNull &&
                         await session.NodeCache.IsTypeOfAsync(typeId, node, ct).ConfigureAwait(false))
                     {

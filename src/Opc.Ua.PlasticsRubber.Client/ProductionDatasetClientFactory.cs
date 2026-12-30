@@ -44,6 +44,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Registers the client factory while preserving existing application registrations.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProductionDatasetClient(this IServiceCollection services)
         {
             if (services == null)

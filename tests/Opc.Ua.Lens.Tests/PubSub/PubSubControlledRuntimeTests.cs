@@ -416,7 +416,7 @@ public sealed class PubSubControlledRuntimeTests
 
     private static string DescribeRoundTrip(PubSubWorkspaceSnapshot snapshot)
     {
-        var text = new StringBuilder()
+        StringBuilder text = new StringBuilder()
             .AppendLine(CultureInfo.InvariantCulture,
                 $"Phase={snapshot.Phase}; source={snapshot.SourceSamples}")
             .AppendLine(CultureInfo.InvariantCulture, $"Applied={snapshot.Observations.AcceptedDataSets}; " +

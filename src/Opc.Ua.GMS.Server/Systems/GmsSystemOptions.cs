@@ -55,9 +55,12 @@ namespace Opc.Ua.GMS.Server
                 ((Features & GmsFeatures.ToolMonitoring) != 0 && (Features & GmsFeatures.Sensors) == 0) ||
                 ((Features & GmsFeatures.SensorWarnings) != 0 && (Features & GmsFeatures.AdditionalSensors) == 0) ||
                 ((Features & GmsFeatures.DynamicProduction) != 0 && (Features & GmsFeatures.Production) == 0) ||
-                MaximumSensors is < 1 or > 4096 || MaximumEquipment is < 1 or > 4096 ||
-                MaximumCalibrationHistory is < 1 or > 1024 || MaximumSensorWarnings is < 1 or > 1024 ||
-                MaximumArrayLength is < 1 or > 4096 || MaximumTextLength is < 1 or > 65536)
+                MaximumSensors is < 1 or > 4096 ||
+                MaximumEquipment is < 1 or > 4096 ||
+                MaximumCalibrationHistory is < 1 or > 1024 ||
+                MaximumSensorWarnings is < 1 or > 1024 ||
+                MaximumArrayLength is < 1 or > 4096 ||
+                MaximumTextLength is < 1 or > 65536)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "GMS capabilities require compatible feature selections and finite positive bounds.");

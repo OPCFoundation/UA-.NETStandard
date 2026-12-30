@@ -42,12 +42,15 @@ namespace Opc.Ua.PubSub.Groups
         private readonly Dictionary<ushort, WriterRuntimeState> m_writerState;
         private readonly Dictionary<ushort, EventDataSetWriter> m_eventWriters;
         private readonly Lock m_gate = new();
-        // Serializes PublishOnceAsync so that a NetworkMessage's SequenceNumber
-        // (assigned in BuildNetworkMessage) and the SequenceNumbers reserved for
-        // the chunk NetworkMessages it is split into during the send form one
-        // consecutive block a receiver's replay detection accepts (Part 14
-        // §7.2.3). Without it, a concurrent publish could consume numbers in
-        // between the two reservations.
+
+        /// <summary>
+        /// Serializes PublishOnceAsync so that a NetworkMessage's SequenceNumber
+        /// (assigned in BuildNetworkMessage) and the SequenceNumbers reserved for
+        /// the chunk NetworkMessages it is split into during the send form one
+        /// consecutive block a receiver's replay detection accepts (Part 14
+        /// §7.2.3). Without it, a concurrent publish could consume numbers in
+        /// between the two reservations.
+        /// </summary>
         private readonly SemaphoreSlim m_publishLock = new(1, 1);
         private IPubSubActivationCoordinator m_activationCoordinator = AlwaysActiveCoordinator.Instance;
         private IPubSubActivationFenceProvider? m_activationFences;
@@ -73,6 +76,12 @@ namespace Opc.Ua.PubSub.Groups
         /// <param name="timeProvider">Clock.</param>
         /// <param name="activationCoordinator">Optional high-availability activation coordinator.</param>
         /// <param name="componentId">Deterministic redundancy component id.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configuration"/> is <see langword="null"/>;
+        /// <paramref name="scheduler"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>.
+        /// </exception>
         public WriterGroup(
             WriterGroupDataType configuration,
             ArrayOf<DataSetWriter> writers,
@@ -1094,5 +1103,4 @@ namespace Opc.Ua.PubSub.Groups
             Message = "Sampling failed for writer {Writer}.")]
         public static partial void SamplingFailed(this ILogger logger, Exception exception, string? writer);
     }
-
 }

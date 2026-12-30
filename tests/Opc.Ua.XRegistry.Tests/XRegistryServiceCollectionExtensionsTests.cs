@@ -101,7 +101,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .AddXRegistryServer()
                 .BuildServiceProvider();
 
-            var options = provider.GetRequiredService<XRegistryServerOptions>();
+            XRegistryServerOptions options = provider.GetRequiredService<XRegistryServerOptions>();
             Assert.Multiple(() =>
             {
                 Assert.That(provider.GetRequiredService<IXRegistryResourceStore>(),
@@ -123,7 +123,7 @@ namespace Opc.Ua.XRegistry.Tests
                 })
                 .BuildServiceProvider();
 
-            var options = provider.GetRequiredService<XRegistryServerOptions>();
+            XRegistryServerOptions options = provider.GetRequiredService<XRegistryServerOptions>();
             Assert.Multiple(() =>
             {
                 Assert.That(options.RequireEncryptionForReads, Is.True);
@@ -152,7 +152,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .AddXRegistryServer()
                 .BuildServiceProvider();
 
-            var options = provider.GetRequiredService<XRegistryServerOptions>();
+            XRegistryServerOptions options = provider.GetRequiredService<XRegistryServerOptions>();
             Assert.That(options.ContentIdProvider,
                 Is.InstanceOf<XRegistryServerTestHarness.FakeContentIdProvider>());
         }
@@ -164,10 +164,10 @@ namespace Opc.Ua.XRegistry.Tests
                 .AddXRegistryServer()
                 .BuildServiceProvider();
 
-            var firstOptions = provider.GetRequiredService<XRegistryServerOptions>();
-            var secondOptions = provider.GetRequiredService<XRegistryServerOptions>();
-            var firstStore = provider.GetRequiredService<IXRegistryResourceStore>();
-            var secondStore = provider.GetRequiredService<IXRegistryResourceStore>();
+            XRegistryServerOptions firstOptions = provider.GetRequiredService<XRegistryServerOptions>();
+            XRegistryServerOptions secondOptions = provider.GetRequiredService<XRegistryServerOptions>();
+            IXRegistryResourceStore firstStore = provider.GetRequiredService<IXRegistryResourceStore>();
+            IXRegistryResourceStore secondStore = provider.GetRequiredService<IXRegistryResourceStore>();
 
             Assert.Multiple(() =>
             {

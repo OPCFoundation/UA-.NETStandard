@@ -182,9 +182,10 @@ namespace Opc.Ua.ECM.Server
             Func<ISystemContext, CancellationToken, ValueTask<bool>>? authorize,
             CancellationToken cancellationToken)
         {
-            NodeState owner = parent ?? FindPredefinedNode(NodeId.Create(
-                Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
-                throw new InvalidOperationException("The DI DeviceSet is not available.");
+            NodeState owner = parent ??
+                FindPredefinedNode(NodeId.Create(
+                    Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
+                    throw new InvalidOperationException("The DI DeviceSet is not available.");
             await m_creation.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -239,9 +240,10 @@ namespace Opc.Ua.ECM.Server
             Func<ISystemContext, CancellationToken, ValueTask<bool>>? authorize,
             CancellationToken cancellationToken)
         {
-            NodeState owner = parent ?? FindPredefinedNode(NodeId.Create(
-                Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
-                throw new InvalidOperationException("The DI DeviceSet is not available.");
+            NodeState owner = parent ??
+                FindPredefinedNode(NodeId.Create(
+                    Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
+                    throw new InvalidOperationException("The DI DeviceSet is not available.");
             await m_creation.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -286,9 +288,10 @@ namespace Opc.Ua.ECM.Server
             Func<ISystemContext, CancellationToken, ValueTask<bool>>? authorize,
             CancellationToken cancellationToken)
         {
-            NodeState owner = parent ?? FindPredefinedNode(NodeId.Create(
-                Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
-                throw new InvalidOperationException("The DI DeviceSet is not available.");
+            NodeState owner = parent ??
+                FindPredefinedNode(NodeId.Create(
+                    Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, SystemContext.NamespaceUris)) ??
+                    throw new InvalidOperationException("The DI DeviceSet is not available.");
             await m_creation.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
@@ -333,7 +336,7 @@ namespace Opc.Ua.ECM.Server
             ArrayOf<EnumValueType> enumValues,
             CancellationToken cancellationToken)
         {
-            NodeId folderId = NodeId.Create(
+            var folderId = NodeId.Create(
                 Objects.AccuracyDomains, Namespaces.ECM, SystemContext.NamespaceUris);
             NodeState owner = FindPredefinedNode(folderId) ??
                 throw new InvalidOperationException("The ECM AccuracyDomains folder is not available.");

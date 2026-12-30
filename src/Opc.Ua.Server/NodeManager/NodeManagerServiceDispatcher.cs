@@ -136,6 +136,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The operation receiving the view.</param>
         /// <returns>The scope releasing borrowed service ownership.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         internal RequestExecutionState.RoutingScope CaptureRouting(OperationContext context)
         {
             if (context is null)
@@ -1077,7 +1080,6 @@ namespace Opc.Ua.Server
                 : new AggregateException("Browse and continuation cleanup failed.", cleanupFailures);
         }
 
-
         /// <summary>
         /// Prepares a cache per NodeManager and unique NodeId that holds the attributes needed to validate AccessRestrictions and RolePermissions.
         /// This cache is then used in subsequent calls to avoid triggering unnecessary, time-consuming callbacks.
@@ -1188,7 +1190,9 @@ namespace Opc.Ua.Server
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
                         // the ReferenceType can be deleted between the Browse and the BrowseNext.
-                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
+                        if (ServiceResult.IsGood(error) &&
+                            !releaseContinuationPoints &&
+                            cp is not null &&
                             !IsValidReferenceType(cp.ReferenceTypeId))
                         {
                             error = StatusCodes.BadReferenceTypeIdInvalid;
@@ -2004,7 +2008,7 @@ namespace Opc.Ua.Server
                                 if ((inlineCosts == null || inlineCosts[i] == 0) &&
                                     partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
                                     (nodes[i] ?? handles[i]?.Node) is BaseVariableState
-                                        { OmitValueOnResponseOverflow: true } &&
+                                    { OmitValueOnResponseOverflow: true } &&
                                     ServiceResult.IsGoodOrUncertain(errors[i]) &&
                                     StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
                                 {

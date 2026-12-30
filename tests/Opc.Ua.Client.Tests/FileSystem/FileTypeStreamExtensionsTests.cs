@@ -910,6 +910,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();
@@ -945,10 +946,25 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 return count;
             }
 
-            public override void Flush() => throw new NotSupportedException();
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush()
+            {
+                throw new NotSupportedException();
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
 
             protected override void Dispose(bool disposing)
             {
@@ -985,10 +1001,12 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         private const uint kHandle = 23;
+
         private static readonly StatusCode[] s_badCloseStatuses =
         [
             StatusCodes.BadMethodInvalid, StatusCodes.BadUserAccessDenied
         ];
+
         private FileTypeClient m_file = null!;
         private Mock<ISessionClient> m_session = null!;
         private RecordingLogger m_logger = null!;

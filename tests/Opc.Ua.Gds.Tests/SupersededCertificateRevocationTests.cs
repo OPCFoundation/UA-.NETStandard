@@ -281,7 +281,7 @@ namespace Opc.Ua.Gds.Tests
             // A certificate with the application's URI and the GDS CA's
             // subject as issuer, signed by another key, in the GDS
             // application certificate store.
-            using Certificate issued = Certificate.FromRawData(issuedCertificate);
+            using var issued = Certificate.FromRawData(issuedCertificate);
             using Certificate otherCa = CertificateBuilder.Create(issued.Issuer).SetCAConstraint().CreateForRSA();
             using Certificate forged = DefaultCertificateFactory.Instance
                 .CreateApplicationCertificate(record.ApplicationUri!, "Forged", "CN=Forged,O=OPC Foundation", ["localhost"])

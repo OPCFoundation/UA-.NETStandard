@@ -36,7 +36,8 @@ namespace Opc.Ua.GMS.Server
                     "inherited production statistics and defined GMS jobs/parts remain supported."]
                 : [];
             GmsSystemSnapshot? snapshot = Observation;
-            if (m_disposed || snapshot == null ||
+            if (m_disposed ||
+                snapshot == null ||
                 !ReferenceEquals(m_context.Manager.FindPredefinedNode(runtime.NodeId), runtime.State))
             {
                 return new GmsSystemCapabilities(runtime.NodeId, [], [], limitations);
@@ -95,7 +96,8 @@ namespace Opc.Ua.GMS.Server
             var profiles = new List<string>();
             bool basic = inheritedUnits.Contains("MachineTool Monitor Items Min") &&
                 inheritedUnits.Contains("MachineTool MachineToolType Mandatory Nodes") &&
-                inheritedUnits.Contains("MachineTool Production Basic") && results.PublishedResults > 0 &&
+                inheritedUnits.Contains("MachineTool Production Basic") &&
+                results.PublishedResults > 0 &&
                 HasSecureEndpoint(SecurityPolicies.Basic256Sha256, false);
             Profile("Basic", basic);
             Profile("BasicSecure", basic && HasSecureEndpoint(SecurityPolicies.Aes128_Sha256_RsaOaep, true));
@@ -145,7 +147,8 @@ namespace Opc.Ua.GMS.Server
             foreach (EndpointDescription endpoint in registry.ServerEndpoints)
             {
                 if (endpoint.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
-                    endpoint.SecurityPolicyUri != policy || endpoint.ServerCertificate.IsEmpty)
+                    endpoint.SecurityPolicyUri != policy ||
+                    endpoint.ServerCertificate.IsEmpty)
                 {
                     continue;
                 }

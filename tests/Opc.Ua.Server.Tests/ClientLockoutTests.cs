@@ -8,8 +8,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
-using Opc.Ua.Server.Tests.Diagnostics;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.Tests.Diagnostics;
 using Quickstarts.ReferenceServer;
 
 namespace Opc.Ua.Server.Tests
@@ -368,7 +368,7 @@ namespace Opc.Ua.Server.Tests
                 item => item.TokenType == UserTokenType.UserName)
                 ?? throw new AssertionException("The endpoint must advertise a Username token policy.");
             policy.SecurityPolicyUri = SecurityPolicies.None;
-            IPAddress peer = IPAddress.Parse("192.0.2.1");
+            var peer = IPAddress.Parse("192.0.2.1");
             SecureChannelContext first = CreateSecureChannelContext(sessionName, endpoint, peer);
             SecureChannelContext second = CreateSecureChannelContext(sessionName + "2", endpoint, peer);
             var firstHeader = new RequestHeader
@@ -862,8 +862,12 @@ namespace Opc.Ua.Server.Tests
             : SessionManager(server, configuration, new FakeTimeProvider(DateTimeOffset.UtcNow))
         {
             public bool PauseAuthentication { get; set; }
+
+
             public TaskCompletionSource<bool> AuthenticationPaused { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+
             public TaskCompletionSource<bool> ResumeAuthentication { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

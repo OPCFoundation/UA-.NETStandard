@@ -40,7 +40,8 @@ namespace Opc.Ua.Machinery.Server.Results
         {
             lock (m_sessionLifecycleLock)
             {
-                if (!Volatile.Read(ref m_disposed) && m_sessions == null &&
+                if (!Volatile.Read(ref m_disposed) &&
+                    m_sessions == null &&
                     m_context is ServerSystemContext { Server.SessionManager: { } sessions })
                 {
                     m_sessions = sessions;

@@ -39,8 +39,8 @@ namespace Opc.Ua.Aot.Tests
             OpcUaServerNodeManagerRegistration registration = serverProvider
                 .GetServices<OpcUaServerNodeManagerRegistration>()
                 .Single();
-            NetworkModelNodeManagerFactory registeredFactory = registration.AsyncFactory
-                as NetworkModelNodeManagerFactory
+            NetworkModelNodeManagerFactory registeredFactory = registration.AsyncFactory as
+                NetworkModelNodeManagerFactory
                 ?? throw new InvalidOperationException("The network model registration has no async factory.");
             await Assert.That(registeredFactory.NamespacesUris[0])
                 .IsEqualTo(NetworkModelNodeManager.NamespaceUri);

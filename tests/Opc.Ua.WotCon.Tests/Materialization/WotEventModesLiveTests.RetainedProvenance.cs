@@ -61,7 +61,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 NodeId owner = ExpandedNodeId.Parse(
                     "nsu=" + LocalNamespace + ";s=Owner", destination.Session.NamespaceUris);
                 retained = await NativeConditionEvents.OpenAsync(destination.Session, ct, owner).ConfigureAwait(false);
-                ByteString originalId = ByteString.From(new byte[] { 0xD3, 0xF1, 0x01, 0x01 });
+                var originalId = ByteString.From(new byte[] { 0xD3, 0xF1, 0x01, 0x01 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", true, true, originalId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> fields = await retained.ReadAsync(ct).ConfigureAwait(false);
@@ -120,7 +120,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(currentDescriptor, Is.Not.EqualTo(descriptor));
                 var currentClient = new WoTEventBindingTypeClient(
                     destination.Session, currentDescriptor, NUnitTelemetryContext.Create());
-                ByteString currentSourceId = ByteString.From(new byte[] { 0xD3, 0xF1, 0x01, 0x02 });
+                var currentSourceId = ByteString.From(new byte[] { 0xD3, 0xF1, 0x01, 0x02 });
                 await ReportConditionAsync(source, "ConditionA", "PumpA", false, true, currentSourceId, ct)
                     .ConfigureAwait(false);
                 ArrayOf<Variant> currentFields = await current.ReadAsync(ct).ConfigureAwait(false);

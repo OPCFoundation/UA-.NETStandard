@@ -130,7 +130,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 {
                     // disposed before it was read
                 }
-                await dispose.ConfigureAwait(false);
+                finally
+                {
+                    await dispose.ConfigureAwait(false);
+                }
             }
         }
 #endif
@@ -156,11 +159,14 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
 
         private static string Describe(X509Chain chain)
         {
-            return string.Join(",", chain.ChainStatus.Select(s => s.Status)) + " | " + string.Join(
-                " <- ",
-                chain.ChainElements.Cast<X509ChainElement>().Select(e =>
-                    e.Certificate.Thumbprint + ":" +
-                    string.Join(",", e.ChainElementStatus.Select(s => s.Status))));
+            return string.Join(",", chain.ChainStatus.Select(s => s.Status)) +
+                " | " +
+                string.Join(
+                    " <- ",
+                    chain.ChainElements.Cast<X509ChainElement>().Select(e =>
+                        e.Certificate.Thumbprint +
+                    ":" +
+                        string.Join(",", e.ChainElementStatus.Select(s => s.Status))));
         }
 
         /// <summary>

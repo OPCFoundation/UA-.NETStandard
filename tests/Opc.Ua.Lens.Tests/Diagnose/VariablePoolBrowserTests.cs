@@ -18,8 +18,8 @@ public sealed class VariablePoolBrowserTests
     [Test]
     public async Task PageTwoVariableAndFolderDescendantsMatchSinglePagePool()
     {
-        var paged = Tree(true);
-        var single = Tree(false);
+        IndustrialCompanionTestSession paged = Tree(true);
+        IndustrialCompanionTestSession single = Tree(false);
         var browser = new VariablePoolBrowser(paged.Telemetry);
         VariablePoolDiscovery first = await browser.BrowseAsync(
             paged.Session.Object, s_root, CancellationToken.None).ConfigureAwait(false);
@@ -36,7 +36,7 @@ public sealed class VariablePoolBrowserTests
     [TestCase(true)]
     public async Task FailedOrCancelledBrowseNextReleasesCursor(bool cancel)
     {
-        var session = Tree(true);
+        IndustrialCompanionTestSession session = Tree(true);
         using var cancellation = new CancellationTokenSource();
         bool independentCleanup = false;
         session.NextHandler = (release, _, token) =>
@@ -74,7 +74,7 @@ public sealed class VariablePoolBrowserTests
     [Test]
     public async Task NodeBudgetReportsPartialPoolAndReleasesCursor()
     {
-        var session = Tree(true);
+        IndustrialCompanionTestSession session = Tree(true);
         session.NextHandler = (_, _, _) => new BrowseNextResponse
         {
             ResponseHeader = new ResponseHeader(),
@@ -91,7 +91,7 @@ public sealed class VariablePoolBrowserTests
     [Test]
     public async Task DepthBudgetReportsIncompleteDiscovery()
     {
-        var session = Tree(false);
+        IndustrialCompanionTestSession session = Tree(false);
         var browser = new VariablePoolBrowser(session.Telemetry, maxDepth: 1);
         VariablePoolDiscovery result = await browser.BrowseAsync(
             session.Session.Object, s_root, CancellationToken.None).ConfigureAwait(false);
@@ -132,12 +132,15 @@ public sealed class VariablePoolBrowserTests
         return session;
     }
 
-    private static ReferenceDescription Reference(NodeId nodeId, NodeClass nodeClass = NodeClass.Variable) => new()
+    private static ReferenceDescription Reference(NodeId nodeId, NodeClass nodeClass = NodeClass.Variable)
     {
-        NodeId = nodeId,
-        NodeClass = nodeClass,
-        DisplayName = new LocalizedText(nodeId.ToString())
-    };
+        return new()
+        {
+            NodeId = nodeId,
+            NodeClass = nodeClass,
+            DisplayName = new LocalizedText(nodeId.ToString())
+        };
+    }
 
     private static readonly NodeId s_root = new("root", 2);
     private static readonly NodeId s_first = new("first", 2);

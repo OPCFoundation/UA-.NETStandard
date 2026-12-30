@@ -166,7 +166,6 @@ namespace Opc.Ua.ISA95.Tests
                     Is.True,
                     $"Transition i={transitionId} must have cause i={methodId}.");
             }
-
         }
 
         [Test]
@@ -175,7 +174,7 @@ namespace Opc.Ua.ISA95.Tests
             XDocument document = LoadXml("Opc.Ua.ISA95.JobControl.V2.NodeSet2.xml");
             XElement root = document.Root!;
             XNamespace ns = root.Name.Namespace;
-            Dictionary<string, XElement> nodes = root.Elements()
+            var nodes = root.Elements()
                 .Where(e => e.Attribute("NodeId") != null)
                 .ToDictionary(e => e.Attribute("NodeId")!.Value, StringComparer.Ordinal);
             (Isa95V2Machine Machine, string Name)[] machines =
@@ -186,7 +185,7 @@ namespace Opc.Ua.ISA95.Tests
                 (Isa95V2Machine.Ended, "ISA95EndedStateMachineType")
             ];
             var expected = new List<Isa95V2Transition>();
-            var propertiesByParent = nodes.Values.Where(e => e.Name == ns + "UAVariable")
+            ILookup<string?, XElement> propertiesByParent = nodes.Values.Where(e => e.Name == ns + "UAVariable")
                 .ToLookup(e => (string?)e.Attribute("ParentNodeId"), StringComparer.Ordinal);
             foreach ((Isa95V2Machine machine, string name) in machines)
             {

@@ -184,9 +184,12 @@ namespace NodeSetImportModel
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n" +
                 "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">\r\n" +
                 "  <NamespaceUris>\r\n" +
-                "    <Uri>" + NamespaceUri + "</Uri>\r\n" +
+                "    <Uri>" +
+                NamespaceUri +
+                "</Uri>\r\n" +
                 "  </NamespaceUris>\r\n" +
-                nodes + "\r\n" +
+                nodes +
+                "\r\n" +
                 "</UANodeSet>";
             using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
             return UANodeSet.Read(stream)!;

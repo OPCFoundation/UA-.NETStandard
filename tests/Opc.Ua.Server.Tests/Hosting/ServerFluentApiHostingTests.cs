@@ -1283,7 +1283,6 @@ namespace Opc.Ua.Server.Tests.Hosting
                 NodeManagerStarted = false;
             }
 
-
             protected override void OnNodeManagerStarted(IServerInternal server)
             {
                 BoundUserManagement = server.UserManagement;

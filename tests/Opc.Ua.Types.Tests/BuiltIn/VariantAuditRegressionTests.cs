@@ -187,7 +187,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 Assert.That(new Variant(0u), Is.Not.EqualTo(nullVariant));
 
                 Assert.That(
-                    new HashSet<Variant> { nullVariant, new Variant(0), new Variant(false) },
+                    new HashSet<Variant> { nullVariant, new(0), new(false) },
                     Has.Count.EqualTo(3));
 
                 // A typed variant whose reference payload is absent still equals
@@ -228,7 +228,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 }
 
                 Assert.That(
-                    new SortedSet<Variant> { nullVariant, new Variant(0), new Variant(false) },
+                    new SortedSet<Variant> { nullVariant, new(0), new(false) },
                     Has.Count.EqualTo(3));
 
                 // and the order agrees with Equals where Equals says equal.
@@ -268,7 +268,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             // Expand() routed Enumeration arrays through GetVariantArray, which
             // cannot read them, and returned a null array.
-            var values = new[] { new EnumValue(1), new EnumValue(2) }.ToArrayOf();
+            ArrayOf<EnumValue> values = new[] { new EnumValue(1), new EnumValue(2) }.ToArrayOf();
             var variant = new Variant(values);
 
             ArrayOf<Variant> expanded = variant.Expand();
@@ -285,7 +285,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         [Test]
         public void ConvertToEnumerationArrayProducesValues()
         {
-            var values = new[] { new EnumValue(7), new EnumValue(8) }.ToArrayOf();
+            ArrayOf<EnumValue> values = new[] { new EnumValue(7), new EnumValue(8) }.ToArrayOf();
             var variant = new Variant(values);
 
             Variant converted = variant.ConvertTo(BuiltInType.Int32);
@@ -322,10 +322,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 
             Assert.Throws<ArgumentException>(() => _ = ToIntMatrix(source));
 
-            static MatrixOf<int> ToIntMatrix(Array array)
-            {
-                return MatrixOf<int>.CreateFromArray(array);
-            }
+            static MatrixOf<int> ToIntMatrix(Array array) => MatrixOf<int>.CreateFromArray(array);
         }
 
         [Test]
@@ -333,7 +330,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             var value = new Variant(new EnumValue(3));
 
-            TypeInfo result = TypeInfo.IsInstanceOfDataType(
+            var result = TypeInfo.IsInstanceOfDataType(
                 value,
                 new NodeId(DataTypes.Enumeration),
                 ValueRanks.Scalar,
@@ -601,8 +598,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 }
 
                 // A null byte string also equals the empty one.
-                Variant empty = Variant.From(ByteString.Empty);
-                Variant nullBytes = Variant.From(default(ByteString));
+                var empty = Variant.From(ByteString.Empty);
+                var nullBytes = Variant.From(default(ByteString));
                 Assert.That(IsEqual(empty, nullBytes), Is.True);
                 Assert.That(empty.GetHashCode(), Is.EqualTo(nullBytes.GetHashCode()));
             });
@@ -627,8 +624,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             {
                 foreach (TypeInfo type in types)
                 {
-                    Variant a = Variant.CreateDefault(type);
-                    Variant b = Variant.CreateDefault(type);
+                    var a = Variant.CreateDefault(type);
+                    var b = Variant.CreateDefault(type);
                     Assert.That(IsEqual(a, a), Is.True, type.ToString());
                     Assert.That(IsEqual(a, b), Is.True, type.ToString());
                     Assert.That(a.GetHashCode(), Is.EqualTo(b.GetHashCode()), type.ToString());
@@ -636,7 +633,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 }
 
                 // the boxed null ArrayOf spelling equals the payload-less one
-                Variant nullInt32s = Variant.CreateDefault(TypeInfo.Arrays.Int32);
+                var nullInt32s = Variant.CreateDefault(TypeInfo.Arrays.Int32);
                 Assert.That(IsEqual(Variant.From(ArrayOf<int>.Null), nullInt32s), Is.True);
 
                 // a typed null still differs from a value
@@ -644,8 +641,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
 
                 // Equality is transitive: typed nulls of unrelated types each
                 // equal Variant.Null, so they equal each other too.
-                Variant nullBooleans = Variant.CreateDefault(TypeInfo.Arrays.Boolean);
-                Variant nullStrings = Variant.CreateDefault(TypeInfo.Arrays.String);
+                var nullBooleans = Variant.CreateDefault(TypeInfo.Arrays.Boolean);
+                var nullStrings = Variant.CreateDefault(TypeInfo.Arrays.String);
                 Assert.That(IsEqual(nullBooleans, Variant.Null), Is.True);
                 Assert.That(IsEqual(nullStrings, Variant.Null), Is.True);
                 Assert.That(IsEqual(nullBooleans, nullStrings), Is.True);
@@ -749,7 +746,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void ByteStringCompareToEmptyArrayIsPositive()
         {
             // T2-6: a non empty byte string sorted before an empty array.
-            ByteString value = ByteString.From(1, 2, 3);
+            var value = ByteString.From(1, 2, 3);
 
             Assert.Multiple(() =>
             {
@@ -847,8 +844,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             // T2-10: equal variants hashed differently.
             ArrayOf<int> array = s_oneTwoThree.ToArrayOf();
             var matrix = new MatrixOf<int>(s_oneTwoThree, [3]);
-            Variant a = Variant.From(array);
-            Variant b = Variant.From(matrix);
+            var a = Variant.From(array);
+            var b = Variant.From(matrix);
 
             Assert.Multiple(() =>
             {
@@ -915,8 +912,8 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         public void ConstructRecognizesMultiDimensionalEncodeableAndEnumArrays()
         {
             // T2-12: the multi-dimensional branch tested the array type.
-            TypeInfo encodeables = TypeInfo.Construct(typeof(Argument[,]));
-            TypeInfo enums = TypeInfo.Construct(typeof(AuditTestEnum[,,]));
+            var encodeables = TypeInfo.Construct(typeof(Argument[,]));
+            var enums = TypeInfo.Construct(typeof(AuditTestEnum[,,]));
 
             Assert.Multiple(() =>
             {

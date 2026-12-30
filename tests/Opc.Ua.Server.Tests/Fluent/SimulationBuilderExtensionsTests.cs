@@ -97,6 +97,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 () => h.Builder.Simulation(TimeSpan.FromMilliseconds(25)))!;
             Assert.That(exception.StatusCode, Is.EqualTo((uint)StatusCodes.BadInvalidState));
         }
+
         [Test]
         public async Task OnTickFiresPeriodically()
         {

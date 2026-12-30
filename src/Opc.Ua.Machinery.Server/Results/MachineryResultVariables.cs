@@ -3,9 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Globalization;
 using Opc.Ua.Machinery.Result;
 using Opc.Ua.Machinery.Server.Builders;
 
@@ -43,7 +43,7 @@ namespace Opc.Ua.Machinery.Server.Results
                     results,
                     new QualifiedName(name, scope.BuildContext.InstanceNamespaceIndex),
                     createResult);
-                NodeId resultTypeId = NodeId.Create(
+                var resultTypeId = NodeId.Create(
                     Opc.Ua.Machinery.Result.VariableTypes.ResultType,
                     Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                     scope.Context.NamespaceUris);

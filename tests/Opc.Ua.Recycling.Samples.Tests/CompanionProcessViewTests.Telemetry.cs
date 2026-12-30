@@ -47,7 +47,7 @@ namespace Opc.Ua.Recycling.Samples.Tests
             Assert.That(pumps.Count, Is.EqualTo(2));
             foreach (ReferenceDescription pump in pumps.Span.ToArray())
             {
-                NodeId pumpId = ExpandedNodeId.ToNodeId(pump.NodeId, session.NamespaceUris);
+                var pumpId = ExpandedNodeId.ToNodeId(pump.NodeId, session.NamespaceUris);
                 NodeId operational = await ChildAsync(session, pumpId, "Operational", Di.Namespaces.OpcUaDi, ct)
                     .ConfigureAwait(false);
                 NodeId actuation = await ChildAsync(

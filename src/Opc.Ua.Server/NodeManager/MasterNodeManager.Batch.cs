@@ -152,6 +152,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="owner">The NodeManager that owns the image.</param>
         /// <returns>The read image, or null.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="owner"/> is <see langword="null"/>.
+        /// </exception>
         internal INodeManagerReadImage? GetReadImage(IAsyncNodeManager owner)
         {
             if (owner is null)
@@ -168,7 +171,9 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         NodeManagerCallbackPermit? IDynamicNodeManagerBatchHost.GetExplicitCallbackPermit(OperationContext? context)
-            => GetExplicitCallbackPermit(context);
+        {
+            return GetExplicitCallbackPermit(context);
+        }
 
         /// <inheritdoc/>
         void IDynamicNodeManagerBatchHost.ReleaseRetiringEventGeneration(NodeManagerGeneration generation)
@@ -469,6 +474,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The prepared batch and its atomic lifecycle bookkeeping.</param>
         /// <returns>Reference reconciliation owned independently of the publication reservation.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         ValueTask<PublishedReferenceChanges?> IDynamicNodeManagerBatchHost.CommitBatchAsync(
             NodeManagerPublicationPlan context)
         {
@@ -487,6 +495,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The prepared batch and its atomic bookkeeping.</param>
         /// <returns>The committed reference changes, when publication occurs.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> is <see langword="null"/>.
+        /// </exception>
         private async ValueTask<PublishedReferenceChanges?> CommitBatchCoreAsync(
             NodeManagerPublicationPlan context)
         {
@@ -953,7 +964,7 @@ namespace Opc.Ua.Server
                                     "Removing prepared external references requires an in-memory NodeState owner " +
                                     "or a retiring contributor.");
                             }
-                            NodeId targetId = ExpandedNodeId.ToNodeId(removal.TargetId, Server.NamespaceUris);
+                            var targetId = ExpandedNodeId.ToNodeId(removal.TargetId, Server.NamespaceUris);
                             if (!targetId.IsNull)
                             {
                                 if (!deferredRemovals.TryGetValue(

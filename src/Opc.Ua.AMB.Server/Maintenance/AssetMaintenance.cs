@@ -495,7 +495,7 @@ namespace Opc.Ua.AMB.Server.Maintenance
                 return existing;
             }
 
-            PropertyState<T> property = PropertyState<T>.With<TBuilder>(m_condition);
+            var property = PropertyState<T>.With<TBuilder>(m_condition);
             property.SymbolicName = name;
             property.BrowseName = browseName;
             property.DisplayName = new LocalizedText(name);

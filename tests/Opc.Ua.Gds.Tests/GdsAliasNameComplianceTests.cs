@@ -397,7 +397,7 @@ namespace Opc.Ua.Gds.Tests
             // RegisterApplication waits only a bounded time for the GDS to
             // read the new sources; wait here until every alias arrived.
             string[] expected = ExpectedOwnAliases().ToArray();
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
             while (true)
             {
                 string[] names = await AggregatedAliasNamesAsync().ConfigureAwait(false);

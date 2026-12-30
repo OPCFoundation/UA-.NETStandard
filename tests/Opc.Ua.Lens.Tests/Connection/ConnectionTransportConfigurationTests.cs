@@ -291,7 +291,9 @@ public sealed class ConnectionTransportConfigurationTests
     {
         ReverseConnectionProfile profile = Profile() with
         {
-            ListenerUrl = listener, EndpointUrl = endpoint, TlsConfigurationId = "listener-tls"
+            ListenerUrl = listener,
+            EndpointUrl = endpoint,
+            TlsConfigurationId = "listener-tls"
         };
 
         Assert.That(() => profile.Validate(), Throws.ArgumentException);

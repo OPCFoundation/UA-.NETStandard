@@ -121,6 +121,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Creates a workflow with a typed transport boundary for deterministic tests.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> is <see langword="null"/>.
+        /// </exception>
         internal PullDcaWorkflow(
             PullDcaOptions options,
             Func<PullDcaRegistrar, CancellationToken, ValueTask<IPullDcaConnection>> connectionFactory,
@@ -146,8 +149,10 @@ namespace Opc.Ua.Gds.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(options));
             }
-            if (options.FinishRetryDelay < TimeSpan.Zero || options.FinishRetryDelay > TimeSpan.FromMinutes(1) ||
-                options.OperationTimeout <= TimeSpan.Zero || options.OperationTimeout > TimeSpan.FromDays(1) ||
+            if (options.FinishRetryDelay < TimeSpan.Zero ||
+                options.FinishRetryDelay > TimeSpan.FromMinutes(1) ||
+                options.OperationTimeout <= TimeSpan.Zero ||
+                options.OperationTimeout > TimeSpan.FromDays(1) ||
                 options.MaximumTrustListSize <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(options));
@@ -181,7 +186,7 @@ namespace Opc.Ua.Gds.Client
         public async ValueTask<ArrayOf<PullDcaRegistrar>> DiscoverRegistrarsAsync(
             CancellationToken cancellationToken = default)
         {
-            using var timeout = CreateDeadline(cancellationToken);
+            using CancellationTokenSource timeout = CreateDeadline(cancellationToken);
             timeout.Token.ThrowIfCancellationRequested();
             ArrayOf<PullDcaRegistrar> registrars = m_discovery == null
                 ? m_registrars
@@ -211,6 +216,9 @@ namespace Opc.Ua.Gds.Client
         /// Runs the workflow with a host-owned operation for the installed DCA's manager request.
         /// Capture the operation for the intended deployment before starting admission or reading its journal.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="managerOperation"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The DCA must use a signing request because this operation requires a retained signing binding.
         /// Managed applications may still use new key-pair requests.
@@ -252,7 +260,7 @@ namespace Opc.Ua.Gds.Client
             }
             try
             {
-                using var timeout = CreateDeadline(cancellationToken);
+                using CancellationTokenSource timeout = CreateDeadline(cancellationToken);
                 Report(progress, PullDcaStage.Connecting);
                 IPullDcaConnection connection = await m_connectionFactory(registrar, timeout.Token)
                     .ConfigureAwait(false);
@@ -275,6 +283,9 @@ namespace Opc.Ua.Gds.Client
         /// Retrieves managers after a retained pull installation using its installed certificate and registrar.
         /// The caller verifies the retained receipt, private key, and applied trust before invoking this method.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ArrayOf<ManagerDescription>> ResumeInstalledAsync(
             PullDcaSigningBinding binding,
             ByteString installedCertificate,
@@ -303,7 +314,7 @@ namespace Opc.Ua.Gds.Client
             }
             try
             {
-                using var timeout = CreateDeadline(cancellationToken);
+                using CancellationTokenSource timeout = CreateDeadline(cancellationToken);
                 Report(progress, PullDcaStage.Connecting, binding.ApplicationId, binding.RequestId);
                 IPullDcaConnection connection = await m_connectionFactory(binding.Registrar, timeout.Token)
                     .ConfigureAwait(false);
@@ -341,6 +352,9 @@ namespace Opc.Ua.Gds.Client
         /// Completes the exact retained attempt after resolving its identifiers for the selected session.
         /// A reset or replacement request cannot be mistaken for this attempt.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public ValueTask<PullDcaCredentials> CompleteCertificateRequestAsync(
             PullDcaSigningBinding binding,
             IProgress<PullDcaProgress>? progress = null,
@@ -387,7 +401,7 @@ namespace Opc.Ua.Gds.Client
             }
             try
             {
-                using var timeout = CreateDeadline(cancellationToken);
+                using CancellationTokenSource timeout = CreateDeadline(cancellationToken);
                 CancellationToken ct = timeout.Token;
                 Report(progress, PullDcaStage.Connecting);
                 IPullDcaConnection connection = await m_connectionFactory(registrar, ct).ConfigureAwait(false);
@@ -408,9 +422,11 @@ namespace Opc.Ua.Gds.Client
                             : null
                     };
                 }
-                if (identity == null || identity.SelectedIdentity.IsEmpty ||
+                if (identity == null ||
+                    identity.SelectedIdentity.IsEmpty ||
                     !request.IdentityOffer.Identities.Contains(identity.SelectedIdentity) ||
-                    identity.ApplicationId.IsNull || identity.MatchingTicket == null)
+                    identity.ApplicationId.IsNull ||
+                    identity.MatchingTicket == null)
                 {
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
@@ -461,7 +477,7 @@ namespace Opc.Ua.Gds.Client
                             StatusCodes.BadNotSupported, "The connection cannot identify the installed pull attempt.");
                     }
                     PullDcaSigningBinding dispatchBinding = PullDcaConnection.SnapshotBinding(binding);
-                    ByteString dispatchCertificate = ByteString.From(dcaCredentials.Certificate.Span);
+                    var dispatchCertificate = ByteString.From(dcaCredentials.Certificate.Span);
                     managers = await managerOperation.ExecuteAsync(
                         PullDcaConnection.SnapshotBinding(dispatchBinding),
                         ByteString.From(dispatchCertificate.Span),
@@ -508,7 +524,7 @@ namespace Opc.Ua.Gds.Client
             }
             try
             {
-                using var timeout = CreateDeadline(cancellationToken);
+                using CancellationTokenSource timeout = CreateDeadline(cancellationToken);
                 Report(progress, PullDcaStage.Connecting, applicationId, requestId);
                 IPullDcaConnection connection = await m_connectionFactory(registrar, timeout.Token)
                     .ConfigureAwait(false);
@@ -791,7 +807,7 @@ namespace Opc.Ua.Gds.Client
                             }
                             certificate = ByteString.From(certificate.Span);
                             issuers = SnapshotBytes(issuers);
-                            ByteString retainedPrivateKeyPfx = ByteString.From(privateKeyPfx.Span);
+                            var retainedPrivateKeyPfx = ByteString.From(privateKeyPfx.Span);
                             try
                             {
                                 await m_newKeyPairRecoveryProvider!.RecordReceivedAsync(
@@ -851,7 +867,8 @@ namespace Opc.Ua.Gds.Client
             CancellationToken ct)
         {
             if (attempt.State != PullDcaNewKeyPairRecoveryState.Received ||
-                attempt.Certificate.IsEmpty || attempt.PrivateKeyPfx.IsEmpty)
+                attempt.Certificate.IsEmpty ||
+                attempt.PrivateKeyPfx.IsEmpty)
             {
                 PullDcaConnection.ClearPrivateKeyMaterial(attempt.PrivateKeyPfx);
                 throw new ServiceResultException(
@@ -862,9 +879,9 @@ namespace Opc.Ua.Gds.Client
                 PullDcaConnection.SnapshotRecoveryBinding(attempt.Binding);
             NodeId applicationId = binding.Scope.ApplicationId;
             PullDcaCertificateProfile profile = binding.Scope.Profile;
-            ByteString certificate = ByteString.From(attempt.Certificate.Span);
+            var certificate = ByteString.From(attempt.Certificate.Span);
             ArrayOf<ByteString> issuers = SnapshotBytes(attempt.IssuerCertificates);
-            ByteString privateKeyPfx = ByteString.From(attempt.PrivateKeyPfx.Span);
+            var privateKeyPfx = ByteString.From(attempt.PrivateKeyPfx.Span);
             try
             {
                 foreach (ByteString issuer in issuers)
@@ -915,8 +932,12 @@ namespace Opc.Ua.Gds.Client
             NodeId applicationId,
             PullDcaCertificateProfile profile)
         {
-            if (scope == null || scope.Registrar == null || scope.Registrar.EndpointUrl == null ||
-                registrar == null || registrar.EndpointUrl == null || scope.Profile == null ||
+            if (scope == null ||
+                scope.Registrar == null ||
+                scope.Registrar.EndpointUrl == null ||
+                registrar == null ||
+                registrar.EndpointUrl == null ||
+                scope.Profile == null ||
                 !scope.Registrar.EndpointUrl.Equals(registrar.EndpointUrl) ||
                 scope.Registrar.RegistrarId != registrar.RegistrarId ||
                 scope.Registrar.CertificateDirectoryId != registrar.CertificateDirectoryId ||
@@ -926,7 +947,8 @@ namespace Opc.Ua.Gds.Client
                 scope.ClientChannelCertificate.IsEmpty ||
                 scope.RegistrarChannelCertificate.IsEmpty ||
                 string.IsNullOrWhiteSpace(scope.RegistrarApplicationUri) ||
-                scope.NamespaceUris.IsNull || scope.NamespaceUris.Count == 0)
+                scope.NamespaceUris.IsNull ||
+                scope.NamespaceUris.Count == 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The key-pair recovery scope is incomplete or mismatched.");
@@ -939,7 +961,9 @@ namespace Opc.Ua.Gds.Client
         private static PullDcaNewKeyPairRecoveryAttempt SnapshotRecoveryAttempt(
             PullDcaNewKeyPairRecoveryAttempt attempt)
         {
-            if (attempt == null || attempt.Binding == null || attempt.Binding.Scope == null ||
+            if (attempt == null ||
+                attempt.Binding == null ||
+                attempt.Binding.Scope == null ||
                 attempt.Binding.AttemptId == Guid.Empty)
             {
                 throw new ServiceResultException(
@@ -952,17 +976,18 @@ namespace Opc.Ua.Gds.Client
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The key-pair recovery provider returned an unknown state.");
             }
-            if (attempt.State == PullDcaNewKeyPairRecoveryState.Dispatching && !attempt.Binding.RequestId.IsNull ||
-                attempt.State != PullDcaNewKeyPairRecoveryState.Dispatching && attempt.Binding.RequestId.IsNull)
+            if ((attempt.State == PullDcaNewKeyPairRecoveryState.Dispatching && !attempt.Binding.RequestId.IsNull) ||
+                (attempt.State != PullDcaNewKeyPairRecoveryState.Dispatching && attempt.Binding.RequestId.IsNull))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The key-pair recovery request identifier is inconsistent.");
             }
-            if (attempt.State == PullDcaNewKeyPairRecoveryState.Received &&
-                (attempt.Certificate.IsEmpty || attempt.PrivateKeyPfx.IsEmpty) ||
-                attempt.State != PullDcaNewKeyPairRecoveryState.Received &&
-                (!attempt.Certificate.IsEmpty || !attempt.PrivateKeyPfx.IsEmpty ||
-                    attempt.IssuerCertificates.Count > 0))
+            if ((attempt.State == PullDcaNewKeyPairRecoveryState.Received &&
+                (attempt.Certificate.IsEmpty || attempt.PrivateKeyPfx.IsEmpty)) ||
+                (attempt.State != PullDcaNewKeyPairRecoveryState.Received &&
+                (!attempt.Certificate.IsEmpty ||
+                    !attempt.PrivateKeyPfx.IsEmpty ||
+                    attempt.IssuerCertificates.Count > 0)))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The key-pair recovery payload is inconsistent.");
@@ -1173,7 +1198,7 @@ namespace Opc.Ua.Gds.Client
             PullDcaCertificateProfile profile,
             CancellationToken ct)
         {
-            var (types, certificates) = await connection.GetCertificatesAsync(
+            (ArrayOf<NodeId> types, ArrayOf<ByteString> certificates) = await connection.GetCertificatesAsync(
                 applicationId, profile.CertificateGroupId, ct).ConfigureAwait(false);
             if (types.IsNull || certificates.IsNull || types.Count != certificates.Count)
             {
@@ -1258,8 +1283,10 @@ namespace Opc.Ua.Gds.Client
             {
                 throw new ArgumentNullException(nameof(registrar));
             }
-            if (registrar.EndpointUrl == null || !registrar.EndpointUrl.IsAbsoluteUri ||
-                registrar.RegistrarId.IsNull || registrar.CertificateDirectoryId.IsNull)
+            if (registrar.EndpointUrl == null ||
+                !registrar.EndpointUrl.IsAbsoluteUri ||
+                registrar.RegistrarId.IsNull ||
+                registrar.CertificateDirectoryId.IsNull)
             {
                 throw new ArgumentException("A registrar requires an absolute endpoint and resolved node identifiers.",
                     nameof(registrar));
@@ -1269,13 +1296,17 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches validated request data before borrowing a connection or awaiting a host operation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         private static PullDcaRequest SnapshotRequest(PullDcaRequest request)
         {
             if (request is null)
             {
                 throw new ArgumentNullException(nameof(request));
             }
-            if (request.IdentityOffer == null || request.IdentityOffer.Identities.IsEmpty ||
+            if (request.IdentityOffer == null ||
+                request.IdentityOffer.Identities.IsEmpty ||
                 request.IdentityOffer.Identities.Contains(static identity => identity.IsEmpty))
             {
                 throw new ArgumentException("At least one non-empty identity must be offered.", nameof(request));
@@ -1303,7 +1334,8 @@ namespace Opc.Ua.Gds.Client
             for (int i = 0; i < applications.Length; i++)
             {
                 PullDcaManagedApplication application = managedApplications[i];
-                if (application == null || application.Application == null ||
+                if (application == null ||
+                    application.Application == null ||
                     !Uri.TryCreate(application.Application.ApplicationUri, UriKind.Absolute, out _) ||
                     (application.ProtocolUri?.Length != 0 &&
                         !Uri.TryCreate(application.ProtocolUri, UriKind.Absolute, out _)))

@@ -180,7 +180,7 @@ namespace Opc.Ua.Core.Security.Tests
             TimeSpan? timeout = null)
         {
             DateTime deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
-            List<AuditEventRecord> matches = m_received.Where(match).ToList();
+            var matches = m_received.Where(match).ToList();
             while (matches.Count < count && DateTime.UtcNow < deadline)
             {
                 await PublishOnceAsync().ConfigureAwait(false);

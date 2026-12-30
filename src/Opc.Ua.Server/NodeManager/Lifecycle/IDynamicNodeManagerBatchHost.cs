@@ -337,8 +337,8 @@ namespace Opc.Ua.Server
     /// <param name="CaptureCommittedReferences">
     /// Captures reference reconciliation ownership immediately after publication.
     /// </param>
-    /// <param name="CancellationToken">The token to cancel the operation.</param>
     /// <param name="Preparation">The explicit private metadata staging context.</param>
+    /// <param name="CancellationToken">The token to cancel the operation.</param>
     /// <param name="References">Reference edits discovered before publication serialization.</param>
     /// <param name="CallbackPermit">The callback permit captured when preparation began, if any.</param>
     /// <param name="Admission">The semantic host admission acquired before mutation ownership.</param>
@@ -420,8 +420,8 @@ namespace Opc.Ua.Server
         /// <param name="candidates">Private additions and replacements.</param>
         /// <param name="removed">Explicit removals.</param>
         /// <param name="view">The serving view captured by the transaction.</param>
-        /// <param name="callbackPermit">The callback permit captured when preparation began, if any.</param>
         /// <param name="cancellationToken">Cancels reference discovery.</param>
+        /// <param name="callbackPermit">The callback permit captured when preparation began, if any.</param>
         /// <returns>The versioned reference edits to reserve before deciding.</returns>
         ValueTask<PreparedAddressSpaceReferences> PrepareReferencesAsync(
             ArrayOf<PreparedNodeManager> candidates,

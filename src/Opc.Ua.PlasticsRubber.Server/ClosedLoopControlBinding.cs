@@ -125,7 +125,9 @@ namespace Opc.Ua.PlasticsRubber.Server
                     foreach (PIDParametersDataType parameter in parameters)
                     {
                         if (parameter == null ||
-                            !IsFinite(parameter.P) || !IsFinite(parameter.I) || !IsFinite(parameter.D))
+                            !IsFinite(parameter.P) ||
+                            !IsFinite(parameter.I) ||
+                            !IsFinite(parameter.D))
                         {
                             throw ServiceResultException.Create(
                                 StatusCodes.BadOutOfRange,

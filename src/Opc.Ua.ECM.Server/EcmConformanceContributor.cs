@@ -25,7 +25,7 @@ namespace Opc.Ua.ECM.Server
         public static void RegisterEcmBinding(this DiNodeManager manager, EcmPowerBinding binding)
         {
             manager.ThrowIfNull(nameof(manager));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
             contributor.SetServer(binding.Server);
         }
@@ -43,7 +43,7 @@ namespace Opc.Ua.ECM.Server
         {
             manager.ThrowIfNull(nameof(manager));
             binding.ThrowIfNull(nameof(binding));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.SetServer(binding.Server);
             contributor.EnsureServerAvailable();
             contributor.Register(binding);
@@ -58,7 +58,7 @@ namespace Opc.Ua.ECM.Server
         public static void RegisterEcmBinding(this DiNodeManager manager, EcmWolBinding binding)
         {
             manager.ThrowIfNull(nameof(manager));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
             contributor.SetServer(binding.Server);
         }
@@ -76,7 +76,7 @@ namespace Opc.Ua.ECM.Server
         {
             manager.ThrowIfNull(nameof(manager));
             binding.ThrowIfNull(nameof(binding));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.SetServer(binding.Server);
             contributor.EnsureServerAvailable();
             contributor.Register(binding);
@@ -91,7 +91,7 @@ namespace Opc.Ua.ECM.Server
         public static void RegisterEcmBinding(this DiNodeManager manager, EcmMeasurementBinding binding)
         {
             manager.ThrowIfNull(nameof(manager));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.Register(binding);
             contributor.SetServer(binding.Server);
         }
@@ -109,7 +109,7 @@ namespace Opc.Ua.ECM.Server
         {
             manager.ThrowIfNull(nameof(manager));
             binding.ThrowIfNull(nameof(binding));
-            EcmConformanceContributor contributor = EcmConformanceContributor.For(manager);
+            var contributor = EcmConformanceContributor.For(manager);
             contributor.SetServer(binding.Server);
             contributor.EnsureServerAvailable();
             contributor.Register(binding);

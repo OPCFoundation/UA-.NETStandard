@@ -203,5 +203,4 @@ namespace Opc.Ua.PubSub.Pcap
             Level = LogLevel.Debug, Message = "PubSub in-process capture stopped after {FrameCount} frames.")]
         public static partial void PubSubInProcessCaptureStopped(this ILogger logger, long frameCount);
     }
-
 }

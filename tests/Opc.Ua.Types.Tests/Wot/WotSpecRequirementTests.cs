@@ -111,6 +111,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     Is.EqualTo(s_modernFrameworks));
             }
         }
+
         /// <summary>
         /// The ledger covers exactly the requirements the specification marked
         /// pending, so an entry cannot be quietly dropped and the count cannot
@@ -334,7 +335,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     Assert.That(
                         statement.SpecId,
                         Is.EqualTo(
-                            statement.Clause + "#" +
+                            statement.Clause +
+                            "#" +
                             statement.Ordinal.ToString(
                                 "D3", System.Globalization.CultureInfo.InvariantCulture)),
                         $"{statement.SpecId} and its decomposition disagree.");
@@ -446,6 +448,7 @@ namespace Opc.Ua.Types.Tests.Wot
             "Opc.Ua.WotCon.Bindings.Tests",
             "Opc.Ua.Server.Tests"
         ];
+
         private static readonly string[] s_targetSpecificTests = [];
         private static readonly string[] s_modernFrameworks = ["net10.0", "net11.0"];
 

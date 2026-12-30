@@ -949,9 +949,12 @@ namespace Opc.Ua.Server.Tests.Compliance
             var good = new List<uint>();
             for (int ii = 0; ii < attributes.Length; ii++)
             {
-                bool variableAttribute = attributes[ii] <= Attributes.Historizing && attributes[ii] != Attributes.IsAbstract &&
-                    attributes[ii] != Attributes.Symmetric && attributes[ii] != Attributes.InverseName &&
-                    attributes[ii] != Attributes.ContainsNoLoops && attributes[ii] != Attributes.EventNotifier;
+                bool variableAttribute = attributes[ii] <= Attributes.Historizing &&
+                    attributes[ii] != Attributes.IsAbstract &&
+                    attributes[ii] != Attributes.Symmetric &&
+                    attributes[ii] != Attributes.InverseName &&
+                    attributes[ii] != Attributes.ContainsNoLoops &&
+                    attributes[ii] != Attributes.EventNotifier;
                 if (variableAttribute)
                 {
                     Assert.That(created.Results[ii].StatusCode, Is.EqualTo(StatusCodes.Good),
@@ -1023,7 +1026,8 @@ namespace Opc.Ua.Server.Tests.Compliance
                 .ConfigureAwait(false);
             int matching = result.EventsForHandle(1).Count(e =>
                 e.EventFields.Count > 2 &&
-                e.EventFields[2].TryGetValue(out LocalizedText text) && text.Text == message);
+                e.EventFields[2].TryGetValue(out LocalizedText text) &&
+                text.Text == message);
             Assert.That(matching, Is.InRange((int)Math.Max(1, Math.Min(revised, 1005u) - 1), (int)Math.Min(revised, 1005u)));
         }
 

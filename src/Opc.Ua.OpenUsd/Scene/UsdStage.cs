@@ -84,6 +84,9 @@ namespace Opc.Ua.OpenUsd.Scene
         /// </summary>
         /// <param name="prim">The prim to add.</param>
         /// <returns>The added prim, for chaining.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="prim"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public UsdPrim AddRootPrim(UsdPrim prim)
         {
             if (prim == null)

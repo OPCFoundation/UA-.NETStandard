@@ -106,8 +106,8 @@ namespace Opc.Ua.WotCon.Tests.Hosting
         /// Verifies that a current projection plan reaches registry and view
         /// materialization through both builder paths.
         /// </summary>
-        /// <param name="forceLeasedContent">The force-leased-content flag for this test case.</param>
         /// <param name="configuration">The configuration flag for this test case.</param>
+        /// <param name="forceLeasedContent">The force-leased-content flag for this test case.</param>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]

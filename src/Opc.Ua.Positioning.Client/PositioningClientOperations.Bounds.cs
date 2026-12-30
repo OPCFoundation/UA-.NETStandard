@@ -227,7 +227,7 @@ namespace Opc.Ua.Positioning.Client
                     StatusCodes.BadNotSupported,
                     "A remote Positioning target cannot be read through this session.");
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(target, Session.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(target, Session.NamespaceUris);
             ValidateNodeId(nodeId);
             return nodeId;
         }

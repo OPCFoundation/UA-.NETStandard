@@ -521,7 +521,8 @@ namespace Opc.Ua.ECM.Server
                     "A good ECM measurement must contain its declared typed value.");
             }
             if (!StatusCode.IsGood(reading.StatusCode) &&
-                !reading.Value.IsNull && !EcmMeasurementProfiles.HasExpectedValue(member.Kind, reading.Value))
+                !reading.Value.IsNull &&
+                !EcmMeasurementProfiles.HasExpectedValue(member.Kind, reading.Value))
             {
                 throw new InvalidOperationException(
                     "A non-good ECM measurement must contain its declared typed value or a null Variant.");
@@ -530,9 +531,10 @@ namespace Opc.Ua.ECM.Server
             {
                 Value = EcmOwnership.Own(reading.Value),
                 AccuracyDomain = EcmOwnership.Own(reading.AccuracyDomain),
-                EngineeringUnits = ownedUnits ?? EcmOwnership.Own(
-                    EcmMeasurementProfiles.EngineeringUnitsOf(member),
-                    nameof(reading.EngineeringUnits)),
+                EngineeringUnits = ownedUnits ??
+                    EcmOwnership.Own(
+                        EcmMeasurementProfiles.EngineeringUnitsOf(member),
+                        nameof(reading.EngineeringUnits)),
                 MeasurementId = member.MeasurementId
             };
         }

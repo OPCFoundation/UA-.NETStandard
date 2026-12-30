@@ -24,6 +24,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
     {
         private const string kNamespaceUri =
             "urn:opcfoundation.org:Tests:TypedNodeSetImport";
+
         private const string kExternalNamespaceUri =
             "urn:opcfoundation.org:Tests:TypedNodeSetImport:External";
 

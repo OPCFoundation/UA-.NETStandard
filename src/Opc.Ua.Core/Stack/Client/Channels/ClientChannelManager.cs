@@ -445,7 +445,7 @@ namespace Opc.Ua
         {
             int ivLength = iv?.Length ?? 0;
             int keyLength = key?.Length ?? 0;
-            if (sk == null || sk.Length == 0 || (ivLength == 0) != (keyLength == 0))
+            if (sk == null || sk.Length == 0 || ivLength == 0 != (keyLength == 0))
             {
                 return null;
             }

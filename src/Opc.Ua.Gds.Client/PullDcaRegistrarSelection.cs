@@ -36,6 +36,11 @@ namespace Opc.Ua.Gds.Client
         /// Exactly one configured discovery entry must advertise this endpoint for the expected application URI.
         /// This check does not establish certificate trust or authenticate the remote application.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="expectedApplicationUri"/> compares equal to <see langword="null"/>;
+        /// <paramref name="selectedEndpointUrl"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void RequireConfiguredEndpoint(
             ArrayOf<ApplicationDescription> candidates,
             string expectedApplicationUri,

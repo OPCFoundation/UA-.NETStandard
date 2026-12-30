@@ -16,6 +16,9 @@ namespace Opc.Ua.Server.Hosting
         /// <summary>
         /// Creates a registration for an existing historian provider whose lifetime the server owns.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="provider"/> is <see langword="null"/>.
+        /// </exception>
         public OpcUaServerHistorianRegistration(IHistorianProvider provider)
             : this(_ => provider, ownsProvider: true)
         {
@@ -44,6 +47,9 @@ namespace Opc.Ua.Server.Hosting
         /// <summary>
         /// Resolves the historian provider and rejects a null factory result.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> is <see langword="null"/>.
+        /// </exception>
         public IHistorianProvider Resolve(IServiceProvider services)
         {
             if (services is null)
@@ -67,6 +73,11 @@ namespace Opc.Ua.Server.Hosting
         /// <summary>
         /// Stages registered historian providers and pre-startup tasks before server startup.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="server"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void Apply(
             StandardServer server,
             IServiceProvider services)
@@ -95,7 +106,7 @@ namespace Opc.Ua.Server.Hosting
             // Application tasks may populate source registries used by address-space materialization.
             server.AddPreStartupTask(
                 services.GetService<OpcUaServerAliasNameStartupTask>() ??
-                    new OpcUaServerAliasNameStartupTask(services));
+                new OpcUaServerAliasNameStartupTask(services));
         }
     }
 

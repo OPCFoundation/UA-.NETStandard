@@ -340,7 +340,10 @@ namespace Opc.Ua.Types.Tests.Encoders
             // ArgumentOutOfRangeException out of the client decoders.
             ServiceMessageContext context = CreateContext();
             string json =
-                "{\"NamespaceUris\":" + namespaces + ",\"ServerUris\":" + servers +
+                "{\"NamespaceUris\":" +
+                namespaces +
+                ",\"ServerUris\":" +
+                servers +
                 ",\"UaTypeId\":\"i=634\",\"UaBody\":{}}";
             using var decoder = new JsonDecoder(
                 json,

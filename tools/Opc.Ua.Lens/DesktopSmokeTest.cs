@@ -102,8 +102,10 @@ namespace UaLens
                     await viewport.WaitForFirstFrameAsync(cancellationToken).ConfigureAwait(true);
                 string expectedBackend = OperatingSystem.IsWindows() ? "D3D12"
                     : OperatingSystem.IsMacOS() ? "Metal" : "Vulkan";
-                if (!viewport.Backend.IsAvailable || viewport.Backend.Name != expectedBackend ||
-                    firstStatistics.DrawCount < 1 || firstStatistics.MeshCount != 1)
+                if (!viewport.Backend.IsAvailable ||
+                    viewport.Backend.Name != expectedBackend ||
+                    firstStatistics.DrawCount < 1 ||
+                    firstStatistics.MeshCount != 1)
                 {
                     throw new InvalidOperationException("The expected native backend did not render the owned stage.");
                 }
@@ -180,8 +182,8 @@ namespace UaLens
                     ?? throw new InvalidOperationException("The desktop application is not initialized.");
                 foreach (string key in s_resourceKeys)
                 {
-                    if (!application.TryGetResource(key, application.ActualThemeVariant, out object? value)
-                        || value is not ISolidColorBrush)
+                    if (!application.TryGetResource(key, application.ActualThemeVariant, out object? value) ||
+                        value is not ISolidColorBrush)
                     {
                         throw new InvalidOperationException($"The compiled theme resource '{key}' did not load.");
                     }
@@ -307,6 +309,7 @@ namespace UaLens
         private static readonly string[] s_resourceKeys = ["AppBg", "TextPrimary", "TextOnAccent"];
         private static readonly double[] s_x = [0, 1, 2, 3];
         private static readonly double[] s_y = [0, 1, -1, 0];
+
         private const string k_NativeStage = """
         #usda 1.0
         (

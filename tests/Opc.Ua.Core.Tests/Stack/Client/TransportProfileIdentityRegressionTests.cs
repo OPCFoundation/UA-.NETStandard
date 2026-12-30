@@ -75,8 +75,8 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             ConfiguredEndpoint implicitProfile = Endpoint(null!);
             ConfiguredEndpoint explicitProfile = Endpoint(Profiles.HttpsBinaryTransport);
             implicitProfile.Configuration!.UseBinaryEncoding = explicitProfile.Configuration!.UseBinaryEncoding;
-            ManagedChannelKey implicitKey = ManagedChannelKey.FromEndpoint(implicitProfile);
-            ManagedChannelKey explicitKey = ManagedChannelKey.FromEndpoint(explicitProfile);
+            var implicitKey = ManagedChannelKey.FromEndpoint(implicitProfile);
+            var explicitKey = ManagedChannelKey.FromEndpoint(explicitProfile);
             Assert.That(implicitKey, Is.EqualTo(explicitKey));
             var legacy = new ManagedChannelKey(
                 implicitKey.EndpointUrl, implicitKey.SecurityPolicyUri, implicitKey.SecurityMode,

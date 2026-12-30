@@ -13,8 +13,8 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Fakes;
-using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Tests;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
@@ -204,7 +204,7 @@ namespace Opc.Ua.Client.Tests
                     return !reactivated.Task.IsCompleted;
                 });
             }
-            var original = BuildDataMessage(1);
+            NotificationMessage original = BuildDataMessage(1);
             var delivery = new FakeNotificationDelivery((message, _) =>
             {
                 if (ReferenceEquals(message, original))
@@ -292,7 +292,7 @@ namespace Opc.Ua.Client.Tests
                 })
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
-            Mock<ISession> mock = Mock.Get(session);
+            var mock = Mock.Get(session);
             mock.SetupGet(s => s.Subscriptions).Returns([]);
             mock.Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
             mock.Setup(s => s.AddSubscription(subscription)).Returns(true);
@@ -1911,7 +1911,7 @@ namespace Opc.Ua.Client.Tests
 
         private static ExtensionObject DecodeDeferred(ITelemetryContext telemetry, EventNotificationList notification)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.DeferNotificationBodies = true;
             using var encoder = new BinaryEncoder(context);
             encoder.WriteExtensionObject(null, new ExtensionObject(notification));

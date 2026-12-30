@@ -239,7 +239,8 @@ namespace Opc.Ua.WotCon.Bindings
                 error = exception.Message;
                 return false;
             }
-            if (nodeId is not null && hrefNodeId is not null &&
+            if (nodeId is not null &&
+                hrefNodeId is not null &&
                 !string.Equals(nodeId, hrefNodeId, StringComparison.Ordinal))
             {
                 error = "The form uav:id and href target identify different NodeIds.";

@@ -744,7 +744,7 @@ namespace Opc.Ua.Client
                 if (notificationMessage.NotificationData.Count > 0)
                 {
                     Subscription? owner = republished ? FindSubscription(subscriptionId) : null;
-                    var handle = owner != null
+                    AcknowledgementHandle handle = owner != null
                         ? new AcknowledgementHandle(owner.GetAcknowledgementScope(), notificationMessage.SequenceNumber)
                         : default;
                     if (!republished || !m_endedRepublishHandles.Contains(handle))
@@ -1288,7 +1288,7 @@ namespace Opc.Ua.Client
             task.ContinueWith(
                 static (completed, state) =>
                 {
-                    var (engine, count) = ((ClassicSubscriptionEngine, int))state!;
+                    (ClassicSubscriptionEngine? engine, int count) = ((ClassicSubscriptionEngine, int))state!;
                     if (completed.IsFaulted)
                     {
                         engine.m_logger.AcknowledgementDecisionFailed(completed.Exception, count);
@@ -1936,7 +1936,8 @@ namespace Opc.Ua.Client
                     if (!m_outstandingHandles.Add(handle))
                     {
                         // Already pending or in flight: a second entry would end twice.
-                        if (enqueue && m_republishReservedAcknowledgements.Remove(
+                        if (enqueue &&
+                            m_republishReservedAcknowledgements.Remove(
                                 handle,
                                 out SubscriptionAcknowledgement? reserved))
                         {
@@ -2011,7 +2012,8 @@ namespace Opc.Ua.Client
                         acknowledgement => acknowledgement.SubscriptionId == subscriptionId)
                 ];
                 before = m_acknowledgementsToSend.Count(
-                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) + reserved.Count;
+                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) +
+                    reserved.Count;
                 if (before == 0)
                 {
                     return 0;
@@ -2466,5 +2468,4 @@ namespace Opc.Ua.Client
             StatusCode statusCode,
             NodeId sessionId);
     }
-
 }

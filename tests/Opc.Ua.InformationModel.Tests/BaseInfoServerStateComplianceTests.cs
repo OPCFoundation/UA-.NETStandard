@@ -35,7 +35,7 @@ namespace Opc.Ua.InformationModel.Tests
                     r => r.BrowseName.Name == BrowseNames.RequestServerStateChange);
                 Assert.That(method, Is.Not.Null, "Server.RequestServerStateChange not found.");
                 Assert.That(method!.NodeClass, Is.EqualTo(NodeClass.Method));
-                NodeId methodId = ExpandedNodeId.ToNodeId(method.NodeId, admin.NamespaceUris);
+                var methodId = ExpandedNodeId.ToNodeId(method.NodeId, admin.NamespaceUris);
                 Assert.That(methodId, Is.EqualTo(MethodIds.Server_RequestServerStateChange));
 
                 ArrayOf<DataValue> attributes = await ReadAttributesAsync(admin, methodId,

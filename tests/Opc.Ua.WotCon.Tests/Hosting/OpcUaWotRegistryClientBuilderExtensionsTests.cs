@@ -342,7 +342,8 @@ namespace Opc.Ua.WotCon.Tests.Hosting
         [
             new(
                 OpcUaWotConClientBuilderExtensions.DefaultRegistryConfigurationSection +
-                    ":" + nameof(WotRegistryClientOptions.LazyConnect),
+                ":" +
+                nameof(WotRegistryClientOptions.LazyConnect),
                 "false")
         ];
     }

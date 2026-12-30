@@ -28,7 +28,7 @@ namespace Opc.Ua.Aot.Tests
             using var stopping = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var services = new ServiceCollection();
             services.AddOpcUaMcpCore().AddOpcUaMcpMachineTool().AddOpcUaMcpGms().AddOpcUaMcpCranesHoists();
-            McpToolProfileSet profiles = McpToolProfileSet.Parse("machinetool,gms,craneshoists");
+            var profiles = McpToolProfileSet.Parse("machinetool,gms,craneshoists");
             services.AddMcpServer().WithStreamServerTransport(requests.Reader.AsStream(), replies.Writer.AsStream())
                 .WithOpcUaMcpFilters()
                 .WithOpcUaMachineToolTools(profiles)
@@ -54,7 +54,7 @@ namespace Opc.Ua.Aot.Tests
                     .InputSchema.GetProperty("properties").GetProperty("nodeIds");
                 await Assert.That(selection.GetProperty("type").GetString()).IsEqualTo("array");
                 await Assert.That(selection.GetProperty("maxItems").GetInt32()).IsEqualTo(256);
-                using JsonDocument invalid = JsonDocument.Parse("""{"machineNodeId":"i=0"}""");
+                using var invalid = JsonDocument.Parse("""{"machineNodeId":"i=0"}""");
                 CallToolResult rejected = await client.CallToolAsync(new CallToolRequestParams
                 {
                     Name = "machinetool_read_machine",
@@ -64,7 +64,7 @@ namespace Opc.Ua.Aot.Tests
                     }
                 }, stopping.Token).ConfigureAwait(false);
                 await Assert.That(rejected.IsError).IsTrue();
-                using JsonDocument error = JsonDocument.Parse(rejected.Content.OfType<TextContentBlock>().Single().Text);
+                using var error = JsonDocument.Parse(rejected.Content.OfType<TextContentBlock>().Single().Text);
                 await Assert.That(error.RootElement.GetProperty("statusCode").GetString()!
                     .Contains("BadInvalidArgument", StringComparison.Ordinal)).IsTrue();
             }

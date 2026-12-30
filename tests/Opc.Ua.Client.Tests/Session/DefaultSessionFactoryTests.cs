@@ -125,7 +125,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public void WithSubscriptionEngineReturnsAConfiguredCopyAndLeavesTheOriginal()
         {
-            var registry = new Mock<ISecurityPolicyRegistry>().Object;
+            ISecurityPolicyRegistry registry = new Mock<ISecurityPolicyRegistry>().Object;
             var original = new DefaultSessionFactory(m_telemetry)
             {
                 ReturnDiagnostics = DiagnosticsMasks.All,
@@ -153,7 +153,7 @@ namespace Opc.Ua.Client.Tests
         {
             var original = new DerivedSessionFactory(m_telemetry);
             ISubscriptionEngineFactory engine = new Mock<ISubscriptionEngineFactory>().Object;
-            var timeProvider = new Mock<TimeProvider>().Object;
+            TimeProvider timeProvider = new Mock<TimeProvider>().Object;
 
             ISessionFactory copy = original.WithSubscriptionEngine(engine, timeProvider);
 

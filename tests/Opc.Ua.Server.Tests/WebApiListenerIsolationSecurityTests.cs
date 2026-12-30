@@ -76,7 +76,7 @@ namespace Opc.Ua.Server.Tests
                     i % 2 == 0 ? StatusCodes.BadUserAccessDenied : StatusCodes.Good));
             }
             Assert.That(fixture.A.ListenerId, Is.Not.EqualTo(fixture.B.ListenerId));
-            using var scope = fixture.Services.CreateScope();
+            using IServiceScope scope = fixture.Services.CreateScope();
             var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
             context.Features.Set(fixture.A);
             context.Request.Host = new HostString("listener-b.test");

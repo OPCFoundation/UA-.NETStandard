@@ -19,9 +19,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var services = new ServiceCollection();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
-            var registry = provider.GetService<IWotBinderRegistry>();
+            IWotBinderRegistry? registry = provider.GetService<IWotBinderRegistry>();
 
             Assert.That(registry, Is.Not.Null);
         }
@@ -31,9 +31,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var services = new ServiceCollection();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
-            var factory = provider.GetService<IWotBindingChannelFactory>();
+            IWotBindingChannelFactory? factory = provider.GetService<IWotBindingChannelFactory>();
 
             Assert.That(factory, Is.Not.Null);
         }
@@ -43,10 +43,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var services = new ServiceCollection();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
-            var registry = provider.GetRequiredService<IWotBinderRegistry>();
-            var factory = provider.GetRequiredService<IWotBindingChannelFactory>();
+            IWotBinderRegistry registry = provider.GetRequiredService<IWotBinderRegistry>();
+            IWotBindingChannelFactory factory = provider.GetRequiredService<IWotBindingChannelFactory>();
 
             Assert.That(object.ReferenceEquals(registry, factory), Is.True);
         }
@@ -58,12 +58,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             services.EnsureWotBinderRegistry();
             services.EnsureWotBinderRegistry();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
             // There should be exactly one WotProtocolBinderRegistry singleton,
             // both interfaces resolve to the same instance.
-            var registry = provider.GetRequiredService<IWotBinderRegistry>();
-            var factory = provider.GetRequiredService<IWotBindingChannelFactory>();
+            IWotBinderRegistry registry = provider.GetRequiredService<IWotBinderRegistry>();
+            IWotBindingChannelFactory factory = provider.GetRequiredService<IWotBindingChannelFactory>();
 
             Assert.That(object.ReferenceEquals(registry, factory), Is.True);
         }
@@ -80,9 +80,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var services = new ServiceCollection();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
-            var concrete = provider.GetService<WotProtocolBinderRegistry>();
+            WotProtocolBinderRegistry? concrete = provider.GetService<WotProtocolBinderRegistry>();
 
             Assert.That(concrete, Is.Not.Null);
         }
@@ -92,9 +92,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var services = new ServiceCollection();
             services.EnsureWotBinderRegistry();
-            var provider = services.BuildServiceProvider();
+            ServiceProvider provider = services.BuildServiceProvider();
 
-            var concrete = provider.GetRequiredService<WotProtocolBinderRegistry>();
+            WotProtocolBinderRegistry concrete = provider.GetRequiredService<WotProtocolBinderRegistry>();
 
             Assert.That(concrete.Binders, Is.Empty);
         }

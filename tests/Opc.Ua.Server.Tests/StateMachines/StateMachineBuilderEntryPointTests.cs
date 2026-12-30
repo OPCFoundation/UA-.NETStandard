@@ -40,7 +40,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         public void AsStateMachineWithBothNamespacesImportedBindsToStateMachines()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
 
             // The declared type pins the overload: this line stops
             // compiling if the call becomes ambiguous or binds to Fluent.
@@ -54,7 +54,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         public void FluentEntryPointsStillReturnTheFluentFacade()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
 
             IStateMachineBuilder<FluentFiniteStateMachineState> withTick =
                 Ua.Server.Fluent.StateMachineBuilderExtensions.AsStateMachine(
@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         public async Task ExplicitCauseOverloadWiresAMethodOutsideTheMachineAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
             var method = new MethodState(null)
             {
                 NodeId = new NodeId("ExternalStart", kNs),
@@ -145,7 +145,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         public async Task GuardFromAnEarlierFacadeSurvivesALaterFacadeOnTheSameMachineAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
             var observed = new List<string>();
 
             // Both facades exist before either registers a hook, so both
@@ -171,7 +171,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         public async Task ThrowingPreExistingAfterHandlerDoesNotSuppressLifecycleCallbacksAsync()
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
             var callbacks = new List<string>();
             rig.Machine.OnAfterTransition = (_, _, _, _, _, _) =>
                 throw new InvalidOperationException("pre-existing handler failed");
@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         private static async Task<Trace> DriveAsync(bool useFluent)
         {
             ServerSystemContext context = StateMachineTestFixtures.CreateContext();
-            Rig rig = Rig.Create(context);
+            var rig = Rig.Create(context);
             var trace = new Trace();
             var events = new List<IFilterTarget>();
             rig.Machine.SetAreEventsMonitored(context, true, false);

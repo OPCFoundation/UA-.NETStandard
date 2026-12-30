@@ -1022,7 +1022,6 @@ namespace Opc.Ua.ISA95.Tests.Integration
                 Manager = server.NodeManager.AsyncNodeManagers.OfType<Isa95NodeManager>().Single();
                 await base.OnNodeManagerStartedAsync(server, cancellationToken).ConfigureAwait(false);
             }
-
         }
 
         private sealed class DelegateModelConfigurator : IIsa95ModelConfigurator

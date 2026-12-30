@@ -248,14 +248,14 @@ namespace Opc.Ua.Client
         /// <see cref="MinimumCertificateKeySize"/>) was set.
         /// </summary>
         internal bool HasApplicationOptions =>
-            ApplicationName != null
-            || ApplicationUri != null
-            || ProductUri != null
-            || SubjectName != null
-            || PkiRoot != null
-            || AutoAcceptUntrustedCertificates != null
-            || RejectSHA1SignedCertificates != null
-            || MinimumCertificateKeySize != null;
+            ApplicationName != null ||
+            ApplicationUri != null ||
+            ProductUri != null ||
+            SubjectName != null ||
+            PkiRoot != null ||
+            AutoAcceptUntrustedCertificates != null ||
+            RejectSHA1SignedCertificates != null ||
+            MinimumCertificateKeySize != null;
 
         /// <summary>
         /// <c>true</c> when an existing configuration XML document was

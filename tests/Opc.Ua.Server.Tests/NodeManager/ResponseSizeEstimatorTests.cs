@@ -312,7 +312,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCaseSource(nameof(Values))]
         public void VariantEstimateIsAtMostTheBinaryEncoding(Variant value)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var encoder = new BinaryEncoder(context);
             encoder.WriteVariant(null, value);
             int encoded = encoder.Close();
@@ -408,7 +408,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         private static int Encode(IEncodeable value)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var encoder = new BinaryEncoder(context);
             encoder.WriteEncodeable(null, value, value.TypeId);
             return encoder.Close();

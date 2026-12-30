@@ -448,7 +448,8 @@ namespace Opc.Ua.Lds.Tests
             /// </summary>
             public bool IsRegistered => m_lds?.Server.RegistrationStore
                 .Find(Array.Empty<string>(), Array.Empty<string>())
-                .Any(s => s.ApplicationUri == ServerUri) ?? false;
+                .Any(s => s.ApplicationUri == ServerUri) ??
+                false;
 
             public async Task StartLdsAsync()
             {

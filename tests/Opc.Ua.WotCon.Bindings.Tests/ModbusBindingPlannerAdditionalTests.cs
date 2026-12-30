@@ -27,8 +27,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             string td =
                 "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"T\"," +
-                "\"properties\":{\"" + affordanceName + "\":{\"type\":\"number\"," +
-                "\"forms\":[{" + formContent + "}]}}}";
+                "\"properties\":{\"" +
+                affordanceName +
+                "\":{\"type\":\"number\"," +
+                "\"forms\":[{" +
+                formContent +
+                "}]}}}";
 
             return Registry().Prepare(WotBindingPlanRequest.FromDocument(
                 "xid", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(td)));

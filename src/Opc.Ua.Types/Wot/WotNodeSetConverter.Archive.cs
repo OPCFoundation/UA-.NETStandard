@@ -17,8 +17,8 @@ namespace Opc.Ua.Wot
         /// <param name="document">The WoT document.</param>
         /// <param name="baseline">The UA node set.</param>
         /// <param name="options">The WoT node set converter options.</param>
-        /// <param name="archiveContext">The archive context.</param>
         /// <param name="diagnostics">Collects diagnostics for preserved facts that do not match.</param>
+        /// <param name="archiveContext">The archive context.</param>
         /// <param name="carrierEventIds">
         /// The validated EventType identity of each event affordance, read from
         /// the definition its <c>tm:ref</c> names. An event whose node is absent
@@ -938,9 +938,9 @@ namespace Opc.Ua.Wot
         /// <param name="generatedAction">The generated action.</param>
         /// <param name="identities">The UA node set.</param>
         /// <param name="aliases">The node set alias resolver.</param>
-        /// <param name="actionPointer">The action pointer.</param>
         /// <param name="member">The Method argument member, input or output, whose layouts are compared.</param>
         /// <param name="diagnostics">Collects diagnostics for argument schemas that do not match.</param>
+        /// <param name="actionPointer">The action pointer.</param>
         internal static bool PreservedArgumentSchemasMatch(
             WotDocument authoredDocument,
             JsonElement authoredAction,

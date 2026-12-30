@@ -16,6 +16,9 @@ namespace Opc.Ua.Server.Hosting
         /// Attaches the one server instance owned by this host.
         /// </summary>
         /// <param name="server">The host-owned standard server.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="server"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void Attach(StandardServer server)
         {
             if (server == null)

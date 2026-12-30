@@ -107,7 +107,7 @@ namespace Opc.Ua.GMS.Client
             var result = new DataValue[nodes.Count];
             if (requests.Count != 0)
             {
-                ArrayOf<ReadValueId> values = requests.ToArrayOf();
+                var values = requests.ToArrayOf();
                 ReadResponse response = await Session.ReadAsync(
                     null, 0, TimestampsToReturn.Both, values, ct).ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, values);
@@ -151,20 +151,26 @@ namespace Opc.Ua.GMS.Client
         /// <summary>
         /// Qualifies a native GMS declaration against the connected server's actual namespace table.
         /// </summary>
-        private QualifiedName Name(string name) =>
-            new(name, (ushort)Session.NamespaceUris.GetIndex(GmsModel.NamespaceUri));
+        private QualifiedName Name(string name)
+        {
+            return new(name, (ushort)Session.NamespaceUris.GetIndex(GmsModel.NamespaceUri));
+        }
 
         /// <summary>
         /// Qualifies a DI declaration, independent of namespace order.
         /// </summary>
-        private QualifiedName DiName(string name) =>
-            new(name, (ushort)Session.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi));
+        private QualifiedName DiName(string name)
+        {
+            return new(name, (ushort)Session.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi));
+        }
 
         /// <summary>
         /// Qualifies an inherited MachineTool declaration.
         /// </summary>
-        private QualifiedName MachineName(string name) =>
-            new(name, (ushort)Session.NamespaceUris.GetIndex(MachineTool.Namespaces.MachineTool));
+        private QualifiedName MachineName(string name)
+        {
+            return new(name, (ushort)Session.NamespaceUris.GetIndex(MachineTool.Namespaces.MachineTool));
+        }
 
         /// <summary>
         /// Requires modeled presence without promoting bad or unavailable samples to good data.
@@ -180,8 +186,10 @@ namespace Opc.Ua.GMS.Client
         /// <summary>
         /// Identifies a missing mandatory descendant without confusing it with unavailable data.
         /// </summary>
-        private static ServiceResultException Missing(string name) =>
-            new(StatusCodes.BadTypeDefinitionInvalid, $"The native GMS model is missing mandatory '{name}'.");
+        private static ServiceResultException Missing(string name)
+        {
+            return new(StatusCodes.BadTypeDefinitionInvalid, $"The native GMS model is missing mandatory '{name}'.");
+        }
 
         /// <summary>
         /// Enforces finite aggregate read bounds without modifying the server or its native sample values.
@@ -234,8 +242,10 @@ namespace Opc.Ua.GMS.Client
             /// <summary>
             /// Reports truncation as a failed bounded workflow, never as a complete inventory.
             /// </summary>
-            private static ServiceResultException Limit(string message) =>
-                new(StatusCodes.BadEncodingLimitsExceeded, message);
+            private static ServiceResultException Limit(string message)
+            {
+                return new(StatusCodes.BadEncodingLimitsExceeded, message);
+            }
 
             /// <summary>The distinct concrete native inventory identifiers.</summary>
             private readonly HashSet<NodeId> m_nodes = [];

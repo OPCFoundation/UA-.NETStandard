@@ -33,7 +33,7 @@ namespace UaLens.Tests.Companions
                     EngineeringMetadata = "kg/s; range 0 .. 20"
                 }
             ], namespaces);
-            using JsonDocument document = JsonDocument.Parse(encoded.Memory);
+            using var document = JsonDocument.Parse(encoded.Memory);
             JsonElement root = document.RootElement;
             Assert.That(root.GetProperty("representation").GetString(), Is.EqualTo("display-snapshot"));
             Assert.That(root.GetProperty("targetId").GetString(), Is.EqualTo("nsu=urn:ualens:pumps;s=pump"));
@@ -65,7 +65,7 @@ namespace UaLens.Tests.Companions
             if (accepted)
             {
                 ByteString result = CompanionSnapshotExporter.Render(Target(), values, new NamespaceTable());
-                using JsonDocument document = JsonDocument.Parse(result.Memory);
+                using var document = JsonDocument.Parse(result.Memory);
                 Assert.That(document.RootElement.GetProperty("values")[0].GetProperty("displayValue").GetString(),
                     Has.Length.EqualTo(length));
             }
@@ -80,7 +80,7 @@ namespace UaLens.Tests.Companions
         [Test]
         public void SnapshotEnforcesTotalByteLimitWhileSerializing()
         {
-            ArrayOf<CompanionValue> values = Enumerable.Range(0, 300)
+            var values = Enumerable.Range(0, 300)
                 .Select(index => new CompanionValue("Value" + index, Variant.From(new string('x', 4096))))
                 .ToArrayOf();
             Assert.That(() => CompanionSnapshotExporter.Render(Target(), values, new NamespaceTable()),

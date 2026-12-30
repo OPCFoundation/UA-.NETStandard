@@ -193,7 +193,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 httpClientFactory: new StubClientFactory(handler));
 
             var url = new Uri("https://localhost:4840/UA");
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 10000;
             configuration.MaxMessageSize = kMaxMessageSize;
 

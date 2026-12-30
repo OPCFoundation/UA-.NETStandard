@@ -77,20 +77,27 @@ namespace FdoOnboarding
         /// <summary>
         /// Exposes one role binding until both the client and the server finish the exchange.
         /// </summary>
+        /// <typeparam name="T">The client exchange's result type.</typeparam>
         public Task<T> RunAsync<T>(
-            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
-            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+            FdoHttpServerSession binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
+        {
+            return RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+        }
 
         /// <summary>
         /// Exposes the version-101 enrollment Owner, including its durable completion gate.
         /// </summary>
+        /// <typeparam name="T">The client enrollment operation's result type.</typeparam>
         public Task<T> RunAsync<T>(
-            Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct) =>
-            RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+            Fdo11OwnerEnrollment binding, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
+        {
+            return RunAsync(binding.ProcessAsync, binding.ConfirmResponseSent, () => binding.IsComplete, client, ct);
+        }
 
         /// <summary>
         /// Exposes a binding's request processing and response handoff as one serialized phase.
         /// </summary>
+        /// <typeparam name="T">The client operation's result type.</typeparam>
         internal async Task<T> RunAsync<T>(
             Func<FdoHttpServerRequest, CancellationToken, ValueTask<FdoHttpServerResponse>> process,
             Action confirm, Func<bool> isComplete, Func<CancellationToken, ValueTask<T>> client, CancellationToken ct)
@@ -209,8 +216,10 @@ namespace FdoOnboarding
 
         /// <summary>The loopback web application.</summary>
         private readonly WebApplication m_application;
+
         /// <summary>Serializes processing and handoff before the next request can enter the role.</summary>
         private readonly SemaphoreSlim m_gate = new(1, 1);
+
         /// <summary>The active role, if the demo is currently running an exchange.</summary>
         private Phase? m_phase;
     }

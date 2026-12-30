@@ -66,11 +66,11 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 Assert.That(context.MachinesFolder, Is.SameAs(fixture.Context.MachinesFolder));
             }
             Assert.That(fixture.Contexts.Distinct().Count(), Is.GreaterThan(1));
-            NodeId deviceSet = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectIds.DeviceSet, session.NamespaceUris);
-            NodeId machinesFolder = ExpandedNodeId.ToNodeId(Opc.Ua.Machinery.ObjectIds.Machines, session.NamespaceUris);
+            var deviceSet = ExpandedNodeId.ToNodeId(Opc.Ua.Di.ObjectIds.DeviceSet, session.NamespaceUris);
+            var machinesFolder = ExpandedNodeId.ToNodeId(Opc.Ua.Machinery.ObjectIds.Machines, session.NamespaceUris);
             Assert.That(fixture.Context.DeviceSet.NodeId, Is.EqualTo(deviceSet));
             Assert.That(fixture.Context.MachinesFolder.NodeId, Is.EqualTo(machinesFolder));
-            var server = ((ServerSystemContext)fixture.Context.Context).Server;
+            IServerInternal server = ((ServerSystemContext)fixture.Context.Context).Server;
             foreach (NodeId root in new[] { deviceSet, machinesFolder }
                 .Concat(Roots(fixture).Select(value => value.NodeId))
                 .Concat(Roots(fixture).Select(value => value.TypeDefinitionId)).Distinct())
@@ -464,7 +464,7 @@ namespace Opc.Ua.Machinery.Tests.Integration
             var expectedProfiles = new HashSet<string>(contributors
                 .SelectMany(value => value.ServerProfiles.ToArray()!), StringComparer.Ordinal);
             await using var inherited = new MachineToolClient(session, fixture.Telemetry);
-            foreach (var system in fixture.Systems)
+            foreach (GMS.Server.GmsHandle system in fixture.Systems)
             {
                 MachineToolCapabilityReadSnapshot declaration = await inherited.GetCapabilitiesAsync(system.NodeId, ct)
                     .ConfigureAwait(false);

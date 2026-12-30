@@ -137,7 +137,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "resource", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(json));
             IWotBindingPlanner planner = opcUa ? new OpcUaBindingPlanner() : new HttpBindingPlanner();
             return planner.Compile(
@@ -318,7 +318,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ],
                 [],
                 new NamespaceTable());
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
 
             ServiceResultException? error = Assert.Throws<ServiceResultException>(() =>
@@ -343,7 +343,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 [new Argument { Name = "Value", DataType = new NodeId(6), ValueRank = ValueRanks.Scalar }],
                 [new Argument { Name = "Result", DataType = new NodeId(6), ValueRank = ValueRanks.Scalar }],
                 new NamespaceTable());
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
 
             Assert.DoesNotThrow(() => resolved.ValidateInputs([new Variant(7)], context));
@@ -397,7 +397,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "published-action-layout",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),

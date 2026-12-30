@@ -556,5 +556,4 @@ namespace Opc.Ua.PubSub.StateMachine
             string component,
             PubSubComponentKind kind);
     }
-
 }

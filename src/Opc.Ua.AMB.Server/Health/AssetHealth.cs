@@ -309,7 +309,7 @@ namespace Opc.Ua.AMB.Server.Health
             }
             else
             {
-                BaseDataVariableState<DeviceHealthEnumeration> created = BaseDataVariableState<DeviceHealthEnumeration>
+                var created = BaseDataVariableState<DeviceHealthEnumeration>
                     .With<EnumerationBuilder<DeviceHealthEnumeration>>(asset);
                 created.SymbolicName = Opc.Ua.Di.BrowseNames.DeviceHealth;
                 created.BrowseName = browseName;
@@ -504,7 +504,7 @@ namespace Opc.Ua.AMB.Server.Health
             // OPC 10000-110 §9.4.2 applies IRootCauseIndicationType to alarm
             // types: the alarm is an instance of the server-specific subtype,
             // or - without one - references the interface itself.
-            NodeId rootCauseInterface = ExpandedNodeId.ToNodeId(
+            var rootCauseInterface = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.IRootCauseIndicationType,
                 context.NamespaceUris);
             if (types != null)
@@ -520,7 +520,7 @@ namespace Opc.Ua.AMB.Server.Health
                 alarm.EventType.Value = alarm.TypeDefinitionId;
             }
 
-            PropertyState<ArrayOf<RootCauseDataType>> potentialRootCauses =
+            var potentialRootCauses =
                 PropertyState<ArrayOf<RootCauseDataType>>.With<StructureBuilder<RootCauseDataType>>(alarm);
             potentialRootCauses.SymbolicName = BrowseNames.PotentialRootCauses;
             potentialRootCauses.BrowseName = new QualifiedName(

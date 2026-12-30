@@ -47,6 +47,9 @@ namespace Opc.Ua.PubSub.Security.Sks
         /// Validity duration assigned to every key in
         /// <paramref name="keys"/>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="securityPolicyUri"/> is <see langword="null"/>.
+        /// </exception>
         public SksKeyResponse(
             string securityPolicyUri,
             uint firstTokenId,
@@ -119,6 +122,9 @@ namespace Opc.Ua.PubSub.Security.Sks
         /// </summary>
         /// <param name="timeProvider">The time source used for key issue timestamps.</param>
         /// <returns>The unpacked security keys.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="timeProvider"/> is <see langword="null"/>.
+        /// </exception>
         internal ArrayOf<PubSubSecurityKey> Unpack(TimeProvider timeProvider)
         {
             if (timeProvider is null)

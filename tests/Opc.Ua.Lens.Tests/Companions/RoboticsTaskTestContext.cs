@@ -244,7 +244,10 @@ internal sealed class RoboticsTestClock : TimeProvider
 {
     public DateTimeOffset Now { get; set; } = new(2026, 10, 11, 10, 0, 0, TimeSpan.Zero);
 
-    public override DateTimeOffset GetUtcNow() => Now;
+    public override DateTimeOffset GetUtcNow()
+    {
+        return Now;
+    }
 }
 
 /// <summary>

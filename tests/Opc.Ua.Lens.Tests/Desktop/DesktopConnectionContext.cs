@@ -72,6 +72,7 @@ internal sealed class DesktopConnectionContext : IAsyncDisposable
     public List<ConnectionSetupSelection> Discoveries { get; } = [];
     public int ConfigurationsCreated { get; private set; }
     public int ConfigurationsDisposed { get; private set; }
+
     public Func<ConnectionSetupSelection, CancellationToken, Task<ArrayOf<EndpointDescription>>> DiscoverAsync { get; set; } = (_, token) =>
     {
         token.ThrowIfCancellationRequested();

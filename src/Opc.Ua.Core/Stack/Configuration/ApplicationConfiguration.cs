@@ -429,7 +429,8 @@ namespace Opc.Ua
                     bool retiredBeforePublication;
                     lock (m_certificateManagerLock)
                     {
-                        retiredBeforePublication = releasedDuringCreation || m_certificateManagerLeaseReleased ||
+                        retiredBeforePublication = releasedDuringCreation ||
+                            m_certificateManagerLeaseReleased ||
                             generation != m_certificateManagerGeneration;
                         selected = Volatile.Read(ref m_certificateManager) ?? selected;
                         lock (s_certificateManagerLifetimeLock)
@@ -512,6 +513,9 @@ namespace Opc.Ua
         /// <summary>
         /// Records container ownership before publishing an injected manager to application consumers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="certificateManager"/> is <see langword="null"/>.
+        /// </exception>
         internal void SetBorrowedCertificateManager(ICertificateManager certificateManager)
         {
             if (certificateManager is null)
@@ -961,6 +965,9 @@ namespace Opc.Ua
         /// </param>
         /// <param name="ct">Cancellation token to cancel action</param>
         /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             FileInfo file,
             ApplicationType applicationType,
@@ -1074,6 +1081,9 @@ namespace Opc.Ua
         /// Loads the application configuration from a stream, assigning
         /// <paramref name="applicationCertificateManager"/> before validation when one is given.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storeProviders"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static async Task<ApplicationConfiguration> LoadWithStoreProvidersAsync(
             Stream stream,
             ApplicationType applicationType,
@@ -1138,7 +1148,8 @@ namespace Opc.Ua
                 foreach (ICertificateStoreProvider provider in storeProviders)
                 {
                     configuration.CertificateStoreProviders.Add(
-                        provider ?? throw new ArgumentException(
+                        provider ??
+                        throw new ArgumentException(
                             "Store providers must not be null.", nameof(storeProviders)));
                 }
                 if (applicationCertificateManager != null)
@@ -1306,7 +1317,7 @@ namespace Opc.Ua
                 SecurityConfiguration.Validate(
                     m_telemetry,
                     validationManager as ICertificateStoreResolver ??
-                        CreateCertificateStoreProviderResolver(m_telemetry));
+                    CreateCertificateStoreProviderResolver(m_telemetry));
             }
             catch (ServiceResultException)
             {

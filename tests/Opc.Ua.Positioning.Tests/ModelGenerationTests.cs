@@ -209,7 +209,7 @@ namespace Opc.Ua.Positioning.Tests
                     Is.EqualTo(position.EncodingMask));
                 Assert.That(
                     geographic.EncodingMask &
-                        (uint)S3DGeographicCoordinateDataTypeFields.Elevation,
+                    (uint)S3DGeographicCoordinateDataTypeFields.Elevation,
                     Is.Not.Zero);
             });
         }

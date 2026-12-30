@@ -137,12 +137,18 @@ namespace Robotics
         /// <inheritdoc/>
         public bool Equals(RigidTransform other)
         {
-            return m_r00.Equals(other.m_r00) && m_r01.Equals(other.m_r01) &&
-                m_r02.Equals(other.m_r02) && m_r10.Equals(other.m_r10) &&
-                m_r11.Equals(other.m_r11) && m_r12.Equals(other.m_r12) &&
-                m_r20.Equals(other.m_r20) && m_r21.Equals(other.m_r21) &&
-                m_r22.Equals(other.m_r22) && m_tx.Equals(other.m_tx) &&
-                m_ty.Equals(other.m_ty) && m_tz.Equals(other.m_tz);
+            return m_r00.Equals(other.m_r00) &&
+                m_r01.Equals(other.m_r01) &&
+                m_r02.Equals(other.m_r02) &&
+                m_r10.Equals(other.m_r10) &&
+                m_r11.Equals(other.m_r11) &&
+                m_r12.Equals(other.m_r12) &&
+                m_r20.Equals(other.m_r20) &&
+                m_r21.Equals(other.m_r21) &&
+                m_r22.Equals(other.m_r22) &&
+                m_tx.Equals(other.m_tx) &&
+                m_ty.Equals(other.m_ty) &&
+                m_tz.Equals(other.m_tz);
         }
 
         /// <inheritdoc/>

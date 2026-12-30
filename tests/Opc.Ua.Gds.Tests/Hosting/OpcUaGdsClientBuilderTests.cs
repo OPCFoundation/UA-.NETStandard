@@ -61,7 +61,8 @@ namespace Opc.Ua.Gds.Tests.Hosting
             Assert.That(services, Has.Some.Matches<ServiceDescriptor>(d =>
                 d is not null && d.ServiceType == typeof(Func<NodeId, CancellationToken, ValueTask<OnboardingClient>>)));
             Assert.That(services, Has.Some.Matches<ServiceDescriptor>(d =>
-                d is not null && d.ServiceType ==
+                d is not null &&
+                d.ServiceType ==
                     typeof(Func<NodeId, CancellationToken, ValueTask<Opc.Ua.Onboarding.DeviceRegistrarTypeClient>>)));
             Assert.That(services, Has.Some.Matches<ServiceDescriptor>(d =>
                 d is not null && d.ServiceType == typeof(IAccessTokenProvider)));

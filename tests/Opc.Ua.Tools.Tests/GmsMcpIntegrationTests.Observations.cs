@@ -341,10 +341,14 @@ namespace Opc.Ua.Tools.Tests
         /// <summary>
         /// Supplies the real characteristic instance namespace rather than the released model's namespace index.
         /// </summary>
-        private JsonArray Characteristics() => new(new JsonObject
+        private JsonArray Characteristics()
         {
-            ["name"] = "Bore", ["namespaceIndex"] = m_fixture.System.NodeId.NamespaceIndex
-        });
+            return new(new JsonObject
+            {
+                ["name"] = "Bore",
+                ["namespaceIndex"] = m_fixture.System.NodeId.NamespaceIndex
+            });
+        }
 
         /// <summary>
         /// Sends an actual grouped observation request.

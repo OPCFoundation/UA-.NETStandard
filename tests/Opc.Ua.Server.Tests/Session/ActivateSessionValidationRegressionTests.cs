@@ -221,6 +221,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(preferred[63], Is.EqualTo("zz-0064"));
             Assert.That(session.SessionDiagnostics.LocaleIds.Count, Is.EqualTo(kRequested));
         }
+
         private static async Task ActivateAsUserAsync(
             ServerSession session,
             OperationContext context,

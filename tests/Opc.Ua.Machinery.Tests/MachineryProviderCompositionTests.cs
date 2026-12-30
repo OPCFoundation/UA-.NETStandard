@@ -210,8 +210,15 @@ namespace Opc.Ua.Machinery.Tests
                 MachineryProviderCompositionTests.RecordNode(Label, nodes);
             }
 
-            public override bool Equals(object? obj) => obj is RecordingPlainProvider;
-            public override int GetHashCode() => 1;
+            public override bool Equals(object? obj)
+            {
+                return obj is RecordingPlainProvider;
+            }
+
+            public override int GetHashCode()
+            {
+                return 1;
+            }
         }
 
         /// <summary>
@@ -275,12 +282,18 @@ namespace Opc.Ua.Machinery.Tests
             /// <summary>
             /// Makes distinct providers value-equal to verify identity deduplication.
             /// </summary>
-            public override bool Equals(object? obj) => obj is SharedProvider;
+            public override bool Equals(object? obj)
+            {
+                return obj is SharedProvider;
+            }
 
             /// <summary>
             /// Gets the shared equality hash.
             /// </summary>
-            public override int GetHashCode() => 1;
+            public override int GetHashCode()
+            {
+                return 1;
+            }
         }
 
         private static void RecordNode(string callbackName, NodeStateCollection nodes)

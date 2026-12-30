@@ -327,7 +327,7 @@ namespace Opc.Ua.Server
             try
             {
                 IServerNodeManager serverNodeManager = m_server.ServerNodeManager;
-                ConformanceReadImage? image = (m_server.TryGetNodeManager() as INodeManagerReadImageSource)
+                var image = (m_server.TryGetNodeManager() as INodeManagerReadImageSource)
                     ?.GetReadImage(serverNodeManager) as ConformanceReadImage;
                 (ArrayOf<QualifiedName> units, ArrayOf<string> profiles) = Aggregate(
                     refreshNodeManagers: true, staged: staged);

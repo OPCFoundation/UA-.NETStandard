@@ -83,6 +83,9 @@ namespace Opc.Ua.Server.Fluent
         /// variable and notifies subscribed MonitoredItems. An initial sample
         /// is applied immediately so the node starts with a meaningful value.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="sample"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Requires the owning manager to derive from
         /// <see cref="FluentNodeManagerBase"/> (the same requirement as the

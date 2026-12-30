@@ -16,7 +16,8 @@ namespace Opc.Ua.Client
             // an oversized root can serve its waiter without displacing useful warm entries.
             int limit = m_options.MaxCachedTypes ?? int.MaxValue;
             long now = m_clock.GetTimestamp();
-            if (ReferenceEquals(initial, m_image) && candidate.Count <= limit &&
+            if (ReferenceEquals(initial, m_image) &&
+                candidate.Count <= limit &&
                 (m_recency.First == null || !IsExpired(m_recency.First.Value, now)))
             {
                 ct.ThrowIfCancellationRequested();
@@ -52,7 +53,8 @@ namespace Opc.Ua.Client
             }
 
             LinkedListNode<Root>? oldest = m_recency.Last;
-            while (oldest != null && !IsExpired(oldest.Value, now) &&
+            while (oldest != null &&
+                !IsExpired(oldest.Value, now) &&
                 TryInclude(candidate, oldest.Value.Id, keep, limit))
             {
                 oldest = oldest.Previous;

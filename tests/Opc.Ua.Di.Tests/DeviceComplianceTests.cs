@@ -129,7 +129,7 @@ namespace Opc.Ua.Di.Tests
                 .ConfigureAwait(false);
 
             NodeId hasInterface = Opc.Ua.Types.ReferenceTypeIds.HasInterface;
-            NodeId deviceHealthIf = NodeId.Create(
+            var deviceHealthIf = NodeId.Create(
                 global::Opc.Ua.Di.ObjectTypes.IDeviceHealthType,
                 DiNodeManager.DiNamespaceUri,
                 m_fixture.Server.CurrentInstance.NamespaceUris);

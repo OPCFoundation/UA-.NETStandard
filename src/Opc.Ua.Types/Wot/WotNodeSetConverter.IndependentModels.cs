@@ -448,7 +448,7 @@ namespace Opc.Ua.Wot
             WotNodeSetConverterOptions options)
         {
             IServiceMessageContext? configured = options.ValueEncodingContext;
-            var context = configured is null
+            ServiceMessageContext context = configured is null
                 ? new ServiceMessageContext(new LoggerUtils.NullTelemetryContext(), s_independentValueFactory)
                 : new ServiceMessageContext(configured, configured.Telemetry);
             // Registered structure field definitions may use the factory context's indexes.
@@ -469,10 +469,7 @@ namespace Opc.Ua.Wot
             context.MaxEncodingNestingLevels = Bound(configured?.MaxEncodingNestingLevels ?? 0, options.MaxXmlDepth);
             return context;
 
-            static int Bound(int configured, int limit)
-            {
-                return configured > 0 ? Math.Min(configured, limit) : limit;
-            }
+            static int Bound(int configured, int limit) => configured > 0 ? Math.Min(configured, limit) : limit;
         }
 
         private sealed class IndependentNamespaceMapping(
@@ -484,8 +481,8 @@ namespace Opc.Ua.Wot
             /// <summary>
             /// Normalizes NodeId text to a canonical form.
             /// </summary>
-            /// <param name="allowRemote">The allow-remote flag supplied by the caller.</param>
             /// <param name="text">The NodeId text to normalize, or <c>null</c>.</param>
+            /// <param name="allowRemote">The allow-remote flag supplied by the caller.</param>
             public string? NodeId(string? text, bool allowRemote = false)
             {
                 if (string.IsNullOrEmpty(text))
@@ -501,7 +498,7 @@ namespace Opc.Ua.Wot
                     }
                     text = resolved;
                 }
-                ExpandedNodeId value = ExpandedNodeId.Parse(text!);
+                var value = ExpandedNodeId.Parse(text!);
                 if (!allowRemote && value.ServerIndex != 0)
                 {
                     throw new ServiceResultException(
@@ -527,7 +524,7 @@ namespace Opc.Ua.Wot
                 {
                     return text;
                 }
-                QualifiedName name = Ua.QualifiedName.Parse(text!);
+                var name = Ua.QualifiedName.Parse(text!);
                 return name.WithNamespaceIndex(MapIndex(name.NamespaceIndex)).ToString();
             }
 
@@ -558,6 +555,7 @@ namespace Opc.Ua.Wot
 
         private static readonly IComparer<string> s_namespaceUriComparer =
             Comparer<string>.Create(CompareNamespaceUris);
+
         private static readonly EncodeableFactory s_independentValueFactory = CreateIndependentValueFactory();
     }
 }

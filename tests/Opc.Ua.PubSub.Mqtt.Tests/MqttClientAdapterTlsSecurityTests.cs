@@ -195,7 +195,8 @@ namespace Opc.Ua.PubSub.Mqtt.Tests
         [TestCase(SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable)]
         [TestCase(SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateChainErrors)]
         [TestCase(SslPolicyErrors.RemoteCertificateNotAvailable | SslPolicyErrors.RemoteCertificateChainErrors)]
-        [TestCase(SslPolicyErrors.RemoteCertificateNameMismatch | SslPolicyErrors.RemoteCertificateNotAvailable |
+        [TestCase(SslPolicyErrors.RemoteCertificateNameMismatch |
+            SslPolicyErrors.RemoteCertificateNotAvailable |
             SslPolicyErrors.RemoteCertificateChainErrors)]
         [Category("SecurityRegression")]
         public void SecurityF05LegacyTrustRetainsTlsIdentityErrors(SslPolicyErrors errors)

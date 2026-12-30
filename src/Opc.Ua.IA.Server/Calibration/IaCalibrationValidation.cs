@@ -14,6 +14,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Checks the category, immutable topology and value metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateConfiguration(IaCalibrationTargetConfiguration configuration)
         {
             if (configuration == null)
@@ -43,7 +46,8 @@ namespace Opc.Ua.IA.Server
             foreach (NodeId instrument in configuration.ReferenceMeasurementInstruments)
             {
                 if (configuration.Category != IaCalibrationTargetCategory.Dynamic ||
-                    instrument.IsNull || !instruments.Add(instrument))
+                    instrument.IsNull ||
+                    !instruments.Add(instrument))
                 {
                     throw new ArgumentException("Reference instruments require unique NodeIds on a dynamic target.");
                 }
@@ -64,6 +68,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Checks that one snapshot supplies exactly the configured information.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static void ValidateSnapshot(
             IaCalibrationTargetConfiguration configuration,
             IaCalibrationTargetSnapshot snapshot)
@@ -105,8 +112,10 @@ namespace Opc.Ua.IA.Server
             var names = new HashSet<QualifiedName>();
             foreach (IaCalibrationFeature feature in features)
             {
-                if (feature == null || feature.BrowseName.IsNull ||
-                    string.IsNullOrWhiteSpace(feature.BrowseName.Name) || !names.Add(feature.BrowseName))
+                if (feature == null ||
+                    feature.BrowseName.IsNull ||
+                    string.IsNullOrWhiteSpace(feature.BrowseName.Name) ||
+                    !names.Add(feature.BrowseName))
                 {
                     throw new ArgumentException("Each feature requires a unique, nonempty browse name.");
                 }
@@ -124,9 +133,11 @@ namespace Opc.Ua.IA.Server
                 switch (feature.Kind)
                 {
                     case IaCalibrationFeatureKind.CalibrationValue:
-                        if (!Numeric(feature.NumericType) || feature.Resolution.HasValue ||
+                        if (!Numeric(feature.NumericType) ||
+                            feature.Resolution.HasValue ||
                             (feature.ValueRank != ValueRanks.Any &&
-                                feature.ValueRank != ValueRanks.Scalar && feature.ValueRank < 1))
+                                feature.ValueRank != ValueRanks.Scalar &&
+                                feature.ValueRank < 1))
                         {
                             throw new ArgumentException(
                                 "A calibration value requires a numeric type and valid value rank.");
@@ -134,7 +145,9 @@ namespace Opc.Ua.IA.Server
                         break;
                     case IaCalibrationFeatureKind.CapacityRange:
                         if (feature.ValueRank != ValueRanks.Scalar ||
-                            feature.Resolution is not double resolution || !Finite(resolution) || resolution <= 0)
+                            feature.Resolution is not double resolution ||
+                            !Finite(resolution) ||
+                            resolution <= 0)
                         {
                             throw new ArgumentException(
                                 "A capacity range requires scalar rank and positive finite resolution.");
@@ -180,13 +193,17 @@ namespace Opc.Ua.IA.Server
                 }
                 if (feature.Kind == IaCalibrationFeatureKind.CapacityRange)
                 {
-                    if (!value.TryGetStructure<Range>(out Range? range) || range == null ||
-                        !Finite(range.Low) || !Finite(range.High) || range.Low > range.High)
+                    if (!value.TryGetStructure<Range>(out Range? range) ||
+                        range == null ||
+                        !Finite(range.Low) ||
+                        !Finite(range.High) ||
+                        range.Low > range.High)
                     {
                         throw new ArgumentException("A capacity reading requires a finite, ordered scalar Range.");
                     }
                 }
-                else if (value.IsNull || value.TypeInfo.BuiltInType != feature.NumericType ||
+                else if (value.IsNull ||
+                    value.TypeInfo.BuiltInType != feature.NumericType ||
                     (feature.ValueRank != ValueRanks.Any && value.TypeInfo.ValueRank != feature.ValueRank))
                 {
                     throw new ArgumentException(
@@ -273,7 +290,7 @@ namespace Opc.Ua.IA.Server
             IaCalibrationTargetFields field,
             bool present)
         {
-            if (((fields & field) != 0) != present)
+            if ((fields & field) != 0 != present)
             {
                 throw new ArgumentException("Snapshot property presence must match the fixed target configuration.");
             }

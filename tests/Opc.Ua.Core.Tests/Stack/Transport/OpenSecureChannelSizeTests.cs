@@ -462,7 +462,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private static EndpointConfiguration CreateConfiguration()
         {
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 10000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = kMaxChunkSize;

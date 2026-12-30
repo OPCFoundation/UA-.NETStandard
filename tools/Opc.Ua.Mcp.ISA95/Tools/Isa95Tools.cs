@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.ISA95.Client;
 using Opc.Ua.Mcp.Serialization;
 using V1 = Opc.Ua.ISA95.JobControl.V1;
@@ -191,7 +193,7 @@ namespace Opc.Ua.Mcp.Tools
                     client.Session, Isa95Json.Node(providerNodeId), client.Telemetry);
                 (ArrayOf<V1.ISA95JobResponseDataType> responses, ulong status) = await provider.RequestJobResponseAsync(
                     jobOrderId ?? string.Empty, (V1.ISA95JobOrderStateEnum)state, token).ConfigureAwait(false);
-                var result = Isa95Json.ReturnStatus(status);
+                JsonObject result = Isa95Json.ReturnStatus(status);
                 result["responses"] = McpCompanionTools.Page(
                     responses, value => McpCompanionJson.Encode(value, client.Session.MessageContext),
                     offset, maxResults);
@@ -497,7 +499,7 @@ namespace Opc.Ua.Mcp.Tools
                     (responses, status) = await provider.RequestJobResponseByJobOrderStateAsync(
                         Isa95InputMapper.States(query.States), token).ConfigureAwait(false);
                 }
-                var result = Isa95Json.ReturnStatus(status);
+                JsonObject result = Isa95Json.ReturnStatus(status);
                 result["responses"] = McpCompanionTools.Page(
                     responses, value => McpCompanionJson.Encode(value, client.Session.MessageContext),
                     offset, maxResults);
@@ -553,7 +555,7 @@ namespace Opc.Ua.Mcp.Tools
             {
                 Isa95Client client = CreateClient(sessionName);
                 NodeId notifier = notifierNodeId is null ? ObjectIds.Server : Isa95Json.Node(notifierNodeId);
-                var streaming = McpCompanionTools.GetStreaming(client.Session);
+                IStreamingSubscription streaming = McpCompanionTools.GetStreaming(client.Session);
                 return await McpCompanionTools.ObserveAsync(
                     inner => Isa95Reads.StatusEventsAsync(client, streaming, notifier, inner),
                     value => Isa95Json.StatusEvent(value, client.Session.MessageContext),

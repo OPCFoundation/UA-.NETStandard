@@ -617,7 +617,7 @@ namespace Opc.Ua.Server.Historian
 
         private void RetainForCandidate(IHistorianProvider provider, NodeId nodeId, string? namespaceUri)
         {
-            IHistorianOwnedProviderRegistry servingRegistry =
+            var servingRegistry =
                 (IHistorianOwnedProviderRegistry)m_servingRegistry;
             HistorianProviderRegistrationKind kind = !nodeId.IsNull
                 ? HistorianProviderRegistrationKind.Node

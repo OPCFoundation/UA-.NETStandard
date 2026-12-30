@@ -52,7 +52,7 @@ namespace Opc.Ua.Fuzzing
             byte[] input = ReadSeed("X509Cert", fileName);
             AssertBalancedCertificates(() =>
             {
-                using Certificate certificate = Certificate.FromRawData(input);
+                using var certificate = Certificate.FromRawData(input);
                 Assert.That(certificate.RawData, Is.EqualTo(input));
                 Assert.That(certificate.Subject, Does.Contain(subject));
                 Assert.That(certificate.HashAlgorithmName, Is.EqualTo(HashAlgorithmName.SHA256));
@@ -175,7 +175,7 @@ namespace Opc.Ua.Fuzzing
         {
             byte[] input = ReadSeed("X509CRL", "crl-no-next-update.der");
             var expected = new X509CRL(input);
-            CrlBuilder actual = CrlBuilder.Create(new X509CRL(input));
+            var actual = CrlBuilder.Create(new X509CRL(input));
             switch (mutation)
             {
                 case "issuer":

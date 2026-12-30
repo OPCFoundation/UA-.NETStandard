@@ -256,6 +256,7 @@ namespace Robotics.IntentEnabledRobot
         }
 
         private const string RootLayerIdentifier = "Bench.usda";
+
         private static readonly string[] s_payloadSlotPrimPaths =
         [
             "/World/Payloads/FixtureStack/Slot01",

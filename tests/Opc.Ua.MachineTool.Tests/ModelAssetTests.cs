@@ -49,7 +49,7 @@ namespace Opc.Ua.MachineTool.Tests
             string actualHash = CoreUtils.ToHexString(hash.ComputeHash(Encoding.UTF8.GetBytes(text)));
 #endif
 
-            using JsonDocument manifest = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
+            using var manifest = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
             JsonElement source = manifest.RootElement.GetProperty("families").GetProperty(family)
                 .GetProperty("sources").EnumerateArray()
                 .Single(entry => entry.GetProperty("file").GetString() == file);
@@ -102,7 +102,7 @@ namespace Opc.Ua.MachineTool.Tests
         [TestCase("WMTP", "Opc.Ua.WMTP.Nodeset2.xml")]
         public void ReleasedRequiredModelsArePreserved(string family, string file)
         {
-            XDocument document = XDocument.Load(ModelPath(family, file));
+            var document = XDocument.Load(ModelPath(family, file));
             string[] requirements =
             [
                 .. document.Descendants(s_ns + "RequiredModel").Select(model =>
@@ -139,7 +139,7 @@ namespace Opc.Ua.MachineTool.Tests
         public void DriftTablesPreserveEveryPublishedNumericIdentity(string family, string xmlFile, string prefix)
         {
             XElement root = XDocument.Load(ModelPath(family, xmlFile)).Root!;
-            Dictionary<uint, string> declarations = root.Elements()
+            var declarations = root.Elements()
                 .Where(node => node.Attribute("NodeId") != null)
                 .ToDictionary(
                     node => uint.Parse(((string)node.Attribute("NodeId")!)[7..], CultureInfo.InvariantCulture),

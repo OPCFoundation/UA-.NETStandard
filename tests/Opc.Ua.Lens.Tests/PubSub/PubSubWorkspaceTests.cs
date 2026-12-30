@@ -26,7 +26,7 @@ public sealed class PubSubWorkspaceTests
     public async Task ConfigurationAndRestoreNeverAcquireAnApplicationOrStartTraffic()
     {
         var runtime = new PubSubTestRuntime();
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -85,7 +85,7 @@ public sealed class PubSubWorkspaceTests
     public async Task ReceiveStartsWithoutAPrimarySessionAndStopDisposesTheOwnedRuntimeOnce()
     {
         var runtime = new PubSubTestRuntime();
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -114,7 +114,7 @@ public sealed class PubSubWorkspaceTests
         var runtime = new PubSubTestRuntime();
         var terminalPhasePublished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseRun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workspace = runtime.CreateWorkspace(runCompletionBarrier: async () =>
+        PubSubWorkspace workspace = runtime.CreateWorkspace(runCompletionBarrier: async () =>
         {
             terminalPhasePublished.TrySetResult();
             await releaseRun.Task.ConfigureAwait(false);
@@ -154,7 +154,7 @@ public sealed class PubSubWorkspaceTests
         var runtime = new PubSubTestRuntime();
         var teardown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workspace = runtime.CreateWorkspace(teardownCompleted: () =>
+        PubSubWorkspace workspace = runtime.CreateWorkspace(teardownCompleted: () =>
         {
             teardown.TrySetResult();
             return release.Task;
@@ -193,7 +193,7 @@ public sealed class PubSubWorkspaceTests
         session.SetupGet(value => value.Connected).Returns(true);
         var teardown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workspace = runtime.CreateWorkspace(teardownCompleted: () =>
+        PubSubWorkspace workspace = runtime.CreateWorkspace(teardownCompleted: () =>
         {
             teardown.TrySetResult();
             return release.Task;
@@ -237,7 +237,7 @@ public sealed class PubSubWorkspaceTests
                 teardown.TrySetResult();
                 return new ValueTask(release.Task);
             });
-        var workspace = runtime.CreateWorkspace((_, _) => failure.Task);
+        PubSubWorkspace workspace = runtime.CreateWorkspace((_, _) => failure.Task);
         await using (workspace.ConfigureAwait(false))
         {
             try
@@ -274,7 +274,7 @@ public sealed class PubSubWorkspaceTests
                 entered.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, token).ConfigureAwait(false);
             });
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
         Task start = workspace.StartAsync(PubSubTestRuntime.ReceiveAuthorization);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -291,7 +291,7 @@ public sealed class PubSubWorkspaceTests
         var runtime = new PubSubTestRuntime();
         runtime.Application.Setup(app => app.StartAsync(It.IsAny<CancellationToken>()))
             .Throws(new IOException("credential-marker should not reach evidence"));
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -317,7 +317,7 @@ public sealed class PubSubWorkspaceTests
         var runtime = new PubSubTestRuntime();
         runtime.Application.Setup(app => app.StopAsync(It.IsAny<CancellationToken>()))
             .Throws(new IOException("stop failed"));
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -336,7 +336,7 @@ public sealed class PubSubWorkspaceTests
         var runtime = new PubSubTestRuntime();
         var expiry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var delayEntered = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workspace = runtime.CreateWorkspace((duration, token) =>
+        PubSubWorkspace workspace = runtime.CreateWorkspace((duration, token) =>
         {
             delayEntered.TrySetResult(duration);
             return expiry.Task.WaitAsync(token);
@@ -369,7 +369,7 @@ public sealed class PubSubWorkspaceTests
         runtime.Factory.Setup(factory => factory.UsesPrimarySession(It.IsAny<PubSubConfiguration>())).Returns(true);
         var session = new Mock<ISession>();
         session.SetupGet(value => value.Connected).Returns(true);
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -406,7 +406,7 @@ public sealed class PubSubWorkspaceTests
                     OutputFields = [PubSubTestRuntime.Field(42, "Answer")]
                 });
             });
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -453,7 +453,7 @@ public sealed class PubSubWorkspaceTests
                 }
                 return new PubSubActionResponse();
             });
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -486,7 +486,7 @@ public sealed class PubSubWorkspaceTests
                 entered.SetResult();
                 return new ValueTask<PubSubActionResponse>(response.Task);
             });
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);
@@ -529,7 +529,7 @@ public sealed class PubSubWorkspaceTests
                 ],
                 PublisherEndpoints = [new EndpointDescription { EndpointUrl = "opc.tcp://untrusted.example:4840" }]
             }));
-        var workspace = runtime.CreateWorkspace();
+        PubSubWorkspace workspace = runtime.CreateWorkspace();
         await using (workspace.ConfigureAwait(false))
         {
             await workspace.ConfigureAsync(PubSubTestRuntime.Configuration).ConfigureAwait(false);

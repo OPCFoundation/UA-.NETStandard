@@ -256,7 +256,7 @@ namespace Opc.Ua
 
             private void VisitDescendants(ISystemContext context, NodeState root, List<IFilterTarget> events)
             {
-                SubtreeWalk walk = SubtreeWalk.Rent();
+                var walk = SubtreeWalk.Rent();
                 try
                 {
                     // the notifiers are read after the children were refreshed: a handler of a

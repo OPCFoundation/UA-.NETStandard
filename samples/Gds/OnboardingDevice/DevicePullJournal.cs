@@ -187,7 +187,8 @@ namespace OnboardingDevice
             lock (m_dispatchGate)
             {
                 stillOwned = ReferenceEquals(m_dispatchReservation, reservation) &&
-                    !reservation.Revoked && !reservation.Released;
+                    !reservation.Revoked &&
+                    !reservation.Released;
             }
             if (!stillOwned || !SameCheckpoint(reservation.Expected, current))
             {
@@ -278,6 +279,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Hashes the original dispatch binding independently of the later request identifier and journal stage.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal ByteString DigestDispatchBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)
@@ -326,7 +330,8 @@ namespace OnboardingDevice
                 {
                     stillOwned = reservation == null ||
                         (ReferenceEquals(m_dispatchReservation, reservation) &&
-                         !reservation.Revoked && !reservation.Released);
+                            !reservation.Revoked &&
+                            !reservation.Released);
                 }
                 if (!stillOwned || (reservation != null && !SameCheckpoint(reservation.Expected, original)))
                 {
@@ -439,7 +444,8 @@ namespace OnboardingDevice
             byte[] bytes = await RequireBytesAsync(cancellationToken).ConfigureAwait(false);
             DevicePullJournalCheckpoint checkpoint = Decode(bytes, namespaceUris);
             if (checkpoint.Stage is DevicePullJournalStage.DispatchUnknown or DevicePullJournalStage.Installed ||
-                checkpoint.Binding.Registrar != registrar || checkpoint.Binding.ApplicationId != applicationId ||
+                checkpoint.Binding.Registrar != registrar ||
+                checkpoint.Binding.ApplicationId != applicationId ||
                 checkpoint.Binding.RequestId != requestId)
             {
                 throw new ServiceResultException(
@@ -482,8 +488,10 @@ namespace OnboardingDevice
             PullDcaSigningBinding binding = SnapshotBinding(Volatile.Read(ref m_binding) ??
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "Resolve the signing request before receiving its certificate."));
-            if (binding.Registrar != registrar || binding.ApplicationId != applicationId ||
-                binding.RequestId != requestId || binding.Profile != profile)
+            if (binding.Registrar != registrar ||
+                binding.ApplicationId != applicationId ||
+                binding.RequestId != requestId ||
+                binding.Profile != profile)
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
@@ -551,7 +559,8 @@ namespace OnboardingDevice
             byte[] original = await RequireBytesAsync(cancellationToken).ConfigureAwait(false);
             DevicePullJournalCheckpoint existing = Decode(original, binding.NamespaceUris);
             RequireMatch(existing.Binding, binding);
-            if (existing.Stage != DevicePullJournalStage.CertificateReceived || existing.Receipt == null ||
+            if (existing.Stage != DevicePullJournalStage.CertificateReceived ||
+                existing.Receipt == null ||
                 existing.Receipt.Certificate != credentials.Certificate ||
                 !existing.Receipt.IssuerCertificates.Span.SequenceEqual(credentials.IssuerCertificates.Span))
             {
@@ -624,6 +633,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Matches an installation attempt to its retained registrar and credentials.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="credentials"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private DevicePullJournalCheckpoint RequireSecurityMatch(
             byte[] original,
             Guid attemptId,
@@ -637,9 +649,12 @@ namespace OnboardingDevice
             DevicePullJournalCheckpoint existing = Decode(original, default);
             using CertificateCollection registrar = DefaultCertificateFactory.Instance.ParseChainBlob(
                 existing.Binding.RegistrarChannelCertificate.Memory);
-            if (attemptId == Guid.Empty || existing.Binding.AttemptId != attemptId || registrar.Count == 0 ||
+            if (attemptId == Guid.Empty ||
+                existing.Binding.AttemptId != attemptId ||
+                registrar.Count == 0 ||
                 !registrar[0].RawData.AsSpan().SequenceEqual(registrarCertificate.Span) ||
-                existing.Credentials == null || !SameCredentials(existing.Credentials, credentials))
+                existing.Credentials == null ||
+                !SameCredentials(existing.Credentials, credentials))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The installed security does not match the pull receipt.");
@@ -777,7 +792,8 @@ namespace OnboardingDevice
             certificate = CopyByteString(certificate);
             DevicePullJournalCheckpoint existing = await RequireInstalledCheckpointAsync(binding, cancellationToken)
                 .ConfigureAwait(false);
-            if (certificate.IsEmpty || existing.Credentials == null ||
+            if (certificate.IsEmpty ||
+                existing.Credentials == null ||
                 existing.Credentials.Certificate != certificate)
             {
                 throw new ServiceResultException(
@@ -788,6 +804,9 @@ namespace OnboardingDevice
         /// <summary>
         /// Detaches every encoded identifier and byte string before an operation can yield to its caller.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal PullDcaSigningBinding SnapshotBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)
@@ -934,8 +953,10 @@ namespace OnboardingDevice
             var unique = new HashSet<string>(StringComparer.Ordinal);
             foreach (string key in retired)
             {
-                if (key == null || !key.StartsWith(prefix, StringComparison.Ordinal) ||
-                    key.Length != prefix.Length + 64 || !unique.Add(key))
+                if (key == null ||
+                    !key.StartsWith(prefix, StringComparison.Ordinal) ||
+                    key.Length != prefix.Length + 64 ||
+                    !unique.Add(key))
                 {
                     throw new InvalidDataException("A retired pull checkpoint key is invalid.");
                 }
@@ -1094,22 +1115,31 @@ namespace OnboardingDevice
         /// </summary>
         private void RequireBinding(PullDcaSigningBinding binding, bool requireRequest)
         {
-            if (binding == null || binding.Registrar == null || binding.Profile == null ||
-                binding.Registrar.EndpointUrl == null || !binding.Registrar.EndpointUrl.IsAbsoluteUri ||
-                binding.ApplicationId.IsNull || binding.Registrar.RegistrarId.IsNull ||
-                binding.Registrar.CertificateDirectoryId.IsNull || binding.Profile.CertificateGroupId.IsNull ||
-                binding.Profile.CertificateTypeId.IsNull || binding.RequestId.IsNull == requireRequest ||
-                binding.SigningRequest.IsEmpty || binding.SigningKeyCertificate.IsEmpty ||
-                binding.ClientChannelCertificate.IsEmpty || binding.RegistrarChannelCertificate.IsEmpty ||
+            if (binding == null ||
+                binding.Registrar == null ||
+                binding.Profile == null ||
+                binding.Registrar.EndpointUrl == null ||
+                !binding.Registrar.EndpointUrl.IsAbsoluteUri ||
+                binding.ApplicationId.IsNull ||
+                binding.Registrar.RegistrarId.IsNull ||
+                binding.Registrar.CertificateDirectoryId.IsNull ||
+                binding.Profile.CertificateGroupId.IsNull ||
+                binding.Profile.CertificateTypeId.IsNull ||
+                binding.RequestId.IsNull == requireRequest ||
+                binding.SigningRequest.IsEmpty ||
+                binding.SigningKeyCertificate.IsEmpty ||
+                binding.ClientChannelCertificate.IsEmpty ||
+                binding.RegistrarChannelCertificate.IsEmpty ||
                 binding.AttemptId == Guid.Empty ||
                 !Uri.TryCreate(binding.RegistrarApplicationUri, UriKind.Absolute, out _))
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
-            using Certificate signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
+            using var signingKey = Certificate.FromRawData(binding.SigningKeyCertificate);
             using RSA? publicKey = signingKey.GetRSAPublicKey();
             var request = new Pkcs10CertificationRequest(binding.SigningRequest.ToArray());
-            if (publicKey == null || !request.Verify() ||
+            if (publicKey == null ||
+                !request.Verify() ||
                 !EncodeRsaSubjectPublicKeyInfo(publicKey).AsSpan().SequenceEqual(request.SubjectPublicKeyInfo) ||
                 !X509Utils.GetApplicationUrisFromCertificate(signingKey).Contains(m_applicationUri))
             {
@@ -1187,7 +1217,8 @@ namespace OnboardingDevice
         /// </summary>
         internal static PullDcaCredentials SnapshotCredentials(PullDcaCredentials credentials)
         {
-            if (credentials == null || credentials.TrustList == null ||
+            if (credentials == null ||
+                credentials.TrustList == null ||
                 credentials.TrustList.SpecifiedLists != (uint)TrustListMasks.All)
             {
                 throw new ServiceResultException(
@@ -1248,11 +1279,12 @@ namespace OnboardingDevice
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
             }
-            using Certificate issued = Certificate.FromRawData(receipt.Certificate);
-            using Certificate signing = Certificate.FromRawData(binding.SigningKeyCertificate);
+            using var issued = Certificate.FromRawData(receipt.Certificate);
+            using var signing = Certificate.FromRawData(binding.SigningKeyCertificate);
             using RSA? issuedKey = issued.GetRSAPublicKey();
             using RSA? signingKey = signing.GetRSAPublicKey();
-            if (issuedKey == null || signingKey == null ||
+            if (issuedKey == null ||
+                signingKey == null ||
                 !EncodeRsaSubjectPublicKeyInfo(issuedKey).AsSpan()
                     .SequenceEqual(EncodeRsaSubjectPublicKeyInfo(signingKey)) ||
                 !X509Utils.GetApplicationUrisFromCertificate(issued).Contains(m_applicationUri))

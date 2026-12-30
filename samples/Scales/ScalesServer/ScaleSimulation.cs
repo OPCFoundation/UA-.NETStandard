@@ -80,9 +80,9 @@ namespace ScalesSample
                     timestamp, StatusCodes.Good)
             };
             ServiceResult caught = await m_line.Catchweigher.Catchweigher!.ReportAsync(
-                Item("ITEMS", 0.75 + ((tick % 3) * 0.25)), cancellationToken).ConfigureAwait(false);
+                Item("ITEMS", 0.75 + (tick % 3 * 0.25)), cancellationToken).ConfigureAwait(false);
             ServiceResult priced = await m_line.PriceLabeler.Catchweigher!.ReportAsync(
-                Item("CHEESE", 0.35 + ((tick % 5) * 0.05)), cancellationToken).ConfigureAwait(false);
+                Item("CHEESE", 0.35 + (tick % 5 * 0.05)), cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(caught) || ServiceResult.IsBad(priced))
             {
                 throw new ServiceResultException(ServiceResult.IsBad(caught) ? caught : priced);
@@ -171,7 +171,7 @@ namespace ScalesSample
             // Every 20 s the label printer runs out of labels for a few seconds.
             bool outOfLabels = tick % 40 is >= 34;
             ScaleModuleHandle printer = checkweigher.Modules[1];
-            printer.PublishPrinterStock(outOfLabels ? 0 : 100 - ((tick % 40) * 100.0 / 34), 100);
+            printer.PublishPrinterStock(outOfLabels ? 0 : 100 - (tick % 40 * 100.0 / 34), 100);
             checkweigher.Notifications.SetAlarm(
                 ScaleNotificationId.PrinterFault,
                 outOfLabels,

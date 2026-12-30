@@ -544,7 +544,7 @@ namespace Opc.Ua.PubSub.Encoding.Uadp
                     }
                     return m_pendingLast is null ||
                         (m_pendingLastOffset % chunkSize == 0 &&
-                        m_pendingLastOffset / chunkSize == ChunkCount(chunkSize) - 1);
+                            m_pendingLastOffset / chunkSize == ChunkCount(chunkSize) - 1);
                 }
 
                 if (offset % m_chunkSize != 0)

@@ -26,6 +26,12 @@ namespace Opc.Ua.Server
         /// <param name="warningThreshold">The threshold for emitting the diagnostic.</param>
         /// <param name="warning">The diagnostic callback.</param>
         /// <param name="cancellationToken">Cancels this wait without cancelling the operation.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="operation"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>;
+        /// <paramref name="warning"/> is <see langword="null"/>.
+        /// </exception>
         internal static async Task WaitAsync(
             Task operation,
             TimeProvider timeProvider,

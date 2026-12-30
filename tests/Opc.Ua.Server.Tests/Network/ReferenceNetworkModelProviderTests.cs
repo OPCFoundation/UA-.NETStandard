@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests.Network
         [TestCase((byte)7)]
         public async Task SrClassIdentifierBoundariesSurviveConstructionAndPublicationAsync(byte id)
         {
-            var snapshot = EmptySnapshot() with
+            NetworkModelSnapshot snapshot = EmptySnapshot() with
             {
                 Interfaces =
                 [
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Tests.Network
         {
             NetworkModelSnapshot initial = EmptySnapshot();
             var provider = new ReferenceNetworkModelProvider(initial);
-            var invalid = initial with
+            NetworkModelSnapshot invalid = initial with
             {
                 Interfaces =
                 [
@@ -352,7 +352,7 @@ namespace Opc.Ua.Server.Tests.Network
             ushort vlanId, byte priority, bool valid)
         {
             NetworkModelSnapshot initial = EmptySnapshot();
-            var candidate = initial with
+            NetworkModelSnapshot candidate = initial with
             {
                 Streams =
                 [
@@ -503,7 +503,7 @@ namespace Opc.Ua.Server.Tests.Network
         public async Task ReadAndPublishReturnIndependentSnapshotsAsync()
         {
             byte[] streamBytes = [1, 2, 3, 4, 5, 6, 7, 8];
-            var entry = CreateEntry("urn:test:priority", "BestEffort", 0, 0);
+            PriorityMappingEntryType entry = CreateEntry("urn:test:priority", "BestEffort", 0, 0);
             PriorityMappingEntryType[] entries = [entry];
             string[] lowerLayers = ["lower"];
             NetworkStreamInterfaceSnapshot[] streamInterfaces =
@@ -586,7 +586,7 @@ namespace Opc.Ua.Server.Tests.Network
                     Neighbors = ArrayOf.Wrapped(neighbors)
                 }
             ];
-            var snapshot = EmptySnapshot() with
+            NetworkModelSnapshot snapshot = EmptySnapshot() with
             {
                 Revision = 0,
                 Lldp = new NetworkLldpSnapshot(
@@ -856,8 +856,8 @@ namespace Opc.Ua.Server.Tests.Network
         [Test]
         public async Task PublishRejectsMalformedFailureSystemIdentifierRowsWithoutReplacingSnapshotAsync()
         {
-            ByteString firstIdentifier = ByteString.From(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }.AsSpan());
-            ByteString secondIdentifier = ByteString.From(new byte[] { 9, 10, 11, 12, 13, 14, 15, 16 }.AsSpan());
+            var firstIdentifier = ByteString.From(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }.AsSpan());
+            var secondIdentifier = ByteString.From(new byte[] { 9, 10, 11, 12, 13, 14, 15, 16 }.AsSpan());
             NetworkStreamSnapshot stream = new("stream-1", "test", true)
             {
                 StreamId = ByteString.From(new byte[8].AsSpan()),
@@ -1429,7 +1429,7 @@ namespace Opc.Ua.Server.Tests.Network
                 Ethernet = new NetworkEthernetSnapshot(1000, Duplex.Full, 1522),
                 VlanTagCapable = true
             };
-            var builder = new NetworkModelBuilder().AddInterface(definition);
+            NetworkModelBuilder builder = new NetworkModelBuilder().AddInterface(definition);
             ReferenceNetworkModelProvider fluent = builder.Build(UnixEpoch, StatusCodes.Good);
             var direct = new ReferenceNetworkModelProvider(EmptySnapshot() with { Interfaces = [definition] });
             builder.AddInterface(new NetworkInterfaceSnapshot("vlan", "eth0.2")
@@ -1479,7 +1479,7 @@ namespace Opc.Ua.Server.Tests.Network
         [TestCase(ushort.MaxValue, (byte)0)]
         public void InvalidInterfaceAndSrClassRangesAreRejected(ushort vlan, byte priority)
         {
-            var builder = new NetworkModelBuilder()
+            NetworkModelBuilder builder = new NetworkModelBuilder()
                 .AddInterface(new NetworkInterfaceSnapshot("vlan", "eth0.2")
                 {
                     AdminStatus = InterfaceAdminStatus.Up,

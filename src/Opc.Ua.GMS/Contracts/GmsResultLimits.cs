@@ -86,6 +86,9 @@ namespace Opc.Ua.GMS.Contracts
         /// <summary>
         /// Measures an inline value using a fixed-size encoding buffer, failing rather than allocating without limit.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public int Measure(in Variant value, IServiceMessageContext context)
         {
             if (context == null)

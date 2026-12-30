@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests
         {
             // A registry created before the master (by an early monitored item or node manager)
             // is adopted by the master, which must still bind its capabilities to it.
-            NodeManagerGenerationRegistry early = NodeManagerGenerationRegistry.Of(m_server.Object);
+            var early = NodeManagerGenerationRegistry.Of(m_server.Object);
             using MasterNodeManager master = CreateMaster();
             m_server.SetupGet(s => s.NodeManager).Returns(master);
 

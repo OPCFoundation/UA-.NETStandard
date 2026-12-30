@@ -92,7 +92,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 m_fixture.Crane.NodeId.ToString());
             Assert.That(crane.GetProperty("typeDefinition").GetString(), Is.EqualTo(m_fixture.VendorType.ToString()));
             Assert.That(crane.GetProperty("kind").GetString(), Is.EqualTo("System"));
-            NodeId machines = NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
+            var machines = NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
                 m_fixture.Session.NamespaceUris);
             JsonElement organized = Success(await CallAsync("craneshoists_list_systems",
                 new JsonObject { ["rootNodeId"] = machines.ToString() }).ConfigureAwait(false));
@@ -144,7 +144,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             Assert.That(released, Is.False);
             JsonElement protection = Element(elements, "ProtectiveFunction");
             JsonElement relationship = protection.GetProperty("relationships")[0];
-            NodeId protectsAxis = NodeId.Create(CranesHoists.ReferenceTypes.ProtectsAxis,
+            var protectsAxis = NodeId.Create(CranesHoists.ReferenceTypes.ProtectsAxis,
                 CranesHoistsModel.NamespaceUri, m_fixture.Session.NamespaceUris);
             Assert.That(relationship.GetProperty("referenceType").GetString(), Is.EqualTo(protectsAxis.ToString()));
             Assert.That(relationship.GetProperty("source").GetString(),

@@ -6,33 +6,37 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
 
-namespace UaLens.Workspace;
-
-/// <summary>
-/// Runs complete asynchronous document operations on Avalonia's original UI thread.
-/// </summary>
-internal sealed class AvaloniaWorkspaceDispatcher : IWorkspaceDispatcher
+namespace UaLens.Workspace
 {
-    public void VerifyAccess() => Dispatcher.UIThread.VerifyAccess();
-
-    public async Task InvokeAsync(Func<Task> action, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Runs complete asynchronous document operations on Avalonia's original UI thread.
+    /// </summary>
+    internal sealed class AvaloniaWorkspaceDispatcher : IWorkspaceDispatcher
     {
-        ArgumentNullException.ThrowIfNull(action);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (Dispatcher.UIThread.CheckAccess())
+        public void VerifyAccess()
         {
-            await action().ConfigureAwait(true);
-            return;
+            Dispatcher.UIThread.VerifyAccess();
         }
 
-        Task operation = await Dispatcher.UIThread.InvokeAsync<Task>(
-            () =>
+        public async Task InvokeAsync(Func<Task> action, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (Dispatcher.UIThread.CheckAccess())
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                return action();
-            },
-            DispatcherPriority.Normal,
-            cancellationToken).GetTask().ConfigureAwait(false);
-        await operation.ConfigureAwait(false);
+                await action().ConfigureAwait(true);
+                return;
+            }
+
+            Task operation = await Dispatcher.UIThread.InvokeAsync<Task>(
+                () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return action();
+                },
+                DispatcherPriority.Normal,
+                cancellationToken).GetTask().ConfigureAwait(false);
+            await operation.ConfigureAwait(false);
+        }
     }
 }

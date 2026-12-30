@@ -158,7 +158,7 @@ namespace Opc.Ua.Client.Programs
         /// </summary>
         private NodeId LocalNodeId(ExpandedNodeId id)
         {
-            NodeId local = ExpandedNodeId.ToNodeId(id, Session.MessageContext.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(id, Session.MessageContext.NamespaceUris);
             if (id.ServerIndex != 0 || local.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
@@ -193,7 +193,7 @@ namespace Opc.Ua.Client.Programs
             var references = new List<ReferenceDescription>();
             // The server decides how many pages follow; the pages are kept in
             // memory, so the chain is followed within the browser's default limits.
-            BrowsePagingLimits limits = BrowsePagingLimits.StartDefault();
+            var limits = BrowsePagingLimits.StartDefault();
             var pages = new BrowsePageCounter();
             bool failed = false;
             try

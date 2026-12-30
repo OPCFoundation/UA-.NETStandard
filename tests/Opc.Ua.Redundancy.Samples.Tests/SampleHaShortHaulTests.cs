@@ -82,7 +82,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
         [CancelAfter(30_000)]
         public async Task StrongModeRejectsUnpinnedMembershipAsync(CancellationToken ct)
         {
-            await using var server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
+            await using SampleAppProcess server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 ["HA_CONSISTENCY"] = "strong",
                 ["HA_RAFT_ID"] = "1",
@@ -100,7 +100,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
         [CancelAfter(30_000)]
         public async Task StrongModeRejectsExternalStateWithoutAuthorityAsync(CancellationToken ct)
         {
-            await using var server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
+            await using SampleAppProcess server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 ["HA_CONSISTENCY"] = "strong",
                 ["HA_RAFT_ID"] = "1",
@@ -127,7 +127,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
             string message,
             CancellationToken ct)
         {
-            await using var server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
+            await using SampleAppProcess server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 ["HA_MODE"] = mode,
                 ["HA_CONSISTENCY"] = consistency,
@@ -143,7 +143,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
         [CancelAfter(60_000)]
         public async Task IsolatedStrongModeStartsRaftAsync(CancellationToken ct)
         {
-            await using var server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
+            await using SampleAppProcess server = StartServer(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
                 ["HA_CONSISTENCY"] = "strong",
                 ["HA_LOCAL_DEMO"] = "true"

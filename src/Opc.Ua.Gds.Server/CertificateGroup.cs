@@ -1165,6 +1165,9 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         /// <exception cref="ArgumentException"></exception>
         /// <exception cref="ServiceResultException"></exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="storeIdentifier"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async Task<X509CRL> RevokeCertificateAsync(
             CertificateStoreIdentifier storeIdentifier,
             Certificate certificate,
@@ -1599,6 +1602,7 @@ namespace Opc.Ua.Gds.Server
 
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> s_crlLocks =
             new(StringComparer.OrdinalIgnoreCase);
+
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
     }

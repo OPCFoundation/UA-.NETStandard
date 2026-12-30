@@ -18,6 +18,11 @@ namespace Opc.Ua.ECM.Client
         /// <summary>
         /// Creates a WOL-only client. Construction does not call a method or send wake traffic.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public EcmWolClient(ISessionClient session, NodeId powerOffId, ITelemetryContext telemetry)
         {
             if (session == null)
@@ -44,6 +49,11 @@ namespace Opc.Ua.ECM.Client
         /// <summary>
         /// Discovers direct WOL children, including vendor subtypes, without requiring a standby parent.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="session"/> compares equal to <see langword="null"/>;
+        /// <paramref name="telemetry"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IAsyncEnumerable<EcmWolClient> DiscoverAsync(
             ISession session,
             NodeId parent,
@@ -68,7 +78,7 @@ namespace Opc.Ua.ECM.Client
         {
             try
             {
-                var (status, mode, destination, recovery, stay, code) =
+                (StatusCode status, byte mode, double destination, double recovery, double stay, byte code) =
                     await PowerOff.SwitchOffWOLWithStatusAsync(cancellationToken).ConfigureAwait(false);
                 if ((StatusCode.IsGood(status) && mode != 0xFE) ||
                     (StatusCode.IsUncertain(status) && mode != 0))
@@ -92,7 +102,7 @@ namespace Opc.Ua.ECM.Client
             ITelemetryContext telemetry,
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyDevicePowerOffType, session.NamespaceUris);
+            var expected = ExpandedNodeId.ToNodeId(ObjectTypeIds.EnergyDevicePowerOffType, session.NamespaceUris);
             if (expected.IsNull)
             {
                 yield break;
@@ -103,9 +113,11 @@ namespace Opc.Ua.ECM.Client
             for (int ii = 0; ii < children.Count; ii++)
             {
                 ReferenceDescription child = children[ii];
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
-                NodeId actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
-                if (!id.IsNull && !actual.IsNull && seen.Add(id) &&
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var actual = ExpandedNodeId.ToNodeId(child.TypeDefinition, session.NamespaceUris);
+                if (!id.IsNull &&
+                    !actual.IsNull &&
+                    seen.Add(id) &&
                     await session.NodeCache.IsTypeOfAsync(actual, expected, cancellationToken).ConfigureAwait(false))
                 {
                     yield return new EcmWolClient(session, id, telemetry);

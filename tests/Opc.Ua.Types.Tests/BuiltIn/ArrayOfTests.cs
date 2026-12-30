@@ -726,7 +726,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             var source = new ChangingQueue(initialCount, finalCount);
 
-            ArrayOf<int> result = ((IEnumerable<int>)source).ToArrayOf();
+            var result = ((IEnumerable<int>)source).ToArrayOf();
 
             Assert.That(result.IsNull, Is.False);
             Assert.That(result.Count, Is.EqualTo(finalCount));

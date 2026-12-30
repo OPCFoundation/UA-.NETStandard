@@ -1694,7 +1694,7 @@ namespace Opc.Ua.Server
         {
             // the server deletes it on its own (an expired or abandoned subscription), not
             // on behalf of the owning Session.
-            using OperationContext context = OperationContext.CreateServerInitiated();
+            using var context = OperationContext.CreateServerInitiated();
             await Opc.Ua.Server.SubscriptionManager.Require(SubscriptionManager)
                 .DeleteSubscriptionAsync(context, subscriptionId, cancellationToken)
                 .ConfigureAwait(false);
@@ -2544,6 +2544,7 @@ namespace Opc.Ua.Server
                 owner.PublishServiceLevel(this, level);
             }
         }
+
         private RoleStateBinding? m_roleStateBinding;
         private volatile IReadOnlyList<ITransportListener>? m_transportListeners;
         private ArrayOf<EndpointDescription> m_serverEndpoints;

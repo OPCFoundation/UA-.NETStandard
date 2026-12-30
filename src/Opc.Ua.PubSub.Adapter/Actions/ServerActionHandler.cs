@@ -200,5 +200,4 @@ namespace Opc.Ua.PubSub.Adapter.Actions
             ushort dataSetWriterId,
             ushort actionTargetId);
     }
-
 }

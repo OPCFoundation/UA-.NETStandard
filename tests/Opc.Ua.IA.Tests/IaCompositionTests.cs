@@ -70,7 +70,7 @@ namespace Opc.Ua.IA.Tests
             Assert.That(() => new IndustrialAutomationClient(null!, NUnitTelemetryContext.Create()),
                 Throws.ArgumentNullException);
             var session = new Mock<ISession>();
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             session.SetupGet(value => value.MessageContext)
                 .Returns(messageContext);
             var client = new IndustrialAutomationClient(session.Object, NUnitTelemetryContext.Create());

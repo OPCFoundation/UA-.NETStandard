@@ -84,8 +84,9 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
         m_configurationFactory = configurationFactory ?? throw new ArgumentNullException(nameof(configurationFactory));
         Transports = transports ?? new ConnectionTransportCatalog();
         Configurations = configurations ?? new ConnectionConfigurationCatalog();
-        ReverseConnections = reverseConnections ?? new ReverseConnectionService(
-            new StackReverseConnectionRuntimeFactory(telemetry, Transports, Configurations));
+        ReverseConnections = reverseConnections ??
+            new ReverseConnectionService(
+                new StackReverseConnectionRuntimeFactory(telemetry, Transports, Configurations));
         m_ownsReverseConnections = reverseConnections is null;
     }
 
@@ -225,7 +226,7 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
                 new ChannelManagerSessionFactory(resources.Channels, m_telemetry, engineFactory: engineFactory),
                 resources.Identities,
                 profile);
-            var builder = new ManagedSessionBuilder(configuration, m_telemetry)
+            ManagedSessionBuilder builder = new ManagedSessionBuilder(configuration, m_telemetry)
                 .UseEndpoint(configuredEndpoint)
                 .WithIdentityProvider(resources.Identities)
                 .UseSessionFactory(factory)
@@ -315,6 +316,7 @@ internal sealed class StackConnectionBackend : IConfiguredConnectionBackend, IAs
                 }
             }
         }
+
         private bool m_transferred;
     }
 

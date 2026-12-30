@@ -32,7 +32,7 @@ if (!Path.IsPathFullyQualified(pkiRoot))
 }
 ServerUnit? serverUnit = null;
 builder.Services.AddSingleton(new SampleEquipment());
-var opc = builder.Services.AddOpcUa();
+IOpcUaBuilder opc = builder.Services.AddOpcUa();
 opc.AddServer(options =>
 {
     options.ApplicationName = "PackMLSampleServer";

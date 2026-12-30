@@ -159,7 +159,7 @@ namespace Opc.Ua.Core.Tests.Stack.Bindings
         [Test]
         public void SharedPoolIsKeyedByRoundedMaximumLength()
         {
-            BoundedArrayPool pool = BoundedArrayPool.GetShared(40000);
+            var pool = BoundedArrayPool.GetShared(40000);
 
             Assert.That(pool.MaxArrayLength, Is.EqualTo(65536));
             Assert.That(BoundedArrayPool.GetShared(65536), Is.SameAs(pool));

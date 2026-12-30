@@ -31,8 +31,10 @@ namespace Opc.Ua.InformationModel.Tests
         private ISession m_user = null!;
         private NodeId m_targetRole;
 
-        // The dynamic role has no Applications / Endpoints properties, so the
-        // application and endpoint cases use a well-known role (and restore it).
+        /// <summary>
+        /// The dynamic role has no Applications / Endpoints properties, so the
+        /// application and endpoint cases use a well-known role (and restore it).
+        /// </summary>
         private readonly NodeId m_appRole = ObjectIds.WellKnownRole_Supervisor;
 
         [OneTimeSetUp]
@@ -79,7 +81,7 @@ namespace Opc.Ua.InformationModel.Tests
             Assert.That(roles, Is.Not.Empty, "RoleSet must contain Role objects.");
             foreach (ReferenceDescription role in roles)
             {
-                NodeId typeDefinition = ExpandedNodeId.ToNodeId(role.TypeDefinition, m_admin.NamespaceUris);
+                var typeDefinition = ExpandedNodeId.ToNodeId(role.TypeDefinition, m_admin.NamespaceUris);
                 Assert.That(typeDefinition, Is.EqualTo(ObjectTypeIds.RoleType),
                     $"Role {role.BrowseName} must be of RoleType.");
             }
@@ -413,7 +415,7 @@ namespace Opc.Ua.InformationModel.Tests
         public async Task AddIdentityNotAllowedByServerFailsAsync()
         {
             NodeId addIdentity = await RequireRoleMethodAsync(m_targetRole, "AddIdentity").ConfigureAwait(false);
-            var rules = new[]
+            IdentityMappingRuleType[] rules = new[]
             {
                 // criteria not allowed for these types
                 Rule(IdentityCriteriaType.Anonymous, PlainUserName),
@@ -499,7 +501,7 @@ namespace Opc.Ua.InformationModel.Tests
         public async Task NodesOfARoleWithoutIdentitiesAreNotAccessibleAsync()
         {
             NodeId[] nodeIds = [ToNodeId(Constants.ScalarStaticInt32), ToNodeId(Constants.ScalarStaticString)];
-            Variant[] values = new Variant[nodeIds.Length];
+            var values = new Variant[nodeIds.Length];
             var nodes = new NodeState[nodeIds.Length];
             var rolePermissions = new ArrayOf<RolePermissionType>[nodeIds.Length];
             Server.IServerInternal server = ReferenceServer.CurrentInstance;

@@ -9,28 +9,29 @@ using UaLens.Diagnostics;
 using UaLens.Plugins.Gds;
 using UaLens.ViewModels;
 
-namespace UaLens.Workspace;
-
-/// <summary>
-/// Shared working context used by cooperating tools. It deliberately grants no
-/// authority to mutate document membership, disconnect a session or dispose the shell.
-/// </summary>
-internal interface IPluginWorkspace : INotifyPropertyChanged
+namespace UaLens.Workspace
 {
-    IPlugin? ActiveDocument { get; }
+    /// <summary>
+    /// Shared working context used by cooperating tools. It deliberately grants no
+    /// authority to mutate document membership, disconnect a session or dispose the shell.
+    /// </summary>
+    internal interface IPluginWorkspace : INotifyPropertyChanged
+    {
+        IPlugin? ActiveDocument { get; }
 
-    string EndpointUrl { get; set; }
+        string EndpointUrl { get; set; }
 
-    RegisteredApplicationContext? CurrentRegisteredApp { get; set; }
+        RegisteredApplicationContext? CurrentRegisteredApp { get; set; }
 
-    NodeViewModel? SelectedNode { get; }
+        NodeViewModel? SelectedNode { get; }
 
-    bool IsAddressSpaceVisible { get; }
+        bool IsAddressSpaceVisible { get; }
 
-    ResourceMonitorHost? ResourceMonitor { get; }
+        ResourceMonitorHost? ResourceMonitor { get; }
 
-    Task<IPlugin> OpenToolAsync(
-        PluginKind kind,
-        EndpointDescription? discoveryEndpoint = null,
-        CancellationToken cancellationToken = default);
+        Task<IPlugin> OpenToolAsync(
+            PluginKind kind,
+            EndpointDescription? discoveryEndpoint = null,
+            CancellationToken cancellationToken = default);
+    }
 }

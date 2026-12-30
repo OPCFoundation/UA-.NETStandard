@@ -40,7 +40,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             using var service = new WotRegistryService();
             foreach ((WoTDocumentKindEnum kind, string id, byte[] content) in docs)
             {
-                ByteString bytes = ByteString.From(content);
+                var bytes = ByteString.From(content);
                 byDigest[WotContentDigest.ToHex(WotContentDigest.Compute(bytes))] = bytes;
                 await service.UpsertResourceAsync(new WotUpsertResourceRequest
                 {
@@ -166,7 +166,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void StructureFieldDefinitionReferenceRetainsItsNonOrderingDependency()
         {
-            ByteString content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
+            var content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
                 {
                   "@context": {
                     "uav": "http://opcfoundation.org/UA/WoT-Binding/",
@@ -221,7 +221,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             };
             string target = referenceForm < 2 ? "urn:r30:Base" :
                 referenceForm < 4 ? "types:Base" : "nsu=urn:r30:model:;s=Base";
-            ByteString content = ByteString.From(System.Text.Encoding.UTF8.GetBytes($$$"""
+            var content = ByteString.From(System.Text.Encoding.UTF8.GetBytes($$$"""
                 {
                   "@context": {
                     "uav": "http://opcfoundation.org/UA/WoT-Binding/",
@@ -261,7 +261,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             string href = nodeIdTarget
                 ? "nsu=http://opcfoundation.org/UA/DI/;i=15034"
                 : "urn:r30:device-features";
-            ByteString content = ByteString.From(System.Text.Encoding.UTF8.GetBytes($$$"""
+            var content = ByteString.From(System.Text.Encoding.UTF8.GetBytes($$$"""
                 {
                   "@context": {
                     "uav": "http://opcfoundation.org/UA/WoT-Binding/"
@@ -289,8 +289,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// Verifies that cross document data type cycles distinguish fields from inheritance.
         /// </summary>
         /// <param name="namedFields">The named-fields flag for this test case.</param>
-        /// <param name="nativeFields">The native-fields flag for this test case.</param>
         /// <param name="inheritance">The inheritance flag for this test case.</param>
+        /// <param name="nativeFields">The native-fields flag for this test case.</param>
         [TestCase(false, false, false)]
         [TestCase(true, false, false)]
         [TestCase(false, true, false)]
@@ -413,7 +413,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void OpaqueAndLiteralPayloadsDoNotAddDeclarationDependencies()
         {
-            ByteString content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
+            var content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
                 {
                   "@context": {
                     "uav": "http://opcfoundation.org/UA/WoT-Binding/",
@@ -549,7 +549,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "properties":{"reading":{"uav:dataTypeId":"nsu=urn:r30:derived-types;s=DataTypes/Reading"}}
                 }
                 """);
-            using WotDocument document = WotDocument.Parse(definitions);
+            using var document = WotDocument.Parse(definitions);
             WotConversionResult<UANodeSet> converted = WotNodeSetConverter.ToNodeSetResult(document);
             Assert.That(converted.Success, Is.True, string.Join("; ", converted.Diagnostics.Select(item => item.Message)));
             UADataType type = converted.Value!.Items!.OfType<UADataType>().Single();
@@ -616,7 +616,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [Test]
         public void ExplicitDataTypeIdentityDoesNotAcquireADerivedAlias()
         {
-            ByteString content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
+            var content = ByteString.From(System.Text.Encoding.UTF8.GetBytes("""
                 {
                   "@context":{"uav":"http://opcfoundation.org/UA/WoT-Binding/","t":"urn:r30:explicit-types"},
                   "id":"urn:r30:explicit-document",

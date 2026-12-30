@@ -135,8 +135,11 @@ namespace Opc.Ua.GranulateDrying.Tests
         public async Task EveryDeviceOptionCanBeSelectedIndependentlyAsync(
             GranulateDryingDeviceFeatures feature, string expectedMember)
         {
-            GranulateDryingDeviceOptions options = GranulateDryingTestHost.BasicOptions(Name()) with { Features =
-                feature };
+            GranulateDryingDeviceOptions options = GranulateDryingTestHost.BasicOptions(Name()) with
+            {
+                Features =
+                feature
+            };
             GranulateDryingDevice device = await m_host.CreateAsync(options,
                 new DryingAuthority()).ConfigureAwait(false);
             Assert.Multiple(() =>
@@ -297,7 +300,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 ]
             };
             var authority = new DryingAuthority();
-            GranulateDryingTarget binTarget = GranulateDryingTarget.Bin(1);
+            var binTarget = GranulateDryingTarget.Bin(1);
             authority.Current = authority.Current with
             {
                 Values = authority.Current.Values.Span.ToArray()
@@ -363,7 +366,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             MonitoredParameterSetting setting,
             string member)
         {
-            GranulateDryingTarget target = GranulateDryingTarget.Bin(1);
+            var target = GranulateDryingTarget.Bin(1);
             string path = "Temperature/" + member;
             GranulateDryingDeviceOptions options = GranulateDryingTestHost.BasicOptions(Name()) with
             {
@@ -412,7 +415,7 @@ namespace Opc.Ua.GranulateDrying.Tests
         {
             var authority = new DryingAuthority(full: true);
             var provider = new Mock<IMachineConfigurationProvider>(MockBehavior.Strict);
-            ByteString image = ByteString.From(new byte[] { 0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10 });
+            var image = ByteString.From(new byte[] { 0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10 });
             provider.Setup(value => value.GetPageAsync(It.IsAny<PlasticsRubberRequestContext>(), "status",
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ByteString>(image));
@@ -557,7 +560,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 await values.HardwareRevision.ReadAsync(cancellation.Token).ConfigureAwait(false));
             await ReadValueAsync(peer, values.Location, identification, peer.Machinery("Location"),
                 Variant.From("Hall 3 / line 7"), "Hall 3 / line 7").ConfigureAwait(false);
-            DateTimeUtc initial = (DateTimeUtc)new DateTime(2021, 6, 15, 12, 30, 0, DateTimeKind.Utc);
+            var initial = (DateTimeUtc)new DateTime(2021, 6, 15, 12, 30, 0, DateTimeKind.Utc);
             await ReadValueAsync(peer, values.InitialOperationDate, identification,
                 peer.Machinery("InitialOperationDate"),
                 Variant.From(initial), initial).ConfigureAwait(false);
@@ -705,13 +708,26 @@ namespace Opc.Ua.GranulateDrying.Tests
             ArrayOf<BrowsePathResult> results = [result];
             switch (shape)
             {
-                case "NoResults": results = []; break;
-                case "TwoResults": results = [result, result]; break;
-                case "NoTargets": result.Targets = []; break;
-                case "TwoTargets": result.Targets = [result.Targets[0], result.Targets[0]]; break;
-                case "Incomplete": result.Targets[0].RemainingPathIndex = 0; break;
-                case "AccessDenied": result.StatusCode = StatusCodes.BadUserAccessDenied; break;
-                default: throw new ArgumentOutOfRangeException(nameof(shape));
+                case "NoResults":
+                    results = [];
+                    break;
+                case "TwoResults":
+                    results = [result, result];
+                    break;
+                case "NoTargets":
+                    result.Targets = [];
+                    break;
+                case "TwoTargets":
+                    result.Targets = [result.Targets[0], result.Targets[0]];
+                    break;
+                case "Incomplete":
+                    result.Targets[0].RemainingPathIndex = 0;
+                    break;
+                case "AccessDenied":
+                    result.StatusCode = StatusCodes.BadUserAccessDenied;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape));
             }
             peer.ExpectTranslation(GranulateDryingClientPeer.DeviceId, results, false, peer.Gdd("DisplayLanguage"));
             await GranulateDryingClientPeer.AssertFailure(async () =>
@@ -1084,28 +1100,36 @@ namespace Opc.Ua.GranulateDrying.Tests
                 new QualifiedName(Opc.Ua.BrowseNames.EngineeringUnits));
             peer.ExpectRead(binUnits, GranulateDryingClientPeer.Sample(Variant.FromStructure(new EUInformation
             {
-                UnitId = 0x4d5148, NamespaceUri = "urn:un:cefact", DisplayName = new LocalizedText("en", "m³/h"),
+                UnitId = 0x4d5148,
+                NamespaceUri = "urn:un:cefact",
+                DisplayName = new LocalizedText("en", "m³/h"),
                 Description = new LocalizedText("en", "cubic metres per hour")
             })));
             NodeId bedUnits = peer.ExpectPath(bedId, peer.Gdd("AirFlow"), peer.Common("ActualValue"),
                 new QualifiedName(Opc.Ua.BrowseNames.EngineeringUnits));
             peer.ExpectRead(bedUnits, GranulateDryingClientPeer.Sample(Variant.FromStructure(new EUInformation
             {
-                UnitId = 0x473531, NamespaceUri = "urn:un:cefact", DisplayName = new LocalizedText("en", "l/s"),
+                UnitId = 0x473531,
+                NamespaceUri = "urn:un:cefact",
+                DisplayName = new LocalizedText("en", "l/s"),
                 Description = new LocalizedText("en", "litres per second")
             })));
             GranulateDryingClientPeer.AssertReading(
                 await bin.AirFlow.ReadEngineeringUnitsAsync(peer.Token).ConfigureAwait(false), binUnits,
                 new EUInformation
                 {
-                    UnitId = 0x4d5148, NamespaceUri = "urn:un:cefact", DisplayName = new LocalizedText("en", "m³/h"),
+                    UnitId = 0x4d5148,
+                    NamespaceUri = "urn:un:cefact",
+                    DisplayName = new LocalizedText("en", "m³/h"),
                     Description = new LocalizedText("en", "cubic metres per hour")
                 });
             GranulateDryingClientPeer.AssertReading(
                 await bed.AirFlow.ReadEngineeringUnitsAsync(peer.Token).ConfigureAwait(false), bedUnits,
                 new EUInformation
                 {
-                    UnitId = 0x473531, NamespaceUri = "urn:un:cefact", DisplayName = new LocalizedText("en", "l/s"),
+                    UnitId = 0x473531,
+                    NamespaceUri = "urn:un:cefact",
+                    DisplayName = new LocalizedText("en", "l/s"),
                     Description = new LocalizedText("en", "litres per second")
                 });
             await ReadMeasurementAsync(peer, bin.Temperature, binId, "Temperature", 78.25).ConfigureAwait(false);
@@ -1172,7 +1196,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             await ReadAndWriteAsync(peer, bin.AirSource, binId, peer.Gdd("AirSource"),
                 Variant.From(AirSourceEnumeration.FRESH_AIR), AirSourceEnumeration.FRESH_AIR,
                 AirSourceEnumeration.RETURN_AIR, Variant.From(AirSourceEnumeration.RETURN_AIR)).ConfigureAwait(false);
-            DateTimeUtc resetTime = (DateTimeUtc)new DateTime(2024, 3, 5, 7, 11, 13, DateTimeKind.Utc);
+            var resetTime = (DateTimeUtc)new DateTime(2024, 3, 5, 7, 11, 13, DateTimeKind.Utc);
             await ReadValueAsync(peer, bin.ResetDryingTimeResponseStatus, binId,
                 peer.Gdd("ResetDryingTimeResponseStatus"),
                 Variant.From(resetTime), resetTime).ConfigureAwait(false);

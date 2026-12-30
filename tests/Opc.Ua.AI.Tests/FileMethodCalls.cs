@@ -36,7 +36,8 @@ namespace Opc.Ua.AI.Tests
         {
             return Completed(
                 method.OnCall!(new NodeCallbackContext(context), method, objectId, fileHandle))
-                .ServiceResult ?? ServiceResult.Good;
+                .ServiceResult ??
+                ServiceResult.Good;
         }
 
         public static ServiceResult Invoke(
@@ -64,7 +65,8 @@ namespace Opc.Ua.AI.Tests
         {
             return Completed(
                 method.OnCall!(new NodeCallbackContext(context), method, objectId, fileHandle, data))
-                .ServiceResult ?? ServiceResult.Good;
+                .ServiceResult ??
+                ServiceResult.Good;
         }
 
         public static ServiceResult Invoke(
@@ -91,7 +93,8 @@ namespace Opc.Ua.AI.Tests
         {
             return Completed(
                 method.OnCall!(new NodeCallbackContext(context), method, objectId, fileHandle, position))
-                .ServiceResult ?? ServiceResult.Good;
+                .ServiceResult ??
+                ServiceResult.Good;
         }
 
         private static T Completed<T>(ValueTask<T> pending)

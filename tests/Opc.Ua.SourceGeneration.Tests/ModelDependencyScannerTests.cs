@@ -1216,12 +1216,19 @@ namespace Opc.Ua.SourceGeneration
             string payloadLiteral = payload == null ? "null" : "\"" + payload + "\"";
             string source =
                 "[assembly: global::Opc.Ua.ModelDependencyAttribute(" +
-                "\"" + DemoModelUri + "\", " +
-                "\"" + prefix + "\", " +
-                "\"" + version + "\", " +
+                "\"" +
+                DemoModelUri +
+                "\", " +
+                "\"" +
+                prefix +
+                "\", " +
+                "\"" +
+                version +
+                "\", " +
                 "\"2099-01-01\", " +
                 "\"DemoModel\", " +
-                payloadLiteral + ")]";
+                payloadLiteral +
+                ")]";
             CSharpCompilation compilation = CreateStackCompilation(assemblyName)
                 .AddCode(new Dictionary<string, string>
                 {
@@ -1240,12 +1247,17 @@ namespace Opc.Ua.SourceGeneration
             string payloadLiteral)
         {
             return "[assembly: global::Opc.Ua.ModelDependencyAttribute(" +
-                "\"" + DemoModelUri + "\", " +
+                "\"" +
+                DemoModelUri +
+                "\", " +
                 "\"DemoModel\", " +
-                versionLiteral + ", " +
-                publicationDateLiteral + ", " +
+                versionLiteral +
+                ", " +
+                publicationDateLiteral +
+                ", " +
                 "\"DemoModel\", " +
-                payloadLiteral + ")]";
+                payloadLiteral +
+                ")]";
         }
 
         private static CSharpCompilation CreateGeneratedDiProducer()
@@ -1335,8 +1347,8 @@ namespace Opc.Ua.SourceGeneration
                 if (!File.Exists(Path.Combine(serverOutput, "Opc.Ua.Server.dll")))
                 {
                     throw new InvalidOperationException(
-                        $"Opc.Ua.Server output was not found at '{serverOutput}'. "
-                        + "Build Opc.Ua.Server with the same artifacts path and output pivot.");
+                        $"Opc.Ua.Server output was not found at '{serverOutput}'. " +
+                        "Build Opc.Ua.Server with the same artifacts path and output pivot.");
                 }
             }
             else
@@ -1360,8 +1372,8 @@ namespace Opc.Ua.SourceGeneration
             if (!Directory.Exists(serverBin))
             {
                 throw new InvalidOperationException(
-                    $"Opc.Ua.Server output folder was not found at '{serverBin}'. "
-                    + "Build Opc.Ua.Server before running these tests.");
+                    $"Opc.Ua.Server output folder was not found at '{serverBin}'. " +
+                    "Build Opc.Ua.Server before running these tests.");
             }
 
             // The Opc.Ua.Server project may be built for a different target framework
@@ -1376,12 +1388,12 @@ namespace Opc.Ua.SourceGeneration
             DirectoryInfo match =
                 (candidates.Find(d => string.Equals(
                     d.Name, testTargetFramework, StringComparison.OrdinalIgnoreCase))
-                ?? candidates
-                    .Select(d => new FileInfo(Path.Combine(d.FullName, "Opc.Ua.Server.dll")))
-                    .Where(f => f.Exists)
-                    .OrderByDescending(f => f.LastWriteTimeUtc)
-                    .Select(f => f.Directory)
-                    .FirstOrDefault())!;
+                    ?? candidates
+                        .Select(d => new FileInfo(Path.Combine(d.FullName, "Opc.Ua.Server.dll")))
+                        .Where(f => f.Exists)
+                        .OrderByDescending(f => f.LastWriteTimeUtc)
+                        .Select(f => f.Directory)
+                        .FirstOrDefault())!;
 
             if (match == null)
             {

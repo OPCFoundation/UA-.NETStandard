@@ -200,7 +200,6 @@ namespace Opc.Ua.Server
         /// Installs an asynchronous read policy before dispatch begins. The policy replaces the constructor's
         /// read callback; it must apply any required default authorization itself. Write policy is unchanged.
         /// </summary>
-
         public void SetReadAuthorization(
             Func<ISystemContext, CertificateStoreIdentifier, CancellationToken, ValueTask> authorizeRead)
         {
@@ -1342,10 +1341,12 @@ namespace Opc.Ua.Server
                 // notify for everything that was attempted so cached
                 // validation state is dropped.
                 NotifyTrustListChanged(
-                    trustChanged: updateAttempted && (masks &
-                        (int)(TrustListMasks.IssuerCertificates | TrustListMasks.TrustedCertificates)) != 0,
-                    crlChanged: updateAttempted && (masks &
-                        (int)(TrustListMasks.IssuerCrls | TrustListMasks.TrustedCrls)) != 0);
+                    trustChanged: updateAttempted &&
+                        (masks &
+                            (int)(TrustListMasks.IssuerCertificates | TrustListMasks.TrustedCertificates)) != 0,
+                    crlChanged: updateAttempted &&
+                        (masks &
+                            (int)(TrustListMasks.IssuerCrls | TrustListMasks.TrustedCrls)) != 0);
 
                 m_auditServer.ReportTrustListUpdatedAuditEvent(
                     m_node,
@@ -2135,8 +2136,10 @@ namespace Opc.Ua.Server
             SecurityConfiguration securityConfiguration,
             CancellationToken cancellationToken)
         {
-            if (issuerCertificates == null && trustedCertificates == null &&
-                issuerCrls == null && trustedCrls == null)
+            if (issuerCertificates == null &&
+                trustedCertificates == null &&
+                issuerCrls == null &&
+                trustedCrls == null)
             {
                 return ServiceResult.Good;
             }

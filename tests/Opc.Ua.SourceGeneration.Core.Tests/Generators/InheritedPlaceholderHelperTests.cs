@@ -49,7 +49,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateCode(
                 new DesignFileCollection { Targets = [derivedPath], Dependencies = [basePath] },
                 files, string.Empty, telemetry, options);
-            Dictionary<string, string> sources = files.CreatedFiles
+            var sources = files.CreatedFiles
                 .Where(path => path.EndsWith(".g.cs", StringComparison.Ordinal))
                 .ToDictionary(path => path, path => Encoding.UTF8.GetString(files.Get(path)));
             ClassDeclarationSyntax derived = sources.Values

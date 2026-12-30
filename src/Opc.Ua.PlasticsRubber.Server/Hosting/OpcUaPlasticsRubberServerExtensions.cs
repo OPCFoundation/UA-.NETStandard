@@ -21,6 +21,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Creates one Machinery owner and adds the common model to it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPlasticsRubber(
             this IOpcUaServerBuilder builder,
             Action<MachineryServerOptions>? configure = null)
@@ -40,6 +43,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds common types without registering a second DI or Machinery manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPlasticsRubberToMachinery(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -67,6 +73,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Configures common capabilities on the selected existing DI/Machinery owner.
         /// </summary>
         /// <typeparam name="TNodeManager">The existing address-space owner type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigurePlasticsRubberFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<PlasticsRubberRuntime, CancellationToken, ValueTask> configure)

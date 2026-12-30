@@ -372,7 +372,8 @@ namespace Opc.Ua.Types.Tests.Wot
                     break;
                 case "totalBytes":
                     options.MaxResolverTotalBytes = documents.Entries[0].Document.Utf8Json.Length +
-                        documents.Entries[1].Document.Utf8Json.Length + delta;
+                        documents.Entries[1].Document.Utf8Json.Length +
+                        delta;
                     break;
                 default:
                     WotConversionResult<UANodeSet> baseline =

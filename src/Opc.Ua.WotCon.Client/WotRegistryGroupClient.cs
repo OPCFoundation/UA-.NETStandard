@@ -85,9 +85,9 @@ namespace Opc.Ua.WotCon.Client
         /// newly created resource plus the server-assigned version id.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="resourceId"/> is null or empty.</exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="resourceId">The resource ID.</param>
         /// <param name="versionId">The version ID.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<(WotRegistryResourceClient Resource, string VersionId)> CreateResourceAsync(
             string resourceId,
             string versionId = "",
@@ -117,9 +117,9 @@ namespace Opc.Ua.WotCon.Client
         /// whether it was newly created.
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="resourceId"/> is null or empty.</exception>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="resourceId">The resource ID.</param>
         /// <param name="versionId">The version ID.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<(WotRegistryResourceClient Resource, string VersionId, bool Created)>
             GetOrCreateResourceAsync(
             string resourceId,

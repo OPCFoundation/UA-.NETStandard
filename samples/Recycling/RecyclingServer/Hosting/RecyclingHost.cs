@@ -46,8 +46,8 @@ namespace Opc.Ua.Recycling
             builder.Services.TryAddSingleton<ICertificateProvider>(static services =>
                 services.GetRequiredService<IOpcUaApplicationConfigurationProvider>()
                     .Configuration.CertificateManager?.CertificateProvider ??
-                    throw new InvalidOperationException(
-                        "Initialize the application certificate manager before connecting."));
+                throw new InvalidOperationException(
+                    "Initialize the application certificate manager before connecting."));
             builder.Services.TryAddSingleton<IFileSystemProvider>(_ =>
                 new PhysicalFileSystemProvider(options.StateRoot, "RecyclingState"));
             builder.Services.TryAddSingleton<RecyclingSignalDefaults>();
@@ -115,7 +115,11 @@ namespace Opc.Ua.Recycling
                 {
                     machinery.Parts = options.MachineryParts;
                     machinery.InstanceNamespaceUri = "urn:recycling-sample:instances:" +
-                        Uri.EscapeDataString(options.LineId) + ":" + options.Role + ":" + options.Process;
+                        Uri.EscapeDataString(options.LineId) +
+                        ":" +
+                        options.Role +
+                        ":" +
+                        options.Process;
                 })
                 .AddMachineryModel<RecyclingModelProvider>()
                 .ConfigureMachinery((context, cancellationToken) => context.GetRequiredService<RecyclingRuntime>()

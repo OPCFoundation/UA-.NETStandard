@@ -14,7 +14,6 @@ using Opc.Ua.Pcap.Capture;
 using Opc.Ua.Pcap.DependencyInjection;
 using Opc.Ua.PubSub.Pcap;
 
-
 namespace Opc.Ua.Mcp.Tools
 {
     /// <summary>
@@ -246,8 +245,9 @@ namespace Opc.Ua.Mcp.Tools
 
             IPubSubCaptureSource? last = await manager.GetStoppedSourceForCallerAsync(ownerKey, ct)
                 .ConfigureAwait(false);
-            return last ?? throw new PcapDiagnosticsException(
-                "No stopped PubSub capture is available. Start and stop a capture first.");
+            return last ??
+                throw new PcapDiagnosticsException(
+                    "No stopped PubSub capture is available. Start and stop a capture first.");
         }
 
         private static PubSubCaptureSessionInfo CreateInfo(IPubSubCaptureSource source, bool isActive)

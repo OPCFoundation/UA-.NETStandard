@@ -69,7 +69,8 @@ namespace Opc.Ua.Client
         {
             m_owner = owner;
             m_applicationClient = applicationClient;
-            m_handleOwner = handleOwner && !requireConfidentiality &&
+            m_handleOwner = handleOwner &&
+                !requireConfidentiality &&
                 session.ComplexTypes.Delivery == ComplexTypeDelivery.Registered;
             m_metadataOwner = metadataOwner;
             m_originalSession = session;
@@ -273,10 +274,11 @@ namespace Opc.Ua.Client
                 : original;
             Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
             SessionClient? concrete = live ?? source as SessionClient;
-            if (concrete != null && live?.ComplexTypes.Discovery != ComplexTypeDiscovery.OnDemand &&
+            if (concrete != null &&
+                live?.ComplexTypes.Discovery != ComplexTypeDiscovery.OnDemand &&
                 (live?.TransportChannel is IManagedTransportChannel and not ManagedTransportChannelLease ||
-                (concrete is not ISessionBinding && concrete.GetType() != typeof(SessionClient) &&
-                concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
+                    (concrete is not ISessionBinding && concrete.GetType() != typeof(SessionClient) &&
+                        concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
             {
                 // A replacement client cannot reproduce custom Call or request-header overrides.
                 if (source is ManagedSession manager && live != null)
@@ -388,8 +390,9 @@ namespace Opc.Ua.Client
                     (!m_lease.IsActive ||
                         !ReferenceEquals(m_lease.Entry, m_entry) ||
                         m_entry!.State != ChannelState.Ready ||
-                        (!m_handleOwner && (m_entry.ReconnectGeneration != m_channelGeneration ||
-                            !ReferenceEquals(m_entry.Underlying, m_transport))))) ||
+                        (!m_handleOwner &&
+                            (m_entry.ReconnectGeneration != m_channelGeneration ||
+                                !ReferenceEquals(m_entry.Underlying, m_transport))))) ||
                 !Matches(current.NamespaceUris, m_messageContext.NamespaceUris, m_namespaceUris, m_namespaceEpoch) ||
                 !Matches(current.ServerUris, m_messageContext.ServerUris, m_serverUris, m_serverEpoch))
             {

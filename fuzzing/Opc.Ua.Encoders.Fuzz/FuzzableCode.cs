@@ -47,7 +47,7 @@ namespace Opc.Ua.Fuzzing
 
         internal static ServiceMessageContext CreateMessageContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(new FuzzTelemetryContext());
+            var context = ServiceMessageContext.Create(new FuzzTelemetryContext());
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:application");
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:devices");
             context.NamespaceUris.Append("urn:opcfoundation:fuzzing:diagnostics");
@@ -76,6 +76,7 @@ namespace Opc.Ua.Fuzzing
         /// Runs a decode under the allocation oracle and checks the decoded value against the
         /// limits of <see cref="MessageContext"/>.
         /// </summary>
+        /// <typeparam name="T">The decoded value type.</typeparam>
         internal static T DecodeWithOracles<T>(string decoder, long inputLength, Func<T> decode)
         {
             T value = FuzzOracles.MeasureAllocation(decoder, inputLength, decode);

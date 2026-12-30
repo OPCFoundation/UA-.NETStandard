@@ -8,11 +8,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.PackML;
-using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
+using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 using PackMethods = Opc.Ua.PackML.MethodIds;
 using PackNames = Opc.Ua.PackML.BrowseNames;
+using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
 using UaNames = Opc.Ua.BrowseNames;
-using static UaLens.Plugins.Companions.CompanionMethodMetadata;
 
 namespace UaLens.Plugins.Companions.Providers
 {
@@ -217,7 +217,7 @@ namespace UaLens.Plugins.Companions.Providers
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported, "The active state is not a known PackML state.");
             }
-            NodeId parameterType = ExpandedNodeId.ToNodeId(
+            var parameterType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.PackML.DataTypeIds.PackMLDescriptorDataType, context.Session.NamespaceUris);
             return RequireMethodAsync(
                 context, level.Owner, Opc.Ua.PackML.Namespaces.PackML, command.Name,
@@ -263,12 +263,15 @@ namespace UaLens.Plugins.Companions.Providers
             string Kind, NodeId Owner, NodeId ValueNode, NodeId IdNode, LocalizedText Label,
             NodeId StateId, uint Number, StatusCode Quality, DateTime? Timestamp)
         {
-            public bool Matches(StateLevel other) => Kind == other.Kind &&
+            public bool Matches(StateLevel other)
+            {
+                return Kind == other.Kind &&
                 Owner == other.Owner &&
                 ValueNode == other.ValueNode &&
                 IdNode == other.IdNode &&
                 StateId == other.StateId &&
                 Quality == other.Quality;
+            }
         }
 
         /// <summary>

@@ -291,6 +291,7 @@ namespace Opc.Ua.Wot
             private readonly Dictionary<string, Group> m_groups = new(StringComparer.Ordinal);
             private string? m_incomplete;
         }
+
         private static UANodeSet? RestoreArchivePart(WotDocument document, WotNodeSetConverterOptions options)
         {
             var ignored = new List<WotDiagnostic>();

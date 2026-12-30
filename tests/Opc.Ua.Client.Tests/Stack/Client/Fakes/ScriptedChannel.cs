@@ -319,6 +319,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             public byte[] ClientChannelCertificate => channel.ClientChannelCertificate;
             public byte[] ServerChannelCertificate => channel.ServerChannelCertificate;
             public IServiceMessageContext MessageContext => channel.MessageContext;
+
             public int OperationTimeout
             {
                 get => channel.OperationTimeout;
@@ -332,17 +333,25 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             }
 
             public ValueTask OpenAsync(Uri url, TransportChannelSettings settings, CancellationToken ct)
-                => Secure.OpenAsync(url, settings, ct);
+            {
+                return Secure.OpenAsync(url, settings, ct);
+            }
 
             public ValueTask OpenAsync(
                 ITransportWaitingConnection connection, TransportChannelSettings settings, CancellationToken ct)
-                => Secure.OpenAsync(connection, settings, ct);
+            {
+                return Secure.OpenAsync(connection, settings, ct);
+            }
 
             public ValueTask ReconnectAsync(ITransportWaitingConnection? connection, CancellationToken ct)
-                => channel.ReconnectAsync(connection, ct);
+            {
+                return channel.ReconnectAsync(connection, ct);
+            }
 
             public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct)
-                => channel.SendRequestAsync(request, ct);
+            {
+                return channel.SendRequestAsync(request, ct);
+            }
 
             public ValueTask<IServiceResponse> SendRequestAsync(
                 IServiceRequest request, IResponseContextFactory responseContextFactory, CancellationToken ct)
@@ -351,9 +360,15 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 return channel.SendRequestAsync(request, ct);
             }
 
-            public ValueTask CloseAsync(CancellationToken ct) => channel.CloseAsync(ct);
+            public ValueTask CloseAsync(CancellationToken ct)
+            {
+                return channel.CloseAsync(ct);
+            }
 
-            public void Dispose() => channel.Dispose();
+            public void Dispose()
+            {
+                channel.Dispose();
+            }
         }
 
         /// <summary>
@@ -368,8 +383,10 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             CancellationToken CancellationToken);
 
         private readonly TimeProvider m_timeProvider;
+
         private readonly Channel<RequestOperation> m_operations = System.Threading.Channels.Channel
             .CreateUnbounded<RequestOperation>();
+
         private EndpointDescription m_description = new();
         private EndpointConfiguration m_endpointConfiguration = new();
         private int m_operationTimeout;

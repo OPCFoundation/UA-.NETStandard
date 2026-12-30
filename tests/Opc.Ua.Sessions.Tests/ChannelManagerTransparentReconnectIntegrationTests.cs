@@ -484,7 +484,7 @@ namespace Opc.Ua.Sessions.Tests
 
             DataValue value = await session.ReadValueAsync(variable, ct).ConfigureAwait(false);
             Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject extension), Is.True, when);
-            NodeId expectedTypeId = ExpandedNodeId.ToNodeId(encodingId, session.InnerSession.NamespaceUris);
+            var expectedTypeId = ExpandedNodeId.ToNodeId(encodingId, session.InnerSession.NamespaceUris);
             Assert.Multiple(() =>
             {
                 Assert.That(

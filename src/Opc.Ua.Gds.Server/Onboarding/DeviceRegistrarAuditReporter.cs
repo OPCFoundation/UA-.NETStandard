@@ -31,11 +31,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId baseTypeId = ExpandedNodeId.ToNodeId(
+            var baseTypeId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceRegistrationAuditEventType, context.NamespaceUris);
-            NodeId softwareTypeId = ExpandedNodeId.ToNodeId(
+            var softwareTypeId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceSoftwareUpdatedAuditEventType, context.NamespaceUris);
-            NodeId identityTypeId = ExpandedNodeId.ToNodeId(
+            var identityTypeId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectTypeIds.DeviceIdentityAcceptedAuditEventType, context.NamespaceUris);
             var hierarchy = new HashSet<NodeId> { baseTypeId };
             var types = new List<BaseObjectTypeState>();

@@ -55,24 +55,34 @@ internal sealed class GdsManagementClientAdapter : IGdsManagementClient
 
     public ValueTask<ArrayOf<ApplicationRecordDataType>> FindApplicationAsync(
         string applicationUri, CancellationToken cancellationToken)
-        => m_client.FindApplicationAsync(applicationUri, cancellationToken);
+    {
+        return m_client.FindApplicationAsync(applicationUri, cancellationToken);
+    }
 
     public ValueTask<NodeId> RegisterApplicationAsync(
         ApplicationRecordDataType application, CancellationToken cancellationToken)
-        => m_client.RegisterApplicationAsync(application, cancellationToken);
+    {
+        return m_client.RegisterApplicationAsync(application, cancellationToken);
+    }
 
     public ValueTask UnregisterApplicationAsync(NodeId applicationId, CancellationToken cancellationToken)
-        => m_client.UnregisterApplicationAsync(applicationId, cancellationToken);
+    {
+        return m_client.UnregisterApplicationAsync(applicationId, cancellationToken);
+    }
 
     public ValueTask<ArrayOf<NodeId>> GetCertificateGroupsAsync(
         NodeId applicationId, CancellationToken cancellationToken)
-        => m_client.GetCertificateGroupsAsync(applicationId, cancellationToken);
+    {
+        return m_client.GetCertificateGroupsAsync(applicationId, cancellationToken);
+    }
 
     public ValueTask<NodeId> StartNewKeyPairRequestAsync(
         GdsIssuanceTarget target, NodeId groupId, CancellationToken cancellationToken)
-        => m_client.StartNewKeyPairRequestAsync(
-            target.ApplicationId, groupId, target.CertificateTypeId, target.Subject, target.Domains,
-            "PFX", Array.Empty<char>(), cancellationToken);
+    {
+        return m_client.StartNewKeyPairRequestAsync(
+                target.ApplicationId, groupId, target.CertificateTypeId, target.Subject, target.Domains,
+                "PFX", Array.Empty<char>(), cancellationToken);
+    }
 
     public async ValueTask<GdsIssuedCertificate> FinishRequestAsync(
         NodeId applicationId, NodeId requestId, CancellationToken cancellationToken)

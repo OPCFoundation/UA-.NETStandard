@@ -626,7 +626,7 @@ namespace Opc.Ua.PubSub.Mqtt
                     }
                     catch (Exception ex)
                     {
-                        TimeSpan next = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, maxDelay.Ticks));
+                        var next = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, maxDelay.Ticks));
                         m_logger.MqttReconnectFailed(ex, attempt, m_connection.Name, next);
                         delay = next;
                     }

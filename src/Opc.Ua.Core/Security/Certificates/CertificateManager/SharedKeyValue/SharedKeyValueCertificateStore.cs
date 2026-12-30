@@ -400,6 +400,9 @@ namespace Opc.Ua
         /// <summary>
         /// Checks the backend and protector for both direct and provider-based construction.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="store"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static IRecordProtector RequireProtection(ISharedKeyValueStore store, IRecordProtector? protector)
         {
             if (store == null)
@@ -503,7 +506,7 @@ namespace Opc.Ua
                 throw InvalidRecord();
             }
 
-            Certificate certificate = Certificate.FromRawData(data[(keyOffset + keyLength)..].ToArray());
+            var certificate = Certificate.FromRawData(data[(keyOffset + keyLength)..].ToArray());
             try
             {
                 if (!string.Equals(recordKey, CertKey(certificate.Thumbprint), StringComparison.Ordinal))
@@ -566,7 +569,8 @@ namespace Opc.Ua
             // A different key identifier distinguishes same-name issuers, such as a CA rollover.
             string? crlKey = crl.CrlExtensions.FindExtension<X509AuthorityKeyIdentifierExtension>()?.KeyIdentifier;
             string? issuerKey = issuer.FindExtension<X509SubjectKeyIdentifierExtension>()?.SubjectKeyIdentifier;
-            if (!string.IsNullOrEmpty(crlKey) && !string.IsNullOrEmpty(issuerKey) &&
+            if (!string.IsNullOrEmpty(crlKey) &&
+                !string.IsNullOrEmpty(issuerKey) &&
                 !string.Equals(crlKey, issuerKey, StringComparison.OrdinalIgnoreCase))
             {
                 return false;

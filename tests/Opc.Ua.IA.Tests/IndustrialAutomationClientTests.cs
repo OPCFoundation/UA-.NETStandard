@@ -345,7 +345,7 @@ namespace Opc.Ua.IA.Tests
             public SessionFixture()
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-                ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+                var context = ServiceMessageContext.Create(telemetry);
                 Namespaces = context.NamespaceUris;
                 m_instanceNamespace = Namespaces.GetIndexOrAppend("urn:tests:ia:client");
                 Namespaces.GetIndexOrAppend("urn:tests:ia:unrelated");

@@ -596,8 +596,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             public SecureChannelContext ChannelContext { get; }
             public SecureChannelContext? LastContext { get; private set; }
             public IServiceRequest? LastRequest { get; private set; }
+
             public Func<IServiceRequest, CancellationToken, ValueTask<IServiceResponse>> Process { get; set; } =
                 static (request, _) => new ValueTask<IServiceResponse>(CreateResponse(request));
+
             public Func<CancellationToken, Task> Send { get; set; } = static _ => Task.CompletedTask;
             public Task Finished => m_handler ?? throw new InvalidOperationException("Connection has not started.");
             public WebSocketCloseStatus? OutputCloseStatus { get; private set; }

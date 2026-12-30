@@ -330,7 +330,7 @@ namespace Opc.Ua.Fuzzing
                 byte[] frame = CreateChunk(42, 0, advertisedTotal, 1);
                 Assert.That(frame, Has.Length.EqualTo(15));
                 Assert.That(
-                    reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out var rejected),
+                    reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out ReadOnlyMemory<byte>? rejected),
                     Is.False);
                 Assert.That(rejected, Is.Null);
                 Assert.That(reassembler.PendingCount, Is.Zero);
@@ -356,7 +356,7 @@ namespace Opc.Ua.Fuzzing
             {
                 using var reassembler = new UadpReassembler(new FakeTimeProvider(PubSubSeedAssertions.SeedTime));
                 Assert.That(
-                    reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out var rejected),
+                    reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out ReadOnlyMemory<byte>? rejected),
                     Is.False);
                 Assert.That(rejected, Is.Null);
                 Assert.That(reassembler.PendingCount, Is.Zero);
@@ -404,7 +404,7 @@ namespace Opc.Ua.Fuzzing
         private static void AssertPending(UadpReassembler reassembler, byte[] frame)
         {
             Assert.That(
-                reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out var result),
+                reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out ReadOnlyMemory<byte>? result),
                 Is.False);
             Assert.That(result, Is.Null);
             Assert.That(reassembler.PendingCount, Is.EqualTo(1));
@@ -413,7 +413,7 @@ namespace Opc.Ua.Fuzzing
         private static void AssertComplete(UadpReassembler reassembler, byte[] frame, byte[] expected)
         {
             Assert.That(
-                reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out var result),
+                reassembler.TryAddChunk(PublisherId.FromUInt16(300), 1, frame, out ReadOnlyMemory<byte>? result),
                 Is.True);
             Assert.That(result, Is.Not.Null);
             Assert.That(result!.Value.ToArray(), Is.EqualTo(expected));

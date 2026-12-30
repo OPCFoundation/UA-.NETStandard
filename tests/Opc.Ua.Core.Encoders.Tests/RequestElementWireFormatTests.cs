@@ -343,6 +343,7 @@ namespace Opc.Ua.Core.Encoders.Tests
                 }
             };
         }
+
         private static readonly int[] kSingleInt32 = [5];
 
         private const string kExpectedReadBinary =

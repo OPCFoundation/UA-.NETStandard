@@ -143,8 +143,10 @@ namespace Opc.Ua.PlasticsRubber.Server
                         call, target, called.NodeId,
                         async (request, token) =>
                         {
-                            if (string.IsNullOrWhiteSpace(name) || cycleTime < 0 ||
-                                double.IsNaN(cycleTime) || double.IsInfinity(cycleTime))
+                            if (string.IsNullOrWhiteSpace(name) ||
+                                cycleTime < 0 ||
+                                double.IsNaN(cycleTime) ||
+                                double.IsInfinity(cycleTime))
                             {
                                 throw ServiceResultException.Create(
                                     StatusCodes.BadInvalidArgument,

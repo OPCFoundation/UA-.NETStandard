@@ -31,7 +31,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var files = new VirtualFileSystem();
             var clock = new Mock<TimeProvider>();
-            var now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero).AddTicks(123);
+            DateTimeOffset now = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero).AddTicks(123);
             clock.Setup(value => value.GetUtcNow()).Returns(now);
             byte[] envelope = Encoding.UTF8.GetBytes("{\"payload\":\"unchanged\"}");
             byte[] expected = (byte[])envelope.Clone();

@@ -62,6 +62,7 @@ namespace Opc.Ua.Recycling
     /// <summary>
     /// Closed generic converters use only the explicitly source-generated element metadata.
     /// </summary>
+    /// <typeparam name="T">The array element type.</typeparam>
     internal sealed class RecyclingArrayConverter<T> : JsonConverter<ArrayOf<T>>
     {
         /// <inheritdoc/>

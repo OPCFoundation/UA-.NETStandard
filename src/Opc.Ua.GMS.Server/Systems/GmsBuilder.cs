@@ -163,10 +163,12 @@ namespace Opc.Ua.GMS.Server
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                IGmsResultStore results = m_results ?? throw new ServiceResultException(
-                    StatusCodes.BadConfigurationError, "GMS requires its own result store.");
-                IGmsProvider provider = m_provider ?? throw new ServiceResultException(
-                    StatusCodes.BadConfigurationError, "GMS requires an equipment observation provider.");
+                IGmsResultStore results = m_results ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadConfigurationError, "GMS requires its own result store.");
+                IGmsProvider provider = m_provider ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadConfigurationError, "GMS requires an equipment observation provider.");
                 Action<MachineryIdentificationData> identification = m_identification ??
                     throw new ServiceResultException(
                         StatusCodes.BadConfigurationError, "GMS requires a machine nameplate.");
@@ -272,7 +274,6 @@ namespace Opc.Ua.GMS.Server
 
         /// <summary>Records successful registration.</summary>
         private bool m_built;
-
     }
 
     /// <summary>

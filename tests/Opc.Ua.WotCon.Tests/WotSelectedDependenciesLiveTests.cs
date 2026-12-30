@@ -528,6 +528,7 @@ namespace Opc.Ua.WotCon.Tests
             /// </summary>
             public NodeId Logical => Allocation.LogicalResource.ResourceNodeId;
             public string Digest => WotContentDigest.ToHex(WotContentDigest.Compute(Content));
+
             public WoTResourceSelectorDataType Selector => new()
             {
                 Kind = Group.Kind,
@@ -565,6 +566,7 @@ namespace Opc.Ua.WotCon.Tests
             /// Gets or sets the host for <c>LiveFixture</c>.
             /// </summary>
             public PausableWotProjectionHost Host { get; private set; } = null!;
+
             public WotMaterializationCoordinator Coordinator =>
                 m_services!.GetRequiredService<WotMaterializationCoordinator>();
 
@@ -600,7 +602,7 @@ namespace Opc.Ua.WotCon.Tests
                     kind, model ? "urn:b2:models" : "urn:b2:things");
                 WotRegistryResourceAllocation allocation = await group.CreateDocumentResourceAsync(id, version);
                 string type = model ? "\"@type\":\"tm:ThingModel\"," : "\"@type\":\"uav:object\",";
-                ByteString content = ByteString.From(Encoding.UTF8.GetBytes($$$"""
+                var content = ByteString.From(Encoding.UTF8.GetBytes($$$"""
                     {
                       "@context":["https://www.w3.org/2022/wot/td/v1.1",
                         {"tm":"https://www.w3.org/2019/wot/tm#",
@@ -620,8 +622,8 @@ namespace Opc.Ua.WotCon.Tests
             /// </summary>
             /// <param name="selection">The resource selectors to refresh.</param>
             /// <param name="requestId">The request ID.</param>
-            /// <param name="dryRun">The dry-run flag supplied by the caller.</param>
             /// <param name="force">The force flag supplied by the caller.</param>
+            /// <param name="dryRun">The dry-run flag supplied by the caller.</param>
             public async Task<(WoTRefreshSummaryDataType Summary,
                 ArrayOf<WoTResourceLoadResultDataType> Results, uint NewGeneration)> RefreshAsync(
                 ArrayOf<WoTResourceSelectorDataType> selection, string requestId,

@@ -35,8 +35,10 @@ namespace Opc.Ua.Interop.Tests
         private const string kUserName = "interop";
         private const string kPassword = "interop-password";
         private static readonly TimeSpan s_startTimeout = TimeSpan.FromMinutes(2);
+
         private static readonly string[] s_interopVariableNames =
             ["Int32", "Double", "String", "Range", "Counter", "Add", "Int32Array"];
+
         private static readonly int[] s_initialInt32Array = [1, 2, 3];
         private static readonly string[] s_initialStringArray = ["a", "b", "c"];
         private static readonly int[] s_writtenInt32Array = [7, 8, 9, 10];

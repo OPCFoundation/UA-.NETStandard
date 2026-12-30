@@ -476,10 +476,14 @@ namespace Opc.Ua.Server
             }
         }
 
-        // 0 = not determined, 1 = pooled, 2 = overridden.
+        /// <summary>
+        /// 0 = not determined, 1 = pooled, 2 = overridden.
+        /// </summary>
         private int m_poolsReadResults;
 
-        // 0 = not determined, 1 = notifies registered sessions, 2 = overridden.
+        /// <summary>
+        /// 0 = not determined, 1 = notifies registered sessions, 2 = overridden.
+        /// </summary>
         private int m_notifiesRegisteredSessions;
 
         /// <inheritdoc/>

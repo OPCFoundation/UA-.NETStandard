@@ -371,7 +371,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await start.Task.ConfigureAwait(false);
                     return parent!.TryFork(out int child) ? child : -1;
                 });
-                Task release = Task.Run(async () =>
+                var release = Task.Run(async () =>
                 {
                     await start.Task.ConfigureAwait(false);
                     parent!.Dispose();
@@ -584,7 +584,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var start = new ManualResetEventSlim();
             using var ready = new CountdownEvent(9);
             var pins = new ConcurrentBag<int>();
-            Task[] requestPins = new Task[8];
+            var requestPins = new Task[8];
             for (int ii = 0; ii < requestPins.Length; ii++)
             {
                 requestPins[ii] = Task.Factory.StartNew(
@@ -640,7 +640,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var start = new ManualResetEventSlim();
             using var ready = new CountdownEvent(9);
             var leases = new ConcurrentBag<GenerationGate.Lease>();
-            Task[] entrants = new Task[8];
+            var entrants = new Task[8];
             for (int ii = 0; ii < entrants.Length; ii++)
             {
                 entrants[ii] = Task.Factory.StartNew(
@@ -745,7 +745,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var table = new NodeManagerRoutingTable();
             var contexts = new OperationContext[requestCount];
             using var start = new ManualResetEventSlim();
-            Task[] operations = new Task[requestCount * 2];
+            var operations = new Task[requestCount * 2];
             for (int ii = 0; ii < requestCount; ii++)
             {
                 var context = new OperationContext(
@@ -792,8 +792,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var registry = new NodeManagerGenerationRegistry();
             NodeManagerGeneration first = registry.GetOrCreate(firstManager);
             NodeManagerGeneration second = registry.GetOrCreate(secondManager);
-            var firstView = CreateView(firstManager, registry);
-            var secondView = CreateView(secondManager, registry);
+            NodeManagerRoutingTable.RoutingSnapshot firstView = CreateView(firstManager, registry);
+            NodeManagerRoutingTable.RoutingSnapshot secondView = CreateView(secondManager, registry);
 
             Assert.That(firstView.TryPin(out int pin), Is.True);
             Assert.That(secondView.TryPin(out int currentPin), Is.True);

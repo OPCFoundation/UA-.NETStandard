@@ -357,10 +357,11 @@ namespace Opc.Ua
         {
             foreach (Certificate certificate in certificates)
             {
-                if (removed != null && removed.Exists(thumbprint => string.Equals(
-                    thumbprint,
-                    certificate.Thumbprint,
-                    StringComparison.OrdinalIgnoreCase)))
+                if (removed != null &&
+                    removed.Exists(thumbprint => string.Equals(
+                        thumbprint,
+                        certificate.Thumbprint,
+                        StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }

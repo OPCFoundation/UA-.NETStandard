@@ -10,8 +10,9 @@ using UaLens.Tests.Desktop;
 using UaLens.ViewModels;
 using UaLens.Workspace;
 
-namespace UaLens.Tests.ViewModels;
-
-public sealed partial class BrowserViewModelWorkflowTests
+namespace UaLens.Tests.ViewModels
 {
+    public sealed partial class BrowserViewModelWorkflowTests
+    {
+    }
 }

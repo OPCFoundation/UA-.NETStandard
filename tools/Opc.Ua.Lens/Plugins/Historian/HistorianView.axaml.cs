@@ -14,345 +14,346 @@ using ScottPlot;
 using ScottPlot.Avalonia;
 using ScottPlot.Plottables;
 
-namespace UaLens.Plugins.Historian;
-
-/// <summary>
-/// Avalonia view for the Historian tab.  Owns one <see cref="AvaPlot"/>
-/// that renders the numeric subset of <see cref="HistorianPlugin.Rows"/>
-/// as a line chart and refreshes whenever the bound collection changes.
-/// All MVVM data flows through compiled bindings declared in the XAML.
-/// </summary>
-internal sealed partial class HistorianView : UserControl
+namespace UaLens.Plugins.Historian
 {
-    private AvaPlot? m_plot;
-    private Scatter? m_scatter;
-    private HistorianPlugin? m_vm;
-
     /// <summary>
-    /// Snapshot of a right-click on the chart: where the cursor was
-    /// (pixel + data coords) and the nearest plotted numeric row at the
-    /// time the menu opened. Captured into a context menu's Tag so the
-    /// click-handlers see a consistent state even if the user later
-    /// moves the cursor or new rows arrive.
+    /// Avalonia view for the Historian tab.  Owns one <see cref="AvaPlot"/>
+    /// that renders the numeric subset of <see cref="HistorianPlugin.Rows"/>
+    /// as a line chart and refreshes whenever the bound collection changes.
+    /// All MVVM data flows through compiled bindings declared in the XAML.
     /// </summary>
-    private sealed record ChartClickContext(
-        Pixel PixelPosition,
-        DateTime DataTimestamp,
-        double DataValue,
-        HistoryRow? NearestNumeric);
-
-    private static readonly Color s_text = Color.FromHex("#E2E8F0");
-    private static readonly Color s_dim = Color.FromHex("#94A3B8");
-    private static readonly Color s_grid = Color.FromHex("#1E293B");
-    private static readonly Color s_figBg = Color.FromHex("#0F172A");
-    private static readonly Color s_dataBg = Color.FromHex("#0B1220");
-    private static readonly Color s_line = Color.FromHex("#0EA5E9");
-
-    public HistorianView()
+    internal sealed partial class HistorianView : UserControl
     {
-        InitializeComponent();
-    }
+        private AvaPlot? m_plot;
+        private Scatter? m_scatter;
+        private HistorianPlugin? m_vm;
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
-        m_plot = this.FindControl<AvaPlot>("HistoryPlot");
-        ConfigurePlot();
-        DataContextChanged += OnDataContextChanged;
-    }
+        /// <summary>
+        /// Snapshot of a right-click on the chart: where the cursor was
+        /// (pixel + data coords) and the nearest plotted numeric row at the
+        /// time the menu opened. Captured into a context menu's Tag so the
+        /// click-handlers see a consistent state even if the user later
+        /// moves the cursor or new rows arrive.
+        /// </summary>
+        private sealed record ChartClickContext(
+            Pixel PixelPosition,
+            DateTime DataTimestamp,
+            double DataValue,
+            HistoryRow? NearestNumeric);
 
-    private void OnDataContextChanged(object? sender, EventArgs e)
-    {
-        DetachVm();
-        AttachVm(DataContext as HistorianPlugin);
-    }
+        private static readonly Color s_text = Color.FromHex("#E2E8F0");
+        private static readonly Color s_dim = Color.FromHex("#94A3B8");
+        private static readonly Color s_grid = Color.FromHex("#1E293B");
+        private static readonly Color s_figBg = Color.FromHex("#0F172A");
+        private static readonly Color s_dataBg = Color.FromHex("#0B1220");
+        private static readonly Color s_line = Color.FromHex("#0EA5E9");
 
-    protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
-    {
-        base.OnAttachedToVisualTree(e);
-        AttachVm(DataContext as HistorianPlugin);
-        UaLens.Themes.ThemeManager.ThemeChanged += ApplyPalette;
-        ApplyPalette();
-    }
-
-    protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
-    {
-        DetachVm();
-        UaLens.Themes.ThemeManager.ThemeChanged -= ApplyPalette;
-        base.OnDetachedFromVisualTree(e);
-    }
-
-    private void ApplyPalette()
-    {
-        if (m_plot is not null)
+        public HistorianView()
         {
-            UaLens.Themes.ChartTheme.Apply(m_plot.Plot);
-            m_plot.Refresh();
-        }
-    }
-
-    private void AttachVm(HistorianPlugin? vm)
-    {
-        if (vm is null || ReferenceEquals(vm, m_vm))
-        {
-            return;
+            InitializeComponent();
         }
 
-        m_vm = vm;
-        vm.Rows.CollectionChanged += OnRowsChanged;
-        RefreshPlot();
-    }
-
-    private void DetachVm()
-    {
-        if (m_vm is null)
+        private void InitializeComponent()
         {
-            return;
+            AvaloniaXamlLoader.Load(this);
+            m_plot = this.FindControl<AvaPlot>("HistoryPlot");
+            ConfigurePlot();
+            DataContextChanged += OnDataContextChanged;
         }
 
-        m_vm.Rows.CollectionChanged -= OnRowsChanged;
-        m_vm = null;
-    }
-
-    private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        Dispatcher.UIThread.Post(RefreshPlot, DispatcherPriority.Background);
-    }
-
-    private void ConfigurePlot()
-    {
-        if (m_plot is null)
+        private void OnDataContextChanged(object? sender, EventArgs e)
         {
-            return;
+            DetachVm();
+            AttachVm(DataContext as HistorianPlugin);
         }
 
-        Plot plot = m_plot.Plot;
-        plot.FigureBackground.Color = s_figBg;
-        plot.DataBackground.Color = s_dataBg;
-        plot.Axes.Color(s_dim);
-        foreach (ScottPlot.IAxis a in plot.Axes.GetAxes())
+        protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
         {
-            a.MajorTickStyle.Color = s_dim;
-            a.MinorTickStyle.Color = s_dim;
-            a.FrameLineStyle.Color = s_grid;
-            a.Label.ForeColor = s_text;
-            a.TickLabelStyle.ForeColor = s_text;
-        }
-        plot.Grid.MajorLineColor = s_grid;
-        plot.Axes.DateTimeTicksBottom();
-        // Suppress ScottPlot's default right-click menu so our Avalonia
-        // ContextMenu (Insert/Edit/Remove) is the only one shown.
-        // The menu lives on the control wrapper (AvaPlot.Menu), not on
-        // the underlying Plot object.
-        try
-        {
-            m_plot.Menu?.Clear();
-        }
-        catch
-        {
-            // If the API surface changes, fall back gracefully — the
-            // default menu remains but our handler still fires.
-        }
-        m_plot.PointerReleased += OnChartPointerReleased;
-        m_plot.Refresh();
-    }
-
-    private void RefreshPlot()
-    {
-        if (m_plot is null || m_vm is null)
-        {
-            return;
+            base.OnAttachedToVisualTree(e);
+            AttachVm(DataContext as HistorianPlugin);
+            UaLens.Themes.ThemeManager.ThemeChanged += ApplyPalette;
+            ApplyPalette();
         }
 
-        Plot plot = m_plot.Plot;
-        plot.Clear();
-        m_scatter = null;
-
-        var xs = new List<double>();
-        var ys = new List<double>();
-        foreach (HistoryRow r in m_vm.Rows)
+        protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
         {
-            if (!r.IsNumeric)
+            DetachVm();
+            UaLens.Themes.ThemeManager.ThemeChanged -= ApplyPalette;
+            base.OnDetachedFromVisualTree(e);
+        }
+
+        private void ApplyPalette()
+        {
+            if (m_plot is not null)
             {
-                continue;
+                UaLens.Themes.ChartTheme.Apply(m_plot.Plot);
+                m_plot.Refresh();
+            }
+        }
+
+        private void AttachVm(HistorianPlugin? vm)
+        {
+            if (vm is null || ReferenceEquals(vm, m_vm))
+            {
+                return;
             }
 
-            xs.Add(r.SourceTimestamp.ToOADate());
-            ys.Add(r.Numeric);
+            m_vm = vm;
+            vm.Rows.CollectionChanged += OnRowsChanged;
+            RefreshPlot();
         }
-        if (xs.Count == 0)
+
+        private void DetachVm()
         {
+            if (m_vm is null)
+            {
+                return;
+            }
+
+            m_vm.Rows.CollectionChanged -= OnRowsChanged;
+            m_vm = null;
+        }
+
+        private void OnRowsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            Dispatcher.UIThread.Post(RefreshPlot, DispatcherPriority.Background);
+        }
+
+        private void ConfigurePlot()
+        {
+            if (m_plot is null)
+            {
+                return;
+            }
+
+            Plot plot = m_plot.Plot;
+            plot.FigureBackground.Color = s_figBg;
+            plot.DataBackground.Color = s_dataBg;
+            plot.Axes.Color(s_dim);
+            foreach (ScottPlot.IAxis a in plot.Axes.GetAxes())
+            {
+                a.MajorTickStyle.Color = s_dim;
+                a.MinorTickStyle.Color = s_dim;
+                a.FrameLineStyle.Color = s_grid;
+                a.Label.ForeColor = s_text;
+                a.TickLabelStyle.ForeColor = s_text;
+            }
+            plot.Grid.MajorLineColor = s_grid;
+            plot.Axes.DateTimeTicksBottom();
+            // Suppress ScottPlot's default right-click menu so our Avalonia
+            // ContextMenu (Insert/Edit/Remove) is the only one shown.
+            // The menu lives on the control wrapper (AvaPlot.Menu), not on
+            // the underlying Plot object.
+            try
+            {
+                m_plot.Menu?.Clear();
+            }
+            catch
+            {
+                // If the API surface changes, fall back gracefully — the
+                // default menu remains but our handler still fires.
+            }
+            m_plot.PointerReleased += OnChartPointerReleased;
             m_plot.Refresh();
-            return;
-        }
-        double[] x = xs.ToArray();
-        double[] y = ys.ToArray();
-        m_scatter = plot.Add.Scatter(x, y);
-        m_scatter.Color = s_line;
-        m_scatter.LineWidth = 1.5f;
-        m_scatter.MarkerSize = 4;
-        plot.Axes.AutoScale();
-        m_plot.Refresh();
-    }
-
-    /// <summary>
-    /// Right-click on the chart converts the pixel position to data
-    /// coordinates (timestamp + value), captures an immutable
-    /// <see cref="ChartClickContext"/> snapshot, and opens a context
-    /// menu with Insert / Edit nearest / Remove nearest. PointerReleased
-    /// fires after ScottPlot's own pan/right-click handling so we don't
-    /// race with built-in input processing.
-    /// </summary>
-    private void OnChartPointerReleased(object? sender, PointerReleasedEventArgs e)
-    {
-        if (m_plot is null || m_vm is null)
-        {
-            return;
-        }
-        if (e.InitialPressMouseButton != MouseButton.Right)
-        {
-            return;
-        }
-        Point pos = e.GetPosition(m_plot);
-        var pixel = new Pixel((float)pos.X, (float)pos.Y);
-        Coordinates coords;
-        try
-        {
-            coords = m_plot.Plot.GetCoordinates(pixel);
-        }
-        catch
-        {
-            return;
         }
 
-        DateTime ts;
-        try
+        private void RefreshPlot()
         {
-            ts = DateTime.SpecifyKind(DateTime.FromOADate(coords.X), DateTimeKind.Utc);
+            if (m_plot is null || m_vm is null)
+            {
+                return;
+            }
+
+            Plot plot = m_plot.Plot;
+            plot.Clear();
+            m_scatter = null;
+
+            var xs = new List<double>();
+            var ys = new List<double>();
+            foreach (HistoryRow r in m_vm.Rows)
+            {
+                if (!r.IsNumeric)
+                {
+                    continue;
+                }
+
+                xs.Add(r.SourceTimestamp.ToOADate());
+                ys.Add(r.Numeric);
+            }
+            if (xs.Count == 0)
+            {
+                m_plot.Refresh();
+                return;
+            }
+            double[] x = xs.ToArray();
+            double[] y = ys.ToArray();
+            m_scatter = plot.Add.Scatter(x, y);
+            m_scatter.Color = s_line;
+            m_scatter.LineWidth = 1.5f;
+            m_scatter.MarkerSize = 4;
+            plot.Axes.AutoScale();
+            m_plot.Refresh();
         }
-        catch (ArgumentException)
+
+        /// <summary>
+        /// Right-click on the chart converts the pixel position to data
+        /// coordinates (timestamp + value), captures an immutable
+        /// <see cref="ChartClickContext"/> snapshot, and opens a context
+        /// menu with Insert / Edit nearest / Remove nearest. PointerReleased
+        /// fires after ScottPlot's own pan/right-click handling so we don't
+        /// race with built-in input processing.
+        /// </summary>
+        private void OnChartPointerReleased(object? sender, PointerReleasedEventArgs e)
         {
-            return;
+            if (m_plot is null || m_vm is null)
+            {
+                return;
+            }
+            if (e.InitialPressMouseButton != MouseButton.Right)
+            {
+                return;
+            }
+            Point pos = e.GetPosition(m_plot);
+            var pixel = new Pixel((float)pos.X, (float)pos.Y);
+            Coordinates coords;
+            try
+            {
+                coords = m_plot.Plot.GetCoordinates(pixel);
+            }
+            catch
+            {
+                return;
+            }
+
+            DateTime ts;
+            try
+            {
+                ts = DateTime.SpecifyKind(DateTime.FromOADate(coords.X), DateTimeKind.Utc);
+            }
+            catch (ArgumentException)
+            {
+                return;
+            }
+            HistoryRow? nearest = m_vm.FindNearestNumeric(ts);
+            var ctx = new ChartClickContext(pixel, ts, coords.Y, nearest);
+
+            ContextMenu menu = BuildChartContextMenu(m_vm, ctx);
+            menu.PlacementTarget = m_plot;
+            menu.Open(m_plot);
+            e.Handled = true;
         }
-        HistoryRow? nearest = m_vm.FindNearestNumeric(ts);
-        var ctx = new ChartClickContext(pixel, ts, coords.Y, nearest);
 
-        ContextMenu menu = BuildChartContextMenu(m_vm, ctx);
-        menu.PlacementTarget = m_plot;
-        menu.Open(m_plot);
-        e.Handled = true;
-    }
-
-    private static ContextMenu BuildChartContextMenu(HistorianPlugin vm, ChartClickContext ctx)
-    {
-        var menu = new ContextMenu();
-
-        string tsLabel = ctx.DataTimestamp.ToString("u",
-            System.Globalization.CultureInfo.InvariantCulture);
-
-        // Command-bound menu items honour CanExecute, so the entries
-        // grey out when the plug-in has no target Variable picked yet.
-        var insert = new MenuItem
+        private static ContextMenu BuildChartContextMenu(HistorianPlugin vm, ChartClickContext ctx)
         {
-            Header = $"✚ Insert here ({tsLabel})…",
-            Command = vm.InsertAtCommand,
-            CommandParameter = new InsertAtArgs(ctx.DataTimestamp, ctx.DataValue)
-        };
-        menu.Items.Add(insert);
+            var menu = new ContextMenu();
 
-        menu.Items.Add(new Separator());
+            string tsLabel = ctx.DataTimestamp.ToString("u",
+                System.Globalization.CultureInfo.InvariantCulture);
 
-        string nearestLabel = ctx.NearestNumeric is { } nr
-            ? $" ({nr.DisplayTimestamp})"
-            : string.Empty;
-        bool hasNearest = ctx.NearestNumeric is not null;
-        var nearestArgs = new NearestArgs(ctx.DataTimestamp);
-        var edit = new MenuItem
-        {
-            Header = $"✎ Edit nearest{nearestLabel}…",
-            Command = vm.EditNearestCommand,
-            CommandParameter = nearestArgs,
-            IsEnabled = hasNearest
-        };
-        menu.Items.Add(edit);
+            // Command-bound menu items honour CanExecute, so the entries
+            // grey out when the plug-in has no target Variable picked yet.
+            var insert = new MenuItem
+            {
+                Header = $"✚ Insert here ({tsLabel})…",
+                Command = vm.InsertAtCommand,
+                CommandParameter = new InsertAtArgs(ctx.DataTimestamp, ctx.DataValue)
+            };
+            menu.Items.Add(insert);
 
-        var remove = new MenuItem
-        {
-            Header = $"🗑 Remove nearest{nearestLabel}",
-            Command = vm.DeleteNearestCommand,
-            CommandParameter = nearestArgs,
-            IsEnabled = hasNearest
-        };
-        menu.Items.Add(remove);
+            menu.Items.Add(new Separator());
 
-        return menu;
-    }
+            string nearestLabel = ctx.NearestNumeric is { } nr
+                ? $" ({nr.DisplayTimestamp})"
+                : string.Empty;
+            bool hasNearest = ctx.NearestNumeric is not null;
+            var nearestArgs = new NearestArgs(ctx.DataTimestamp);
+            var edit = new MenuItem
+            {
+                Header = $"✎ Edit nearest{nearestLabel}…",
+                Command = vm.EditNearestCommand,
+                CommandParameter = nearestArgs,
+                IsEnabled = hasNearest
+            };
+            menu.Items.Add(edit);
 
-    /// <summary>
-    /// Right-click on a history row sets <see cref="HistorianPlugin.SelectedRow"/>
-    /// to the clicked row and attaches a context menu with the per-row
-    /// actions (Edit row… / Insert after… / Delete row / Edit annotation…)
-    /// so the user can dispatch operations against any row without first
-    /// selecting it via the keyboard or single-click.
-    /// </summary>
-    private void OnRowPointerPressed(object? sender, PointerPressedEventArgs e)
-    {
-        if (DataContext is not HistorianPlugin vm)
-        {
-            return;
+            var remove = new MenuItem
+            {
+                Header = $"🗑 Remove nearest{nearestLabel}",
+                Command = vm.DeleteNearestCommand,
+                CommandParameter = nearestArgs,
+                IsEnabled = hasNearest
+            };
+            menu.Items.Add(remove);
+
+            return menu;
         }
-        if (sender is not Control row || row.DataContext is not HistoryRow item)
+
+        /// <summary>
+        /// Right-click on a history row sets <see cref="HistorianPlugin.SelectedRow"/>
+        /// to the clicked row and attaches a context menu with the per-row
+        /// actions (Edit row… / Insert after… / Delete row / Edit annotation…)
+        /// so the user can dispatch operations against any row without first
+        /// selecting it via the keyboard or single-click.
+        /// </summary>
+        private void OnRowPointerPressed(object? sender, PointerPressedEventArgs e)
         {
-            return;
+            if (DataContext is not HistorianPlugin vm)
+            {
+                return;
+            }
+            if (sender is not Control row || row.DataContext is not HistoryRow item)
+            {
+                return;
+            }
+            PointerPointProperties props = e.GetCurrentPoint(row).Properties;
+            if (props.IsRightButtonPressed || props.IsLeftButtonPressed)
+            {
+                vm.SelectedRow = item;
+            }
+            if (props.IsRightButtonPressed)
+            {
+                row.ContextMenu = BuildRowContextMenu(vm);
+            }
         }
-        PointerPointProperties props = e.GetCurrentPoint(row).Properties;
-        if (props.IsRightButtonPressed || props.IsLeftButtonPressed)
+
+        private static ContextMenu BuildRowContextMenu(HistorianPlugin vm)
         {
-            vm.SelectedRow = item;
+            var menu = new ContextMenu();
+
+            // Command-bound menu items reflect CanExecute, so every entry
+            // greys out when no Variable is picked (HasTarget=false) or
+            // when no row is selected (SelectedRow=null).
+            var editRow = new MenuItem
+            {
+                Header = "✎ _Edit row…",
+                Command = vm.EditSelectedCommand
+            };
+            menu.Items.Add(editRow);
+
+            var insertAfter = new MenuItem
+            {
+                Header = "✚ _Insert after…",
+                Command = vm.InsertAfterSelectedCommand
+            };
+            menu.Items.Add(insertAfter);
+
+            var deleteRow = new MenuItem
+            {
+                Header = "🗑 _Delete row",
+                Command = vm.DeleteSelectedCommand
+            };
+            menu.Items.Add(deleteRow);
+
+            menu.Items.Add(new Separator());
+
+            var editAnn = new MenuItem
+            {
+                Header = "Edit _annotation…",
+                Command = vm.EditAnnotationCommand
+            };
+            menu.Items.Add(editAnn);
+
+            return menu;
         }
-        if (props.IsRightButtonPressed)
-        {
-            row.ContextMenu = BuildRowContextMenu(vm);
-        }
-    }
-
-    private static ContextMenu BuildRowContextMenu(HistorianPlugin vm)
-    {
-        var menu = new ContextMenu();
-
-        // Command-bound menu items reflect CanExecute, so every entry
-        // greys out when no Variable is picked (HasTarget=false) or
-        // when no row is selected (SelectedRow=null).
-        var editRow = new MenuItem
-        {
-            Header = "✎ _Edit row…",
-            Command = vm.EditSelectedCommand
-        };
-        menu.Items.Add(editRow);
-
-        var insertAfter = new MenuItem
-        {
-            Header = "✚ _Insert after…",
-            Command = vm.InsertAfterSelectedCommand
-        };
-        menu.Items.Add(insertAfter);
-
-        var deleteRow = new MenuItem
-        {
-            Header = "🗑 _Delete row",
-            Command = vm.DeleteSelectedCommand
-        };
-        menu.Items.Add(deleteRow);
-
-        menu.Items.Add(new Separator());
-
-        var editAnn = new MenuItem
-        {
-            Header = "Edit _annotation…",
-            Command = vm.EditAnnotationCommand
-        };
-        menu.Items.Add(editAnn);
-
-        return menu;
     }
 }

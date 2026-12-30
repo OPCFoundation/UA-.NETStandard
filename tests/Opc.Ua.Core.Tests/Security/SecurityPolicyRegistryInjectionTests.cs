@@ -80,7 +80,7 @@ namespace Opc.Ua.Core.Tests.Security
                 "GetAsymmetricPadding",
                 BindingFlags.NonPublic | BindingFlags.Static)!;
 
-            var exception = Assert.Throws<TargetInvocationException>(
+            TargetInvocationException? exception = Assert.Throws<TargetInvocationException>(
                 () => getPadding.Invoke(null, [policy]));
 
             Assert.That(
@@ -105,7 +105,7 @@ namespace Opc.Ua.Core.Tests.Security
             services.AddOpcUa().AddSecurityPolicy(policy);
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
+            ISecurityPolicyRegistry registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
 
             using var injected = new PolicyProbeChannel(m_telemetry, registry, policy.Uri);
             using var fallback = new PolicyProbeChannel(m_telemetry, null, policy.Uri);
@@ -169,7 +169,6 @@ namespace Opc.Ua.Core.Tests.Security
             });
         }
 
-
         /// <summary>
         /// A client and a listener composed from the same container complete a
         /// real secure channel handshake on a policy the built-in set does not
@@ -187,7 +186,7 @@ namespace Opc.Ua.Core.Tests.Security
             services.AddOpcUa().AddSecurityPolicy(policy);
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
+            ISecurityPolicyRegistry registry = provider.GetRequiredService<ISecurityPolicyRegistry>();
             Assert.That(
                 SecurityPolicies.Default.GetInfo(policy.Uri),
                 Is.Null,
@@ -212,7 +211,7 @@ namespace Opc.Ua.Core.Tests.Security
                 ServerCertificate = serverCertificate.RawData.ToByteString()
             };
 
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 20000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = 64 * 1024;

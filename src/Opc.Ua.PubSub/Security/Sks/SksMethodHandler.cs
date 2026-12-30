@@ -31,6 +31,11 @@ namespace Opc.Ua.PubSub.Security.Sks
         /// </summary>
         /// <param name="keyService">Key-service implementation.</param>
         /// <param name="telemetry">Telemetry context.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="keyService"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public SksMethodHandler(
             IPubSubKeyServiceServer keyService,
             ITelemetryContext telemetry)
@@ -93,6 +98,11 @@ namespace Opc.Ua.PubSub.Security.Sks
         /// <param name="outputArguments">Output argument list.</param>
         /// <param name="cancellationToken">Cancellation token of the method call.</param>
         /// <returns>Service result.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="outputArguments"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ServiceResult> HandleGetSecurityKeysAsync(
             ISystemContext context,
             NodeId objectId,
@@ -220,5 +230,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             Exception exception,
             string groupId);
     }
-
 }

@@ -516,7 +516,9 @@ namespace UaLens.Tests.Companions
                     {
                         matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
                         uniform token[] xformOpOrder = [
-                """ + reset + "\"xformOp:transform\"]\n    }\n}\n";
+                """ +
+                reset +
+                "\"xformOp:transform\"]\n    }\n}\n";
             await File.WriteAllTextAsync(path, stage).ConfigureAwait(false);
             return path;
         }

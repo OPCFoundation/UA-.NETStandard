@@ -389,7 +389,6 @@ namespace Opc.Ua.Pcap.Audit
                 error = "Audit ledger line is not valid JSON: " + ex.Message;
                 return false;
             }
-
         }
 
         private static bool TryReadBase64Hmac(
@@ -445,5 +444,4 @@ namespace Opc.Ua.Pcap.Audit
             this ILogger logger,
             [FilePath] string filePath);
     }
-
 }

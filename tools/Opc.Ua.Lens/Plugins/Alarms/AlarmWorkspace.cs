@@ -71,9 +71,13 @@ internal sealed class AlarmWorkspace : IAsyncDisposable
         {
             lock (m_stateLock)
             {
-                if (m_run is { } current && current.Generation == generation &&
-                    current.Source == source && current.PublishingInterval == publishingInterval &&
-                    current.Observation is not null && current.Consumer?.IsCompleted != true && m_state.IsObserving)
+                if (m_run is { } current &&
+                    current.Generation == generation &&
+                    current.Source == source &&
+                    current.PublishingInterval == publishingInterval &&
+                    current.Observation is not null &&
+                    current.Consumer?.IsCompleted != true &&
+                    m_state.IsObserving)
                 {
                     return;
                 }
@@ -229,7 +233,7 @@ internal sealed class AlarmWorkspace : IAsyncDisposable
             m_logger.AlarmCommandAccepted(operation);
             return SetResult(new AlarmCommandResult(AlarmCommandOutcome.Accepted,
                 $"{operation} accepted for EventId {row.Condition.EventId.ToBase64()}. " +
-                    "Waiting for a server event; displayed state was not changed optimistically."));
+                "Waiting for a server event; displayed state was not changed optimistically."));
         }
         catch (ServiceResultException exception)
         {
@@ -313,7 +317,8 @@ internal sealed class AlarmWorkspace : IAsyncDisposable
             IAlarmObservation? observation = run.Observation;
             lock (m_stateLock)
             {
-                if (!ReferenceEquals(m_run, run) || observation is null ||
+                if (!ReferenceEquals(m_run, run) ||
+                    observation is null ||
                     (!automatic && !observation.Health.IsReady) ||
                     !m_state.RequestRefresh(observation.Health.PartitionIds, m_time.GetUtcNow()))
                 {
@@ -507,6 +512,7 @@ internal sealed class AlarmWorkspace : IAsyncDisposable
     private ObservationRun? m_run;
     private AlarmSource? m_source;
     private Task? m_disposal;
+
     private AlarmCommandResult m_lastResult = new(
         AlarmCommandOutcome.Unavailable, "No operator command has been sent.");
 

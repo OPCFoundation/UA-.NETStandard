@@ -398,7 +398,7 @@ public sealed class PerformanceTargetDialogWorkflowTests
     {
         public TargetProtocol()
         {
-            ServiceMessageContext messages = ServiceMessageContext.Create(
+            var messages = ServiceMessageContext.Create(
                 new UaLens.Telemetry.AppTelemetryContext(new UaLens.Telemetry.LogRingBuffer(32)));
             Session.SetupGet(s => s.NamespaceUris).Returns(messages.NamespaceUris);
             Session.SetupGet(s => s.MessageContext).Returns(messages);
@@ -433,21 +433,24 @@ public sealed class PerformanceTargetDialogWorkflowTests
         public Mock<ISession> Session { get; } = new(MockBehavior.Strict);
         public List<ReadValueId[]> Reads { get; } = [];
         public List<BrowseDescription> Browses { get; } = [];
+
         public Func<ArrayOf<ReadValueId>, ValueTask<ReadResponse>> Read { get; set; } =
             _ => throw new InvalidOperationException("Unexpected target metadata read.");
+
         public Func<BrowseDescription, ValueTask<BrowseResponse>> Browse { get; set; } =
             _ => throw new InvalidOperationException("Unexpected target browse.");
     }
 
     private static readonly string[] s_callTargetResolvesParentAndDisplaysCurrentArgumentPayloadContExpected =
     [
-        "(method has no input arguments)",
+        "(method has no input arguments)"
     ];
+
     private static readonly string[] s_callTargetResolvesParentAndDisplaysCurrentArgumentPayloadContExpected2 =
     [
         "InputArguments (synthesised per op):",
         "  [0] Offset  : i=11  (rank=-1) — synth as Double",
         "  [1] Labels  : i=12  (rank=1) — synth as String",
-        "  [2] Mode  : ns=2;s=CalibrationMode  (rank=-1) — synth as Int32",
+        "  [2] Mode  : ns=2;s=CalibrationMode  (rank=-1) — synth as Int32"
     ];
 }

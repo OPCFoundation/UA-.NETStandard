@@ -8,7 +8,6 @@ using Opc.Ua.IA;
 
 namespace Opc.Ua.IA.Server
 {
-
     /// <summary>
     /// A stacklight observation and the acquisition metadata reported by its source.
     /// </summary>

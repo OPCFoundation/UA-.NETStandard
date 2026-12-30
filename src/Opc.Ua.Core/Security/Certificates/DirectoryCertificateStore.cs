@@ -5,19 +5,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
-using Microsoft.Extensions.Logging;
-
-using System.Runtime.InteropServices;
-
-using System.Security.AccessControl;
-using System.Security.Principal;
 
 namespace Opc.Ua
 {
@@ -1665,7 +1663,8 @@ namespace Opc.Ua
                                 thumbprint!.Equals(
                                     entry.Certificate.Thumbprint,
                                     StringComparison.OrdinalIgnoreCase)) ||
-                            (stopAfter != null && stopAfter(entry))))
+
+                                (stopAfter != null && stopAfter(entry))))
                         {
                             incompleteSearch = true;
                         }

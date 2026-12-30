@@ -162,7 +162,7 @@ namespace Opc.Ua.History.Tests.Compliance
         private static void AssertAnnotationCounts(string label, ItemResult item, DateTime[] annotations, DateTime end)
         {
             Assert.That(StatusCode.IsGood(item.CreateStatus), Is.True, $"{label}: {item.CreateStatus}");
-            DateTime start = (DateTime)item.Revised.RevisedStartTime;
+            var start = (DateTime)item.Revised.RevisedStartTime;
             double interval = item.Revised.RevisedProcessingInterval;
             Assert.That(item.Values.Select(v => (DateTime)v.SourceTimestamp), Is.Ordered.Ascending, label);
 

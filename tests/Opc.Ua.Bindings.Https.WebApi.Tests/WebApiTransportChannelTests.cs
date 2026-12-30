@@ -215,6 +215,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             Assert.That(channel.MessageContext.ServerUris, Is.SameAs(serverUris));
         }
+
         [Test]
         public void SupportedFeaturesIsNone()
         {

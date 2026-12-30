@@ -286,7 +286,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(
                 events.Any(e => e.Kind == WotMaterializationEventKind.Resource &&
-                                e.ResourceId == "td-a"),
+                    e.ResourceId == "td-a"),
                 Is.True, "A Resource event must be raised for each successfully projected resource.");
         }
 
@@ -325,7 +325,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     events.Any(e =>
                         e.Kind == WotMaterializationEventKind.LoadFailure &&
                         e.Phase == WoTPhaseEnum.DependencyResolution &&
-                        e.ResourceId == "td-a" && e.Generation == 0 &&
+                        e.ResourceId == "td-a" &&
+                        e.Generation == 0 &&
                         e.Reason.Contains("exceeded", StringComparison.Ordinal)),
                     Is.True);
             });
@@ -417,7 +418,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             await m_coordinator.RefreshAsync(new WotRefreshRequest());
 
-            List<WotMaterializationEventArgs> failures = events
+            var failures = events
                 .Where(e => e.Kind == WotMaterializationEventKind.LoadFailure)
                 .ToList();
             Assert.That(failures, Has.Count.EqualTo(2),

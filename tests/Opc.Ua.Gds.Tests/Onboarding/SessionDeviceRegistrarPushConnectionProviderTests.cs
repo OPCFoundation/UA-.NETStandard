@@ -74,8 +74,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(peer);
             DeviceRegistrarPushTarget target = Target(context);
             target.Endpoint.Description.ServerCertificate = ByteString.From(new byte[] { 1, 2, 3 });
-            var factory = Factory(context.InnerSession);
-            var provider = Provider(factory.Object, target);
+            Mock<ISessionFactory> factory = Factory(context.InnerSession);
+            SessionDeviceRegistrarPushConnectionProvider provider = Provider(factory.Object, target);
 
             IDeviceRegistrarPushConnection connection = await provider.ConnectAsync(
                 Application(), ByteString.From(m_certificate.RawData.AsSpan())).ConfigureAwait(false);
@@ -118,7 +118,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 It.IsAny<CancellationToken>()))
                 .ReturnsAsync(first.InnerSession)
                 .ReturnsAsync(second.InnerSession);
-            var provider = Provider(factory.Object, Target(first));
+            SessionDeviceRegistrarPushConnectionProvider provider = Provider(factory.Object, Target(first));
 
             await using IDeviceRegistrarPushConnection firstLease = await provider.ConnectAsync(
                 Application(), ByteString.Empty).ConfigureAwait(false);
@@ -188,7 +188,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 It.IsAny<CancellationToken>()))
                 .ReturnsAsync(first.InnerSession)
                 .ReturnsAsync(second.InnerSession);
-            var provider = Provider(factory.Object, Target(first));
+            SessionDeviceRegistrarPushConnectionProvider provider = Provider(factory.Object, Target(first));
             IDeviceRegistrarPushConnection lease = await provider.ConnectAsync(
                 Application(), ByteString.Empty).ConfigureAwait(false);
 
@@ -295,7 +295,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 target.Endpoint.Description.Server.ApplicationUri = "urn:substituted";
             }
             var factory = new Mock<ISessionFactory>(MockBehavior.Strict);
-            var provider = Provider(factory.Object, target);
+            SessionDeviceRegistrarPushConnectionProvider provider = Provider(factory.Object, target);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await provider.ConnectAsync(Application(), ByteString.Empty).ConfigureAwait(false));

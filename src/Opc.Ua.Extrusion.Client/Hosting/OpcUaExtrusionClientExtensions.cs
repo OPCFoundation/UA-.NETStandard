@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds the typed extrusion facade without opening a second connection or changing identity.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddExtrusionClient(this IOpcUaClientBuilder builder)
         {
             if (builder == null)

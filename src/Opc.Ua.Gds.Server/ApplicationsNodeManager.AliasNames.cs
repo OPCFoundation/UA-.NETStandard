@@ -408,7 +408,7 @@ namespace Opc.Ua.Gds.Server
             {
                 Task read = RefreshAliasNameSourceInBackground(applicationId);
                 using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                Task wait = Task.Delay(AliasNameRegistrationWait, waitCancellation.Token);
+                var wait = Task.Delay(AliasNameRegistrationWait, waitCancellation.Token);
                 if (await Task.WhenAny(read, wait).ConfigureAwait(false) == read)
                 {
                     waitCancellation.Cancel();
@@ -461,8 +461,8 @@ namespace Opc.Ua.Gds.Server
                 AliasNameAggregateView view = aggregator.GetView();
                 AliasNameAggregateCategory[] viewCategories = view.Categories.ToArray() ?? [];
                 AliasNameAggregateAlias[] viewAliases = view.Aliases.ToArray() ?? [];
-                var categories = viewCategories.ToDictionary(c => c.NodeId);
-                var aliases = viewAliases.ToDictionary(a => a.NodeId);
+                Dictionary<NodeId, AliasNameAggregateCategory> categories = viewCategories.ToDictionary(c => c.NodeId);
+                Dictionary<NodeId, AliasNameAggregateAlias> aliases = viewAliases.ToDictionary(a => a.NodeId);
 
                 // Remove what is gone or has moved: aliases first, then
                 // categories, children before their parents.
@@ -833,7 +833,10 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         private sealed class OrderedAliasNodes : IEnumerable<KeyValuePair<NodeId, AliasNameNodeEntry>>
         {
-            public bool ContainsKey(NodeId nodeId) => m_entries.ContainsKey(nodeId);
+            public bool ContainsKey(NodeId nodeId)
+            {
+                return m_entries.ContainsKey(nodeId);
+            }
 
             public bool TryGetValue(NodeId nodeId, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AliasNameNodeEntry? entry)
             {
@@ -862,7 +865,10 @@ namespace Opc.Ua.Gds.Server
                 }
             }
 
-            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator()
+            {
+                return GetEnumerator();
+            }
 
             private readonly Dictionary<NodeId, AliasNameNodeEntry> m_entries = [];
             private readonly List<NodeId> m_order = [];

@@ -77,5 +77,4 @@ namespace Opc.Ua.PubSub.Application
             Message = "Stopping PubSub application {Id}.")]
         public static partial void StoppingPubSubApplication(this ILogger logger, string id);
     }
-
 }

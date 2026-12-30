@@ -88,7 +88,8 @@ namespace Opc.Ua.Server.AliasNames
                 {
                     if (m_categoryToStore.TryGetValue(id, out IAliasNameStore? owner) &&
                         !ReferenceEquals(owner, store) &&
-                        (previous is null || !ReferenceEquals(previous.Store, owner) ||
+                        (previous is null ||
+                            !ReferenceEquals(previous.Store, owner) ||
                             IsClaimedByAnotherOwner(owner, ownerId)))
                     {
                         throw new InvalidOperationException(

@@ -20,10 +20,17 @@ namespace Opc.Ua.Gds.Fdo
         {
             ArgumentNullException.ThrowIfNull(address);
             ArgumentNullException.ThrowIfNull(ipAddress);
-            if (!address.IsAbsoluteUri || address.AbsolutePath != "/" || address.UserInfo.Length != 0 ||
-                address.Query.Length != 0 || address.Fragment.Length != 0 || address.Port == 0 ||
-                (address.Scheme != Uri.UriSchemeHttps && (address.Scheme != Uri.UriSchemeHttp ||
-                    !address.IsLoopback || !IPAddress.IsLoopback(ipAddress) || privateTrust != null)) ||
+            if (!address.IsAbsoluteUri ||
+                address.AbsolutePath != "/" ||
+                address.UserInfo.Length != 0 ||
+                address.Query.Length != 0 ||
+                address.Fragment.Length != 0 ||
+                address.Port == 0 ||
+                (address.Scheme != Uri.UriSchemeHttps &&
+                    (address.Scheme != Uri.UriSchemeHttp ||
+                        !address.IsLoopback ||
+                    !IPAddress.IsLoopback(ipAddress) ||
+                    privateTrust != null)) ||
                 (address.HostNameType != UriHostNameType.Dns &&
                     (!IPAddress.TryParse(address.IdnHost, out IPAddress? literal) || !literal.Equals(ipAddress))))
             {
@@ -50,10 +57,13 @@ namespace Opc.Ua.Gds.Fdo
         /// </summary>
         public FdoHttpPrivateTrust? PrivateTrust { get; }
 
-        private static IPAddress Copy(IPAddress address) => address.AddressFamily ==
+        private static IPAddress Copy(IPAddress address)
+        {
+            return address.AddressFamily ==
             System.Net.Sockets.AddressFamily.InterNetworkV6
                 ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
                 : new IPAddress(address.GetAddressBytes());
+        }
 
         private readonly IPAddress m_ipAddress;
     }

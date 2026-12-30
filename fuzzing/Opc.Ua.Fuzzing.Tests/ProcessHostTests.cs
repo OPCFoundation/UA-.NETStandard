@@ -153,7 +153,7 @@ namespace Opc.Ua.Fuzzing.Tests
         public async Task SharedWatchdogRejectsInvalidTimeoutBeforeStartingOrChangingTheProcessAsync(long ticks)
         {
             ProcessStartInfo startInfo = CreateMissingExecutableStartInfo();
-            TimeSpan timeout = TimeSpan.FromTicks(ticks);
+            var timeout = TimeSpan.FromTicks(ticks);
             Func<Task> run = async () =>
                 _ = await FuzzProcessWatchdog.RunAsync(startInfo, timeout).ConfigureAwait(false);
 

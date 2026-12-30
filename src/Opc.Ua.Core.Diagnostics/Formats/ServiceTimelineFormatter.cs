@@ -104,7 +104,6 @@ namespace Opc.Ua.Pcap.Formats
                 {
                     rows.Add(TimelineRow.CreateResponse(call));
                 }
-
             }
 
             rows.Sort(static (left, right) => left.Timestamp.CompareTo(right.Timestamp));
@@ -190,5 +189,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as service timeline.")]
         public static partial void FormattingCaptureAsServiceTimeline(this ILogger logger);
     }
-
 }

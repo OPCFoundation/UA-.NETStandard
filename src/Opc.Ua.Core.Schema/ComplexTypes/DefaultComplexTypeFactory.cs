@@ -43,7 +43,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         void IDiscardableTypeFactory.DiscardType(QualifiedName name, IEncodeableType? type)
         {
-            if (m_pending.TryGetValue(name, out var pending) &&
+            if (m_pending.TryGetValue(name, out (IType Type, IType? Previous) pending) &&
                 (type == null || ReferenceEquals(pending.Type, type)))
             {
                 m_pending.Remove(name);
@@ -67,7 +67,7 @@ namespace Opc.Ua
             if (type is IEncodeableType)
             {
                 // A recursive structure can publish a placeholder before the final type.
-                IType? previous = m_pending.TryGetValue(name, out var pending)
+                IType? previous = m_pending.TryGetValue(name, out (IType Type, IType? Previous) pending)
                     ? pending.Previous
                     : m_types.TryGetValue(type.XmlName, out IType? current) ? current : null;
                 m_pending[name] = (type, previous);

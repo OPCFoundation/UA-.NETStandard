@@ -60,8 +60,11 @@ namespace Opc.Ua.Redundancy.Server
             var state = (ServerState)BinaryPrimitives.ReadInt32BigEndian(data.Span[1..]);
             long observed = BinaryPrimitives.ReadInt64BigEndian(data.Span[5..]);
             long now = m_timeProvider.GetUtcNow().UtcDateTime.Ticks;
-            if (state < ServerState.Running || state >= ServerState.Unknown ||
-                observed <= 0 || observed > now || now - observed > s_freshnessWindow.Ticks)
+            if (state < ServerState.Running ||
+                state >= ServerState.Unknown ||
+                observed <= 0 ||
+                observed > now ||
+                now - observed > s_freshnessWindow.Ticks)
             {
                 return (ServiceLevels.NoData, ServerState.Unknown);
             }

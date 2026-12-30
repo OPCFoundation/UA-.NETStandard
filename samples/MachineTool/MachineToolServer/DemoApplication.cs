@@ -178,7 +178,8 @@ namespace MachineToolSample.Server
                 builder.WithProvider(jobs)
                     .WithProduction(new MachineToolProductionOptions
                     {
-                        Features = MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan |
+                        Features = MachineToolFeatures.Production |
+                            MachineToolFeatures.DynamicProductionPlan |
                             MachineToolFeatures.ProductionParts
                     })
                     .WithJobManagement(new MachineToolJobManagementOptions
@@ -307,14 +308,17 @@ namespace MachineToolSample.Server
             Console.WriteLine($"SIMULATED_JOB_COMPLETED machine={machine.Name}; no CNC execution.");
         }
 
-        private MachineToolSnapshot Monitoring() => new()
+        private MachineToolSnapshot Monitoring()
         {
-            Operation = new MachineToolOperation
+            return new()
             {
-                Mode = MachineOperationMode.Automatic,
-                Sample = new MachineToolSampleInfo(m_clock.GetUtcNow(), StatusCodes.Good)
-            }
-        };
+                Operation = new MachineToolOperation
+                {
+                    Mode = MachineOperationMode.Automatic,
+                    Sample = new MachineToolSampleInfo(m_clock.GetUtcNow(), StatusCodes.Good)
+                }
+            };
+        }
 
         /// <summary>
         /// Keeps one machine's provider and coherent job source separate from all sibling equipment.

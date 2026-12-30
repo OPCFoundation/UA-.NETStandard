@@ -273,9 +273,9 @@ namespace Opc.Ua.Client.Tests
                 .SetIssuer(issuer)
                 .CreateForRSA();
             using Certificate other = CertificateBuilder.Create("CN=TakeoverOther").CreateForRSA();
-            ByteString leafOnly = ByteString.From(leaf.RawData);
-            ByteString chain = ByteString.From([.. leaf.RawData, .. issuer.RawData]);
-            ByteString otherOnly = ByteString.From(other.RawData);
+            var leafOnly = ByteString.From(leaf.RawData);
+            var chain = ByteString.From([.. leaf.RawData, .. issuer.RawData]);
+            var otherOnly = ByteString.From(other.RawData);
 
             Assert.Multiple(() =>
             {

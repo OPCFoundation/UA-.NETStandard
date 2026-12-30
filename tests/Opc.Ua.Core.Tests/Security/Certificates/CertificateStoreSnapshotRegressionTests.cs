@@ -139,7 +139,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 }
                 if (privateKey)
                 {
-                    using Certificate publicCertificate = Certificate.FromRawData(retained.RawData);
+                    using var publicCertificate = Certificate.FromRawData(retained.RawData);
                     using Certificate withKey = DefaultCertificateFactory.Instance.CreateWithPEMPrivateKey(
                         publicCertificate, actual);
                     using RSA signingKey = withKey.GetRSAPrivateKey()!;

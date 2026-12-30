@@ -459,6 +459,5 @@ namespace Opc.Ua.PubSub.Security
         }
 
         private const int DefaultNonceFilterSizeInBytes = 1024 * 1024;
-
     }
 }

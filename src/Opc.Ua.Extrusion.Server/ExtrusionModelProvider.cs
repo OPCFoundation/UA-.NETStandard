@@ -145,7 +145,7 @@ namespace Opc.Ua.Extrusion.Server
 
             bool Contains(ExpandedNodeId id)
             {
-                NodeId local = ExpandedNodeId.ToNodeId(id, context.NamespaceUris);
+                var local = ExpandedNodeId.ToNodeId(id, context.NamespaceUris);
                 return nodes.Any(node => node.NodeId == local);
             }
         }

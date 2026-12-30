@@ -18,7 +18,8 @@ namespace Opc.Ua
     /// <param name="inputArguments">The input arguments.</param>
     /// <param name="outputArguments">The output arguments, pre-filled with
     /// the declared defaults.</param>
-    [Obsolete(MigrationShim.Removed + "Use MethodCallHandler and MethodState.OnCall." +
+    [Obsolete(MigrationShim.Removed +
+        "Use MethodCallHandler and MethodState.OnCall." +
         MigrationShim.NodeStateGuide)]
     public delegate ServiceResult GenericMethodCalledEventHandler(
         ISystemContext context,
@@ -46,7 +47,8 @@ namespace Opc.Ua
     {
         private const string kCallSlot = MigrationShim.Removed +
             "A method has one call binding in 2.1. Assign MethodState.OnCall, for example " +
-            "OnCall = MethodCall.FromSync((context, call) => ...)." + MigrationShim.NodeStateGuide;
+            "OnCall = MethodCall.FromSync((context, call) => ...)." +
+            MigrationShim.NodeStateGuide;
 
         extension(MethodState method)
         {
@@ -102,7 +104,8 @@ namespace Opc.Ua
             /// <param name="inputArguments">The input arguments.</param>
             /// <param name="argumentErrors">Receives the input argument results.</param>
             /// <param name="outputArguments">Receives the output arguments.</param>
-            [Obsolete(MigrationShim.Removed + "Use await MethodState.CallAsync(...)." +
+            [Obsolete(MigrationShim.Removed +
+                "Use await MethodState.CallAsync(...)." +
                 MigrationShim.NodeStateGuide)]
             public ServiceResult Call(
                 ISystemContext context,

@@ -219,7 +219,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task ResolveResourceReturnsTheDocumentFromTheFastPathNodeAsync()
         {
             byte[] document = [1, 2, 3, 4];
-            ByteString contentId = ByteString.From([0xAA, 0xBB]);
+            var contentId = ByteString.From([0xAA, 0xBB]);
             Mock<ISession> session = CreateSession();
             ReadValueId? requested = null;
             SetupRead(session, new DataValue(new Variant(ByteString.From(document))), r => requested = r);
@@ -243,7 +243,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ResolveResourceReadsALargeDocumentInSlicesAsync()
         {
-            ByteString contentId = ByteString.From([0xAA, 0xBB]);
+            var contentId = ByteString.From([0xAA, 0xBB]);
             Mock<ISession> session = CreateSession();
             var ranges = new List<string?>();
             var chunks = new Queue<byte[]>();
@@ -934,7 +934,7 @@ namespace Opc.Ua.XRegistry.Tests
 
         private static int CountCalls(List<CallMethodRequest> calls, ExpandedNodeId methodId)
         {
-            NodeId expected = ExpandedNodeId.ToNodeId(methodId, CreateNamespaceTable());
+            var expected = ExpandedNodeId.ToNodeId(methodId, CreateNamespaceTable());
 
             int count = 0;
             foreach (CallMethodRequest call in calls)

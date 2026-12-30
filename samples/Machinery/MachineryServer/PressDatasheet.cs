@@ -15,8 +15,10 @@ namespace MachinerySample
         public const string Model = "HydraPress 500";
         public const string ProductCode = "HP-500-EU";
         public const string SerialNumber = "HP500-2024-0001";
+
         public const string ProductInstanceUri =
             "urn:acme-machine-tools.example:hydrapress:HP500-2024-0001";
+
         public const string DeviceClass = "HydraulicPress";
         public const string HardwareRevision = "C";
         public const string SoftwareRevision = "4.2.1";

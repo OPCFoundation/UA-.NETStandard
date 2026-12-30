@@ -26,7 +26,6 @@ using Opc.Ua.Pcap.Formats;
 using Opc.Ua.Pcap.KeyLog;
 using Opc.Ua.Pcap.Models;
 
-
 namespace Opc.Ua.Mcp.Tools
 {
     /// <summary>

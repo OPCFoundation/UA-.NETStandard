@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 server.SetupGet(value => value.ServerObject).Returns(serverObject);
                 var serverHandle = new NodeHandle(ObjectIds.Server, serverObject);
-                Mock<IServerNodeManager> serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
+                var serverNodeManager = Mock.Get(server.Object.ServerNodeManager!);
                 serverNodeManager.Setup(value => value.GetManagerHandleAsync(
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeHandle?>(serverHandle));

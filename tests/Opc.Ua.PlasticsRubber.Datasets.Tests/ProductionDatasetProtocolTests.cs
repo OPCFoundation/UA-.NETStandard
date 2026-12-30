@@ -167,12 +167,16 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             await AssertStatus(StatusCodes.BadInvalidArgument, async () => await transfer.Proxy.GenerateFileForWriteAsync(
                 Variant.FromStructure(new ProductionDatasetWriteOptionsType
                 {
-                    Name = "invalid-components", Storage = StorageEnumeration.FILE_SYSTEM, Components = [1]
+                    Name = "invalid-components",
+                    Storage = StorageEnumeration.FILE_SYSTEM,
+                    Components = [1]
                 })).ConfigureAwait(false));
             await AssertStatus(StatusCodes.BadOutOfRange, async () => await transfer.Proxy.GenerateFileForWriteAsync(
                 Variant.FromStructure(new ProductionDatasetWriteOptionsType
                 {
-                    Name = "invalid-code", Storage = StorageEnumeration.PRODUCTION, Components = [16]
+                    Name = "invalid-code",
+                    Storage = StorageEnumeration.PRODUCTION,
+                    Components = [16]
                 })).ConfigureAwait(false));
             await AssertStatus(StatusCodes.BadInvalidArgument, async () => await transfer.Proxy.GenerateFileForReadAsync(
                 Variant.FromStructure(WriteOptions(StorageEnumeration.FILE_SYSTEM,

@@ -32,15 +32,17 @@ namespace Opc.Ua.Aot.Tests
         {
             await using ISession session = await fixture.CreateSessionAsync(nameof(LazyResolveStructureAsync),
                 new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }).ConfigureAwait(false);
-            int index = session.NamespaceUris.GetIndex(TestDataConstants.TestDataNamespaceUri);
-            await Assert.That(index).IsGreaterThan(0);
-            // Data_Static_Structure_ScalarStructure in TestDataDesign.csv.
-            DataValue sample = await session.ReadValueAsync(new NodeId(2133, (ushort)index)).ConfigureAwait(false);
+            // Unlike ScalarStructure, Vector has no random Variant that can contain an unknown encoding ID.
+            NodeId vector = ExpandedNodeId.ToNodeId(
+                TestData.VariableIds.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            await Assert.That(vector.IsNull).IsFalse();
+            DataValue sample = await session.ReadValueAsync(vector).ConfigureAwait(false);
             await Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject raw)).IsTrue();
             await Assert.That(raw.TryGetAsBinary(out ByteString _)).IsTrue();
             ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);
             await Assert.That(resolved.TryGetValue(out IEncodeable? value)).IsTrue();
             await Assert.That(value is IStructure).IsTrue();
+            await Assert.That(value!.TypeId).IsEqualTo(TestData.DataTypeIds.Vector);
             await session.CloseAsync().ConfigureAwait(false);
         }
 

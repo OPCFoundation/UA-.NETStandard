@@ -38,7 +38,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     discardOldest: true,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument createDocument = JsonDocument.Parse(createJson);
+                using var createDocument = JsonDocument.Parse(createJson);
                 JsonElement createRoot = createDocument.RootElement;
                 JsonElement createResults = GetRequiredProperty(createRoot, "results");
                 JsonElement createResult = createResults[0];
@@ -65,7 +65,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     discardOldest: false,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument modifyDocument = JsonDocument.Parse(modifyJson);
+                using var modifyDocument = JsonDocument.Parse(modifyJson);
                 JsonElement modifyRoot = modifyDocument.RootElement;
                 JsonElement modifyResults = GetRequiredProperty(modifyRoot, "results");
                 JsonElement modifyResult = modifyResults[0];
@@ -86,7 +86,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     monitoringMode: "Sampling",
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument setMonitoringModeDocument = JsonDocument.Parse(setMonitoringModeJson);
+                using var setMonitoringModeDocument = JsonDocument.Parse(setMonitoringModeJson);
                 JsonElement setMonitoringModeRoot = setMonitoringModeDocument.RootElement;
                 JsonElement setMonitoringModeResults = GetRequiredProperty(setMonitoringModeRoot, "results");
 
@@ -101,7 +101,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     monitoredItemIds,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument deleteDocument = JsonDocument.Parse(deleteJson);
+                using var deleteDocument = JsonDocument.Parse(deleteJson);
                 JsonElement deleteRoot = deleteDocument.RootElement;
                 JsonElement deleteResults = GetRequiredProperty(deleteRoot, "results");
 
@@ -147,7 +147,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     discardOldest: true,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument createDocument = JsonDocument.Parse(createJson);
+                using var createDocument = JsonDocument.Parse(createJson);
                 JsonElement createRoot = createDocument.RootElement;
                 JsonElement createResults = GetRequiredProperty(createRoot, "results");
 
@@ -174,7 +174,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     linksToRemove: null,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument addTriggeringDocument = JsonDocument.Parse(addTriggeringJson);
+                using var addTriggeringDocument = JsonDocument.Parse(addTriggeringJson);
                 JsonElement addTriggeringRoot = addTriggeringDocument.RootElement;
                 JsonElement addResults = GetRequiredProperty(addTriggeringRoot, "addResults");
                 JsonElement removeResults = GetRequiredProperty(addTriggeringRoot, "removeResults");
@@ -195,7 +195,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     linksToRemove,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument removeTriggeringDocument = JsonDocument.Parse(removeTriggeringJson);
+                using var removeTriggeringDocument = JsonDocument.Parse(removeTriggeringJson);
                 JsonElement removeTriggeringRoot = removeTriggeringDocument.RootElement;
                 JsonElement removeAddResults = GetRequiredProperty(removeTriggeringRoot, "addResults");
                 JsonElement removeResultsResults = GetRequiredProperty(removeTriggeringRoot, "removeResults");
@@ -233,7 +233,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 priority: 1,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             AssertSuccessPayload(root);

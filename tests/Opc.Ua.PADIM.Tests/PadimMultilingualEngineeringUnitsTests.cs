@@ -18,6 +18,7 @@ using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Client;
 using Opc.Ua.PADIM.Server;
 using Opc.Ua.Server;
@@ -84,7 +85,7 @@ namespace Opc.Ua.PADIM.Tests
             {
                 try
                 {
-                    var builder = await context.Manager.CreatePadimDeviceAsync(
+                    IDeviceBuilder<PADIMState> builder = await context.Manager.CreatePadimDeviceAsync(
                         new QualifiedName("Device", context.Manager.InstanceNamespaceIndex));
                     PadimDevice device = builder.BindPadim();
                     AnalogSignalObjectState signal = await device.AddMeasurementAsync(
@@ -263,8 +264,8 @@ namespace Opc.Ua.PADIM.Tests
                         Assert.That(values.Count, Is.EqualTo(1));
                         Assert.That(StatusCode.IsGood(values[0].StatusCode), Is.True);
                         EUInformation units = values[0].WrappedValue
-                            .TryGetStructure<EUInformation>(out EUInformation? decoded)
-                            && decoded is not null ? decoded
+                            .TryGetStructure<EUInformation>(out EUInformation? decoded) &&
+                            decoded is not null ? decoded
                             : throw new InvalidOperationException("The wire value must decode as EUInformation.");
                         Assert.That(units.NamespaceUri, Is.EqualTo("urn:padim:locale-test"));
                         Assert.That(units.UnitId, Is.EqualTo(1));
@@ -357,19 +358,19 @@ namespace Opc.Ua.PADIM.Tests
                         {
                             IReadOnlyDictionary<string, string>? translations = text.Translations;
                             Assert.That(translations, Is.Not.Null);
-                            bool hasEnglish = translations is not null
-                                && translations.TryGetValue("en-US", out _);
-                            bool hasGerman = translations is not null
-                                && translations.TryGetValue("de-DE", out _);
+                            bool hasEnglish = translations is not null &&
+                                translations.TryGetValue("en-US", out _);
+                            bool hasGerman = translations is not null &&
+                                translations.TryGetValue("de-DE", out _);
                             Assert.That(hasEnglish, Is.True, "The wire translations must contain en-US.");
                             Assert.That(hasGerman, Is.True, "The wire translations must contain de-DE.");
-                            if (translations is not null
-                                && translations.TryGetValue("en-US", out string? actualEnglish))
+                            if (translations is not null &&
+                                translations.TryGetValue("en-US", out string? actualEnglish))
                             {
                                 Assert.That(actualEnglish, Is.EqualTo(english));
                             }
-                            if (translations is not null
-                                && translations.TryGetValue("de-DE", out string? actualGerman))
+                            if (translations is not null &&
+                                translations.TryGetValue("de-DE", out string? actualGerman))
                             {
                                 Assert.That(actualGerman, Is.EqualTo(german));
                             }
@@ -386,7 +387,6 @@ namespace Opc.Ua.PADIM.Tests
                             Assert.That(text.Text, Is.EqualTo(locale == "de-DE" ? german : english));
                         }
                     }
-
                 }
             }
             finally
@@ -464,7 +464,7 @@ namespace Opc.Ua.PADIM.Tests
             Task configured,
             CancellationToken cancellationToken)
         {
-            Task readiness = Task.WhenAll(started, configured);
+            var readiness = Task.WhenAll(started, configured);
             if (host is BackgroundService { ExecuteTask: { } execute })
             {
                 Task completed = await Task.WhenAny(readiness, execute).WaitAsync(cancellationToken);

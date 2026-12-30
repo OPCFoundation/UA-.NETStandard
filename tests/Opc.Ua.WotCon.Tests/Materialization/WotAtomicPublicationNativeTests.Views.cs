@@ -140,7 +140,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     (new ExpandedNodeId(member), NodeClass.Variable, new QualifiedName("Reading", index))
                 }), "Authored numeric identities belong to the source image without a string-prefix relationship.");
-            WotCanonicalViewState graph = WotCanonicalViewState.Restore(
+            var graph = WotCanonicalViewState.Restore(
                 m_registry.Current.CanonicalViewGraphState,
                 new WotCanonicalViewGraphContext(
                     m_server.CurrentInstance.ServerUris.GetString(0)!, Namespaces.WotCon,
@@ -333,9 +333,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             var rightBefore = await BrowseStockAsync(StockView("right"), Ua.ReferenceTypeIds.Organizes)
                 .ConfigureAwait(false);
-            NodeId leftWrapper = ExpandedNodeId.ToNodeId(
+            var leftWrapper = ExpandedNodeId.ToNodeId(
                 leftBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
-            NodeId rightWrapper = ExpandedNodeId.ToNodeId(
+            var rightWrapper = ExpandedNodeId.ToNodeId(
                 rightBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
             Assert.That(leftWrapper, Is.Not.EqualTo(rightWrapper));
             Assert.That(leftBefore.Single().NodeClass, Is.EqualTo(NodeClass.Object));
@@ -465,7 +465,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ReferenceDescription descriptor = properties.Single(reference => reference.BrowseName == name);
             Assert.That(descriptor.NodeClass, Is.EqualTo(NodeClass.Variable));
             Assert.That(descriptor.TypeDefinition, Is.EqualTo(new ExpandedNodeId(Ua.VariableTypeIds.PropertyType)));
-            NodeId property = ExpandedNodeId.ToNodeId(descriptor.NodeId, m_server.CurrentInstance.NamespaceUris);
+            var property = ExpandedNodeId.ToNodeId(descriptor.NodeId, m_server.CurrentInstance.NamespaceUris);
             ReadResponse shape = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [
                     new ReadValueId { NodeId = property, AttributeId = Attributes.DataType },
@@ -490,7 +490,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(versions, Has.Count.EqualTo(1),
                 string.Join("; ", versions.Select(reference => $"{reference.BrowseName}={reference.NodeId}")));
             ReferenceDescription versionReference = versions.Single();
-            NodeId version = ExpandedNodeId.ToNodeId(versionReference.NodeId, m_server.CurrentInstance.NamespaceUris);
+            var version = ExpandedNodeId.ToNodeId(versionReference.NodeId, m_server.CurrentInstance.NamespaceUris);
             Assert.That((await BrowseStockAsync(version, Ua.ReferenceTypeIds.HasProperty).ConfigureAwait(false))
                 .Any(reference => reference.BrowseName == name), Is.False);
             ReadResponse initial = await m_session.ReadAsync(
@@ -816,7 +816,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     return await new WotNodeSetDocumentConverter().ConvertAsync(
                         resource, content, snapshot, contents, cancellationToken).ConfigureAwait(false);
                 }
-                using JsonDocument document = JsonDocument.Parse(content.Memory);
+                using var document = JsonDocument.Parse(content.Memory);
                 bool numeric = document.RootElement.GetProperty("uav:id").GetString() ==
                     "nsu=urn:c2:prepared-source;i=100";
                 bool changed = document.RootElement.GetProperty("properties").TryGetProperty("Other", out _);

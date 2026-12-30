@@ -28,6 +28,11 @@ namespace Opc.Ua.MachineTool
         /// <param name="context">The context that owns the namespace table.</param>
         /// <param name="parts">The models to load; None is a no-op.</param>
         /// <returns>The original collection.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="nodes"/> is <see langword="null"/>.
+        /// </exception>
         public static NodeStateCollection AddMachineToolTypeSystem(
             this NodeStateCollection nodes,
             ISystemContext context,
@@ -92,6 +97,9 @@ namespace Opc.Ua.MachineTool
         /// <param name="builder">The encodeable factory builder.</param>
         /// <param name="parts">The models to register; None is a no-op.</param>
         /// <returns>The builder for further registration or commit.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IEncodeableFactoryBuilder AddMachineToolTypeSystem(
             this IEncodeableFactoryBuilder builder,
             MachineToolParts parts = MachineToolParts.MachineTool)
@@ -127,6 +135,9 @@ namespace Opc.Ua.MachineTool
         /// <param name="builder">The node-state factory builder.</param>
         /// <param name="parts">The models to register; None is a no-op.</param>
         /// <returns>The builder for further registration.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static INodeStateFactoryBuilder AddMachineToolTypeSystem(
             this INodeStateFactoryBuilder builder,
             MachineToolParts parts = MachineToolParts.MachineTool)

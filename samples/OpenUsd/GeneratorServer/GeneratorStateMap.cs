@@ -43,7 +43,7 @@ namespace Generators
                 [GeneratorRunState.Stopping] = GeneratorStateMachineTypeIds.StateIds.Stopping,
                 [GeneratorRunState.Fault] = GeneratorStateMachineTypeIds.StateIds.Fault,
                 [GeneratorRunState.EmergencyStopped] =
-                    GeneratorStateMachineTypeIds.StateIds.EmergencyStopped,
+                    GeneratorStateMachineTypeIds.StateIds.EmergencyStopped
             };
 
         /// <summary>
@@ -65,7 +65,7 @@ namespace Generators
                 [GeneratorRunState.Stopping] = GeneratorStateMachineTypeIds.StateNumbers.Stopping,
                 [GeneratorRunState.Fault] = GeneratorStateMachineTypeIds.StateNumbers.Fault,
                 [GeneratorRunState.EmergencyStopped] =
-                    GeneratorStateMachineTypeIds.StateNumbers.EmergencyStopped,
+                    GeneratorStateMachineTypeIds.StateNumbers.EmergencyStopped
             };
 
         /// <summary>
@@ -126,7 +126,7 @@ namespace Generators
             [(GeneratorRunState.Fault, GeneratorRunState.Off)] =
                 GeneratorStateMachineTypeIds.TransitionNumbers.FaultToOff,
             [(GeneratorRunState.EmergencyStopped, GeneratorRunState.Off)] =
-                GeneratorStateMachineTypeIds.TransitionNumbers.EmergencyStoppedToOff,
+                GeneratorStateMachineTypeIds.TransitionNumbers.EmergencyStoppedToOff
         };
     }
 }

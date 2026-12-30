@@ -34,7 +34,8 @@ internal sealed class ConsoleCommands(
                 out long revision) ||
             !long.TryParse(request.HoldId, NumberStyles.None, CultureInfo.InvariantCulture, out long holdId) ||
             !Enum.TryParse(request.Kind, false, out RecyclingCommandKind kind) ||
-            !Enum.IsDefined(kind) || kind.ToString() != request.Kind ||
+            !Enum.IsDefined(kind) ||
+            kind.ToString() != request.Kind ||
             kind is RecyclingCommandKind.Register or RecyclingCommandKind.Initialize or
                 RecyclingCommandKind.Heartbeat or RecyclingCommandKind.Disconnect)
         {
@@ -49,19 +50,23 @@ internal sealed class ConsoleCommands(
         }
         RecyclingProcess process = default;
         HoldDisposition disposition = default;
-        if ((equipment && (!Enum.TryParse(request.Process, false, out process) || !Enum.IsDefined(process) ||
-                process.ToString() != request.Process)) ||
+        if ((equipment &&
+            (!Enum.TryParse(request.Process, false, out process) ||
+            !Enum.IsDefined(process) ||
+            process.ToString() != request.Process)) ||
             (!equipment && request.Process.Length != 0) ||
-            (dispositionCommand && (holdId <= 0 ||
-                !Enum.TryParse(request.Disposition, false, out disposition) ||
-                disposition is not (HoldDisposition.Released or HoldDisposition.Rejected) ||
-                disposition.ToString() != request.Disposition)) ||
+            (dispositionCommand &&
+                (holdId <= 0 ||
+                    !Enum.TryParse(request.Disposition, false, out disposition) ||
+                    disposition is not (HoldDisposition.Released or HoldDisposition.Rejected) ||
+                    disposition.ToString() != request.Disposition)) ||
             (!dispositionCommand && (holdId != 0 || request.Disposition.Length != 0)))
         {
             return (null, 400, "Fields do not match the selected command.");
         }
         if (kind is RecyclingCommandKind.DisableProcess or RecyclingCommandKind.DisposeHold or
-            RecyclingCommandKind.Stop or RecyclingCommandKind.Reset && !request.Confirmed)
+            RecyclingCommandKind.Stop or RecyclingCommandKind.Reset &&
+            !request.Confirmed)
         {
             return (null, 400, "Explicit destructive-action confirmation is required.");
         }
@@ -190,32 +195,43 @@ internal sealed class ConsoleCommands(
                 Publish();
                 return (entry.Result, 200, string.Empty);
             }
-
         }
     }
 
     /// <summary>
     /// Only known validation/authorization failures establish that a mutation was rejected before commit.
     /// </summary>
-    private static bool IsPreCommitRejection(StatusCode status) =>
-        status == StatusCodes.BadInvalidArgument || status == StatusCodes.BadInvalidState ||
-        status == StatusCodes.BadOutOfRange || status == StatusCodes.BadUserAccessDenied ||
-        status == StatusCodes.BadIdentityTokenRejected || status == StatusCodes.BadNotSupported ||
-        status == StatusCodes.BadTooManyOperations || status == StatusCodes.BadNotFound;
+    private static bool IsPreCommitRejection(StatusCode status)
+    {
+        return status == StatusCodes.BadInvalidArgument ||
+        status == StatusCodes.BadInvalidState ||
+        status == StatusCodes.BadOutOfRange ||
+        status == StatusCodes.BadUserAccessDenied ||
+        status == StatusCodes.BadIdentityTokenRejected ||
+        status == StatusCodes.BadNotSupported ||
+        status == StatusCodes.BadTooManyOperations ||
+        status == StatusCodes.BadNotFound;
+    }
 
     /// <summary>
     /// Creates a non-authoritative pending workstation receipt.
     /// </summary>
-    private static CommandResult Pending(CommandRequest request) => new(
+    private static CommandResult Pending(CommandRequest request)
+    {
+        return new(
         request.RequestId, "Pending", request.Kind, request.RunId, request.ExpectedRevision,
         null, null, "Pending", "Awaiting authoritative coordinator outcome.", DateTime.UtcNow);
+    }
 
     /// <summary>
     /// Projects a bounded most-recent-first receipt list.
     /// </summary>
-    private void Publish() => feed.SetCommands(
+    private void Publish()
+    {
+        feed.SetCommands(
         m_entries.Values.Select(static item => item.Result)
             .OrderByDescending(static item => item.UpdatedUtc).ToArray());
+    }
 
     /// <summary>
     /// Retains the original normalized transport command and original browser envelope.
@@ -240,6 +256,7 @@ internal sealed class ConsoleCommands(
 
     /// <summary>Serializes ledger changes across browser tabs.</summary>
     private readonly System.Threading.Lock m_gate = new();
+
     /// <summary>Bounded original envelopes and their honest outcomes.</summary>
     private readonly Dictionary<string, Entry> m_entries = new(StringComparer.Ordinal);
 }

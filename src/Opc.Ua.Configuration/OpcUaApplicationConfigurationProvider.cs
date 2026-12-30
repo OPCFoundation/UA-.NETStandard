@@ -18,6 +18,12 @@ namespace Opc.Ua.Configuration
         /// <summary>
         /// Initializes a new provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="applicationFactory"/> is <see langword="null"/>;
+        /// <paramref name="options"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>.
+        /// </exception>
         public OpcUaApplicationConfigurationProvider(
             OpcUaApplicationOptions options,
             IApplicationInstanceFactory applicationFactory,
@@ -234,7 +240,7 @@ namespace Opc.Ua.Configuration
                 configuration.SecurityConfiguration,
                 configuration.ApplicationUri,
                 ct).ConfigureAwait(false);
-            using var certificates =
+            using CertificateEntryCollection certificates =
                 certificateManager.SnapshotApplicationCertificates();
             return certificates.Count > 0;
         }

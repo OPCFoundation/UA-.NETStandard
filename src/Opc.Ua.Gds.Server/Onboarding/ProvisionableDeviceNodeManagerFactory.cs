@@ -92,6 +92,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Creates the generated device object with its standard namespace-zero browse name and Resources parent.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static ProvisionableDeviceState CreateProvisionableDevice(
             ISystemContext context,
             IProvisionableDeviceRuntime runtime)
@@ -508,7 +513,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     disposals.Add(binding.DisposeAsync().AsTask());
                 }
-                Task all = Task.WhenAll(disposals);
+                var all = Task.WhenAll(disposals);
                 try
                 {
                     await all.ConfigureAwait(false);

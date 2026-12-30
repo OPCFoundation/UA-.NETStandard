@@ -89,7 +89,7 @@ namespace Opc.Ua.LADS.Tests.Client
         [Test]
         public void ProgramRequestIsImmutable()
         {
-            LadsProgramRequest request = LadsProgramRequest.For("Measure");
+            var request = LadsProgramRequest.For("Measure");
 
             LadsProgramRequest extended = request.WithProperty("Key", "Value").WithSample("C", "S");
 
@@ -432,7 +432,7 @@ namespace Opc.Ua.LADS.Tests.Client
         [Test]
         public void ASingleObservedMemberMatchesEveryChange()
         {
-            var member = (Name: LadsFunctionMembers.SensorValue, NodeId: new NodeId(5u, 2));
+            (string Name, NodeId NodeId) member = (Name: LadsFunctionMembers.SensorValue, NodeId: new NodeId(5u, 2));
 
             (string Name, NodeId NodeId)? mapped = LadsClient.MapChange(
                 new DataValueChange(null, new DataValue(Variant.From(1.0)), null),
@@ -444,8 +444,8 @@ namespace Opc.Ua.LADS.Tests.Client
         [Test]
         public void ChangesAreMappedByTheLongestMatchingNodeIdSuffix()
         {
-            var shortId = (Name: "Short", NodeId: new NodeId(1u, 2));
-            var longId = (Name: "Long", NodeId: new NodeId(11u, 2));
+            (string Name, NodeId NodeId) shortId = (Name: "Short", NodeId: new NodeId(1u, 2));
+            (string Name, NodeId NodeId) longId = (Name: "Long", NodeId: new NodeId(11u, 2));
             var item = new Mock<IMonitoredItem>();
             item.SetupGet(i => i.Name).Returns("stream_data_7_" + longId.NodeId);
             var unnamed = new Mock<IMonitoredItem>();

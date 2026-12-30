@@ -138,7 +138,8 @@ namespace Opc.Ua.Wot.Exporter
                     }
                 }
                 else if (member is "properties" or "actions" or "events" or "schemaDefinitions" or
-                    "uriVariables" or "$defs" or "definitions" or "patternProperties" && value is JsonObject map)
+                    "uriVariables" or "$defs" or "definitions" or "patternProperties" &&
+                    value is JsonObject map)
                 {
                     foreach (JsonObject child in map.Select(entry => entry.Value).OfType<JsonObject>())
                     {

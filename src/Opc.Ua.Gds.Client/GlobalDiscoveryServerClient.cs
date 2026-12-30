@@ -516,7 +516,6 @@ namespace Opc.Ua.Gds.Client
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-
                 ISession? session = Session;
                 Session = null;
                 m_directory = null;
@@ -1038,9 +1037,10 @@ namespace Opc.Ua.Gds.Client
         private async Task<DirectoryTypeClient> GetDirectoryAsync(CancellationToken ct)
         {
             _ = await ConnectIfNeededAsync(ct).ConfigureAwait(false);
-            return m_directory ?? throw ServiceResultException.Create(
-                StatusCodes.BadServerNotConnected,
-                "The GDS client was disconnected before the call could be made.");
+            return m_directory ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadServerNotConnected,
+                    "The GDS client was disconnected before the call could be made.");
         }
 
         /// <summary>
@@ -1051,9 +1051,10 @@ namespace Opc.Ua.Gds.Client
         private async Task<CertificateDirectoryTypeClient> GetCertificateDirectoryAsync(CancellationToken ct)
         {
             _ = await ConnectIfNeededAsync(ct).ConfigureAwait(false);
-            return m_certificateDirectory ?? throw ServiceResultException.Create(
-                StatusCodes.BadServerNotConnected,
-                "The GDS client was disconnected before the call could be made.");
+            return m_certificateDirectory ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadServerNotConnected,
+                    "The GDS client was disconnected before the call could be made.");
         }
 
         private readonly SemaphoreSlim m_lock = new(1, 1);

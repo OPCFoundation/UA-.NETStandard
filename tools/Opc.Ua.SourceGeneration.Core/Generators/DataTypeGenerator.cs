@@ -2296,7 +2296,8 @@ namespace Opc.Ua.SourceGeneration
 
                 // Only same-named types can generate the same helper. Reserve each one
                 // before adding derived properties so its suffix matches its declaring model.
-                if (values.Count > 0 && current.SymbolicName.Name == type.SymbolicName.Name &&
+                if (values.Count > 0 &&
+                    current.SymbolicName.Name == type.SymbolicName.Name &&
                     !current.IsPartOfOpcUaTypesLibrary())
                 {
                     visitorName = GetEncodeableValueVisitorName(current.SymbolicName.Name, members.Contains);

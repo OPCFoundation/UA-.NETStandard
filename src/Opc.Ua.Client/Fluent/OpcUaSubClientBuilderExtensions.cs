@@ -22,6 +22,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the session-bound Part 22 network-model client factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaBuilder AddNetworkModelClient(this IOpcUaBuilder builder)
         {
             if (builder is null)
@@ -36,6 +39,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the session-bound Part 22 network-model client factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddNetworkModelClient(this IOpcUaClientBuilder builder)
         {
             if (builder is null)
@@ -49,6 +55,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the session-bound Part 10 Program client factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaBuilder AddProgramClient(this IOpcUaBuilder builder)
         {
             if (builder is null)
@@ -63,6 +72,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the session-bound Part 10 Program client factory.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddProgramClient(this IOpcUaClientBuilder builder)
         {
             if (builder is null)

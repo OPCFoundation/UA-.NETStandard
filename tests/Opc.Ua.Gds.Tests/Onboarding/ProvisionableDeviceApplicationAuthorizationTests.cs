@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Gds.Server;
+using Opc.Ua.Gds.Server.Hosting;
 using Opc.Ua.Gds.Server.Onboarding;
 using Opc.Ua.Server;
 
@@ -63,7 +64,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledDeviceStillRequiresRegistrarTrust()
         {
-            var security = InstalledSecurity();
+            Mock<IProvisionableDeviceSecurity> security = InstalledSecurity();
             security.Setup(s => s.RequireInstalledRegistrarAsync(
                     It.IsAny<ISystemContext>(), It.IsAny<CancellationToken>()))
                 .Throws(new ServiceResultException(StatusCodes.BadCertificateUntrusted));
@@ -87,7 +88,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InstalledDeviceDoesNotBypassPerApplicationSoftwareApproval()
         {
-            var security = InstalledSecurity();
+            Mock<IProvisionableDeviceSecurity> security = InstalledSecurity();
             var software = new Mock<IProvisionableDeviceSoftwareUpdatePolicy>(MockBehavior.Strict);
             software.Setup(s => s.RequireReadyAsync("urn:application", It.IsAny<CancellationToken>()))
                 .Throws(new ServiceResultException(StatusCodes.BadInvalidState));
@@ -114,7 +115,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ApprovedApplicationChecksDeviceSoftwareAndApplicationPolicyInOrder()
         {
             var events = new List<string>();
-            var security = InstalledSecurity();
+            Mock<IProvisionableDeviceSecurity> security = InstalledSecurity();
             security.Setup(s => s.RequireInstalledRegistrarAsync(
                     It.IsAny<ISystemContext>(), It.IsAny<CancellationToken>()))
                 .Callback(() => events.Add("registrar"))
@@ -142,7 +143,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task NoRequiredSoftwareUpdateDoesNotRemoveDeviceTrustGate()
         {
-            var security = InstalledSecurity();
+            Mock<IProvisionableDeviceSecurity> security = InstalledSecurity();
             var authorization = new ProvisionableDeviceApplicationAuthorization("urn:application", security.Object);
 
             await authorization.AuthorizeAsync(Mock.Of<ISystemContext>()).ConfigureAwait(false);
@@ -223,8 +224,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void FluentRegistrationPreservesProviderAndRejectsAmbiguousOwnership()
         {
             var services = new ServiceCollection();
-            var provider = Mock.Of<IManagedApplicationPushProvider>();
-            var builder = services.AddOpcUa().AddGdsServer(_ => { });
+            IManagedApplicationPushProvider provider = Mock.Of<IManagedApplicationPushProvider>();
+            IGdsServerBuilder builder = services.AddOpcUa().AddGdsServer(_ => { });
             builder.AddManagedApplicationPush(_ => provider);
             Assert.Throws<InvalidOperationException>(() => builder.AddManagedApplicationPush(_ => provider));
             using ServiceProvider container = services.BuildServiceProvider();

@@ -10,8 +10,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -672,7 +672,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 bool unrelated = NodeManagerEventSources.TryCaptureSourceEmission(
                     first.Object, other.Object, out var unrelatedAdmission, context: context);
                 bool rebound = NodeManagerEventSources.TryCaptureSourceEmission(
-                    first.Object, source.Object, out var reboundAdmission,
+                    first.Object, source.Object, out NodeManagerEventSources.SourceEmissionAdmission? reboundAdmission,
                     firstMaster.Generations.GetOrCreate(other.Object).Reference, context: context);
                 bool crossServer = NodeManagerEventSources.TryCaptureSourceEmission(
                     second.Object, secondMaster.ServerNodeManager!, out var foreignAdmission,

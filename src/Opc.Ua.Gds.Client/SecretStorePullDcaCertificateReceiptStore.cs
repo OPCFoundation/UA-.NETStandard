@@ -199,6 +199,9 @@ namespace Opc.Ua.Gds.Client
         /// Binds the endpoint and namespace-stable model/application/request identifiers to one exclusive scope.
         /// Length prefixes prevent delimiter-bearing identifiers from aliasing another request.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registrar"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private SecretIdentifier GetIdentifier(PullDcaRegistrar registrar, NodeId applicationId, NodeId requestId)
         {
             if (registrar == null)

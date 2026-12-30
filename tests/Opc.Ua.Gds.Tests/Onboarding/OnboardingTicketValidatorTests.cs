@@ -49,7 +49,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ("PS512", HashAlgorithmName.SHA512, RSASignaturePadding.Pss)
             })
             {
-                var trust = TrustedProvider();
+                Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
                 var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
                 string encoded = CreateTicket(CreateDeviceTicket(), m_rsaCertificate, algorithm, hash, padding);
 
@@ -81,7 +81,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 _ => throw new ArgumentOutOfRangeException(nameof(curveBits))
             };
             using Certificate certificate = CreateEcdsaCertificate(curve, $"CN=Ticket {algorithm} signer");
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string encoded = CreateTicket(
                 CreateDeviceTicket(), certificate, algorithm, HashFor(algorithm));
@@ -103,7 +103,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("null")]
         public async Task ValidateAsyncAcceptsOneGoodSignatureAfterMalformedSignature(string malformedSignature)
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string encoded = CreateTicketWithEntries(
                 CreateDeviceTicket(),
@@ -156,7 +156,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncReturnsExpectedDeviceAndCompositeMetadataAndClonesTicket()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string deviceEncoded = CreateTicket(
                 CreateDeviceTicket(), m_rsaCertificate, "RS256", compositeUri: null);
@@ -191,10 +191,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsTamperedPayloadProtectedHeaderAndSignature()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string original = CreateTicket(CreateDeviceTicket(), m_rsaCertificate, "RS256");
-            using JsonDocument document = JsonDocument.Parse(original);
+            using var document = JsonDocument.Parse(original);
             string payload = document.RootElement.GetProperty("payload").GetString()!;
             JsonElement signature = document.RootElement.GetProperty("signatures")[0];
             string protectedText = signature.GetProperty("protected").GetString()!;
@@ -202,7 +202,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string tamperedPayload = EncodeEnvelope(
                 Base64Url(Encoding.UTF8.GetBytes("tampered payload")), protectedText, signatureText);
             byte[] protectedBytes = DecodeBase64Url(protectedText);
-            using JsonDocument headerDocument = JsonDocument.Parse(protectedBytes);
+            using var headerDocument = JsonDocument.Parse(protectedBytes);
             var changedHeader = new Dictionary<string, object?>
             {
                 ["alg"] = "RS384",
@@ -231,7 +231,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase("RS1")]
         public async Task ValidateAsyncRejectsUnknownOrNonSha2Algorithm(string algorithm)
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string encoded = CreateTicket(CreateDeviceTicket(), m_rsaCertificate, algorithm);
 
@@ -250,7 +250,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using Certificate ecdsa = CreateEcdsaCertificate(
                 ECCurve.NamedCurves.nistP256, "CN=Wrong key type");
             using Certificate weakRsa = CreateRsaCertificate(1024, "CN=Weak ticket signer");
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
 
             await AssertInvalidAsync(
@@ -270,7 +270,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsInvalidUtf8AfterAValidTrustedSignature()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string encoded = CreateRawTicket(
                 [0xff, 0xfe], m_rsaCertificate, "RS256", "opc-ticket+json;type=DeviceIdentityTicketType");
@@ -287,7 +287,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsUnsupportedContentTypeAndMalformedHeaderOrCertificate()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string rawPayload = EncodeTicketPayload(CreateDeviceTicket());
             byte[] bytes = Encoding.UTF8.GetBytes(rawPayload);
@@ -317,7 +317,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsPemEncodedSigner()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             byte[] pem = Encoding.ASCII.GetBytes(
                 "-----BEGIN CERTIFICATE-----\n" +
@@ -340,7 +340,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(true)]
         public async Task ValidateAsyncRejectsPemEncodedAuthorityOrIssuer(bool issuer)
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             var pem = ByteString.From(Encoding.ASCII.GetBytes(
                 "-----BEGIN CERTIFICATE-----\n" +
@@ -367,7 +367,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRequiresIdentityUriAndAtLeastOneAuthority()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
 
             await AssertInvalidAsync(
@@ -381,7 +381,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsMissingManufacturerAndMalformedAuthorityOrIssuerDer()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             DeviceIdentityTicketType missingManufacturer = CreateDeviceTicket(manufacturerName: "  ");
             DeviceIdentityTicketType invalidAuthority = CreateDeviceTicket();
@@ -407,7 +407,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncAllowsOptionalSerialRevisionAndDateFieldsToBeAbsent()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             DeviceIdentityTicketType ticket = CreateDeviceTicket();
             ticket.ModelName = string.Empty;
@@ -432,7 +432,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string[] devices,
             string[] composites)
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
 
             await AssertInvalidAsync(
@@ -444,7 +444,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsDuplicateNamesAndNoncanonicalPayloadBase64Url()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string duplicateRoot =
                 """{"payload":"AA","payload":"AA","signatures":[]}""";
@@ -463,10 +463,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsNoncanonicalProtectedAndSignatureBase64Url()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string valid = CreateTicket(CreateDeviceTicket(), m_rsaCertificate, "RS256");
-            using JsonDocument document = JsonDocument.Parse(valid);
+            using var document = JsonDocument.Parse(valid);
             string payload = document.RootElement.GetProperty("payload").GetString()!;
             JsonElement entry = document.RootElement.GetProperty("signatures")[0];
             string protectedText = entry.GetProperty("protected").GetString()!;
@@ -487,7 +487,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncAcceptsTheMaximumEnvelopeSignatureAndCertificateCounts()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string ticketJson = EncodeTicketPayload(CreateDeviceTicket());
             string payload = Base64Url(Encoding.UTF8.GetBytes(ticketJson));
@@ -503,7 +503,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 cty = "opc-ticket+json;type=DeviceIdentityTicketType"
             });
             string validEnvelope = CreateTicketWithHeader(ticketJson, header);
-            using JsonDocument validDocument = JsonDocument.Parse(validEnvelope);
+            using var validDocument = JsonDocument.Parse(validEnvelope);
             string validSignatureEntry = validDocument.RootElement.GetProperty("signatures")[0].GetRawText();
             var signatures = new string[64];
             for (int i = 0; i < signatures.Length - 1; i++)
@@ -529,7 +529,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsFlattenedSerializationAndInvalidCompositeUri()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string flattened = """{"payload":"AA","protected":"AA","signature":"AA"}""";
             string invalidCompositeUri = CreateTicket(
@@ -551,7 +551,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsDuplicateProtectedHeaderNames()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string payload = EncodeTicketPayload(CreateDeviceTicket());
             string duplicateHeader =
@@ -572,7 +572,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsDuplicateNamesInsideVerifiedPayload()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string validPayload = EncodeTicketPayload(CreateDeviceTicket());
             int manufacturerProperty = validPayload.IndexOf("\"ManufacturerName\"", StringComparison.Ordinal);
@@ -597,7 +597,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncEnforcesEnvelopeSignatureAndCertificateBounds()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string tooLarge = new('x', 1024 * 1024 + 1);
             string payload = EncodeTicketPayload(CreateDeviceTicket());
@@ -636,7 +636,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncRejectsPerSignatureAndUnprotectedHeaderAmbiguity()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             string payload = Base64Url(Encoding.UTF8.GetBytes(EncodeTicketPayload(CreateDeviceTicket())));
             string protectedText = ProtectedHeader(
@@ -657,7 +657,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ConstructorAndValidateAsyncRejectNullAndInvalidSource()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             Assert.That(
                 () => new OnboardingTicketValidator(null!, m_messageContext),
                 Throws.ArgumentNullException);
@@ -677,7 +677,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncPropagatesCancellationBeforeCallingTrustProvider()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
@@ -692,7 +692,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task ValidateAsyncForwardsCancellationTokenToTrustProvider()
         {
-            var trust = TrustedProvider();
+            Mock<IOnboardingTicketTrustProvider> trust = TrustedProvider();
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
             using var cancellation = new CancellationTokenSource();
             string encoded = CreateTicket(CreateDeviceTicket(), m_rsaCertificate, "RS256");
@@ -816,7 +816,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         private string CreateTicketWithHeader(string ticketPayload, string headerJson)
         {
             string protectedText = Base64Url(Encoding.UTF8.GetBytes(headerJson));
-            byte[] input = Encoding.ASCII.GetBytes(protectedText + "." +
+            byte[] input = Encoding.ASCII.GetBytes(protectedText +
+                "." +
                 Base64Url(Encoding.UTF8.GetBytes(ticketPayload)));
             byte[] signature = Sign(m_rsaCertificate, "RS256", input, null, null);
             return EncodeEnvelope(
@@ -842,7 +843,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var encoder = new JsonEncoder(m_messageContext);
             encoder.WriteEncodeable("ticket", ticket, ticket.TypeId);
-            using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var document = JsonDocument.Parse(encoder.CloseAndReturnText());
             return document.RootElement.GetProperty("ticket").GetRawText();
         }
 

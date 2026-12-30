@@ -479,7 +479,8 @@ namespace Opc.Ua.Gds.Tests.Hosting
                     options.EndpointUrls.Add(
                         "opc.tcp://localhost:" +
                         GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
-                        "/" + name);
+                        "/" +
+                        name);
                     configureOptions?.Invoke(options);
                 });
             configureGds(builder);

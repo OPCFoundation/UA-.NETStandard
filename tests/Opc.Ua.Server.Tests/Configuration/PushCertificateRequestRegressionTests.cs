@@ -781,7 +781,6 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         private ServerFixture<ReferenceServer> m_fixture;
 
-
         /// <summary>
         /// Owns namespace 0 and the configuration nodes the tests look up.
         /// </summary>

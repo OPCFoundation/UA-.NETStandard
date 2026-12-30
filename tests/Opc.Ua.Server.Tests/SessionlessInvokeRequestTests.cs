@@ -98,7 +98,9 @@ namespace Opc.Ua.Server.Tests
                 ? new ExtensionObject(
                     ObjectIds.ReadValueId_Encoding_DefaultXml,
                     XmlElement.From(
-                        "<ReadValueId xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\">" +
+                        "<ReadValueId xmlns=\"" +
+                        Ua.Namespaces.OpcUaXsd +
+                        "\">" +
                         "<NodeId><Identifier>ns=1;s=nested</Identifier></NodeId>" +
                         "<DataEncoding><NamespaceIndex>1</NamespaceIndex><Name>name</Name></DataEncoding>" +
                         "</ReadValueId>"))
@@ -203,10 +205,16 @@ namespace Opc.Ua.Server.Tests
             SessionlessInvokeRequest envelope = CreateWrite(new ExtensionObject(
                 ObjectIds.WriteValue_Encoding_DefaultXml,
                 XmlElement.From(
-                    "<WriteValue xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\"><AttributeId>13</AttributeId>" +
+                    "<WriteValue xmlns=\"" +
+                    Ua.Namespaces.OpcUaXsd +
+                    "\"><AttributeId>13</AttributeId>" +
                     "<Value><Value><Value><ExtensionObject>" +
-                    "<TypeId><Identifier>" + typeId + "</Identifier></TypeId>" +
-                    "<Body><ByteString>" + body + "</ByteString></Body>" +
+                    "<TypeId><Identifier>" +
+                    typeId +
+                    "</Identifier></TypeId>" +
+                    "<Body><ByteString>" +
+                    body +
+                    "</ByteString></Body>" +
                     "</ExtensionObject></Value></Value></Value></WriteValue>")));
             envelope.NamespaceUris = [Second];
 
@@ -318,7 +326,9 @@ namespace Opc.Ua.Server.Tests
                 ? new ExtensionObject(
                     ObjectIds.ReadValueId_Encoding_DefaultXml,
                     XmlElement.From(
-                        "<ReadValueId xmlns=\"" + Ua.Namespaces.OpcUaXsd + "\">" +
+                        "<ReadValueId xmlns=\"" +
+                        Ua.Namespaces.OpcUaXsd +
+                        "\">" +
                         "<NodeId><Identifier>none</Identifier></NodeId></ReadValueId>"))
                 : new ExtensionObject(
                     ObjectIds.ReadValueId_Encoding_DefaultBinary,
@@ -793,8 +803,12 @@ namespace Opc.Ua.Server.Tests
         [TestCase("s=a", 0)]
         public void JsonNodeIdsAreMapped(string nodeId, int expected)
         {
-            string json = "{\"UaTypeId\":\"i=15901\",\"NamespaceUris\":[\"" + Second + "\"]," +
-                "\"ServiceId\":629,\"Body\":{\"NodesToRead\":[{\"NodeId\":\"" + nodeId + "\",\"AttributeId\":13}]}}";
+            string json = "{\"UaTypeId\":\"i=15901\",\"NamespaceUris\":[\"" +
+                Second +
+                "\"]," +
+                "\"ServiceId\":629,\"Body\":{\"NodesToRead\":[{\"NodeId\":\"" +
+                nodeId +
+                "\",\"AttributeId\":13}]}}";
 
             var envelope = (SessionlessInvokeRequest)DecodeMessage(
                 Encoding.UTF8.GetBytes(json), json: true, Context());
@@ -898,7 +912,7 @@ namespace Opc.Ua.Server.Tests
 
         private static ServiceMessageContext Context()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, First, Second]);
             context.ServerUris = new StringTable(["urn:server", First, Second]);
             return context;

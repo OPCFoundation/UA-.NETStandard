@@ -179,9 +179,10 @@ namespace Opc.Ua.WotCon.Tests
                     Assert.That(
                         materializationEvents.Any(evt =>
                             evt.Kind == WotMaterializationEventKind.Resource &&
-                            evt.Xid == stored.Xid && evt.ResourceId == "legacy"),
+                            evt.Xid == stored.Xid &&
+                            evt.ResourceId == "legacy"),
                         Is.False);
-                    NodeId abstractResourceEvent = ExpandedNodeId.ToNodeId(
+                    var abstractResourceEvent = ExpandedNodeId.ToNodeId(
                         ObjectTypeIds.WoTResourceEventType, server.CurrentInstance.NamespaceUris);
                     Assert.That(reportedEvents.Any(evt =>
                         evt.EventType!.Value == abstractResourceEvent), Is.False);
@@ -439,9 +440,9 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="groupId">The group ID.</param>
             /// <param name="resourceId">The resource ID.</param>
             /// <param name="expectedEpoch">The expected epoch.</param>
-            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             /// <param name="enabled">The enabled flag supplied by the caller.</param>
             /// <param name="callerContext">The executing request's context, or <c>null</c>.</param>
+            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotRegistryMutationResult> SetEnabledAsync(
                 string groupId,
                 string resourceId,

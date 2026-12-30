@@ -4,6 +4,7 @@
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -52,7 +53,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpPeripheralClient peripheral = owner.GetWirelessPeripheral(node);
                 WmtpPeripheralSnapshot snapshot = await peripheral.ReadSnapshotAsync(token).ConfigureAwait(false);
                 JsonObject result = WmtpMcpJson.Snapshot(owner, snapshot);
@@ -96,7 +97,7 @@ namespace Opc.Ua.Mcp.Tools
                 WmtpRecordQuery selection = WmtpMcpParameters.Query(query, allowIndex: false, allowEdges: false);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpRecordClient records = await RecordsAsync(owner, node, work, token).ConfigureAwait(false);
                 uint count = await records.CountAsync(selection, token).ConfigureAwait(false);
                 return MachineToolJson.Result(new JsonObject
@@ -146,7 +147,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpRecordClient records = await RecordsAsync(owner, node, work, token).ConfigureAwait(false);
                 ArrayOf<WMTPOutputDataType> report =
                     await records.ReadAsync(selection, maximumRecords, token).ConfigureAwait(false);
@@ -190,7 +191,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.Consent(confirm);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpPeripheralClient peripheral = owner.GetWirelessPeripheral(node);
                 ArrayOf<WmtpMeasurementReading> readings =
                     await peripheral.ReadMeasurementsAsync(256, token).ConfigureAwait(false);
@@ -249,7 +250,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.Consent(confirm);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpPeripheralClient peripheral = owner.GetWirelessPeripheral(node);
                 if (setting == "calibration")
                 {
@@ -295,7 +296,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.Consent(confirm);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpRecordClient records = await RecordsAsync(owner, node, work, token).ConfigureAwait(false);
                 await records.DeleteAsync(selection, token).ConfigureAwait(false);
                 return WmtpMcpJson.Accepted(node, "delete", dataset);
@@ -331,7 +332,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.Consent(confirm);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient owner = accessor.CreateClient(sessionName);
-                await using var lifetime = owner.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                 WmtpRecordClient records = await RecordsAsync(owner, node, work, token).ConfigureAwait(false);
                 await records.AbortAsync(token).ConfigureAwait(false);
                 return WmtpMcpJson.Accepted(node, "peripheral-wide abort", dataset);
@@ -375,7 +376,7 @@ namespace Opc.Ua.Mcp.Tools
                 {
                     ArgumentNullException.ThrowIfNull(accessor);
                     MachineToolClient owner = accessor.CreateClient(sessionName);
-                    await using var lifetime = owner.ConfigureAwait(false);
+                    await using ConfiguredAsyncDisposable lifetime = owner.ConfigureAwait(false);
                     await owner.GetWirelessPeripheral(node).TransferAsync(
                         transfer, ByteString.From(copy), maximumBytes, token).ConfigureAwait(false);
                     return MachineToolJson.Result(new JsonObject

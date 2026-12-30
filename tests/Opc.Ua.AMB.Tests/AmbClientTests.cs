@@ -413,7 +413,7 @@ namespace Opc.Ua.AMB.Tests
 
         private static ServiceMessageContext CreateContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris = CreateNamespaces();
             context.Factory.Builder.AddOpcUaAMB().Commit();
             return context;
@@ -422,7 +422,7 @@ namespace Opc.Ua.AMB.Tests
         private static Mock<ISession> CreateSession()
         {
             var session = new Mock<ISession>();
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.NamespaceUris = CreateNamespaces();
             session.SetupGet(s => s.NamespaceUris).Returns(context.NamespaceUris);
             session.SetupGet(s => s.MessageContext).Returns(context);

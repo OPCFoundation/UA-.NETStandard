@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using NUnit.Framework;
 using Opc.Ua;
+using Opc.Ua.PubSub.Encoding;
 using UaLens.Plugins.PubSub;
 
 namespace UaLens.Tests.PubSub;
@@ -201,7 +202,8 @@ public sealed class PubSubConfigurationTests
         Assert.That(() => PubSubActionInputs.Parse("[{\"name\":\"input\",\"type\":\"Double\",\"text\":\"NaN\"}]"),
             Throws.InstanceOf<JsonException>());
         Assert.That(() => PubSubActionInputs.Parse("[{\"name\":\"input\",\"type\":\"String\",\"text\":\"" +
-            new string('x', 513) + "\"}]"), Throws.InstanceOf<JsonException>());
+            new string('x', 513) +
+            "\"}]"), Throws.InstanceOf<JsonException>());
     }
 
     private static readonly string[] s_defaultFieldNames = ["BoolToggle", "Int32", "DateTime"];

@@ -39,14 +39,19 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             /// <summary>Variant.From(default(MatrixOf&lt;T&gt;)).</summary>
             Null,
+
             /// <summary>A null value that keeps the matrix type info.</summary>
             TypedNull,
+
             /// <summary>MatrixOf&lt;T&gt;.Empty, a single zero dimension.</summary>
             Empty,
+
             /// <summary>An empty matrix with a zero dimension.</summary>
             EmptyRows,
+
             /// <summary>A 2 x 3 matrix.</summary>
             Full,
+
             /// <summary>A 2 x 1 x 2 matrix.</summary>
             Cube
         }
@@ -155,7 +160,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryInlineMatrixIsDimensionsThenValues()
         {
-            Variant value = Variant.From(s_oneToSix.ToArrayOf().ToMatrix(2, 3));
+            var value = Variant.From(s_oneToSix.ToArrayOf().ToMatrix(2, 3));
 
             byte[] encoded = EncodeBinary(value);
 
@@ -168,7 +173,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryDoubleInlineMatrixExactBytes()
         {
-            Variant value = Variant.From(s_halfDoubles
+            var value = Variant.From(s_halfDoubles
                 .ToArrayOf().ToMatrix(2, 3));
 
             byte[] encoded = EncodeBinary(value);
@@ -188,7 +193,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryStringCubeInlineMatrixExactBytes()
         {
-            Variant value = Variant.From(new string[] { "a", null!, string.Empty, "bc" }
+            var value = Variant.From(new string[] { "a", null!, string.Empty, "bc" }
                 .ToArrayOf().ToMatrix(2, 1, 2));
 
             byte[] encoded = EncodeBinary(value);
@@ -213,7 +218,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryEnumerationInlineMatrixExactBytes()
         {
-            Variant value = Variant.From(new EnumValue[]
+            var value = Variant.From(new EnumValue[]
             {
                 new(1), new(2), new(0), new(5)
             }.ToArrayOf().ToMatrix(2, 2));
@@ -234,7 +239,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryExtensionObjectInlineMatrixExactBytes()
         {
-            Variant value = Variant.From(new ExtensionObject[]
+            var value = Variant.From(new ExtensionObject[]
             {
                 ExtensionObject.Null,
                 new(new ExpandedNodeId(5001u), ByteString.From(new byte[] { 1, 42 }))
@@ -264,7 +269,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryVariantInlineMatrixExactBytes()
         {
-            Variant value = Variant.From(new Variant[]
+            var value = Variant.From(new Variant[]
             {
                 Variant.From(3), Variant.Null
             }.ToArrayOf().ToMatrix(2, 1));
@@ -350,7 +355,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [Test]
         public void BinaryEmptyInlineMatrixKeepsItsDimensions()
         {
-            Variant value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
+            var value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
 
             byte[] encoded = EncodeBinary(value);
 
@@ -480,7 +485,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             ServiceMessageContext context = CreateContext();
             using var encoder = new BinaryEncoder(context);
-            Variant value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
+            var value = Variant.From(Array.Empty<int>().ToArrayOf().ToMatrix(0, 3));
 
             encoder.WriteVariant(null, value);
             Assert.That(
@@ -644,7 +649,9 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             // What earlier versions wrote (an empty matrix is now nil).
             string legacy =
-                "<E xmlns=\"" + Namespaces.OpcUaXsd + "\">" +
+                "<E xmlns=\"" +
+                Namespaces.OpcUaXsd +
+                "\">" +
                 "<Dimensions><Int32>0</Int32></Dimensions></E>";
 
             using (var parser = new XmlParser(legacy, context))

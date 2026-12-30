@@ -63,16 +63,22 @@ namespace FdoOnboarding
 
         /// <summary>Gets the Device attestation private key.</summary>
         public ECDsa DeviceKey { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
         /// <summary>Gets the approved Owner's signing key.</summary>
         public ECDsa OwnerKey { get; } = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
         /// <summary>Gets the locally trusted manufacturer key encoding.</summary>
         public ReadOnlyMemory<byte> ManufacturerTrust { get; }
+
         /// <summary>Gets the approved Device's attestation leaf.</summary>
         public ReadOnlyMemory<byte> Attestation { get; }
+
         /// <summary>Gets the local attestation root.</summary>
         public ReadOnlyMemory<byte> AttestationRoot => m_rootDer;
+
         /// <inheritdoc/>
         public FdoDeviceHmacAlgorithm Algorithm => FdoDeviceHmacAlgorithm.HmacSha256;
+
         /// <inheritdoc/>
         public int KeySizeInBytes => m_voucherSecret.Length;
 
@@ -100,7 +106,8 @@ namespace FdoOnboarding
             FdoRendezvousAddress candidate = redirect.CandidateAddress;
             Require(candidate.Protocol == FdoRendezvousTransportProtocol.Http &&
                 candidate.Port == m_ownerAddress.Port &&
-                candidate.IpAddress is { } ip && new IPAddress(ip.Span).Equals(IPAddress.Loopback) &&
+                candidate.IpAddress is { } ip &&
+                new IPAddress(ip.Span).Equals(IPAddress.Loopback) &&
                 redirect.SignedRedirect.Span.SequenceEqual(m_registration!.SignedRedirect.Span),
                 "TO1 did not return the registered loopback Owner.");
             return new BootstrappedDevice(credential, voucher, redirect);
@@ -303,7 +310,8 @@ namespace FdoOnboarding
         public ValueTask StoreAsync(FdoRendezvousRegistration registration, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Require(m_registration == null && m_installed != null &&
+            Require(m_registration == null &&
+                m_installed != null &&
                 registration.DeviceGuid.Span.SequenceEqual(m_installed.DeviceGuid.Span),
                 "The Rendezvous registration is not for the approved Device.");
             m_registration = registration;
@@ -403,34 +411,47 @@ namespace FdoOnboarding
 
         /// <summary>The local maximum for FDO messages, in bytes.</summary>
         public const ushort MaxMessageSize = 8192;
+
         /// <summary>The Device information expected by the local manufacturing policy.</summary>
         private const string DeviceInfo = "opc-ua-onboarding-demo";
+
         /// <summary>HTTP in the RendezvousInfo protocol directive, not in an Owner address.</summary>
         private const uint RendezvousDirectiveHttp = 1;
+
         /// <summary>HTTPS in the Device RendezvousInfo protocol directive.</summary>
         private const uint RendezvousDirectiveHttps = 2;
+
         /// <summary>The sole permitted loopback endpoint for this run.</summary>
         private readonly Uri m_address;
         private readonly Uri m_deviceRendezvousAddress;
         private readonly Uri m_ownerAddress;
         private readonly IPAddress m_redirectAddress;
         private readonly ushort m_protocolVersion;
+
         /// <summary>The retained public attestation root certificate.</summary>
         private readonly byte[] m_rootDer;
+
         /// <summary>The manufacturing voucher signing key.</summary>
         private readonly ECDsa m_manufacturerKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+
         /// <summary>The Device-only voucher MAC secret.</summary>
         private readonly byte[] m_voucherSecret = RandomNumberGenerator.GetBytes(32);
+
         /// <summary>The Device initialization reservation.</summary>
         private bool m_reserved;
+
         /// <summary>The manufacturer initialization reservation.</summary>
         private bool m_proposed;
+
         /// <summary>The staged Device initialization credential.</summary>
         private FdoDeviceInitializeCredential? m_staged;
+
         /// <summary>The installed Device initialization credential.</summary>
         private FdoDeviceInitializeCredential? m_installed;
+
         /// <summary>The voucher retained by the manufacturer.</summary>
         private FdoManufacturerInitializeVoucher? m_voucher;
+
         /// <summary>The single TO0 registration served to the Device.</summary>
         private FdoRendezvousRegistration? m_registration;
     }

@@ -182,7 +182,8 @@ namespace Opc.Ua.Server
                         (NodeHandle? candidateHandle, IAsyncNodeManager? candidateOwner) =
                             await m_serviceDispatch.GetManagerHandleAsync(
                                 context, reference.SourceId, cancellationToken).ConfigureAwait(false);
-                        if (candidateHandle is null || candidateOwner is null ||
+                        if (candidateHandle is null ||
+                            candidateOwner is null ||
                             ReferenceEquals(candidateOwner, targetOwner))
                         {
                             continue;
@@ -215,7 +216,7 @@ namespace Opc.Ua.Server
                             : (candidateHandle, candidateOwner);
                         sources.Add(reference.SourceId, source);
                     }
-                    var (handle, owner) = source;
+                    (NodeHandle? handle, IAsyncNodeManager? owner) = source;
                     if (handle is null || owner is null || ReferenceEquals(owner, targetOwner))
                     {
                         continue;

@@ -51,8 +51,11 @@ namespace Opc.Ua.MachineTool.Tests
                 .WithFeatures(MachineToolFeatures.Channels | MachineToolFeatures.SoftwareIdentification)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan |
-                        MachineToolFeatures.ProductionParts | MachineToolFeatures.ProductionStatistics,
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.DynamicProductionPlan |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics,
                     CreateJobAsync = (context, parent, name, _) =>
                     {
                         if (name.Name == "FactoryFailure")
@@ -78,7 +81,7 @@ namespace Opc.Ua.MachineTool.Tests
             var software = (SoftwareIdentificationState)runtime.State.Identification!.SoftwareIdentification!
                 .FindChild(fixture.Context.Context,
                     new QualifiedName("Controller", fixture.Context.InstanceNamespaceIndex))!;
-            var changes = initial with
+            MachineToolSnapshot changes = initial with
             {
                 Operation = initial.Operation with { Mode = MachineOperationMode.Service },
                 Software = [new MachineToolSoftware("Controller", "2")]
@@ -240,7 +243,7 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(active.State!.CurrentState!.Value.Text, Is.EqualTo("Initializing"));
             Assert.That(active.State.LastTransition!.Id!.Value.IsNull, Is.True);
             second = second with { Phase = MachineToolProductionPhase.Running, TransitionSequence = 1 };
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
                 ActiveProgram = second,
                 Production = initial.Production with { Jobs = [job with { Programs = [first, second] }] }
@@ -272,7 +275,8 @@ namespace Opc.Ua.MachineTool.Tests
             MachineToolProgram program = initial.ActiveProgram with { Phase = MachineToolProductionPhase.Running };
             MachineToolProductionJob job = initial.Production.Jobs[0] with
             {
-                Phase = MachineToolProductionPhase.Running, Programs = [program]
+                Phase = MachineToolProductionPhase.Running,
+                Programs = [program]
             };
             MachineToolProductionPartSet set = job.PartSets[0];
             MachineToolProductionPart part = set.Parts[0] with { Phase = MachineToolProductionPhase.Running };
@@ -289,7 +293,9 @@ namespace Opc.Ua.MachineTool.Tests
                 .AddMachineTool("TwoRuns").WithProvider(provider)
                 .WithProduction(new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
                         MachineToolFeatures.ProductionStatistics
                 })
                 .WithIdentification(identity =>
@@ -307,20 +313,26 @@ namespace Opc.Ua.MachineTool.Tests
             NodeId partId = partNode.NodeId;
             part = part with
             {
-                Phase = MachineToolProductionPhase.Ended, TransitionSequence = 1, Quality = PartQuality.Good
+                Phase = MachineToolProductionPhase.Ended,
+                TransitionSequence = 1,
+                Quality = PartQuality.Good
             };
             job = job with { PartsCompleted = 1, PartsGood = 1 };
             await PublishAsync(1).ConfigureAwait(false);
             job = job with
             {
-                TransitionSequence = 1, RunsCompleted = 1,
-                PartsCompletedBeforeCurrentRun = 1, PartsGoodBeforeCurrentRun = 1
+                TransitionSequence = 1,
+                RunsCompleted = 1,
+                PartsCompletedBeforeCurrentRun = 1,
+                PartsGoodBeforeCurrentRun = 1
             };
             program = program with { TransitionSequence = 1 };
             part = part with
             {
-                Phase = MachineToolProductionPhase.Initializing, TransitionSequence = 2,
-                Identifier = "Part-2", Quality = PartQuality.NotYetMeasured
+                Phase = MachineToolProductionPhase.Initializing,
+                TransitionSequence = 2,
+                Identifier = "Part-2",
+                Quality = PartQuality.NotYetMeasured
             };
             await PublishAsync(0).ConfigureAwait(false);
             Assert.That(node.PartsCompleted!.Value, Is.EqualTo(1));
@@ -332,14 +344,18 @@ namespace Opc.Ua.MachineTool.Tests
             await PublishAsync(0).ConfigureAwait(false);
             part = part with
             {
-                Phase = MachineToolProductionPhase.Ended, TransitionSequence = 4,
+                Phase = MachineToolProductionPhase.Ended,
+                TransitionSequence = 4,
                 Quality = PartQuality.WillNotBeMeasured
             };
             program = program with { Phase = MachineToolProductionPhase.Ended, TransitionSequence = 2 };
             job = job with
             {
-                Phase = MachineToolProductionPhase.Ended, TransitionSequence = 2, RunsCompleted = 2,
-                PartsCompleted = 2, PartsGood = 2
+                Phase = MachineToolProductionPhase.Ended,
+                TransitionSequence = 2,
+                RunsCompleted = 2,
+                PartsCompleted = 2,
+                PartsGood = 2
             };
             await PublishAsync(1).ConfigureAwait(false);
             Assert.That(node.RunsCompleted!.Value, Is.EqualTo(2));

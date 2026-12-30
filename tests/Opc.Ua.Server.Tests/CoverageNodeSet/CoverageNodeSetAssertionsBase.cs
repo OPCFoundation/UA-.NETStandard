@@ -384,7 +384,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             NodeState treeRoot = (await FindNodeAsync(5490).ConfigureAwait(false))!;
             Assert.That(treeRoot, Is.Not.Null);
 
-            var context = m_server.CurrentInstance.DefaultSystemContext;
+            ServerSystemContext context = m_server.CurrentInstance.DefaultSystemContext;
             BaseInstanceState branchA = treeRoot.FindChild(context, new QualifiedName("BranchA", m_ns))!;
             BaseInstanceState subBranchA = (branchA?.FindChild(context, new QualifiedName("SubBranchA", m_ns)))!;
             BaseInstanceState leafA2 = (subBranchA?.FindChild(context, new QualifiedName("LeafA2", m_ns)))!;
@@ -487,9 +487,9 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
         {
             IServerInternal server = m_server.CurrentInstance;
 
-            ExpandedNodeId enumTypeId = NodeId.ToExpandedNodeId(
+            var enumTypeId = NodeId.ToExpandedNodeId(
                 new NodeId(5100u, m_ns), server.NamespaceUris);
-            ExpandedNodeId optionSetTypeId = NodeId.ToExpandedNodeId(
+            var optionSetTypeId = NodeId.ToExpandedNodeId(
                 new NodeId(5110u, m_ns), server.NamespaceUris);
 
             Assert.Multiple(() =>
@@ -592,7 +592,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
 
         private bool ReferenceExists(NodeState node, NodeId referenceTypeId, bool isInverse, NodeId targetId)
         {
-            var context = m_server.CurrentInstance.DefaultSystemContext;
+            ServerSystemContext context = m_server.CurrentInstance.DefaultSystemContext;
             using INodeBrowser browser = node.CreateBrowser(
                 context, null, NodeId.Null, false, BrowseDirection.Both, QualifiedName.Null, null, true);
 
@@ -604,7 +604,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
                     continue;
                 }
 
-                NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                 if (target == targetId)
                 {
                     return true;

@@ -100,7 +100,6 @@ namespace Opc.Ua.Server
                 return CreateAtTimeNoDataValue(requestedTime);
             }
 
-
             int afterIndex = FindFirstValueAtOrAfter(
                 orderedValues,
                 requestedTime);
@@ -2097,7 +2096,6 @@ namespace Opc.Ua.Server
             }
             return low;
         }
-
 
         private static DataValue CreateAtTimeNoDataValue(
             DateTimeUtc timestamp)

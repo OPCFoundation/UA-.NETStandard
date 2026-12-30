@@ -4,10 +4,10 @@
 using System;
 using System.Globalization;
 using System.Threading;
+using AggregationClient;
 using Microsoft.Extensions.Hosting;
 using Opc.Ua.WotCon;
 using Opc.Ua.WotCon.Client;
-using AggregationClient;
 
 try
 {

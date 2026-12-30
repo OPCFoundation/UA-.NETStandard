@@ -511,7 +511,6 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             internal OperationContext? AdmittedPublishContext { get; private set; }
 
-
             protected override ValueTask OnRequestValidatedAsync(OperationContext context)
             {
                 if (context.RequestType == RequestType.Read)

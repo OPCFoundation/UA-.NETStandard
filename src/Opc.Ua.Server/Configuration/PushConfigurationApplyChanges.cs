@@ -424,7 +424,8 @@ namespace Opc.Ua.Server
             List<TrustListChangeEffect> trustListEffects =
                 m_trustMaterial.BuildTrustListEffects(committedEffects.TrustLists);
 
-            if (rotations.Count > 0 || trustListEffects.Count > 0 ||
+            if (rotations.Count > 0 ||
+                trustListEffects.Count > 0 ||
                 (m_applications != null && committedEffects.CertificateGroups.Count > 0))
             {
                 // Schedule the deferred apply: wait a short grace period for

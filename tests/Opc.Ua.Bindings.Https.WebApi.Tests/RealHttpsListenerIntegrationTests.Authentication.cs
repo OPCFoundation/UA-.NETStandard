@@ -315,7 +315,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 string[] challenges = [.. socket.HttpResponseHeaders?
                     .Where(h => string.Equals(h.Key, "WWW-Authenticate", StringComparison.OrdinalIgnoreCase))
                     .SelectMany(h => h.Value)
-                    .Select(v => v.Split(' ')[0]) ?? []];
+                    .Select(v => v.Split(' ')[0]) ??
+                    []];
                 switch (authMode)
                 {
                     case "basic":
@@ -715,7 +716,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 configureListenerServices: services => services.AddAuthorizationBuilder()
                     .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
                         authorization.Resource is HttpContext request &&
-                        request.Items.TryGetValue(grant, out object? value) && value is true).Build()),
+                        request.Items.TryGetValue(grant, out object? value) &&
+                        value is true).Build()),
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = context =>
@@ -770,7 +772,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     services.AddAuthorizationBuilder()
                         .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
                             authorization.Resource is HttpContext request &&
-                            request.Items.TryGetValue(tenant, out object? value) && value is "west").Build());
+                            request.Items.TryGetValue(tenant, out object? value) &&
+                            value is "west").Build());
                 })
                 .ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey);
@@ -784,12 +787,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class CaptureBeforeAuthentication(Action<IApplicationBuilder> capture) : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 capture(app);
                 app.UseAuthentication();
                 next(app);
             };
+            }
         }
 
         [TestCase(false, HttpStatusCode.Unauthorized)]
@@ -950,8 +956,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 return probe.Stop;
             }
 
-            protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-                Task.FromResult(AuthenticateResult.NoResult());
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            {
+                return Task.FromResult(AuthenticateResult.NoResult());
+            }
         }
 
         [TestCase("accepted", HttpStatusCode.SwitchingProtocols)]
@@ -1127,7 +1135,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 if (mode == "middleware")
                 {
@@ -1186,6 +1196,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 }
                 next(app);
             };
+            }
         }
 
         [TestCase(true)]
@@ -1291,8 +1302,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     }));
                     services.AddAuthorizationBuilder().SetDefaultPolicy(
                         new AuthorizationPolicyBuilder(WebApiAuthSchemes.Bearer).RequireAssertion(auth =>
-                            auth.Resource is HttpContext request && request.Request.PathBase == "/proxy" &&
-                            request.Request.Headers["X-Forwarded-Host"] == "gateway.example" && accepted).Build());
+                            auth.Resource is HttpContext request &&
+                            request.Request.PathBase == "/proxy" &&
+                            request.Request.Headers["X-Forwarded-Host"] == "gateway.example" &&
+                            accepted).Build());
                 },
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
@@ -1558,7 +1571,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     if (request.WebSockets.IsWebSocketRequest)
                     {
                         observed.TrySetResult(ReferenceEquals(request.Items, original) &&
-                            request.Items.TryGetValue("state", out object? value) && ReferenceEquals(state, value) &&
+                            request.Items.TryGetValue("state", out object? value) &&
+                            ReferenceEquals(state, value) &&
                             !request.Items.ContainsKey("verified") &&
                             !request.Request.Headers.ContainsKey("Authorization"));
                     }
@@ -1707,15 +1721,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             void RegisterCompletion(HttpContext request, string action)
             {
-                var probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
-                var accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
+                ValidationScopeProbe probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
+                IHttpContextAccessor accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
                 bool originalScope = ReferenceEquals(probe, authenticating);
                 request.Response.Headers["X-Test-Denial"] = action;
                 request.Response.OnCompleted(async () =>
                 {
                     await Task.Yield();
                     completed.TrySetResult((probe, probe.Disposal.IsCompleted,
-                        ReferenceEquals(accessor.HttpContext, request) && originalScope &&
+                        ReferenceEquals(accessor.HttpContext, request) &&
+                        originalScope &&
                         ReferenceEquals(request.RequestServices.GetRequiredService<ValidationScopeProbe>(), probe)));
                 });
             }
@@ -1980,7 +1995,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             public TaskCompletionSource<bool> Completed { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+            {
+                return app =>
             {
                 app.Use(async (request, invoke) =>
                 {
@@ -1997,6 +2014,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 });
                 next(app);
             };
+            }
         }
 
         [TestCase(true)]
@@ -2196,7 +2214,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpResponseHeaders.ContainsKey("Sec-WebSocket-Accept"), Is.False);
         }
 
-        // 40 days exceeds a single timer wait, so the expiry wait re-arms.
+        /// <summary>
+        /// 40 days exceeds a single timer wait, so the expiry wait re-arms.
+        /// </summary>
         [TestCase(5.0, false, false)]
         [TestCase(40 * 24 * 60.0, false, false)]
         [TestCase(5.0, true, false)]
@@ -2206,7 +2226,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             bool useSameTokenPolicy,
             bool customOnly)
         {
-            TimeSpan lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
+            var lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
             // The listener enforces the expiry on its own clock, so the
             // handshake is not raced against a short real-time token.
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -2264,7 +2284,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 // Aborted by the server.
             }
-
         }
 
         private static ReadRequest CreateReadRequest(uint requestHandle)
@@ -2849,7 +2868,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         private sealed class NullIdentityProvider : ISessionlessIdentityProvider
         {
-            public IUserIdentity? Resolve(HttpContext context) => null;
+            public IUserIdentity? Resolve(HttpContext context)
+            {
+                return null;
+            }
         }
 
         private sealed class AmbientIdentityProvider(IHttpContextAccessor accessor) : ISessionlessIdentityProvider
@@ -2919,11 +2941,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             IHttpsListenerStartupContributor,
             IHttpsListenerServiceContributor
         {
-            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener) =>
+            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener)
+            {
                 inner.Configure(appBuilder, listener);
+            }
 
-            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener) =>
+            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener)
+            {
                 inner.ConfigureServices(services, listener);
+            }
         }
 
         private sealed class ValidationScopeProbe : IAsyncDisposable

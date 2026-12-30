@@ -187,7 +187,10 @@ namespace Opc.Ua.Scales.Tests
             }
         }
 
-        private NodeId Id(string scale) => m_scales[scale].NodeId;
+        private NodeId Id(string scale)
+        {
+            return m_scales[scale].NodeId;
+        }
 
         /// <summary>
         /// Builds the same runtime surface in standalone and composed hosts.
@@ -590,7 +593,7 @@ namespace Opc.Ua.Scales.Tests
                 uploaded = content;
                 return ServiceResult.Good;
             };
-            ByteString expected = ByteString.From(new byte[] { 7, 8, 9, 10 });
+            var expected = ByteString.From(new byte[] { 7, 8, 9, 10 });
             uint handle = 0;
             try
             {
@@ -638,7 +641,7 @@ namespace Opc.Ua.Scales.Tests
             NodeId subscriptionSource = serverScope ? Opc.Ua.ObjectIds.Server : m_system.NodeId;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var stopping = new CancellationTokenSource();
-            Task raiser = Task.Run(async () =>
+            var raiser = Task.Run(async () =>
             {
                 while (!stopping.IsCancellationRequested)
                 {
@@ -687,7 +690,7 @@ namespace Opc.Ua.Scales.Tests
             ScaleHandle existing = m_scales["Hopper"];
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var stopping = new CancellationTokenSource();
-            Task signaler = Task.Run(async () =>
+            var signaler = Task.Run(async () =>
             {
                 while (!stopping.IsCancellationRequested)
                 {
@@ -1690,7 +1693,7 @@ namespace Opc.Ua.Scales.Tests
         /// </summary>
         private void ObserveConditionSource(uint sourceId, Variant value)
         {
-            DateTimeUtc timestamp = (DateTimeUtc)m_conditionClock.GetUtcNow().UtcDateTime;
+            var timestamp = (DateTimeUtc)m_conditionClock.GetUtcNow().UtcDateTime;
             var sample = new DataValue(value, StatusCodes.Good, timestamp);
             m_scales["Recipe"].Recipes!.ObserveConditionSource(sourceId, sample);
         }
@@ -1871,7 +1874,7 @@ namespace Opc.Ua.Scales.Tests
 
             var received = new List<ScaleNotificationInfo>();
             using var pump = new CancellationTokenSource();
-            Task raiser = Task.Run(async () =>
+            var raiser = Task.Run(async () =>
             {
                 // An event subscription has no initial notification, so the
                 // event is raised until the monitored item has seen one.
@@ -1932,7 +1935,7 @@ namespace Opc.Ua.Scales.Tests
 
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var pump = new CancellationTokenSource();
-            Task raiser = Task.Run(async () =>
+            var raiser = Task.Run(async () =>
             {
                 while (!pump.IsCancellationRequested)
                 {
@@ -2050,7 +2053,9 @@ namespace Opc.Ua.Scales.Tests
             options.IncludeUnsecurePolicyNone = true;
             options.EndpointUrls.Clear();
             s_endpointUrl = "opc.tcp://localhost:" +
-                GetAvailablePort().ToString(CultureInfo.InvariantCulture) + "/" + applicationName;
+                GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                "/" +
+                applicationName;
             options.EndpointUrls.Add(s_endpointUrl);
         }
 

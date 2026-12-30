@@ -37,12 +37,16 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         /// <inheritdoc/>
-        public ValueTask<(bool Found, ByteString Value)> TryGetAsync(string key, CancellationToken ct = default) =>
-            m_store.TryGetAsync(key, ct);
+        public ValueTask<(bool Found, ByteString Value)> TryGetAsync(string key, CancellationToken ct = default)
+        {
+            return m_store.TryGetAsync(key, ct);
+        }
 
         /// <inheritdoc/>
-        public ValueTask SetAsync(string key, ByteString value, CancellationToken ct = default) =>
-            ChangeAsync(key, value, ct);
+        public ValueTask SetAsync(string key, ByteString value, CancellationToken ct = default)
+        {
+            return ChangeAsync(key, value, ct);
+        }
 
         /// <inheritdoc/>
         public async ValueTask<bool> CompareAndSwapAsync(
@@ -99,23 +103,36 @@ namespace Opc.Ua.Redundancy.Server
         /// <inheritdoc/>
         public IAsyncEnumerable<KeyValuePair<string, ByteString>> ScanAsync(
             string keyPrefix,
-            CancellationToken ct = default) =>
-            m_store.ScanAsync(keyPrefix, ct);
+            CancellationToken ct = default)
+        {
+            return m_store.ScanAsync(keyPrefix, ct);
+        }
 
         /// <inheritdoc/>
-        public IAsyncEnumerable<KeyValueChange> WatchAsync(string keyPrefix, CancellationToken ct = default) =>
-            m_store.WatchAsync(keyPrefix, ct);
+        public IAsyncEnumerable<KeyValueChange> WatchAsync(string keyPrefix, CancellationToken ct = default)
+        {
+            return m_store.WatchAsync(keyPrefix, ct);
+        }
 
         /// <inheritdoc/>
-        public bool IsLinearizable(string key) => m_consistency.IsLinearizable(key);
+        public bool IsLinearizable(string key)
+        {
+            return m_consistency.IsLinearizable(key);
+        }
 
         /// <inheritdoc/>
-        public bool IsProcessLocal(string key) => m_consistency.IsProcessLocal(key);
+        public bool IsProcessLocal(string key)
+        {
+            return m_consistency.IsProcessLocal(key);
+        }
 
         /// <summary>
         /// Fails if this grant is no longer visible. This does not authorize a subsequent mutation.
         /// </summary>
-        public ValueTask VerifyGrantAsync(CancellationToken ct) => VerifyGrantAsync(m_readBoundGrant().Value, ct);
+        public ValueTask VerifyGrantAsync(CancellationToken ct)
+        {
+            return VerifyGrantAsync(m_readBoundGrant().Value, ct);
+        }
 
         private async ValueTask VerifyGrantAsync(ByteString grant, CancellationToken ct)
         {
@@ -130,8 +147,11 @@ namespace Opc.Ua.Redundancy.Server
             }
         }
 
-        private static ServiceResultException LostWriterGrant() => new(
+        private static ServiceResultException LostWriterGrant()
+        {
+            return new(
             StatusCodes.BadNotWritable, "The committed address-space writer grant has changed.");
+        }
 
         private async ValueTask ChangeAsync(string key, ByteString value, CancellationToken ct)
         {

@@ -161,7 +161,7 @@ namespace Opc.Ua.Server
             ServerResourceIsolationOptions? isolation = m_services.GetService<ServerResourceIsolationOptions>();
             if (isolation is null &&
                 (m_services.GetAll<IConfigureOptions<ServerResourceIsolationOptions>>().Count > 0 ||
-                 m_services.GetAll<IPostConfigureOptions<ServerResourceIsolationOptions>>().Count > 0))
+                    m_services.GetAll<IPostConfigureOptions<ServerResourceIsolationOptions>>().Count > 0))
             {
                 isolation = m_services.GetService<IOptions<ServerResourceIsolationOptions>>()?.Value;
             }

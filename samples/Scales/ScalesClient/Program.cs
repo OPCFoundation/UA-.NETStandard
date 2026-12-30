@@ -15,7 +15,7 @@ using Opc.Ua.Scales;
 using Opc.Ua.Scales.Client;
 using ScalesSample.Client;
 
-ScalesClientOptions options = ScalesClientOptions.Parse(args);
+var options = ScalesClientOptions.Parse(args);
 
 ITelemetryContext telemetry = DefaultTelemetry.Create(
     logging => logging.AddConsole().SetMinimumLevel(LogLevel.Warning));

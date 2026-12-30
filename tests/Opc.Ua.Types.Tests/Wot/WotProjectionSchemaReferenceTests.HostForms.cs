@@ -655,7 +655,7 @@ namespace Opc.Ua.Types.Tests.Wot
             var forms = new JsonElement[hrefs.Length];
             for (int index = 0; index < hrefs.Length; index++)
             {
-                using JsonDocument document = JsonDocument.Parse(
+                using var document = JsonDocument.Parse(
                     new JsonObject { ["href"] = hrefs[index] }.ToJsonString());
                 forms[index] = document.RootElement.Clone();
             }
@@ -664,7 +664,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static JsonElement ParseHostForm(string json)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return document.RootElement.Clone();
         }
 
@@ -680,6 +680,11 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private sealed class HostFormSourceResolver(string source) : IWotThingResolver
         {
+            /// <summary>
+            /// Returns the supplied source document for the expected Thing reference.
+            /// </summary>
+            /// <param name="href">The Thing reference to resolve.</param>
+            /// <param name="context">The WoT resolution context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<WotResolverResult> ResolveThingAsync(
                 string href, WotResolutionContext context, CancellationToken cancellationToken = default)
@@ -694,6 +699,9 @@ namespace Opc.Ua.Types.Tests.Wot
             Func<WotProjectionFormContext, CancellationToken, ValueTask<ArrayOf<JsonElement>>> handler)
             : IWotProjectionFormProvider
         {
+            /// <summary>
+            /// Returns the projection forms selected by the test handler.
+            /// </summary>
             /// <param name="context">The WoT projection form context.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<ArrayOf<JsonElement>> GetFormsAsync(
@@ -709,10 +717,12 @@ namespace Opc.Ua.Types.Tests.Wot
         private static readonly string[] s_hostPropertyOrder = ["Alpha", "Value"];
         private static readonly string[] s_hostActionOrder = ["Operate"];
         private static readonly string[] s_hostEventOrder = ["State"];
+
         private static readonly string[] s_hostFormOrder =
         [
             "https://host.test/runtime/primary/Value", "https://host.test/runtime/secondary/Value"
         ];
+
         private static readonly string[] s_hostSupportingPointers = ["/properties/Value"];
         private static readonly string[] s_hostSupportingOrder = ["reading", "Value"];
     }

@@ -51,7 +51,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask<ProductionDatasetStatusTypeClient> GetStatusProxyAsync(
             StorageEnumeration storage, CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetStatusTypeClient? proxy = storage switch
             {
                 StorageEnumeration.PRODUCTION => await Proxy.GetActiveProductionDatasetStatusAsync(
@@ -72,7 +72,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             ArrayOf<ushort> components,
             CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetStatusTypeClient status = await GetStatusProxyAsync(storage, deadline.Token)
                 .ConfigureAwait(false);
             await status.LoadAsync(name, components, deadline.Token).ConfigureAwait(false);
@@ -84,7 +84,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask SaveAsync(
             StorageEnumeration storage, string name, CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetStatusTypeClient status = await GetStatusProxyAsync(storage, deadline.Token)
                 .ConfigureAwait(false);
             await status.SaveAsync(name, deadline.Token).ConfigureAwait(false);
@@ -96,7 +96,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask<ProductionDatasetInformationType> ReadInformationAsync(
             StorageEnumeration storage, CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             Variant value = await ReadStatusPropertyAsync(storage, BrowseNames.Information, deadline.Token)
                 .ConfigureAwait(false);
             return value.TryGetStructure<ProductionDatasetInformationType>(
@@ -128,7 +128,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask SetFrozenAsync(
             StorageEnumeration storage, bool frozen, CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetStatusTypeClient status = await GetStatusProxyAsync(storage, deadline.Token)
                 .ConfigureAwait(false);
             NodeId property = await ResolvePropertyAsync(status.ObjectId, BrowseNames.Frozen, deadline.Token)
@@ -156,7 +156,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask<ArrayOf<ProductionDatasetInformationType>> GetListAsync(
             string nameFilter = "", string mouldId = "", CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetListsTypeClient lists = await GetListsProxyAsync(deadline.Token).ConfigureAwait(false);
             ArrayOf<ProductionDatasetInformationType> information =
                 await lists.GetProductionDatasetListAsync(nameFilter, mouldId, deadline.Token).ConfigureAwait(false);
@@ -171,7 +171,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             ArrayOf<ProductionDatasetInformationType> information, CancellationToken cancellationToken = default)
         {
             CheckListSize(information);
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             ProductionDatasetListsTypeClient lists = await GetListsProxyAsync(deadline.Token).ConfigureAwait(false);
             await lists.SendProductionDatasetListAsync(information, deadline.Token).ConfigureAwait(false);
         }
@@ -182,13 +182,16 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask<ProductionDatasetInformationType> GetInformationAsync(
             uint handle, CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             return await Proxy.GetProductionDatasetInformationAsync(handle, deadline.Token).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Associates information with an open GenerateFileForWrite handle, without committing it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="information"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask SendInformationAsync(
             uint handle, ProductionDatasetInformationType information, CancellationToken cancellationToken = default)
         {
@@ -196,7 +199,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ArgumentNullException(nameof(information));
             }
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             await Proxy.SendProductionDatasetInformationAsync(handle, information, deadline.Token)
                 .ConfigureAwait(false);
         }
@@ -207,7 +210,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         public async ValueTask<TemporaryFileTransferClient> GetTransferClientAsync(
             CancellationToken cancellationToken = default)
         {
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             TemporaryFileTransferTypeClient? transfer = await Proxy.GetProductionDatasetTransferAsync(
                 Session.MessageContext.Telemetry, deadline.Token).ConfigureAwait(false);
             if (transfer == null)
@@ -224,6 +227,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Opens a standard read stream; the caller must dispose it asynchronously to close the transfer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<UaFileStream> OpenReadAsync(
             ProductionDatasetReadOptionsType options, CancellationToken cancellationToken = default)
         {
@@ -231,7 +237,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ArgumentNullException(nameof(options));
             }
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             TemporaryFileTransferClient transfer = await GetTransferClientAsync(deadline.Token).ConfigureAwait(false);
             return await transfer.GenerateFileForReadAsync(Variant.FromStructure(options), deadline.Token)
                 .ConfigureAwait(false);
@@ -240,6 +246,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Opens a standard write transaction; uncommitted asynchronous disposal aborts it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<UaTemporaryWriteFile> OpenWriteAsync(
             ProductionDatasetWriteOptionsType options, CancellationToken cancellationToken = default)
         {
@@ -247,7 +256,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ArgumentNullException(nameof(options));
             }
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             TemporaryFileTransferClient transfer = await GetTransferClientAsync(deadline.Token).ConfigureAwait(false);
             return await transfer.GenerateFileForWriteAsync(Variant.FromStructure(options), deadline.Token)
                 .ConfigureAwait(false);
@@ -266,7 +275,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             CancellationToken cancellationToken = default)
         {
             CheckStream(destination, writing: true);
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             UaFileStream file = await OpenReadAsync(options, deadline.Token).ConfigureAwait(false);
             await using (file.ConfigureAwait(false))
             {
@@ -286,7 +295,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             CancellationToken cancellationToken = default)
         {
             CheckStream(destination, writing: true);
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             UaFileStream file = await OpenReadAsync(options, deadline.Token).ConfigureAwait(false);
             await using (file.ConfigureAwait(false))
             {
@@ -304,7 +313,7 @@ namespace Opc.Ua.PlasticsRubber.Client
             CancellationToken cancellationToken = default)
         {
             CheckStream(source, writing: false);
-            using var deadline = Deadline(cancellationToken);
+            using CancellationTokenSource deadline = Deadline(cancellationToken);
             UaTemporaryWriteFile file = await OpenWriteAsync(options, deadline.Token).ConfigureAwait(false);
             await using (file.ConfigureAwait(false))
             {
@@ -339,7 +348,7 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// </summary>
         private async ValueTask<bool> ReadBooleanAsync(StorageEnumeration storage, string name, CancellationToken ct)
         {
-            using var deadline = Deadline(ct);
+            using CancellationTokenSource deadline = Deadline(ct);
             Variant value = await ReadStatusPropertyAsync(storage, name, deadline.Token).ConfigureAwait(false);
             return value.TryGetValue(out bool result) ? result
                 : throw new ServiceResultException(StatusCodes.BadTypeMismatch);
@@ -392,7 +401,8 @@ namespace Opc.Ua.PlasticsRubber.Client
             {
                 throw new ServiceResultException(result.StatusCode);
             }
-            if (result.Targets.Count != 1 || result.Targets[0].RemainingPathIndex != uint.MaxValue ||
+            if (result.Targets.Count != 1 ||
+                result.Targets[0].RemainingPathIndex != uint.MaxValue ||
                 result.Targets[0].TargetId.ServerIndex != 0)
             {
                 throw new ServiceResultException(StatusCodes.BadBrowseNameInvalid);
@@ -463,6 +473,9 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// <summary>
         /// Checks a caller-owned stream before opening a remote handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stream"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void CheckStream(Stream stream, bool writing)
         {
             if (stream == null)

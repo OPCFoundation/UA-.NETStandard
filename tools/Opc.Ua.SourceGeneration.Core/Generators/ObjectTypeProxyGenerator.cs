@@ -330,13 +330,16 @@ namespace Opc.Ua.SourceGeneration
                 ? (MethodDesign)method.GetMergedInstance()
                 : method;
             Parameter[] inputs = MethodDesignArgumentResolver.ResolveMethodInputs(effective);
-            return method.SymbolicName.Name + "(" + string.Join(
-                ",",
-                Array.ConvertAll(inputs, input => input.DataTypeNode!.GetMethodArgumentTypeAsCode(
-                    input.ValueRank,
-                    m_context.ModelDesign.TargetNamespace.Value,
-                    m_context.ModelDesign.Namespaces,
-                    input.IsOptional))) + ")";
+            return method.SymbolicName.Name +
+                "(" +
+                string.Join(
+                    ",",
+                    Array.ConvertAll(inputs, input => input.DataTypeNode!.GetMethodArgumentTypeAsCode(
+                        input.ValueRank,
+                        m_context.ModelDesign.TargetNamespace.Value,
+                        m_context.ModelDesign.Namespaces,
+                        input.IsOptional))) +
+                ")";
         }
 
         /// <summary>
@@ -898,7 +901,9 @@ namespace Opc.Ua.SourceGeneration
 
             for (int ii = 0; ii < outputs.Length; ii++)
             {
-                if (withStatus && outputs[ii].ValueRank == ValueRank.Scalar && !outputs[ii].IsOptional &&
+                if (withStatus &&
+                    outputs[ii].ValueRank == ValueRank.Scalar &&
+                    !outputs[ii].IsOptional &&
                     outputs[ii].DataTypeNode!.BasicDataType is
                         BasicDataType.Boolean or BasicDataType.SByte or BasicDataType.Byte or
                         BasicDataType.Int16 or BasicDataType.UInt16 or BasicDataType.Int32 or BasicDataType.UInt32 or
@@ -948,7 +953,8 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         private static BasicDataType GetOutputBasicType(DataTypeDesign type)
         {
-            while (type.BasicDataType == BasicDataType.Enumeration && type.IsOptionSet &&
+            while (type.BasicDataType == BasicDataType.Enumeration &&
+                type.IsOptionSet &&
                 type.BaseTypeNode is DataTypeDesign baseType)
             {
                 type = baseType;

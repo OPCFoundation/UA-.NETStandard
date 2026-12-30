@@ -195,6 +195,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <returns>
         /// The family providers followed by the plain providers, each instance once.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="adapt"/> is <see langword="null"/>;
+        /// <paramref name="services"/> is <see langword="null"/>.
+        /// </exception>
         public static ArrayOf<TFamily> GetDiModelProviders<TFamily>(
             this IServiceProvider services,
             Func<IDiModelProvider, TFamily> adapt)

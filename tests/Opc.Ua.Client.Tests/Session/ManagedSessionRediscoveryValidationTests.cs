@@ -378,9 +378,9 @@ namespace Opc.Ua.Client.Tests
         public async Task OverlappingRefreshesOnASharedEndpointPublishOnlyAnAcceptedEndpointAsync(
             bool secondAccepts)
         {
-            ByteString approved = ByteString.From([1, 1, 1]);
-            ByteString firstCandidate = ByteString.From([2, 2, 2]);
-            ByteString secondCandidate = ByteString.From([3, 3, 3]);
+            var approved = ByteString.From([1, 1, 1]);
+            var firstCandidate = ByteString.From([2, 2, 2]);
+            var secondCandidate = ByteString.From([3, 3, 3]);
             ConfiguredEndpoint endpoint = CreateEndpoint();
             endpoint.Description.ServerCertificate = approved;
 

@@ -14,7 +14,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task OptionsReaderQueuesDistinctOptionsAndDropsNullsAsync()
         {
-            var monitor = OptionsFactory.Create(new ReaderOptions { Value = 1 });
+            OptionsMonitor<ReaderOptions> monitor = OptionsFactory.Create(new ReaderOptions { Value = 1 });
             var reader = new OptionsReader<ReaderOptions>(monitor, 2);
             ReaderOptions first = new() { Value = 2 };
             ReaderOptions second = new() { Value = 3 };
@@ -35,7 +35,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ConvertingOptionsReaderQueuesOnlyNonNullChangesAsync()
         {
-            var monitor = OptionsFactory.Create(new ReaderOptions { Value = 1 });
+            OptionsMonitor<ReaderOptions> monitor = OptionsFactory.Create(new ReaderOptions { Value = 1 });
             var reader = new OptionsReader<int, ReaderOptions>(
                 monitor,
                 option => option.Value > 1 ? option.Value : null);

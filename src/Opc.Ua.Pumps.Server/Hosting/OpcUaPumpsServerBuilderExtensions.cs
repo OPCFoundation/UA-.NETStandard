@@ -25,6 +25,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Integration, Industrial Automation, Machinery and Pumps models into
         /// one address space.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The manager owns the Device Integration namespace, so this cannot
         /// be combined with <c>AddOpcUaDi</c> or any other DI-owning
@@ -82,6 +85,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Creates and configures pumps.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigurePumps(
             this IOpcUaServerBuilder builder,
             Func<IPumpsSetupContext, ValueTask> configure)
@@ -113,6 +121,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         /// <param name="builder">The server builder.</param>
         /// <param name="configure">Creates and configures pumps.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigurePumps(
             this IOpcUaServerBuilder builder,
             Action<IPumpsSetupContext> configure)

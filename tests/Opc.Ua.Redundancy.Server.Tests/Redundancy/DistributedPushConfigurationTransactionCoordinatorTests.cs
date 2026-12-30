@@ -54,7 +54,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         public void ConstructorNullArgumentsThrow()
         {
             using var store = new InMemorySharedKeyValueStore();
-            var options = NewOptions("A");
+            DistributedPushConfigurationOptions options = NewOptions("A");
             var time = new FakeTimeProvider();
 
             Assert.That(
@@ -307,7 +307,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             var time = new FakeTimeProvider();
             using var store = new InMemorySharedKeyValueStore();
-            var options = NewOptions("A");
+            DistributedPushConfigurationOptions options = NewOptions("A");
             options.RequireLeadership = true;
             await using DistributedPushConfigurationTransactionCoordinator a =
                 new(null, store, options, m_telemetry, time, new FixedLeaderElection(false), startRenewLoop: false);
@@ -323,7 +323,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         {
             var time = new FakeTimeProvider();
             using var store = new InMemorySharedKeyValueStore();
-            var options = NewOptions("A");
+            DistributedPushConfigurationOptions options = NewOptions("A");
             options.RequireLeadership = true;
             await using DistributedPushConfigurationTransactionCoordinator a =
                 new(null, store, options, m_telemetry, time, new FixedLeaderElection(true), startRenewLoop: false);
@@ -562,7 +562,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 null, stores.Store, options, m_telemetry, time, null, startRenewLoop: false);
             await using DistributedPushConfigurationTransactionCoordinator standby = Create(stores.Store, "A", time);
             await oldOwner.AcquireTransactionOwnershipAsync(Session("old"));
-            var original = await stores.Store.TryGetAsync(LeaseKey());
+            (bool Found, ByteString Value) original = await stores.Store.TryGetAsync(LeaseKey());
             time.Advance(options.LeaseDuration);
 
             Assert.That(await TryAcquireAsync(standby, Session("new")), Is.False);
@@ -856,7 +856,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             ILeaderElection? leaderElection = null,
             TimeSpan? reservationTimeout = null)
         {
-            var options = NewOptions(replicaId);
+            DistributedPushConfigurationOptions options = NewOptions(replicaId);
             options.RequireLeadership = leaderElection != null;
             if (reservationTimeout.HasValue)
             {

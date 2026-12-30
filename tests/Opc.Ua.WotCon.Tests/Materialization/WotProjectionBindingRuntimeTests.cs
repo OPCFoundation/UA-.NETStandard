@@ -119,8 +119,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// </summary>
         /// <param name="operationStatus">The operation status used by this test case.</param>
         /// <param name="valueStatus">The value status used by this test case.</param>
-        /// <param name="expectedStatus">The expected status asserted by the test.</param>
         /// <param name="structured">The structured flag for this test case.</param>
+        /// <param name="expectedStatus">The expected status asserted by the test.</param>
         [TestCaseSource(nameof(s_readQualityCases))]
         public async Task ReadCombinesOperationAndValueQuality(
             bool structured,
@@ -449,7 +449,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             h.ScalarVar.DataType = qualifiedName ? Ua.DataTypeIds.QualifiedName : Ua.DataTypeIds.NodeId;
             h.Builder.Context.NamespaceUris.Append("urn:aggregate-only");
             ushort localIndex = h.Builder.Context.NamespaceUris.GetIndexOrAppend("urn:device");
-            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(
+            var source = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             source.NamespaceUris.Append("urn:source-only");
             ushort sourceIndex = source.NamespaceUris.GetIndexOrAppend("urn:device");
@@ -528,7 +528,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var h = new WotProjectionBindingRuntimeTestHarness();
             h.Builder.Context.NamespaceUris.Append("urn:aggregate-only");
             ushort localIndex = h.Builder.Context.NamespaceUris.GetIndexOrAppend("urn:device");
-            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(
+            var source = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             source.NamespaceUris.Append("urn:source-only");
             ushort sourceIndex = source.NamespaceUris.GetIndexOrAppend("urn:device");
@@ -760,7 +760,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   }
                 }
                 """;
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "res", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
             WotCompiledForm form = WotProjectionBindingRuntimeTestHarness.Form(
                 WoTBindingCapabilityEnum.ReadProperty, WotTargetMappingDescriptor.Empty);

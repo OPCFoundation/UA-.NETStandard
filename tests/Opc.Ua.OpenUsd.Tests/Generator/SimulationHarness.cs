@@ -5,8 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Generators;
-using GeneratorModel = Opc.Ua.Generators;
 using Opc.Ua.Server.Fluent;
+using GeneratorModel = Opc.Ua.Generators;
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
 {

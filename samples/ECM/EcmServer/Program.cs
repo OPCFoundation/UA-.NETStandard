@@ -181,7 +181,7 @@ internal sealed class SamplePower : BackgroundService
         {
             return;
         }
-        var status = binding.Standby.StandbyManagementStatus
+        MultiStateDiscreteState<byte> status = binding.Standby.StandbyManagementStatus
             ?? throw new InvalidOperationException("The standby graph is missing StandbyManagementStatus.");
         if (status.Value != (byte)EcmStandbyStatus.SleepWol)
         {

@@ -51,14 +51,16 @@ namespace Opc.Ua.LADS.Client
             }
             string[] segments = parameterPath.Split('/');
             NodeId parameter;
-            if (segments.Length == 2 && segments[0] == BrowseNames.ControllerTuningParameter &&
+            if (segments.Length == 2 &&
+                segments[0] == BrowseNames.ControllerTuningParameter &&
                 segments[1] is BrowseNames.CtrlP or BrowseNames.CtrlTi or BrowseNames.CtrlTd)
             {
                 parameter = await RequireAsync(
                     functionId, cancellationToken, Lads(segments[0]), Lads(segments[1])).ConfigureAwait(false);
             }
             else if ((segments.Length == 2 && segments[0] == BrowseNames.TargetValueSet) ||
-                (segments.Length == 3 && segments[0] == BrowseNames.ControllerModeSet &&
+                (segments.Length == 3 &&
+                    segments[0] == BrowseNames.ControllerModeSet &&
                     segments[2] == BrowseNames.TargetValue))
             {
                 string name = Uri.UnescapeDataString(segments[1]);

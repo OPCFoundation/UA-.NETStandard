@@ -2780,6 +2780,7 @@ namespace Opc.Ua.Subscriptions.Tests
         }
 
         private uint m_subscriptionId;
+
         private static readonly StatusCode[] s_transientPublishErrors =
         [
             StatusCodes.BadTimeout,
@@ -2791,6 +2792,7 @@ namespace Opc.Ua.Subscriptions.Tests
             StatusCodes.BadServerTooBusy,
             StatusCodes.BadTcpServerTooBusy
         ];
+
         private static readonly StatusCode[] s_nonTransientPublishErrors =
         [
             StatusCodes.BadUserAccessDenied,

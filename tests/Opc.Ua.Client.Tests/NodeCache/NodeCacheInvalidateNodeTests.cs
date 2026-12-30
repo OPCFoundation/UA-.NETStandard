@@ -184,7 +184,7 @@ namespace Opc.Ua.Client.Tests
         public async Task DiscoveryBoundsInvalidatedLookupsAsync(bool read, bool batch)
         {
             var id = new NodeId("changing", 2);
-            var context = CreateContextMock();
+            Mock<INodeCacheContext> context = CreateContextMock();
             using var cache = new NodeCache(context.Object, NUnitTelemetryContext.Create());
             int attempts = 0;
             if (read && batch)
@@ -259,7 +259,7 @@ namespace Opc.Ua.Client.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var id = new NodeId("active-discovery", 0);
             int fetchCount = 0;
-            var context = CreateContextMock();
+            Mock<INodeCacheContext> context = CreateContextMock();
             context.Setup(c => c.FetchNodeAsync(
                     It.IsAny<RequestHeader>(),
                     It.Is<NodeId>(nodeId => nodeId == id),

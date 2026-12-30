@@ -88,14 +88,14 @@ namespace Opc.Ua.Server.Tests
                     new RolePermissionType
                     {
                         RoleId = s_baseRoleId,
-                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read),
+                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read)
                     },
                     new RolePermissionType
                     {
                         RoleId = s_grantedRoleId,
-                        Permissions = (uint)PermissionType.ReceiveEvents,
-                    },
-                }),
+                        Permissions = (uint)PermissionType.ReceiveEvents
+                    }
+                })
             };
 
             using var context = new OperationContext(monitoredItem.Object);

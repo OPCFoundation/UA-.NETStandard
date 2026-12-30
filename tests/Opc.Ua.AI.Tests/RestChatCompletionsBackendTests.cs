@@ -33,7 +33,7 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ListModelsUsesEndpointCatalogueAndAppliesFilterAndBound()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out StubHttpMessageHandler handler,
                 ModelList(
                     """
@@ -61,7 +61,7 @@ namespace Opc.Ua.AI.Tests
                 Version = "configured-version",
                 Framework = "configured-framework"
             });
-            using var backend = Backend(options, http);
+            using RestChatCompletionsBackend backend = Backend(options, http);
 
             IReadOnlyList<BackendModel> all = await backend
                 .ListModelsAsync(null, 0, CancellationToken.None).ConfigureAwait(false);
@@ -88,14 +88,14 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ListModelsFallsBackToConfigurationWhenEndpointListIsAbsentOrEmpty()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 ModelList("""{"object":"list"}"""),
                 ModelList("""{"data":[]}"""));
             InferenceBackendOptions options = Options();
             options.Models.Add(new BackendModel { Name = "configured-one", Publisher = "operator" });
             options.Models.Add(new BackendModel { Name = "configured-two", Publisher = "operator" });
-            using var backend = Backend(options, http);
+            using RestChatCompletionsBackend backend = Backend(options, http);
 
             IReadOnlyList<BackendModel> absent = await backend
                 .ListModelsAsync(null, 0, CancellationToken.None).ConfigureAwait(false);
@@ -114,13 +114,13 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ListModelsFallsBackToConfigurationWhenEndpointIsUnreachableOrTimesOut()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 (_, _) => throw new HttpRequestException("synthetic route failure"),
                 (_, _) => throw new TaskCanceledException("synthetic timeout"));
             InferenceBackendOptions options = Options();
             options.Models.Add(new BackendModel { Name = "configured", Publisher = "operator" });
-            using var backend = Backend(options, http);
+            using RestChatCompletionsBackend backend = Backend(options, http);
 
             IReadOnlyList<BackendModel> unreachable = await backend
                 .ListModelsAsync(null, 0, CancellationToken.None).ConfigureAwait(false);
@@ -137,7 +137,7 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeSendsTheOpaquePayloadAndReportsWhatTheEndpointAnswered()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out StubHttpMessageHandler handler,
                 Json(
                     HttpStatusCode.OK,
@@ -148,7 +148,7 @@ namespace Opc.Ua.AI.Tests
                       "choices":[{"finish_reason":"length"}]
                     }
                     """));
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"ping"}]}""", "asked-model"),
@@ -178,10 +178,10 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeAppliesExplicitParametersOverPayloadValues()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out StubHttpMessageHandler handler,
                 Json(HttpStatusCode.OK, """{"choices":[{"finish_reason":"stop"}]}"""));
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             await backend.InvokeAsync(
                 Request(
@@ -194,7 +194,7 @@ namespace Opc.Ua.AI.Tests
                     }),
                 CancellationToken.None).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(handler.Requests[0].Body!);
+            using var document = JsonDocument.Parse(handler.Requests[0].Body!);
             JsonElement request = document.RootElement;
             Assert.Multiple(() =>
             {
@@ -207,10 +207,10 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeOverridesOnlyTheSuppliedParameterFields()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out StubHttpMessageHandler handler,
                 Json(HttpStatusCode.OK, """{"choices":[{"finish_reason":"stop"}]}"""));
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             await backend.InvokeAsync(
                 Request(
@@ -218,7 +218,7 @@ namespace Opc.Ua.AI.Tests
                     parameters: new Dictionary<string, string> { ["temperature"] = "0.25" }),
                 CancellationToken.None).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(handler.Requests[0].Body!);
+            using var document = JsonDocument.Parse(handler.Requests[0].Body!);
             JsonElement request = document.RootElement;
             Assert.Multiple(() =>
             {
@@ -234,14 +234,14 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeReportsZeroUsageWhenEndpointReturnsNone()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 (_, ct) =>
                 {
                     ct.ThrowIfCancellationRequested();
                     return Task.FromResult(Json(HttpStatusCode.OK, """{"choices":[{"finish_reason":"stop"}]}"""));
                 });
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"hi"}]}""", "asked-model"),
@@ -262,8 +262,8 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeReportsHttpFailureWithResponseBody()
         {
-            using var http = Http(out _, Json(HttpStatusCode.InternalServerError, "synthetic backend fault"));
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, Json(HttpStatusCode.InternalServerError, "synthetic backend fault"));
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"hi"}]}"""),
@@ -284,8 +284,8 @@ namespace Opc.Ua.AI.Tests
         {
             HttpResponseMessage response = Json(HttpStatusCode.TooManyRequests, "synthetic capacity limit");
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(13));
-            using var http = Http(out _, response);
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, response);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"hi"}]}"""),
@@ -303,14 +303,14 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokeReturnsCancelledWhenTheRequestTimeoutExpires()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 async (_, ct) =>
                 {
                     await Task.Delay(TimeSpan.FromMinutes(5), ct).ConfigureAwait(false);
                     return Json(HttpStatusCode.OK, """{"choices":[{"finish_reason":"stop"}]}""");
                 });
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"hi"}]}""", timeout: TimeSpan.FromMilliseconds(20)),
@@ -328,14 +328,14 @@ namespace Opc.Ua.AI.Tests
         public void InvokePropagatesCallerCancellation()
         {
             using var cts = new CancellationTokenSource();
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 (_, ct) =>
                 {
                     cts.Cancel();
                     throw new OperationCanceledException(ct);
                 });
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             Assert.That(
                 async () => await backend.InvokeAsync(
@@ -347,8 +347,8 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task InvokePassesMalformedSuccessfulBodyThroughWithoutInventingMetadata()
         {
-            using var http = Http(out _, Json(HttpStatusCode.OK, "{ not json"));
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, Json(HttpStatusCode.OK, "{ not json"));
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             InferenceResult result = await backend.InvokeAsync(
                 Request("""{"messages":[{"role":"user","content":"hi"}]}""", "asked-model"),
@@ -371,8 +371,8 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ProbeReportsReachableHttpStatus()
         {
-            using var http = Http(out _, Json(HttpStatusCode.OK, """{"data":[]}"""));
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, Json(HttpStatusCode.OK, """{"data":[]}"""));
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             BackendProbe probe = await backend.ProbeAsync(CancellationToken.None)
                 .ConfigureAwait(false);
@@ -388,10 +388,10 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ProbeReportsUnreachableRatherThanThrowing()
         {
-            using var http = Http(
+            using HttpClient http = Http(
                 out _,
                 (_, _) => throw new HttpRequestException("synthetic route failure"));
-            using var backend = Backend(Options(), http);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             BackendProbe probe = await backend.ProbeAsync(CancellationToken.None)
                 .ConfigureAwait(false);
@@ -412,8 +412,8 @@ namespace Opc.Ua.AI.Tests
         {
             HttpResponseMessage response = Json(HttpStatusCode.TooManyRequests, "synthetic capacity limit");
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(17));
-            using var http = Http(out _, response);
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, response);
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             BackendProbe probe = await backend.ProbeAsync(CancellationToken.None)
                 .ConfigureAwait(false);
@@ -430,8 +430,8 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task ProbeReportsTimeoutAsUnreachable()
         {
-            using var http = Http(out _, (_, _) => throw new TaskCanceledException("synthetic timeout"));
-            using var backend = Backend(Options(), http);
+            using HttpClient http = Http(out _, (_, _) => throw new TaskCanceledException("synthetic timeout"));
+            using RestChatCompletionsBackend backend = Backend(Options(), http);
 
             BackendProbe probe = await backend.ProbeAsync(CancellationToken.None)
                 .ConfigureAwait(false);
@@ -453,7 +453,7 @@ namespace Opc.Ua.AI.Tests
             options.CredentialReference = "synthetic-api-key-reference";
             options.ApiKeyHeader = "x-test-api-key";
             using var http = Http(out StubHttpMessageHandler handler, Json(HttpStatusCode.OK, """{"data":[]}"""));
-            using var backend = Backend(options, http, credentials);
+            using RestChatCompletionsBackend backend = Backend(options, http, credentials);
 
             await backend.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
 
@@ -474,15 +474,15 @@ namespace Opc.Ua.AI.Tests
             InferenceBackendOptions bearer = Options();
             bearer.Authentication = BackendAuthentication.BearerToken;
             bearer.CredentialReference = "synthetic-bearer-reference";
-            using var bearerHttp = Http(out StubHttpMessageHandler bearerHandler, Json(HttpStatusCode.OK, "{}"));
-            using var bearerBackend = Backend(bearer, bearerHttp, bearerCredentials);
+            using HttpClient bearerHttp = Http(out StubHttpMessageHandler bearerHandler, Json(HttpStatusCode.OK, "{}"));
+            using RestChatCompletionsBackend bearerBackend = Backend(bearer, bearerHttp, bearerCredentials);
 
             var workloadCredentials = new StubCredentialResolver("synthetic-workload-token-for-test-only");
             InferenceBackendOptions workload = Options();
             workload.Authentication = BackendAuthentication.WorkloadIdentity;
             workload.CredentialReference = "synthetic-workload-reference";
             using var workloadHttp = Http(out StubHttpMessageHandler workloadHandler, Json(HttpStatusCode.OK, "{}"));
-            using var workloadBackend = Backend(workload, workloadHttp, workloadCredentials);
+            using RestChatCompletionsBackend workloadBackend = Backend(workload, workloadHttp, workloadCredentials);
 
             await bearerBackend.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
             await workloadBackend.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
@@ -503,8 +503,8 @@ namespace Opc.Ua.AI.Tests
             InferenceBackendOptions options = Options();
             options.Authentication = BackendAuthentication.Anonymous;
             options.CredentialReference = "synthetic-reference";
-            using var http = Http(out StubHttpMessageHandler handler, Json(HttpStatusCode.OK, "{}"));
-            using var backend = Backend(options, http, credentials);
+            using HttpClient http = Http(out StubHttpMessageHandler handler, Json(HttpStatusCode.OK, "{}"));
+            using RestChatCompletionsBackend backend = Backend(options, http, credentials);
 
             await backend.ProbeAsync(CancellationToken.None).ConfigureAwait(false);
 

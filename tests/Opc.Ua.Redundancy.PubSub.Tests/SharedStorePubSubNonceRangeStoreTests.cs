@@ -35,15 +35,15 @@ namespace Opc.Ua.Redundancy.PubSub.Tests
             using var protector = new AesCbcHmacRecordProtector(masterKey);
             CryptoUtils.ZeroMemory(masterKey);
             ISharedKeyValueStore authority = CreateDurableStoreFixture(backing);
-            Guid deployment = Guid.NewGuid();
-            Guid epoch = Guid.NewGuid();
+            var deployment = Guid.NewGuid();
+            var epoch = Guid.NewGuid();
             var enrolled = new FreshnessProtectedKeyValueStore(payload, authority, protector, deployment, epoch);
             await enrolled.EnrollAsync().ConfigureAwait(false);
             var first = new SharedStorePubSubNonceRangeStore(enrolled);
-            PublisherId publisher = PublisherId.FromString("replay-scope");
+            var publisher = PublisherId.FromString("replay-scope");
             const string component = "writer";
             var clock = new FakeTimeProvider();
-            TimeSpan leaseDuration = TimeSpan.FromSeconds(15);
+            var leaseDuration = TimeSpan.FromSeconds(15);
             var firstLeases = new PubSubNonceLeaseTracker(new SharedStorePubSubLeaseStore(enrolled, clock), clock);
             PubSubLease? firstLease = await firstLeases.TryAcquireAsync(component, "a", leaseDuration)
                 .ConfigureAwait(false);
@@ -90,7 +90,7 @@ namespace Opc.Ua.Redundancy.PubSub.Tests
                 payload, CreateDurableStoreFixture(backing), protector, Guid.NewGuid(), Guid.NewGuid());
             await durable.EnrollAsync().ConfigureAwait(false);
             var store = new SharedStorePubSubNonceRangeStore(durable);
-            PublisherId publisher = PublisherId.FromByte(8);
+            var publisher = PublisherId.FromByte(8);
             _ = await store.ReserveAsync(publisher, 2, 1, "writer", 1, uint.MaxValue - 2).ConfigureAwait(false);
 
             PubSubNonceRange? other = await store.ReserveAsync(publisher, 3, 1, "other-writer", 1, 1)
@@ -122,7 +122,7 @@ namespace Opc.Ua.Redundancy.PubSub.Tests
         private static ISharedKeyValueStore CreateDurableStoreFixture(InMemorySharedKeyValueStore backing)
         {
             var store = new Mock<ISharedKeyValueStore>(MockBehavior.Strict);
-            var consistency = store.As<ISharedKeyValueStoreConsistency>();
+            Mock<ISharedKeyValueStoreConsistency> consistency = store.As<ISharedKeyValueStoreConsistency>();
             consistency.Setup(x => x.IsLinearizable(It.IsAny<string>())).Returns(true);
             consistency.Setup(x => x.IsProcessLocal(It.IsAny<string>())).Returns(false);
             store.Setup(x => x.TryGetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))

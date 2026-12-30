@@ -330,7 +330,7 @@ public sealed class StructuredOptionSetValueTests
             encoder.WriteEncodeable(null, source, source.TypeId);
             bytes = ByteString.From(encoder.CloseAndReturnBuffer());
         }
-        Variant opaque = Variant.From(new ExtensionObject(source.BinaryEncodingId, bytes));
+        var opaque = Variant.From(new ExtensionObject(source.BinaryEncodingId, bytes));
         StructuredValueDraft draft = await context.Service.OpenAsync(
             type.DataTypeId, type.Definition, opaque).ConfigureAwait(false);
         Assert.That(draft.TryCommitOptionSet([new(0, true)],

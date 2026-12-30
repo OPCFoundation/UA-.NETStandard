@@ -96,7 +96,7 @@ namespace Opc.Ua.Di.Tests
                 m_manager.FindPredefinedNode(first!.NodeId),
                 Is.SameAs(first));
 
-            NodeId connectsTo = NodeId.Create(
+            var connectsTo = NodeId.Create(
                 global::Opc.Ua.Di.ReferenceTypes.ConnectsTo,
                 DiNodeManager.DiNamespaceUri,
                 m_server.CurrentInstance.NamespaceUris);
@@ -154,13 +154,15 @@ namespace Opc.Ua.Di.Tests
                 references,
                 Has.Some.Matches<ReferenceDescription>(
                     reference =>
-                        reference is not null && reference.NodeId == new ExpandedNodeId(engineeringUnitsId) &&
+                        reference is not null &&
+                        reference.NodeId == new ExpandedNodeId(engineeringUnitsId) &&
                         reference.BrowseName == new QualifiedName(Opc.Ua.BrowseNames.EngineeringUnits)));
             Assert.That(
                 references,
                 Has.Some.Matches<ReferenceDescription>(
                     reference =>
-                        reference is not null && reference.NodeId == new ExpandedNodeId(euRangeId) &&
+                        reference is not null &&
+                        reference.NodeId == new ExpandedNodeId(euRangeId) &&
                         reference.BrowseName == new QualifiedName(Opc.Ua.BrowseNames.EURange)));
 
             await AssertPropertyReadableAsync(
@@ -176,7 +178,7 @@ namespace Opc.Ua.Di.Tests
         [Test]
         public void ByNodeIdRejectsNonMatchingStateType()
         {
-            NodeId deviceSetId = NodeId.Create(
+            var deviceSetId = NodeId.Create(
                 global::Opc.Ua.Di.Objects.DeviceSet,
                 DiNodeManager.DiNamespaceUri,
                 m_server.CurrentInstance.NamespaceUris);

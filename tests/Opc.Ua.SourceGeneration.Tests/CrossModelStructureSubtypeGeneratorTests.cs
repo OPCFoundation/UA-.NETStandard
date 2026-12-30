@@ -106,7 +106,7 @@ namespace Opc.Ua.SourceGeneration
                     ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
                     ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
                 });
-            var parseOptions = new CSharpParseOptions()
+            CSharpParseOptions parseOptions = new CSharpParseOptions()
                 .WithKind(SourceCodeKind.Regular)
                 .WithLanguageVersion(LanguageVersion.CSharp11);
 

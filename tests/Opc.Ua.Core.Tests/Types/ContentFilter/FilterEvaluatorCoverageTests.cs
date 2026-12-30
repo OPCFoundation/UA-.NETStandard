@@ -885,9 +885,9 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         [Test]
         public void EqualsAndInListConvertArraysByElement()
         {
-            Variant strings = Variant.From(Of("12", " 13 "));
-            Variant integers = Variant.From(Of(12, 13));
-            Variant integerMatrix = Variant.From(Of(1, 2, 3, 4).ToMatrix(2, 2));
+            var strings = Variant.From(Of("12", " 13 "));
+            var integers = Variant.From(Of(12, 13));
+            var integerMatrix = Variant.From(Of(1, 2, 3, 4).ToMatrix(2, 2));
             (Variant Lhs, Variant Rhs, bool Expected)[] cases =
             [
                 (strings, integers, true),
@@ -917,7 +917,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
                 Assert.That(Evaluate(FilterOperator.Equals, lhs, rhs), Is.EqualTo(expected), message);
                 Assert.That(Evaluate(FilterOperator.Equals, rhs, lhs), Is.EqualTo(expected), message);
                 // the second operand of the type uses the value converted for the first one.
-                Variant other = Variant.From(Of(99, 98));
+                var other = Variant.From(Of(99, 98));
                 Assert.That(Evaluate(FilterOperator.InList, lhs, other, rhs), Is.EqualTo(expected), message);
                 Assert.That(Evaluate(FilterOperator.InList, rhs, other, lhs), Is.EqualTo(expected), message);
             }
@@ -956,7 +956,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
                 AssertCast(value, type, expected);
             }
 
-            Variant text = Variant.From(Of("1", "0", "1", "0").ToMatrix(2, 2));
+            var text = Variant.From(Of("1", "0", "1", "0").ToMatrix(2, 2));
             AssertMatrix(DataTypeIds.Boolean, Variant.From(Of(true, false, true, false).ToMatrix(2, 2)));
             AssertMatrix(DataTypeIds.SByte, Variant.From(Of<sbyte>(1, 0, 1, 0).ToMatrix(2, 2)));
             AssertMatrix(DataTypeIds.Byte, Variant.From(Of<byte>(1, 0, 1, 0).ToMatrix(2, 2)));
@@ -981,10 +981,7 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
                     new LocalizedText(string.Empty, "1"),
                     new LocalizedText(string.Empty, "0")).ToMatrix(2, 2)));
 
-            void AssertMatrix(NodeId type, Variant expected)
-            {
-                AssertCast(text, type, expected);
-            }
+            void AssertMatrix(NodeId type, Variant expected) => AssertCast(text, type, expected);
 
             void AssertCast(Variant value, NodeId type, Variant expected)
             {

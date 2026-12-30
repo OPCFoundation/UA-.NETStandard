@@ -6,8 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -681,7 +681,6 @@ namespace Opc.Ua.Server.Tests
                 ResultMask = (uint)BrowseResultMask.All
             };
         }
-
 
         private MasterNodeManager CreateDispatcher(IAsyncNodeManager manager, params IAsyncNodeManager[] others)
         {

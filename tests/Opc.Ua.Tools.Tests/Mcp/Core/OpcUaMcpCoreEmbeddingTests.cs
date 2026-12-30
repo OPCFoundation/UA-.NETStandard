@@ -100,7 +100,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             services.AddOpcUaMcpCore(options => options.NodeSetExportRoot = "/tmp/exports");
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var options = provider.GetService<OpcUaMcpOptions>();
+            OpcUaMcpOptions? options = provider.GetService<OpcUaMcpOptions>();
 
             Assert.That(options, Is.Not.Null);
             Assert.That(options!.NodeSetExportRoot, Is.EqualTo("/tmp/exports"));
@@ -157,13 +157,13 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 .WithTools<ApplicationSpecialtyTools>();
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            List<McpServerTool> tools = provider.GetServices<McpServerTool>().ToList();
+            var tools = provider.GetServices<McpServerTool>().ToList();
 
             Assert.That(
                 tools.Count(t => string.Equals(t.ProtocolTool.Name, "Connect", StringComparison.Ordinal)),
                 Is.EqualTo(1),
                 "Composed set-overloads must register the connection tools exactly once.");
-            HashSet<string> names = tools
+            var names = tools
                 .Select(t => t.ProtocolTool.Name)
                 .ToHashSet(StringComparer.Ordinal);
             Assert.That(names, Does.Contain("vision_get_frame"));

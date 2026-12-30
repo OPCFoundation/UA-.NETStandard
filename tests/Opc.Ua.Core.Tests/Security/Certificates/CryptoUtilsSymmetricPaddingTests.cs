@@ -12,16 +12,19 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
     /// <see cref="CryptoUtils"/>.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Two defects are covered. The padding verification loop used to start at
     /// <c>data.Offset</c> and stop at <c>paddingSize</c>, so for every message
     /// with a header - which is every channel message - it ran zero times and no
     /// filler byte was ever checked. And the padding was removed before the
     /// signature was verified, which reports the two failures apart on a message
     /// whose padding an attacker chose: a padding oracle.
-    ///
+    /// </para>
+    /// <para>
     /// OPC 10000-6 6.7.2.5.1: "The value of each byte of the padding is equal to
     /// PaddingSize", and "The signature includes the headers, all Message data,
     /// the PaddingSize and the Padding".
+    /// </para>
     /// </remarks>
     [TestFixture]
     [Category("CryptoUtils")]
@@ -239,7 +242,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         {
             byte[] buffer = new byte[kHeaderSize + plainText.Length];
 
-            using Aes aes = Aes.Create();
+            using var aes = Aes.Create();
 
             aes.Mode = CipherMode.CBC;
             aes.Padding = PaddingMode.None;

@@ -46,15 +46,18 @@ namespace Opc.Ua.Server
                 ? sameSession ||
                     (!string.IsNullOrEmpty(m_clientApplicationUri) &&
                         string.Equals(m_clientApplicationUri, other.m_clientApplicationUri, StringComparison.Ordinal))
-                : m_hasPrincipal && other.m_hasPrincipal &&
+                : m_hasPrincipal &&
+                    other.m_hasPrincipal &&
                     string.Equals(m_principal, other.m_principal, StringComparison.Ordinal);
             return m_tokenType == other.m_tokenType &&
                 samePrincipal &&
-                ((m_hasEffectivePrincipal && other.m_hasEffectivePrincipal &&
+                ((m_hasEffectivePrincipal &&
+                    other.m_hasEffectivePrincipal &&
                     string.Equals(m_effectivePrincipal, other.m_effectivePrincipal, StringComparison.Ordinal)) ||
-                    (!m_hasEffectivePrincipal && !other.m_hasEffectivePrincipal &&
-                    (m_tokenType == UserTokenType.Anonymous ||
-                        m_effectiveIdentity.Equals(other.m_effectiveIdentity)))) &&
+                    (!m_hasEffectivePrincipal &&
+                        !other.m_hasEffectivePrincipal &&
+                        (m_tokenType == UserTokenType.Anonymous ||
+                            m_effectiveIdentity.Equals(other.m_effectiveIdentity)))) &&
                 (sameSession
                     ? m_roles.SetEquals(other.m_roles)
                     : m_roles.IsSubsetOf(other.m_roles));

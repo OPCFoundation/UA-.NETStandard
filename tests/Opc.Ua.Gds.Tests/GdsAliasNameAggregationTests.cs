@@ -61,7 +61,8 @@ namespace Opc.Ua.Gds.Tests
             await m_source.LoadConfigurationAsync(m_sourcePkiRoot).ConfigureAwait(false);
             await m_source.StartAsync().ConfigureAwait(false);
             m_sourceUri = m_source.Config.ApplicationUri!;
-            m_sourceUrl = Utils.UriSchemeOpcTcp + "://localhost:" +
+            m_sourceUrl = Utils.UriSchemeOpcTcp +
+                "://localhost:" +
                 m_source.Port.ToString(CultureInfo.InvariantCulture);
             m_aggregateNamespace = (ushort)Session.NamespaceUris.GetIndex(
                 ApplicationsNodeManager.ApplicationsNamespaceUri);

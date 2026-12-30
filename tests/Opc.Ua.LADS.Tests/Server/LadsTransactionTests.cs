@@ -877,7 +877,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 }
                 return ServiceResult.Good;
             };
-            Task pending = Task.Run(async () =>
+            var pending = Task.Run(async () =>
             {
                 switch (command)
                 {
@@ -1204,7 +1204,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 timeProvider: clock.Object)
                 .ConfigureAwait(false);
             var device = (LadsDevice)await server.DeviceAsync().ConfigureAwait(false);
-            LadsProgramManager first = (LadsProgramManager)device
+            var first = (LadsProgramManager)device
                 .GetFunctionalUnit(LadsIncubator.UnitName).Programs!;
             var secondUnit = (LadsFunctionalUnit)device.GetFunctionalUnit("Second");
             var second = (LadsProgramManager)(secondUnit.Programs ??

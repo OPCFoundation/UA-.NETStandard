@@ -278,6 +278,7 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
                     $"global::Opc.Ua.BuiltInType.{builtInType}, global::Opc.Ua.ValueRanks.TwoDimensions)).{getter};";
             }
         }
+
         private static readonly string[] s_variantValueMatrixFields =
         [
             "BooleanMatrix",

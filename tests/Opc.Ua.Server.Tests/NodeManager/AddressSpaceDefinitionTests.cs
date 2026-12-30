@@ -462,8 +462,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [Test]
         public async Task HooksThatEditEachOthersManagerAreRejectedAsync()
         {
-            Harness[] harnesses = new Harness[2];
-            var entered = new[]
+            var harnesses = new Harness[2];
+            TaskCompletionSource<bool>[] entered = new[]
             {
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -475,7 +475,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             // both hooks hold the gate of their own manager when they edit the other one.
             Task[] adds = [Add(first, "First"), Add(second, "Second")];
-            Task all = Task.WhenAll(adds);
+            var all = Task.WhenAll(adds);
             Task finished = await Task.WhenAny(all, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
 
             Assert.That(finished, Is.SameAs(all), "The nested edits waited on each other.");
@@ -803,7 +803,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ? CreateObject(h.Context, "Created", h.Namespace, ObjectTypeIds.FolderType)
                 : created;
 
-            Task add = Task.Run(async () =>
+            var add = Task.Run(async () =>
             {
                 if (synchronous)
                 {

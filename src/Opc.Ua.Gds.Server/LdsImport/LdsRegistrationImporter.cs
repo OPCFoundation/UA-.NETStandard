@@ -187,9 +187,10 @@ namespace Opc.Ua.Gds.Server
         /// stopped, or the state file cannot be read.</exception>
         public async ValueTask RefreshAsync(CancellationToken cancellationToken = default)
         {
-            ILdsRegistrationReader reader = Reader ?? throw new ServiceResultException(
-                StatusCodes.BadInvalidState,
-                "The GDS that reads the LocalDiscoveryServers has not started.");
+            ILdsRegistrationReader reader = Reader ??
+                throw new ServiceResultException(
+                    StatusCodes.BadInvalidState,
+                    "The GDS that reads the LocalDiscoveryServers has not started.");
 
             if (m_stateError != null)
             {
@@ -524,11 +525,13 @@ namespace Opc.Ua.Gds.Server
                         null!,
                         [capability],
                         out DateTimeUtc _,
-                        out nextRecordId) ?? [];
+                        out nextRecordId) ??
+                        [];
                     foreach (ApplicationDescription application in applications)
                     {
                         string[] urls = [.. (FindReviewedRecord(application.ApplicationUri)
-                            ?.DiscoveryUrls.ToArray() ?? [])
+                            ?.DiscoveryUrls.ToArray() ??
+                            [])
                             .Where(u => !string.IsNullOrEmpty(u))];
                         if (urls.Length == 0)
                         {
@@ -704,7 +707,8 @@ namespace Opc.Ua.Gds.Server
                     continue;
                 }
                 source.Snapshot = snapshot;
-                if (previous == null || previous.Failed ||
+                if (previous == null ||
+                    previous.Failed ||
                     previous.Snapshot.Registrations.Count != snapshot.Registrations.Count)
                 {
                     m_logger.DiscoveryServerRead(source.Name, snapshot.Registrations.Count);

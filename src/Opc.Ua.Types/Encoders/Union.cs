@@ -75,7 +75,7 @@ namespace Opc.Ua.Encoders
         {
             // Only the selected field of a value is created: the peer chooses
             // the number of fields, and a value takes a few bytes on the wire.
-            return new Union(this, default(TypeInstance));
+            return new Union(this, default);
         }
 
         /// <inheritdoc/>

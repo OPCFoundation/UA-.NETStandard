@@ -1983,7 +1983,7 @@ namespace Opc.Ua.Configuration.Tests
                         SubjectName,
                         CertificateStoreType.Directory,
                         m_pkiRoot);
-                var builder = appInstance.Build(ApplicationUri, ProductUri)
+                IApplicationConfigurationBuilderSecurityOptions builder = appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
                     .AddSecurityConfiguration(certs, m_pkiRoot);
                 ApplicationConfiguration config = appInstance.ApplicationConfiguration!;
@@ -2025,7 +2025,7 @@ namespace Opc.Ua.Configuration.Tests
                         SubjectName,
                         CertificateStoreType.Directory,
                         m_pkiRoot);
-                var builder = appInstance.Build(ApplicationUri, ProductUri)
+                IApplicationConfigurationBuilderSecurityOptions builder = appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
                     .AddSecurityConfiguration(certs, m_pkiRoot);
                 ApplicationConfiguration config = appInstance.ApplicationConfiguration!;
@@ -2068,7 +2068,7 @@ namespace Opc.Ua.Configuration.Tests
                         SubjectName,
                         CertificateStoreType.Directory,
                         m_pkiRoot);
-                var builder = appInstance.Build(ApplicationUri, ProductUri)
+                IApplicationConfigurationBuilderSecurityOptions builder = appInstance.Build(ApplicationUri, ProductUri)
                     .AsClient()
                     .AddSecurityConfiguration(certs, m_pkiRoot);
                 ApplicationConfiguration config = appInstance.ApplicationConfiguration!;

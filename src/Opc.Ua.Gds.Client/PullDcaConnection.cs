@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -285,11 +286,13 @@ namespace Opc.Ua.Gds.Client
                     keyPair.NamespaceUris,
                     Guid.NewGuid());
             }
-            binding = SnapshotBinding(binding ?? m_binding ??
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidState, "The original signing channel identity is not retained."));
+            binding = SnapshotBinding(binding ??
+                m_binding ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadInvalidState, "The original signing channel identity is not retained."));
             installedCertificate = CopyByteString(installedCertificate);
-            if (installedCertificate.IsEmpty || binding.AttemptId == Guid.Empty ||
+            if (installedCertificate.IsEmpty ||
+                binding.AttemptId == Guid.Empty ||
                 binding.Registrar != m_selectedRegistrar)
             {
                 throw new ServiceResultException(
@@ -297,7 +300,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, binding.NamespaceUris, binding.Registrar.RegistrarId,
                 binding.Registrar.CertificateDirectoryId, binding.ApplicationId, binding.RequestId,
@@ -334,14 +337,14 @@ namespace Opc.Ua.Gds.Client
             applicationId = SnapshotNodeId(applicationId);
             profile = SnapshotProfile(profile);
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
                 profile.CertificateGroupId, profile.CertificateTypeId);
             ITransportChannel channel = context.Session.TransportChannel;
             RequireSelectedIdentityChannel(applicationId, channel);
-            ByteString clientCertificate = ByteString.From(channel.ClientChannelCertificate.AsSpan());
+            var clientCertificate = ByteString.From(channel.ClientChannelCertificate.AsSpan());
             var binding = new KeyPairRequestBinding(
                 applicationId,
                 NodeId.Null,
@@ -386,7 +389,7 @@ namespace Opc.Ua.Gds.Client
             applicationId = SnapshotNodeId(applicationId);
             profile = SnapshotProfile(profile);
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
@@ -418,7 +421,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId,
@@ -426,7 +429,7 @@ namespace Opc.Ua.Gds.Client
             PullDcaNewKeyPairRecoveryScope currentScope = CreateRecoveryScope(
                 context, scope.ApplicationId, scope.Profile);
             RequireSameRecoveryScope(scope, currentScope);
-            var requestBinding = ToKeyPairRequestBinding(binding);
+            KeyPairRequestBinding requestBinding = ToKeyPairRequestBinding(binding);
             RequireKeyPairChannel(context, requestBinding);
             ct.ThrowIfCancellationRequested();
             await recordDispatchAsync(SnapshotRecoveryBinding(binding), ct).ConfigureAwait(false);
@@ -479,7 +482,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, m_originalNamespaces, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId,
@@ -571,7 +574,7 @@ namespace Opc.Ua.Gds.Client
                     "The original key-pair request channel identity is not retained.");
             }
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, binding.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, applicationId, requestId,
@@ -619,7 +622,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId, binding.RequestId,
@@ -657,7 +660,7 @@ namespace Opc.Ua.Gds.Client
             binding = SnapshotRecoveryBinding(binding);
             PullDcaNewKeyPairRecoveryScope scope = binding.Scope;
             SessionRequestContext context = await CaptureConfidentialAsync(ct).ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             RequireNamespaces(
                 context.Session.NamespaceUris, scope.NamespaceUris, m_selectedRegistrar.RegistrarId,
                 m_selectedRegistrar.CertificateDirectoryId, scope.ApplicationId, binding.RequestId,
@@ -712,7 +715,8 @@ namespace Opc.Ua.Gds.Client
                 return;
             }
             RequireChannel(context, binding);
-            if (assignments.types.IsNull || assignments.certificates.IsNull ||
+            if (assignments.types.IsNull ||
+                assignments.certificates.IsNull ||
                 assignments.types.Count != assignments.certificates.Count)
             {
                 throw new ServiceResultException(
@@ -749,7 +753,7 @@ namespace Opc.Ua.Gds.Client
             requestId = SnapshotNodeId(requestId);
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, requestId, ct).ConfigureAwait(false);
             return SnapshotBinding(binding);
@@ -763,7 +767,7 @@ namespace Opc.Ua.Gds.Client
             requestId = SnapshotNodeId(requestId);
             SessionRequestContext context = await CaptureConfidentialAsync(ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(context, applicationId, requestId, ct)
                 .ConfigureAwait(false);
             var directory = new CertificateDirectoryTypeClient(
@@ -792,7 +796,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await SessionRequestContext.CaptureConfidentialAsync(m_session, ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, m_binding.RequestId, ct).ConfigureAwait(false);
             if (binding.Profile.CertificateGroupId != certificateGroupId)
@@ -817,7 +821,7 @@ namespace Opc.Ua.Gds.Client
             }
             SessionRequestContext context = await SessionRequestContext.CaptureConfidentialAsync(m_session, ct)
                 .ConfigureAwait(false);
-            await using var lifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = context.ConfigureAwait(false);
             PullDcaSigningBinding binding = await RequireSigningBindingAsync(
                 context, applicationId, m_binding.RequestId, ct).ConfigureAwait(false);
             if (binding.Profile.CertificateGroupId != certificateGroupId)
@@ -872,9 +876,12 @@ namespace Opc.Ua.Gds.Client
                     .ConfigureAwait(false);
                 binding = SnapshotBinding(resolved);
             }
-            if (binding == null || binding.Registrar != m_selectedRegistrar ||
-                binding.ApplicationId != applicationId || binding.RequestId != requestId ||
-                binding.Profile == null || binding.SigningRequest.IsEmpty)
+            if (binding == null ||
+                binding.Registrar != m_selectedRegistrar ||
+                binding.ApplicationId != applicationId ||
+                binding.RequestId != requestId ||
+                binding.Profile == null ||
+                binding.SigningRequest.IsEmpty)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The retained signing request does not match this operation.");
@@ -891,6 +898,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches channel and request evidence from its caller-owned buffers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaSigningBinding SnapshotBinding(PullDcaSigningBinding binding)
         {
             if (binding == null)
@@ -972,6 +982,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches all opaque identifiers and channel material in a recovery scope.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="scope"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaNewKeyPairRecoveryScope SnapshotRecoveryScope(
             PullDcaNewKeyPairRecoveryScope scope)
         {
@@ -999,6 +1012,9 @@ namespace Opc.Ua.Gds.Client
         /// <summary>
         /// Detaches the binding returned by a recovery provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="binding"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static PullDcaNewKeyPairRecoveryBinding SnapshotRecoveryBinding(
             PullDcaNewKeyPairRecoveryBinding binding)
         {
@@ -1107,7 +1123,8 @@ namespace Opc.Ua.Gds.Client
         /// </summary>
         private void RequireSelectedIdentityChannel(NodeId applicationId, ITransportChannel channel)
         {
-            if (!m_selectedIdentity.IsEmpty && applicationId == m_identityApplicationId &&
+            if (!m_selectedIdentity.IsEmpty &&
+                applicationId == m_identityApplicationId &&
                 !m_selectedIdentity.Span.SequenceEqual(channel.ClientChannelCertificate))
             {
                 throw new ServiceResultException(
@@ -1119,7 +1136,8 @@ namespace Opc.Ua.Gds.Client
         private static void RequireChannel(SessionRequestContext context, PullDcaSigningBinding binding)
         {
             ITransportChannel channel = context.Session.TransportChannel;
-            if (binding.ClientChannelCertificate.IsEmpty || binding.RegistrarChannelCertificate.IsEmpty ||
+            if (binding.ClientChannelCertificate.IsEmpty ||
+                binding.RegistrarChannelCertificate.IsEmpty ||
                 !binding.ClientChannelCertificate.Span.SequenceEqual(channel.ClientChannelCertificate) ||
                 !binding.RegistrarChannelCertificate.Span.SequenceEqual(channel.ServerChannelCertificate) ||
                 !Uri.TryCreate(binding.RegistrarApplicationUri, UriKind.Absolute, out _) ||
@@ -1127,7 +1145,8 @@ namespace Opc.Ua.Gds.Client
                     binding.RegistrarApplicationUri, channel.EndpointDescription.Server?.ApplicationUri,
                     StringComparison.Ordinal) ||
                 !Uri.TryCreate(channel.EndpointDescription.EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !endpoint.Equals(binding.Registrar.EndpointUrl) || context.Invalidated.IsCompleted)
+                !endpoint.Equals(binding.Registrar.EndpointUrl) ||
+                context.Invalidated.IsCompleted)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The signing request belongs to a different channel.");
@@ -1184,7 +1203,9 @@ namespace Opc.Ua.Gds.Client
                 channel.ServerChannelCertificate.AsMemory());
             using CertificateCollection actualClient = DefaultCertificateFactory.Instance.ParseChainBlob(
                 channel.ClientChannelCertificate.AsMemory());
-            if (originalRegistrar.Count == 0 || actualRegistrar.Count == 0 || actualClient.Count == 0 ||
+            if (originalRegistrar.Count == 0 ||
+                actualRegistrar.Count == 0 ||
+                actualClient.Count == 0 ||
                 !originalRegistrar[0].RawData.AsSpan().SequenceEqual(actualRegistrar[0].RawData) ||
                 !installedCertificate.Span.SequenceEqual(actualClient[0].RawData) ||
                 !Uri.TryCreate(binding.RegistrarApplicationUri, UriKind.Absolute, out _) ||
@@ -1194,7 +1215,8 @@ namespace Opc.Ua.Gds.Client
                 !X509Utils.GetApplicationUrisFromCertificate(actualRegistrar[0])
                     .Contains(binding.RegistrarApplicationUri) ||
                 !Uri.TryCreate(channel.EndpointDescription.EndpointUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !endpoint.Equals(binding.Registrar.EndpointUrl) || context.Invalidated.IsCompleted)
+                !endpoint.Equals(binding.Registrar.EndpointUrl) ||
+                context.Invalidated.IsCompleted)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The installed pull channel differs from the request.");
@@ -1209,7 +1231,9 @@ namespace Opc.Ua.Gds.Client
             foreach (NodeId id in identifiers)
             {
                 int index = id.NamespaceIndex;
-                if (id.IsNull || index >= recorded.Count || string.IsNullOrEmpty(recorded[index]) ||
+                if (id.IsNull ||
+                    index >= recorded.Count ||
+                    string.IsNullOrEmpty(recorded[index]) ||
                     !string.Equals(recorded[index], current.GetString((uint)index), StringComparison.Ordinal))
                 {
                     throw new ServiceResultException(

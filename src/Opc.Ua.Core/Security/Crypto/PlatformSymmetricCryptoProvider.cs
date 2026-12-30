@@ -431,7 +431,8 @@ namespace Opc.Ua
             }
         }
 
-        private static void RequireCbc(SymmetricEncryptionAlgorithm algorithm)        {
+        private static void RequireCbc(SymmetricEncryptionAlgorithm algorithm)
+        {
             if (algorithm is not SymmetricEncryptionAlgorithm.Aes128Cbc and
                 not SymmetricEncryptionAlgorithm.Aes256Cbc)
             {

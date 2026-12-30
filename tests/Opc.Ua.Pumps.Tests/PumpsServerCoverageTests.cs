@@ -4,9 +4,9 @@
 using System;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Opc.Ua.Server;
 using Opc.Ua.Pumps.Server;
 using Opc.Ua.Pumps.Server.Builders;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.Pumps.Tests
 {

@@ -18,6 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds the IA model to an existing DI, Machinery or Robotics registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddIndustrialAutomation(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -31,6 +34,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Configures IA bindings on the chosen owner after its models have loaded.
         /// </summary>
         /// <typeparam name="TNodeManager">The existing DI or companion namespace owner.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Resolve application providers through the setup context. Construct the bindings and
         /// register their nodes with the same manager that owns their parent.

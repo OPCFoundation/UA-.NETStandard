@@ -15,7 +15,8 @@ namespace Opc.Ua.OneFuzz
             ArgumentException.ThrowIfNullOrWhiteSpace(relative);
             string[] segments = relative.Replace('\\', '/').Split('/');
             if (Path.IsPathRooted(relative) ||
-                segments.Any(static part => part.Length == 0 || part is "." or ".." ||
+                segments.Any(static part => part.Length == 0 ||
+                    part is "." or ".." ||
                     part.IndexOfAny([':', '*', '?']) >= 0))
             {
                 throw new InvalidDataException($"Expected a portable relative path, not '{relative}'.");

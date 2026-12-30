@@ -1628,7 +1628,10 @@ namespace Opc.Ua.Server
 
         private readonly INamespaceMetadataHost m_host;
         private readonly ILogger m_logger;
-        // Read without the lock; filled and cleared under it.
+
+        /// <summary>
+        /// Read without the lock; filled and cleared under it.
+        /// </summary>
         private readonly ConcurrentDictionary<string, NamespaceMetadataNode> m_statesByUri = new();
         private readonly ConcurrentDictionary<ushort, NamespaceMetadataNode> m_statesByIndex = new();
         private readonly ConcurrentDictionary<string, (long Generation, NodeStateChangeMasks PendingChanges)> m_missingByUri = new();
@@ -1636,27 +1639,45 @@ namespace Opc.Ua.Server
         private long m_generation;
         private readonly ConcurrentDictionary<NodeId, NamespaceMetadataNode?> m_referenceTargets = new();
         private readonly ConcurrentDictionary<BaseObjectState, NamespaceMetadataNode> m_untyped = new();
-        // Untyped views retired by Invalidate or resolved incomplete, keyed by node id; their live
-        // NamespaceUri lets a synchronous lookup skip metadata of other namespaces until they are
-        // resolved again.
+
+        /// <summary>
+        /// Untyped views retired by Invalidate or resolved incomplete, keyed by node id; their live
+        /// NamespaceUri lets a synchronous lookup skip metadata of other namespaces until they are
+        /// resolved again.
+        /// </summary>
         private readonly ConcurrentDictionary<NodeId, NamespaceMetadataNode> m_stale = new();
         private int m_primeRequired;
-        // Moved, under m_lock, when remembered misses are dropped without an invalidation; a miss
-        // found by a lookup that started before is not remembered.
+
+        /// <summary>
+        /// Moved, under m_lock, when remembered misses are dropped without an invalidation; a miss
+        /// found by a lookup that started before is not remembered.
+        /// </summary>
         private long m_missEpoch;
-        // Untyped metadata Objects resolved incomplete in the current generation, by node id, and
-        // whether they are reference targets of Server/Namespaces; guarded by m_lock. The count is
-        // read without the lock by every asynchronous lookup.
+
+        /// <summary>
+        /// Untyped metadata Objects resolved incomplete in the current generation, by node id, and
+        /// whether they are reference targets of Server/Namespaces; guarded by m_lock. The count is
+        /// read without the lock by every asynchronous lookup.
+        /// </summary>
         private readonly Dictionary<NodeId, (BaseObjectState Node, bool IsReferenceTarget)> m_incomplete = [];
-        // Untyped metadata Objects that were incomplete when an invalidation retired them; their
-        // completion in a later generation still raises DefaultPermissionsChanged. Guarded by m_lock.
+
+        /// <summary>
+        /// Untyped metadata Objects that were incomplete when an invalidation retired them; their
+        /// completion in a later generation still raises DefaultPermissionsChanged. Guarded by m_lock.
+        /// </summary>
         private readonly HashSet<NodeId> m_wasIncomplete = [];
         private int m_incompleteCount;
         private int m_resolvingIncomplete;
         private readonly HashSet<BaseObjectState> m_tracked = [];
-        // Every default property subscribed per metadata node since its last replacement.
+
+        /// <summary>
+        /// Every default property subscribed per metadata node since its last replacement.
+        /// </summary>
         private readonly Dictionary<BaseObjectState, HashSet<BaseVariableState>> m_trackedProperties = [];
-        // The generation in which an untyped metadata node last replaced its subscriptions.
+
+        /// <summary>
+        /// The generation in which an untyped metadata node last replaced its subscriptions.
+        /// </summary>
         private readonly Dictionary<BaseObjectState, long> m_replacedIn = [];
         private readonly Lock m_lock = new();
 

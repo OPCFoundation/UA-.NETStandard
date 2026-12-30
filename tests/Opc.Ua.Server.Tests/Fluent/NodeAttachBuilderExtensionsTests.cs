@@ -785,6 +785,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
         private static readonly string[] s_firstOnly = ["first"];
         private static readonly string[] s_bothReleaseFailures = ["boom A", "boom B"];
+
         private static readonly string[] s_activationAndRollbackFailures =
             ["activation failed", "release failed"];
 
@@ -816,10 +817,13 @@ namespace Opc.Ua.Server.Tests.Fluent
 
         private static readonly string[] s_activateSibling1 = ["activate Sibling1"];
         private static readonly string[] s_disposeSibling1 = ["dispose Sibling1"];
+
         private static readonly string[] s_activateBothPasses =
             ["activate first", "activate second"];
+
         private static readonly string[] s_disposeBothPasses =
             ["dispose second", "dispose first"];
+
         private static readonly string[] s_activateOnce = ["activate once"];
 
         private static ValueTask<IAsyncDisposable?> Record(List<string> log, string label)

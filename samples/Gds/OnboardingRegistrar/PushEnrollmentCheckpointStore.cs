@@ -67,15 +67,18 @@ namespace OnboardingRegistrar
         {
             ArgumentNullException.ThrowIfNull(id);
             const string prefix = "PushEnrollment-";
-            if (id.StoreType != StoreType || id.StorePath != null ||
-                id.Name == null || !id.Name.StartsWith(prefix, StringComparison.Ordinal))
+            if (id.StoreType != StoreType ||
+                id.StorePath != null ||
+                id.Name == null ||
+                !id.Name.StartsWith(prefix, StringComparison.Ordinal))
             {
                 throw new ArgumentException(
                     "Only public push-enrollment journal identifiers are permitted.", nameof(id));
             }
             string suffix = id.Name[prefix.Length..];
             Span<byte> digest = stackalloc byte[32];
-            if (!Convert.TryFromBase64String(suffix, digest, out int written) || written != digest.Length ||
+            if (!Convert.TryFromBase64String(suffix, digest, out int written) ||
+                written != digest.Length ||
                 Convert.ToBase64String(digest) != suffix)
             {
                 throw new ArgumentException("A canonical SHA256 push-enrollment identifier is required.", nameof(id));

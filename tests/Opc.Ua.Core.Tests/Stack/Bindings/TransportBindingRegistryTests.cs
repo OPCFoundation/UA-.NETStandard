@@ -316,7 +316,7 @@ namespace Opc.Ua.Bindings.Tests
         [Test]
         public void RemoveListenerFactoryRemovesRegisteredFactory()
         {
-            DefaultTransportBindingRegistry registry = DefaultTransportBindingRegistry.WithDefaultTcp();
+            var registry = DefaultTransportBindingRegistry.WithDefaultTcp();
 
             Assert.That(registry.RemoveListenerFactory(Utils.UriSchemeOpcTcp), Is.True);
             Assert.That(registry.HasListenerFactory(Utils.UriSchemeOpcTcp), Is.False);
@@ -327,7 +327,7 @@ namespace Opc.Ua.Bindings.Tests
         [Test]
         public void RemoveChannelFactoryRemovesRegisteredFactory()
         {
-            DefaultTransportBindingRegistry registry = DefaultTransportBindingRegistry.WithDefaultTcp();
+            var registry = DefaultTransportBindingRegistry.WithDefaultTcp();
 
             Assert.That(registry.RemoveChannelFactory(Utils.UriSchemeOpcTcp), Is.True);
             Assert.That(registry.HasChannelFactory(Utils.UriSchemeOpcTcp), Is.False);

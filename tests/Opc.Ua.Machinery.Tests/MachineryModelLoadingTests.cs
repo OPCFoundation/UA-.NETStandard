@@ -19,7 +19,7 @@ namespace Opc.Ua.Machinery.Tests
         public void TypeSystemLoadsEveryPart()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(Opc.Ua.Di.Namespaces.OpcUaDi);
             ArrayOf<string> modelNamespaces =
                 MachineryServer.GetNamespaceUris(MachineryParts.All);
