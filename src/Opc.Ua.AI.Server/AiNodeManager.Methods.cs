@@ -39,11 +39,6 @@ namespace Opc.Ua.AI.Server
                             timeout,
                             context.CancellationToken);
 
-                if (InlineHoldLastProvider(binding) is not null)
-                {
-                    WireHoldLastParameterResults(invoke);
-                }
-
                 Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
                     (context, method, objectId, payload, payloadUri, contentType, parameters) =>
                         StartJobAsync(
@@ -164,7 +159,9 @@ namespace Opc.Ua.AI.Server
                     // ordinary outcome rather than an edge case.
                     return new InvokeMethodStateResult
                     {
-                        ServiceResult = transfer.ServiceResult,
+                        ServiceResult = ServiceResult.IsGood(transfer.ServiceResult)
+                            ? new ServiceResult(StatusCodes.BadResourceUnavailable)
+                            : transfer.ServiceResult,
                         ResponsePayload = ByteString.Empty,
                         ResponseContentType = string.Empty,
                         ModelUsed = NodeId.Null,
@@ -336,6 +333,33 @@ namespace Opc.Ua.AI.Server
             };
         }
 
+        /// <inheritdoc/>
+        protected override async ValueTask<ServiceResult> CallAsync(
+            ISystemContext context,
+            CallMethodRequest methodToCall,
+            MethodState method,
+            CallMethodResult result,
+            CancellationToken cancellationToken = default)
+        {
+            ServiceResult operation = await base.CallAsync(context, methodToCall, method, result, cancellationToken)
+                .ConfigureAwait(false);
+            // Both methods use the same input position. Replacing MethodState.OnCall
+            // would unbind the generated typed handler, including for direct callers.
+            const int parametersIndex = 3;
+            if (operation.StatusCode == StatusCodes.BadInvalidArgument &&
+                method is InvokeMethodState or InvokeAsyncMethodState &&
+                result.InputArgumentResults.Count > parametersIndex &&
+                StatusCode.IsGood(result.InputArgumentResults[parametersIndex]) &&
+                methodToCall.InputArguments[parametersIndex].TryGetStructure(
+                    context.AsMessageContext(), out ArrayOf<KeyValuePair> parameters) &&
+                !HasUniqueInlineParameterNames(parameters))
+            {
+                result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(
+                    StatusCodes.BadInvalidArgument, parametersIndex);
+            }
+            return operation;
+        }
+
         private static double TimeoutOrDefault(double timeoutMilliseconds)
         {
             return timeoutMilliseconds > 0 ? timeoutMilliseconds : 30000;
@@ -350,7 +374,7 @@ namespace Opc.Ua.AI.Server
             for (int ii = 0; ii < parameters.Count; ii++)
             {
                 KeyValuePair parameter = parameters[ii];
-                if (parameter.Key.NamespaceIndex != 0 ||
+                if (parameter == null || parameter.Key.NamespaceIndex != 0 ||
                     string.IsNullOrWhiteSpace(parameter.Key.Name) ||
                     !TryFormatParameterValue(parameter.Value, out string value) ||
                     !normalized.TryAdd(parameter.Key.Name, value))

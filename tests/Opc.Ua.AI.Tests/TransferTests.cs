@@ -133,10 +133,22 @@ namespace Opc.Ua.AI.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(executed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
-                Assert.That(executed.Accepted, Is.False);
+                Assert.That(executed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(executed.Accepted, Is.True);
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Failed));
-                Assert.That(transfer.LastError!.Value.Text, Does.Contain("invalid"));
+                Assert.That(transfer.FailureStatusCode!.Value, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(transfer.FailureCategory!.Value, Is.EqualTo(FailureCategoryEnum.ExecutionFailed));
+                Assert.That(transfer.LastError!.Value.Text, Is.Not.Null.And.Not.Empty);
+                Assert.That(transfer.FinishReason!.Value, Is.EqualTo(FinishReasonEnum.Error));
+                Assert.That(transfer.ResultTimestamp!.Value.IsNull, Is.False);
+                Assert.That(transfer.ResultIsHeld!.Value, Is.False);
+                Assert.That(transfer.ModelUsed!.Value.IsNull, Is.True);
+                Assert.That(transfer.ModelUsedIdentity!.Value!.DigestProvenance,
+                    Is.EqualTo(DigestProvenanceEnum.NotAvailable));
+                Assert.That(transfer.ResponseContentType!.Value, Is.Empty);
+                Assert.That(transfer.Response!.Size!.Value, Is.Zero);
+                Assert.That(transfer.Usage!.Value!.TotalUnits, Is.Zero);
+                Assert.That(transfer.SafetyAssessment!.Value.IsEmpty, Is.True);
             });
         }
 
@@ -177,6 +189,8 @@ namespace Opc.Ua.AI.Tests
 
                 // The same output an inline call would have produced.
                 Assert.That(transfer.ModelUsed!.Value, Is.Not.EqualTo(NodeId.Null));
+                Assert.That(transfer.ModelUsedIdentity!.Value!.ModelId, Is.Not.Null.And.Not.Empty);
+                Assert.That(transfer.ResultTimestamp!.Value.IsNull, Is.False);
                 Assert.That(transfer.ResponseContentType!.Value, Is.EqualTo("application/json"));
                 Assert.That(ReadResponse(nm, transfer), Does.Contain("primary"));
             });
@@ -202,9 +216,7 @@ namespace Opc.Ua.AI.Tests
             {
                 Assert.That(begun.Accepted, Is.False);
                 Assert.That(begun.Transfer, Is.EqualTo(NodeId.Null));
-                Assert.That(
-                    (StatusCode)begun.ServiceResult.StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadRequestTooLarge));
+                Assert.That(begun.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             });
         }
 
@@ -239,7 +251,7 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
-        public async Task ATransferAbortedMidInferenceDoesNotWriteIntoDisposedBuffersAsync()
+        public async Task NonCancellableTransferFinishesAfterAbortIsRefusedAsync()
         {
             var backend = new BlockingFakeBackend();
 
@@ -270,16 +282,15 @@ namespace Opc.Ua.AI.Tests
 
             await backend.Entered.ConfigureAwait(false);
 
-            // Abort while it is in flight. This removes the entry and disposes the
-            // buffers the completing call is about to write into.
             AbortMethodState abort = transfer.Abort!;
             try
             {
-                AbortMethodStateResult discarded = await abort.OnCall!(
+                AbortMethodStateResult refused = await abort.OnCall!(
                     new NodeCallbackContext(nm.SystemContext), abort, transfer.NodeId)
                     .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-                Assert.That(discarded.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-                Assert.That(discarded.Accepted, Is.True);
+                Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(refused.Accepted, Is.False);
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Executing));
             }
             finally
             {
@@ -288,16 +299,12 @@ namespace Opc.Ua.AI.Tests
 
             ExecuteMethodStateResult result = await executing.ConfigureAwait(false);
 
-            // The answer is dropped rather than written into a disposed buffer,
-            // which is what the caller that aborted was asking for. Before the
-            // liveness re-check this threw ObjectDisposedException out of a Method
-            // call, which no client can do anything sensible with.
             Assert.Multiple(() =>
             {
-                Assert.That(result.Accepted, Is.False);
-                Assert.That(
-                    (StatusCode)result.ServiceResult.StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+                Assert.That(result.Accepted, Is.True);
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
+                Assert.That(backend.Calls, Is.EqualTo(1));
             });
         }
 
@@ -386,6 +393,7 @@ namespace Opc.Ua.AI.Tests
                 return new InferenceResult
                 {
                     Ok = true,
+                    ModelUsed = request.Model,
                     Payload = Encoding.UTF8.GetBytes("{\"ok\":true}"),
                     ContentType = "application/json"
                 };

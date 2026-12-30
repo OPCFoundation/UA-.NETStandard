@@ -155,7 +155,16 @@ namespace Opc.Ua.AI.Client
             bool accepted = await transfer.ExecuteAsync(ct).ConfigureAwait(false);
             AITransferSnapshot snapshot = await transfer.ReadAsync(ct).ConfigureAwait(false);
             Console.WriteLine("    accepted      {0}", accepted);
+            for (int attempt = 0; accepted && snapshot.State == TransferStateEnum.Executing && attempt < 50; attempt++)
+            {
+                await Task.Delay(200, ct).ConfigureAwait(false);
+                snapshot = await transfer.ReadAsync(ct).ConfigureAwait(false);
+            }
             Console.WriteLine("    state         {0}", snapshot.State);
+            if (!accepted || snapshot.State != TransferStateEnum.Completed)
+            {
+                return;
+            }
             Console.WriteLine("    ModelUsed     {0}", snapshot.ModelUsed);
 
             ByteString answer = await transfer.ReadResponseAsync(cancellationToken: ct)

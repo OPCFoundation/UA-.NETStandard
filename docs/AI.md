@@ -208,13 +208,24 @@ The extension method on `IOpcUaServerBuilder` is:
 
 `MaxRetainedJobs` counts running and completed jobs. At capacity, a new job
 replaces the oldest completed job. If all slots are busy, `InvokeAsync` returns
-`BadTooManyOperations` without starting more work. `Execute` accepts a transfer
-only in the `Building` state. A retry during or after execution returns `Good`
-with `Accepted` set to `false` and leaves the transfer unchanged.
-`AbortAsync` returns `true` when the server removes the owner's active transfer.
-If inference is already running, the server discards the result but does not
-stop the provider. For a terminal transfer, `AbortAsync` returns `false` and
-leaves the result available until expiry.
+`BadTooManyOperations` without starting more work.
+
+`BeginTransfer` declines an authorized request that exceeds the byte or exchange
+limit with `Good`, `Accepted=false` and a null transfer identifier. A successful
+admission records the submitting session and publishes `ExpiresAt`. Closing the
+request writer changes `Building` to `Ready` and seals the bytes. `Execute`
+accepts only `Ready`. A retry during or after execution returns `Good` with
+`Accepted=false` and leaves the result unchanged. Check `State`, not just
+`Accepted`, for the outcome. A provider failure after admission is reported
+through `Failed`, `FailureStatusCode`, `FailureCategory` and `LastError`.
+
+`AbortAsync` changes a `Building` or `Ready` transfer to `Cancelled`. The host
+cannot cancel a running provider and reports `BadNotSupported` without discarding
+its work. Aborting a terminal transfer returns `false`. `TransferExpiry` must fit
+a positive timer interval of 1 to 4,294,967,294 milliseconds. Idle requests
+expire without a second admission. The deadline is renewed while executing and
+fixed on completion, failure or cancellation. A later admission can reclaim an
+expired exchange.
 
 Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
 not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact
@@ -258,7 +269,8 @@ Encryption does not replace that opt-in. Before sending input, the server
 checks the selected deployment's current location and egress declaration
 against the admitted provider binding. A refusal sends no payload and
 does not identify a model as having answered. This check does not change
-the provider's separate `RetainsInput` declaration.
+the provider's separate `RetainsInput` declaration. Leave `RetainsInput` at
+its default of `true` when the provider does not establish its retention policy.
 
 ## Client surface
 
@@ -396,7 +408,8 @@ does not advance `LastSuccessAt`; `ModelUsed` is null if its original node no lo
 `Invoke` and `InvokeAsync` accept an inline `Payload` or a `PayloadUri`, but the
 current server accepts inline payloads only. It returns `BadNotSupported` for
 URI-only input rather than accepting it and running a backend with no request
-body.
+body. A duplicate parameter name returns `BadInvalidArgument` both on the
+operation and on the `Parameters` input. It produces no outputs or job.
 
 Remote inference requires an authenticated user by default. This applies to
 `Invoke`, `InvokeAsync` and `BeginTransfer`. The server checks the deployment

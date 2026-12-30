@@ -244,7 +244,7 @@ namespace Opc.Ua.AI.Tests
 
             Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
             Assert.That(denied.Accepted, Is.False);
-            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
+            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Ready));
             Assert.That(Read(caller, transfer.Request!), Is.EqualTo(RequestPayload));
             Assert.That(backend.InvocationCount, Is.Zero);
             policy.Verify(p => p.AuthorizeAsync(
@@ -426,7 +426,7 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(denied.Accepted, Is.False);
                 Assert.That(backend.InvocationCount, Is.Zero);
-                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Ready));
                 Assert.That(Read(owner, transfer.Request!), Is.EqualTo(RequestPayload));
             });
 
@@ -475,7 +475,7 @@ namespace Opc.Ua.AI.Tests
                     : StatusCodes.BadSecurityModeInsufficient));
                 Assert.That(denied.Accepted, Is.False);
                 Assert.That(backend.InvocationCount, Is.Zero);
-                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Building));
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Ready));
                 Assert.That(Read(owner, transfer.Request!), Is.EqualTo(RequestPayload));
             });
         }

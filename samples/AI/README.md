@@ -164,6 +164,11 @@ ground-truth sample. Empty or retracted observations count the same way as
 samples carrying geometry. The sample includes endpoint verification tooling
 and a Kubernetes smoke-test script; see the verification instructions below.
 
+The transfer example closes the request writer before `Execute`. Acceptance
+does not imply success. The client waits for up to 50 polling intervals of
+200 ms and reads the response only from a `Completed` exchange. An exchange
+still executing when polling ends continues on the server.
+
 **Not implemented.** There is no retraining loop. A sample cannot retrain a
 model, and `PromoteModel` is not wired to a simulated MLOps integration — faking
 candidate generation or timed promotion would mislead a reader about the one

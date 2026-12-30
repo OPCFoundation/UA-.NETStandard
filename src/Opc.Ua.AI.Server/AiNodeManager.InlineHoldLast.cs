@@ -28,24 +28,6 @@ namespace Opc.Ua.AI.Server
                     : null;
         }
 
-        private static void WireHoldLastParameterResults(MethodState invoke)
-        {
-            const int parametersIndex = 3;
-            MethodCallHandler invokeTyped = invoke.OnCall!;
-            invoke.OnCall = async (context, call) =>
-            {
-                ServiceResult result = await invokeTyped(context, call).ConfigureAwait(false);
-                if (result.StatusCode == StatusCodes.BadInvalidArgument &&
-                    call.InputArguments[parametersIndex].TryGetStructure(
-                        context.SystemContext.AsMessageContext(), out ArrayOf<KeyValuePair> parameters) &&
-                    !HasUniqueInlineParameterNames(parameters))
-                {
-                    call.SetInputArgumentResult(parametersIndex, StatusCodes.BadInvalidArgument);
-                }
-                return result;
-            };
-        }
-
         private async ValueTask<InvokeMethodStateResult> InvokeHoldLastAsync(
             ISystemContext context,
             MethodState method,
