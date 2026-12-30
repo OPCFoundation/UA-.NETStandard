@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -22,7 +23,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class CertificateStoreWorkflowTests
 {
-
     [Test]
     [Platform("Win,Linux")]
     [Category("LensDesktopWorkflow")]
@@ -104,7 +104,7 @@ public sealed partial class CertificateStoreWorkflowTests
             try
             {
                 await ReadyAsync(dialog, issuerBucket ? 1 : 3, issuerBucket ? 3 : 1, 2).ConfigureAwait(true);
-                var rows = issuerBucket ? dialog.Issuer : dialog.Trusted;
+                ObservableCollection<CertRow> rows = issuerBucket ? dialog.Issuer : dialog.Trusted;
                 Assert.That(rows.Single(r => r.Thumbprint == expired.Thumbprint).Status, Is.EqualTo("EXPIRED"));
                 await ActionAsync(dialog, (issuerBucket ? "Issuer" : "Trusted") + ": 2 certificate(s).",
                     () => rows.Count == 2,
@@ -241,12 +241,13 @@ public sealed partial class CertificateStoreWorkflowTests
     private static readonly string[] s_dialogTrustMovesOnlyTheRejectedSelectionAndDeletePreservesTheExpected =
     [
         "Existing peer",
-        "Accepted candidate",
+        "Accepted candidate"
     ];
+
     private static readonly string[] s_dialogRefreshFailureKeepsTheLastCompletedSnapshotAndReleasesTExpected =
     [
         "enumerate",
         "close",
-        "dispose",
+        "dispose"
     ];
 }

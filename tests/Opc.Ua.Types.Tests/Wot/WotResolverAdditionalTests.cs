@@ -183,7 +183,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void WotResolverResultFromBytesCreatesFoundResult()
         {
             byte[] content = System.Text.Encoding.UTF8.GetBytes("{\"title\":\"T\"}");
-            WotResolverResult result = WotResolverResult.FromBytes(
+            var result = WotResolverResult.FromBytes(
                 content,
                 contentType: "application/json");
 

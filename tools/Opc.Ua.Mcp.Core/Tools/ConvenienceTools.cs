@@ -140,7 +140,7 @@ namespace Opc.Ua.Mcp.Tools
                 await using ConfiguredAsyncDisposable lifetime = operation.ConfigureAwait(false);
                 sessionInfo = operation.Access;
                 ISession session = sessionInfo.Session;
-                using JsonDocument document = JsonDocument.Parse(value);
+                using var document = JsonDocument.Parse(value);
                 JsonElement jsonElement = document.RootElement;
                 Variant variant = OpcUaJsonHelper.JsonElementToVariant(jsonElement, dataType);
 

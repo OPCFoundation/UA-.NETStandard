@@ -8,6 +8,7 @@ using System.IO;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 
 namespace Opc.Ua.SourceGeneration
@@ -72,9 +73,9 @@ namespace Opc.Ua.SourceGeneration
                 compilation, out Compilation output, out ImmutableArray<Diagnostic> diagnostics);
             Assert.That(diagnostics, Is.Empty, string.Join("\n", diagnostics));
             using var stream = new MemoryStream();
-            var emitted = output.Emit(stream);
+            EmitResult emitted = output.Emit(stream);
             Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
-            Assembly assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(stream.ToArray());
             MethodInfo probe = assembly.GetType("IdentifierProbe")!.GetMethod("Run")!;
 
             string result = (string)probe.Invoke(null, [identifier, ownIdentifier])!;

@@ -137,7 +137,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             services.AddDeviceRegistrarSoftwareUpdateRole(
                 new ExpandedNodeId(CoreObjectIds.WellKnownRole_SecurityAdmin, CoreNamespaces.OpcUa));
             m_endpoint = new Uri("opc.tcp://localhost:" +
-                ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) + "/PullRegistrar");
+                ServerFixtureUtils.GetNextFreeIPPort().ToString(CultureInfo.InvariantCulture) +
+                "/PullRegistrar");
             var serverStarted = new TaskCompletionSource<bool>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
             string trustedTickets = Path.Combine(m_root, "ticket-trusted");
@@ -394,7 +395,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var credentials = new OnboardingDeviceCredentials(m_device.Config, m_telemetry);
             ByteString csr = await credentials.CreateSigningRequestAsync(candidate.ApplicationId, profile)
                 .ConfigureAwait(false);
-            var directory = DirectoryClient(m_session);
+            CertificateDirectoryTypeClient directory = DirectoryClient(m_session);
             if (update)
             {
                 await AssertStatusAsync(StatusCodes.BadRequestNotAllowed, async () =>
@@ -425,7 +426,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ProvideIdentitiesRegistersCandidateWithoutAuthorizingAnotherKeyWithTheSameUri()
         {
             string ticket = await WriteTicketAsync(m_signer, m_product, m_identity).ConfigureAwait(false);
-            var registrar = Registrar(m_session);
+            DeviceRegistrarTypeClient registrar = Registrar(m_session);
             var (identity, matchingTicket, applicationId, manager) = await registrar.ProvideIdentitiesAsync(
                 [m_identity], [], [ticket]).ConfigureAwait(false);
 
@@ -481,7 +482,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 : await WriteTicketAsync(signer, product, authority).ConfigureAwait(false);
             if (failure == "tampered")
             {
-                using JsonDocument envelope = JsonDocument.Parse(ticket);
+                using var envelope = JsonDocument.Parse(ticket);
                 string payload = envelope.RootElement.GetProperty("payload").GetString()!;
                 ticket = ticket.Replace(payload, "dGFtcGVyZWQ", StringComparison.Ordinal);
             }
@@ -514,7 +515,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 CoreObjectTypeIds.RsaSha256ApplicationCertificateType);
             var credentials = new OnboardingDeviceCredentials(m_device.Config, m_telemetry);
             ByteString csr = await credentials.CreateSigningRequestAsync(applicationId, profile).ConfigureAwait(false);
-            var directory = DirectoryClient(m_session);
+            CertificateDirectoryTypeClient directory = DirectoryClient(m_session);
             await AssertStatusAsync(StatusCodes.BadRequestNotAllowed, async () =>
                 await directory.StartSigningRequestAsync(
                     applicationId, profile.CertificateGroupId, profile.CertificateTypeId, csr)
@@ -646,7 +647,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             }
 
             string sourceName = m_telemetry.GetActivitySource(typeof(UaSCUaBinaryClientChannel).Assembly).Name;
-            ActivityTraceId traceId = ActivityTraceId.CreateRandom();
+            var traceId = ActivityTraceId.CreateRandom();
             int sendEntries = 0;
             using var listener = new ActivityListener
             {
@@ -796,7 +797,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 scope = await connection.CaptureNewKeyPairRecoveryScopeAsync(applicationId, profile, ct)
                     .ConfigureAwait(false);
                 PullDcaNewKeyPairRecoveryAttempt pending = await recovery.GetPendingAsync(scope, ct)
-                    .ConfigureAwait(false) ?? throw new AssertionException("The received checkpoint was not saved.");
+                    .ConfigureAwait(false) ??
+                    throw new AssertionException("The received checkpoint was not saved.");
                 try
                 {
                     Assert.That(pending.Binding.RequestId, Is.EqualTo(requestId));
@@ -1013,7 +1015,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 StorePath = path
             };
             using ICertificateStore store = identifier.OpenStore(m_telemetry);
-            using Certificate signer = Certificate.FromRawData(GetIdentity(m_signer));
+            using var signer = Certificate.FromRawData(GetIdentity(m_signer));
             await store.AddAsync(signer).ConfigureAwait(false);
         }
 
@@ -1022,7 +1024,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private async Task<string> WriteTicketAsync(ClientFixture signer, string product, ByteString authority)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(m_telemetry);
+            var context = ServiceMessageContext.CreateEmpty(m_telemetry);
             context.Factory.Builder.AddOpcUaOnboarding().Commit();
             var writer = new OnboardingTicketWriter(
                 signer.Config.CertificateManager!.CertificateProvider, context);

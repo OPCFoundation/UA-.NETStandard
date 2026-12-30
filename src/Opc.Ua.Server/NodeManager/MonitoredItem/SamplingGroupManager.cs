@@ -691,8 +691,10 @@ namespace Opc.Ua.Server
         private readonly Dictionary<ISampledDataChangeMonitoredItem, SamplingGroup> m_sampledItems;
         private readonly HashSet<ISampledDataChangeMonitoredItem> m_initialValueQueued = [];
         private readonly List<SamplingRateGroup> m_samplingRates;
+
         private readonly BackgroundTaskScope m_semanticResampleWork =
             new(nameof(SamplingGroupManager));
+
         private readonly Dictionary<long, TaskCompletionSource<bool>> m_semanticResamples = [];
         private long m_nextSemanticResampleId;
         private readonly uint m_maxQueueSize;

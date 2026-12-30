@@ -5,14 +5,15 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests;
-
-[SetUpFixture]
-public sealed class AvaloniaDesktopTestHostLifetime
+namespace UaLens.Tests
 {
-    [OneTimeTearDown]
-    public Task StopDesktopAsync()
+    [SetUpFixture]
+    public sealed class AvaloniaDesktopTestHostLifetime
     {
-        return AvaloniaDesktopTestHost.StopAsync();
+        [OneTimeTearDown]
+        public Task StopDesktopAsync()
+        {
+            return AvaloniaDesktopTestHost.StopAsync();
+        }
     }
 }

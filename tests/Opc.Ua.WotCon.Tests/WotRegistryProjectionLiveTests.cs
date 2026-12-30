@@ -1753,7 +1753,9 @@ namespace Opc.Ua.WotCon.Tests
             string json = "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":[\"" + rootType + "\",\"uav:projection\"]," +
+                "\"@type\":[\"" +
+                rootType +
+                "\",\"uav:projection\"]," +
                 "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"uav:scenario\":\"urn:scenario\"," +
                 "\"uav:projects\":[{\"uav:sourceName\":\"source\",\"href\":\"urn:source\"," +
                 "\"type\":\"application/td+json\",\"uav:selectAll\":true}]}";
@@ -2536,7 +2538,9 @@ namespace Opc.Ua.WotCon.Tests
         {
             return ByteString.From(Encoding.UTF8.GetBytes(
                 "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"id\":\"urn:review:pump\"," +
-                "\"title\":\"" + title + "\",\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
+                "\"title\":\"" +
+                title +
+                "\",\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"security\":[\"nosec_sc\"]}"));
         }
 

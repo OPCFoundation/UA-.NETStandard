@@ -455,6 +455,7 @@ namespace Opc.Ua.LADS.Server
 
         private readonly Lock m_lock = new();
         private readonly Dictionary<string, LadsDevice> m_devices = new(StringComparer.Ordinal);
+
         private readonly Dictionary<string, List<TaskCompletionSource<ILadsDevice>>> m_waiters =
             new(StringComparer.Ordinal);
     }

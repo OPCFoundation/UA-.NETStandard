@@ -135,22 +135,34 @@ namespace Opc.Ua.XRegistry
             public int ReplaceCount { get; private set; }
 
             public bool Exists(string path, bool isDirectory = false)
-                => m_inner.Exists(path, isDirectory);
+            {
+                return m_inner.Exists(path, isDirectory);
+            }
 
             public void Delete(string path, bool isDirectory = false)
-                => m_inner.Delete(path, isDirectory);
+            {
+                m_inner.Delete(path, isDirectory);
+            }
 
             public Stream OpenRead(string path)
-                => m_inner.OpenRead(path);
+            {
+                return m_inner.OpenRead(path);
+            }
 
             public Stream OpenWrite(string path)
-                => m_inner.OpenWrite(path);
+            {
+                return m_inner.OpenWrite(path);
+            }
 
             public System.DateTime GetLastWriteTime(string path)
-                => m_inner.GetLastWriteTime(path);
+            {
+                return m_inner.GetLastWriteTime(path);
+            }
 
             public long GetLength(string path)
-                => m_inner.GetLength(path);
+            {
+                return m_inner.GetLength(path);
+            }
 
             public void Replace(string sourcePath, string destinationPath)
             {
@@ -164,23 +176,33 @@ namespace Opc.Ua.XRegistry
         private sealed class OversizedFileSystem : IFileSystem
         {
             public bool Exists(string path, bool isDirectory = false)
-                => true;
+            {
+                return true;
+            }
 
             public void Delete(string path, bool isDirectory = false)
             {
             }
 
             public Stream OpenRead(string path)
-                => new OversizedReadStream();
+            {
+                return new OversizedReadStream();
+            }
 
             public Stream OpenWrite(string path)
-                => Stream.Null;
+            {
+                return Stream.Null;
+            }
 
             public DateTime GetLastWriteTime(string path)
-                => DateTime.UtcNow;
+            {
+                return DateTime.UtcNow;
+            }
 
             public long GetLength(string path)
-                => (long)int.MaxValue + 1;
+            {
+                return (long)int.MaxValue + 1;
+            }
 
             public void Replace(string sourcePath, string destinationPath)
             {
@@ -200,7 +222,9 @@ namespace Opc.Ua.XRegistry
             }
 
             public override int Read(byte[] buffer, int offset, int count)
-                => 0;
+            {
+                return 0;
+            }
 
             public override long Seek(long offset, SeekOrigin origin)
             {
@@ -215,10 +239,14 @@ namespace Opc.Ua.XRegistry
             }
 
             public override void SetLength(long value)
-                => throw new NotSupportedException();
+            {
+                throw new NotSupportedException();
+            }
 
             public override void Write(byte[] buffer, int offset, int count)
-                => throw new NotSupportedException();
+            {
+                throw new NotSupportedException();
+            }
         }
     }
 }

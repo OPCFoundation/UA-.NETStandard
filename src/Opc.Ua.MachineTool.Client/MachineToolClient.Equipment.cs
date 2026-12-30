@@ -68,7 +68,7 @@ namespace Opc.Ua.MachineTool.Client
             await foreach (ReferenceDescription reference in BrowseInventoryMembersAsync(
                 parent, NodeClass.Object, cancellationToken).ConfigureAwait(false))
             {
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                 MachineToolToolKind? kind = await ClassifyToolAsync(type, cancellationToken).ConfigureAwait(false);
                 if (kind == null)
                 {
@@ -78,7 +78,7 @@ namespace Opc.Ua.MachineTool.Client
                 {
                     throw MissingMandatory("MultiTool constituent of ToolType");
                 }
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                 RequireNode(node);
                 if (!budget.Seen.Add(node) || ++budget.Tools > budget.MaximumTools)
                 {
@@ -185,9 +185,13 @@ namespace Opc.Ua.MachineTool.Client
             }
             return result with
             {
-                ControlIdentifier1 = values[0], ControlIdentifier2 = values[1],
-                ControlIdentifierInterpretation = values[2], Locked = values[3], ReasonForLocking = reason[0],
-                LastUsage = values[4], PlannedForOperating = values[5],
+                ControlIdentifier1 = values[0],
+                ControlIdentifier2 = values[1],
+                ControlIdentifierInterpretation = values[2],
+                Locked = values[3],
+                ReasonForLocking = reason[0],
+                LastUsage = values[4],
+                PlannedForOperating = values[5],
                 ToolLifeNodeId = life?.ObjectId ?? NodeId.Null,
                 Life = life == null ? [] :
                     await ReadToolLifeAsync(life.ObjectId, budget, cancellationToken).ConfigureAwait(false)
@@ -204,10 +208,12 @@ namespace Opc.Ua.MachineTool.Client
             await foreach (ReferenceDescription reference in BrowseInventoryMembersAsync(
                 parent, NodeClass.Variable, cancellationToken).ConfigureAwait(false))
             {
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
-                if (type.IsNull || !await Session.NodeCache.IsTypeOfAsync(type,
-                    OptionalNode(VariableTypes.ToolLifeType, Namespaces.MachineTool), cancellationToken)
-                    .ConfigureAwait(false))
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+
+                if (type.IsNull ||
+                    !await Session.NodeCache.IsTypeOfAsync(type,
+                        OptionalNode(VariableTypes.ToolLifeType, Namespaces.MachineTool), cancellationToken)
+                        .ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -215,7 +221,7 @@ namespace Opc.Ua.MachineTool.Client
                 {
                     throw InventoryLimit("The complete tool-life inventory exceeds its requested limit.");
                 }
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                 RequireNode(node);
                 ArrayOf<DataValue> values = await ReadInventoryValuesAsync(node,
                     [
@@ -237,9 +243,17 @@ namespace Opc.Ua.MachineTool.Client
                 }
                 entries.Add(new MachineToolToolLifeReadSnapshot
                 {
-                    NodeId = node, BrowseName = reference.BrowseName, TypeDefinitionId = type, DataType = declared,
-                    Value = measured[0], EngineeringUnits = values[0], Indication = values[1],
-                    IsCountingUp = values[2], StartValue = values[3], WarningValue = values[4], LimitValue = values[5]
+                    NodeId = node,
+                    BrowseName = reference.BrowseName,
+                    TypeDefinitionId = type,
+                    DataType = declared,
+                    Value = measured[0],
+                    EngineeringUnits = values[0],
+                    Indication = values[1],
+                    IsCountingUp = values[2],
+                    StartValue = values[3],
+                    WarningValue = values[4],
+                    LimitValue = values[5]
                 });
             }
             if (entries.Count == 0)
@@ -312,7 +326,7 @@ namespace Opc.Ua.MachineTool.Client
             var values = new DataValue[nodes.Count];
             if (requests.Count != 0)
             {
-                ArrayOf<ReadValueId> requested = requests.ToArrayOf();
+                var requested = requests.ToArrayOf();
                 ReadResponse response = await Session.ReadAsync(
                     null, 0, TimestampsToReturn.Both, requested, cancellationToken).ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, requested);
@@ -352,7 +366,10 @@ namespace Opc.Ua.MachineTool.Client
         /// <summary>
         /// Qualifies a canonical MachineTool declaration.
         /// </summary>
-        private QualifiedName ModelName(string name) => Name(name, Namespaces.MachineTool);
+        private QualifiedName ModelName(string name)
+        {
+            return Name(name, Namespaces.MachineTool);
+        }
 
         /// <summary>
         /// Validates a caller-selected aggregate inventory bound.
@@ -368,8 +385,10 @@ namespace Opc.Ua.MachineTool.Client
         /// <summary>
         /// Reports exceeded inventories without truncating or silently dropping entries.
         /// </summary>
-        private static ServiceResultException InventoryLimit(string message) =>
-            new(StatusCodes.BadEncodingLimitsExceeded, message);
+        private static ServiceResultException InventoryLimit(string message)
+        {
+            return new(StatusCodes.BadEncodingLimitsExceeded, message);
+        }
 
         /// <summary>
         /// Accounts for a complete read across nested tools and browse pages.

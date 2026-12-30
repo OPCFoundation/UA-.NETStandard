@@ -25,6 +25,7 @@ using Opc.Ua.Onboarding;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Server.UserManagement;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 using ISession = Opc.Ua.Client.ISession;
@@ -332,7 +333,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 }
                 using CertificateEntry registrar = m_client.Config.CertificateManager!
                     .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Basic256Sha256)!;
-                using Certificate publicRegistrar = Certificate.FromRawData(registrar.Certificate.RawData);
+                using var publicRegistrar = Certificate.FromRawData(registrar.Certificate.RawData);
                 using ICertificateStore groupTrust =
                     new CertificateStoreIdentifier(m_group!.TrustedListPath).OpenStore(m_telemetry);
                 await groupTrust.AddAsync(publicRegistrar).ConfigureAwait(false);
@@ -473,7 +474,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 await using ISession session = await ConnectManagedAsync(CancellationToken.None).ConfigureAwait(false);
                 var configuration = new ServerConfigurationTypeClient(session, Ua.ObjectIds.ServerConfiguration,
                     m_telemetry);
-                var (types, certificates) =
+                (ArrayOf<NodeId> types, ArrayOf<ByteString> certificates) =
                     await configuration.GetCertificatesAsync(NodeId.Null).ConfigureAwait(false);
                 Assert.That(types.Contains(Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType), Is.True);
                 return certificates[types.ToList().IndexOf(Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType)];
@@ -725,7 +726,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 using CertificateEntry registrar = m_client.Config.CertificateManager!
                     .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.Basic256Sha256)!;
-                using Certificate certificate = Certificate.FromRawData(registrar.Certificate.RawData);
+                using var certificate = Certificate.FromRawData(registrar.Certificate.RawData);
                 using ICertificateStore trusted = configuration.SecurityConfiguration.TrustedPeerCertificates
                     .OpenStore(m_telemetry);
                 await trusted.AddAsync(certificate).ConfigureAwait(false);
@@ -770,7 +771,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             /// </summary>
             private void RegisterAdministrator(ReferenceServer server)
             {
-                var users = server.CurrentInstance.UserManagement!;
+                IUserManagement users = server.CurrentInstance.UserManagement!;
                 ServiceResult result = users.AddUser(
                     m_userName, Encoding.UTF8.GetString(m_password), 0, string.Empty);
                 Assert.That(ServiceResult.IsGood(result), Is.True);

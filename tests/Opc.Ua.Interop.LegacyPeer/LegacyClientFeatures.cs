@@ -561,9 +561,10 @@ namespace Opc.Ua.Interop.LegacyPeer
                     .CreateCertificate("CN=InteropUser, O=OPC Foundation")
                     .SetRSAKeySize(2048)
                     .CreateForRSA()
-                : new X509Certificate2(
+                : X509CertificateLoader.LoadPkcs12FromFile(
                     certificatePath,
-                    string.Empty);
+                    string.Empty,
+                    X509KeyStorageFlags.DefaultKeySet);
             ISession session = await c.NewSessionAsync(new UserIdentity(user)).ConfigureAwait(false);
             try
             {

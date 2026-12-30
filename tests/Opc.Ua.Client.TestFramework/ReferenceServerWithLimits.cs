@@ -88,7 +88,6 @@ namespace Opc.Ua.Client.TestFramework
                 GetReferenceInitialNodeManagerFactories());
             return new ValueTask<IMasterNodeManager>(MasterNodeManagerReference);
         }
-
     }
 
     /// <summary>

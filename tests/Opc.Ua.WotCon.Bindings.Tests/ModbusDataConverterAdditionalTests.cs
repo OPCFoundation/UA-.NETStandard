@@ -38,7 +38,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             Variant input = value is short s ? new Variant(s) : new Variant((ushort)value);
             ushort[] registers = ModbusDataConverter.ToRegisters(input, type, msbFirst: false, mswFirst: true);
-            Variant actual = ModbusDataConverter.ToVariant(registers, type, msbFirst: false, mswFirst: true);
+            var actual = ModbusDataConverter.ToVariant(registers, type, msbFirst: false, mswFirst: true);
 
             Assert.That(
                 Convert.ToDouble(actual.AsBoxedObject(), CultureInfo.InvariantCulture),
@@ -54,7 +54,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const uint expected = 0xDEADBEEFu;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "uint32", msbFirst, mswFirst);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "uint32", msbFirst, mswFirst);
+            var actual = ModbusDataConverter.ToVariant(registers, "uint32", msbFirst, mswFirst);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const float expected = -123.456f;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "float32", msbFirst, mswFirst);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "float32", msbFirst, mswFirst);
+            var actual = ModbusDataConverter.ToVariant(registers, "float32", msbFirst, mswFirst);
 
             Assert.That(
                 System.Convert.ToSingle(actual.AsBoxedObject(), CultureInfo.InvariantCulture),
@@ -84,7 +84,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const long expected = -9876543210L;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "int64", msbFirst, mswFirst);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "int64", msbFirst, mswFirst);
+            var actual = ModbusDataConverter.ToVariant(registers, "int64", msbFirst, mswFirst);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -98,7 +98,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const ulong expected = 0xFEDCBA9876543210uL;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "uint64", msbFirst, mswFirst);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "uint64", msbFirst, mswFirst);
+            var actual = ModbusDataConverter.ToVariant(registers, "uint64", msbFirst, mswFirst);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -112,7 +112,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const double expected = 3.141592653589793;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "float64", msbFirst, mswFirst);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "float64", msbFirst, mswFirst);
+            var actual = ModbusDataConverter.ToVariant(registers, "float64", msbFirst, mswFirst);
 
             Assert.That(
                 System.Convert.ToDouble(actual.AsBoxedObject(), CultureInfo.InvariantCulture),
@@ -125,7 +125,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const ushort expected = 12345;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "ushort", msbFirst: true, mswFirst: true);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "ushort", msbFirst: true, mswFirst: true);
+            var actual = ModbusDataConverter.ToVariant(registers, "ushort", msbFirst: true, mswFirst: true);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -136,7 +136,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const uint expected = 987654321u;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "uint", msbFirst: true, mswFirst: true);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "uint", msbFirst: true, mswFirst: true);
+            var actual = ModbusDataConverter.ToVariant(registers, "uint", msbFirst: true, mswFirst: true);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -147,7 +147,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const float expected = 9.99f;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), "float", msbFirst: true, mswFirst: true);
-            Variant actual = ModbusDataConverter.ToVariant(registers, "float", msbFirst: true, mswFirst: true);
+            var actual = ModbusDataConverter.ToVariant(registers, "float", msbFirst: true, mswFirst: true);
 
             Assert.That(
                 System.Convert.ToSingle(actual.AsBoxedObject(), CultureInfo.InvariantCulture),
@@ -160,7 +160,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             const ushort expected = 42;
             ushort[] registers = ModbusDataConverter.ToRegisters(
                 new Variant(expected), null!, msbFirst: true, mswFirst: true);
-            Variant actual = ModbusDataConverter.ToVariant(registers, null!, msbFirst: true, mswFirst: true);
+            var actual = ModbusDataConverter.ToVariant(registers, null!, msbFirst: true, mswFirst: true);
 
             Assert.That(actual.AsBoxedObject(), Is.EqualTo(expected));
         }
@@ -188,7 +188,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void Int16LsbFirstAndMsbFirstProduceDifferentRegisters()
         {
-            Variant value = new Variant((short)0x1234);
+            var value = new Variant((short)0x1234);
 
             ushort[] msb = ModbusDataConverter.ToRegisters(value, "int16", msbFirst: true, mswFirst: true);
             ushort[] lsb = ModbusDataConverter.ToRegisters(value, "int16", msbFirst: false, mswFirst: true);

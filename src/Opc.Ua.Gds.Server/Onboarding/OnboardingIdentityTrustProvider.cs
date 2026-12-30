@@ -63,7 +63,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             for (int i = 0; i < matchingTicket.Authorities.Count; i++)
             {
                 CertificateAuthorityType? authority = matchingTicket.Authorities[i];
-                if (authority == null || authority.AuthorityCertificate.IsEmpty ||
+                if (authority == null ||
+                    authority.AuthorityCertificate.IsEmpty ||
                     !IsExactCertificateDer(authority.AuthorityCertificate))
                 {
                     return false;
@@ -154,7 +155,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         {
             try
             {
-                using Certificate certificate = Certificate.FromRawData(encoded.ToArray());
+                using var certificate = Certificate.FromRawData(encoded.ToArray());
                 return certificate.RawData.AsSpan().SequenceEqual(encoded.Span);
             }
             catch (CryptographicException)

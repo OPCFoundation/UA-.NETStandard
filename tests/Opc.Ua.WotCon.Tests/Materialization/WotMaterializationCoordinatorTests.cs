@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
@@ -587,7 +588,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .FindResource(active.GroupId, active.ResourceId), Is.Null);
             }
             WotRegistrySnapshot before = m_registry.Current;
-            var registrations = m_runtime.Lifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_runtime.Lifecycle.Registrations;
             uint generation = m_coordinator.Generation;
             var events = new List<WotMaterializationEventArgs>();
             m_coordinator.Event += (_, notification) => events.Add(notification);

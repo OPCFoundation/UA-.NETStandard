@@ -12,15 +12,18 @@ namespace Opc.Ua.Core.Tests.Stack.Server
     /// Endpoint translation for the transport profiles that share a URL scheme.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A base address carries the one profile its URL scheme implies, but an
     /// HTTPS listener publishes binary, JSON and OpenAPI endpoints on that
     /// scheme and a WSS listener does the same. Those endpoints used to match no
     /// base address at all, so GetEndpoints dropped them; the ones that did match
     /// were then collapsed onto each other because the duplicate check ignored
     /// the transport profile.
-    ///
+    /// </para>
+    /// <para>
     /// OPC 10000-4 5.5.4.2: the profileUris parameter is the list of transport
     /// profiles the returned endpoints shall support.
+    /// </para>
     /// </remarks>
     [TestFixture]
     [Category("Server")]

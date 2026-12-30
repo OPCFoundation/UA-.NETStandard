@@ -2145,7 +2145,5 @@ namespace Opc.Ua.PubSub.Server
             this ILogger logger,
             Exception exception,
             string id);
-
     }
-
 }

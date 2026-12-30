@@ -40,7 +40,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
                 drop, "discover", "--assembly", drop.PathFor(ContractDrop.AssemblyDll)).ConfigureAwait(false);
 
             AssertSuccess(result);
-            using JsonDocument document = JsonDocument.Parse(result.Output);
+            using var document = JsonDocument.Parse(result.Output);
             JsonElement discovery = document.RootElement;
             Assert.That(discovery.EnumerateObject().Select(static field => field.Name),
                 Is.EquivalentTo(s_discoveryFields));
@@ -139,7 +139,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
             Assert.That(Directory.EnumerateFiles(drop.Results).Select(Path.GetFileName),
                 Is.EquivalentTo(resultFiles));
 
-            using JsonDocument reportDocument = JsonDocument.Parse(
+            using var reportDocument = JsonDocument.Parse(
                 File.ReadAllBytes(Path.Combine(drop.Results, "validation.json")));
             JsonElement report = reportDocument.RootElement;
             Assert.That(report.GetProperty("schemaVersion").GetInt32(), Is.EqualTo(1));
@@ -170,7 +170,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
                 AssertCallbackCompleted(drop, id, methods[i]);
             }
 
-            Dictionary<string, string?> published = report.GetProperty("publishedFiles").EnumerateObject()
+            var published = report.GetProperty("publishedFiles").EnumerateObject()
                 .ToDictionary(static file => file.Name, static file => file.Value.GetString(), StringComparer.Ordinal);
             Assert.That(published.Keys, Is.EquivalentTo(ContractDrop.PublishedFiles));
             foreach (string file in ContractDrop.PublishedFiles)
@@ -183,7 +183,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
         {
             KeyValuePair<string, byte[]>[] inputs = [.. drop.Inputs[id].OrderBy(
                 static input => input.Key, StringComparer.Ordinal)];
-            using JsonDocument receiptDocument = JsonDocument.Parse(
+            using var receiptDocument = JsonDocument.Parse(
                 File.ReadAllBytes(Path.Combine(drop.Results, id + ".json")));
             JsonElement receipt = receiptDocument.RootElement;
             Assert.That(receipt.GetProperty("target").GetString(), Is.EqualTo(id));

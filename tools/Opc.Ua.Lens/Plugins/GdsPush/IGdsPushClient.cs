@@ -8,41 +8,50 @@ using Opc.Ua;
 using Opc.Ua.Gds.Client;
 using Opc.Ua.Security.Certificates;
 
-namespace UaLens.Plugins.GdsPush;
-
-/// <summary>
-/// Server trust-list operations used by the push tool's mutation and refresh flows.
-/// </summary>
-internal interface IGdsPushClient
+namespace UaLens.Plugins.GdsPush
 {
-    ValueTask<TrustListDataType> ReadTrustListAsync(TrustListMasks masks, CancellationToken cancellationToken);
-
-    ValueTask<CertificateCollection> GetRejectedListAsync(CancellationToken cancellationToken);
-
-    ValueTask AddCertificateAsync(Certificate certificate, bool trusted, CancellationToken cancellationToken);
-
-    ValueTask RemoveCertificateAsync(string thumbprint, bool trusted, CancellationToken cancellationToken);
-}
-
-internal sealed class GdsPushClientAdapter : IGdsPushClient
-{
-    public GdsPushClientAdapter(IServerPushConfigurationClient client)
+    /// <summary>
+    /// Server trust-list operations used by the push tool's mutation and refresh flows.
+    /// </summary>
+    internal interface IGdsPushClient
     {
-        m_client = client ?? throw new ArgumentNullException(nameof(client));
+        ValueTask<TrustListDataType> ReadTrustListAsync(TrustListMasks masks, CancellationToken cancellationToken);
+
+        ValueTask<CertificateCollection> GetRejectedListAsync(CancellationToken cancellationToken);
+
+        ValueTask AddCertificateAsync(Certificate certificate, bool trusted, CancellationToken cancellationToken);
+
+        ValueTask RemoveCertificateAsync(string thumbprint, bool trusted, CancellationToken cancellationToken);
     }
 
-    public ValueTask<TrustListDataType> ReadTrustListAsync(
-        TrustListMasks masks, CancellationToken cancellationToken)
-        => m_client.ReadTrustListAsync(masks, 0, cancellationToken);
+    internal sealed class GdsPushClientAdapter : IGdsPushClient
+    {
+        public GdsPushClientAdapter(IServerPushConfigurationClient client)
+        {
+            m_client = client ?? throw new ArgumentNullException(nameof(client));
+        }
 
-    public ValueTask<CertificateCollection> GetRejectedListAsync(CancellationToken cancellationToken)
-        => m_client.GetRejectedListAsync(cancellationToken);
+        public ValueTask<TrustListDataType> ReadTrustListAsync(
+            TrustListMasks masks, CancellationToken cancellationToken)
+        {
+            return m_client.ReadTrustListAsync(masks, 0, cancellationToken);
+        }
 
-    public ValueTask AddCertificateAsync(Certificate certificate, bool trusted, CancellationToken cancellationToken)
-        => m_client.AddCertificateAsync(certificate, trusted, cancellationToken);
+        public ValueTask<CertificateCollection> GetRejectedListAsync(CancellationToken cancellationToken)
+        {
+            return m_client.GetRejectedListAsync(cancellationToken);
+        }
 
-    public ValueTask RemoveCertificateAsync(string thumbprint, bool trusted, CancellationToken cancellationToken)
-        => m_client.RemoveCertificateAsync(thumbprint, trusted, cancellationToken);
+        public ValueTask AddCertificateAsync(Certificate certificate, bool trusted, CancellationToken cancellationToken)
+        {
+            return m_client.AddCertificateAsync(certificate, trusted, cancellationToken);
+        }
 
-    private readonly IServerPushConfigurationClient m_client;
+        public ValueTask RemoveCertificateAsync(string thumbprint, bool trusted, CancellationToken cancellationToken)
+        {
+            return m_client.RemoveCertificateAsync(thumbprint, trusted, cancellationToken);
+        }
+
+        private readonly IServerPushConfigurationClient m_client;
+    }
 }

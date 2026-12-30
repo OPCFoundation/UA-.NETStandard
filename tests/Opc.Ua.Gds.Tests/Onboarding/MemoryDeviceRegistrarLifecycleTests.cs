@@ -25,7 +25,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
             var applicationId = new NodeId("dca", 2);
-            ByteString replacement = ByteString.From(new byte[] { 4, 5, 6 });
+            var replacement = ByteString.From(new byte[] { 4, 5, 6 });
             await lifecycle.RecordCandidateAsync(Device, applicationId, Certificate, false).ConfigureAwait(false);
             await lifecycle.RestrictToDcaApplicationAsync(Device).ConfigureAwait(false);
             await lifecycle.RestrictToDcaApplicationAsync(Device).ConfigureAwait(false);
@@ -131,7 +131,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await lifecycle.RegisterDeviceAsync(Device, dcaId, Certificate).ConfigureAwait(false);
             await lifecycle.UpdateSoftwareStatusAsync(Device, true, "installed").ConfigureAwait(false);
             await lifecycle.AssociateApplicationAsync(Device, appId, "urn:protocol:test").ConfigureAwait(false);
-            ByteString replacement = ByteString.From(new byte[] { 4, 5, 6 });
+            var replacement = ByteString.From(new byte[] { 4, 5, 6 });
             await lifecycle.RegisterDeviceAsync(Device, dcaId, replacement).ConfigureAwait(false);
             DeviceRegistrarDevice? state = await lifecycle.FindDeviceAsync(Device).ConfigureAwait(false);
             Assert.That(state, Is.Not.Null);
@@ -257,9 +257,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
             var dcaId = new NodeId("dca", 2);
             var otherId = new NodeId("other", 2);
-            ByteString otherIdentity = ByteString.From(new byte[] { 9, 9, 9 });
+            var otherIdentity = ByteString.From(new byte[] { 9, 9, 9 });
             byte[] pendingBytes = { 7, 7, 7 };
-            ByteString pending = ByteString.From(pendingBytes.AsSpan());
+            var pending = ByteString.From(pendingBytes.AsSpan());
             await lifecycle.RecordCandidateAsync(Device, dcaId, Certificate, false).ConfigureAwait(false);
             await lifecycle.RecordCandidateAsync("urn:device:other", otherId, otherIdentity, false)
                 .ConfigureAwait(false);
@@ -306,9 +306,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             var lifecycle = new MemoryDeviceRegistrarLifecycle();
             var sharedId = new NodeId("shared", 2);
-            var ownerDca = managedOwner ? new NodeId("owner-dca", 2) : sharedId;
+            NodeId ownerDca = managedOwner ? new NodeId("owner-dca", 2) : sharedId;
             const string other = "urn:device:other";
-            ByteString otherCertificate = ByteString.From(new byte[] { 9, 8, 7 });
+            var otherCertificate = ByteString.From(new byte[] { 9, 8, 7 });
             await lifecycle.RegisterDeviceAsync(Device, ownerDca, Certificate).ConfigureAwait(false);
             if (managedOwner)
             {

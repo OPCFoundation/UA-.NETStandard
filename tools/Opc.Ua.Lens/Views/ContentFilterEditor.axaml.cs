@@ -311,7 +311,7 @@ internal sealed partial class ContentFilterEditor : UserControl
 
     private async Task<FilterOperand?> OpenOperandDialogAsync(FilterOperand? initial)
     {
-        Window? owner = TopLevel.GetTopLevel(this) as Window;
+        var owner = TopLevel.GetTopLevel(this) as Window;
         if (owner is null)
         {
             m_editorStatus.Text = "Cannot open operand editor outside a window context.";

@@ -134,6 +134,9 @@ namespace Opc.Ua.Scales.Server
         /// <param name="configure">Shapes the scale.</param>
         /// <param name="parent">The parent, or null for the <c>DeviceSet</c>.</param>
         /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleHandle> CreateScaleAsync(
             QualifiedName browseName,
             ScaleKind kind,
@@ -180,6 +183,9 @@ namespace Opc.Ua.Scales.Server
         /// </param>
         /// <param name="cancellationToken">Cancels the operation.</param>
         /// <returns>The runtime of the published system.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask<ScaleSystemHandle> CreateScaleSystemAsync(
             QualifiedName browseName,
             Action<IScaleSystemBuilder> configure,
@@ -614,8 +620,9 @@ namespace Opc.Ua.Scales.Server
                     throw;
                 }
 
-                bool inMachinesFolder = m_options.OrganizeIntoMachinesFolder && Manager.TryOrganizeUnder(
-                    ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), node);
+                bool inMachinesFolder = m_options.OrganizeIntoMachinesFolder &&
+                    Manager.TryOrganizeUnder(
+                        ExpandedNodeId.ToNodeId(Machinery.ObjectIds.Machines, SystemContext.NamespaceUris), node);
                 if (m_options.OrganizeIntoMachinesFolder && !inMachinesFolder)
                 {
                     m_scalesLogger.MachinesFolderUnavailable(node.BrowseName.Name);
@@ -716,13 +723,14 @@ namespace Opc.Ua.Scales.Server
             {
                 throw new ArgumentException("A browse name is required.", nameof(browseName));
             }
-            NodeState effective = parent ?? Manager.FindPredefinedNode(NodeId.Create(
-                Di.Objects.DeviceSet,
-                DiNodeManager.DiNamespaceUri,
-                SystemContext.NamespaceUris))
-                ?? throw ServiceResultException.Create(
-                    StatusCodes.BadConfigurationError,
-                    "The Device Integration DeviceSet is not available.");
+            NodeState effective = parent ??
+                Manager.FindPredefinedNode(NodeId.Create(
+                    Di.Objects.DeviceSet,
+                    DiNodeManager.DiNamespaceUri,
+                    SystemContext.NamespaceUris))
+                    ?? throw ServiceResultException.Create(
+                        StatusCodes.BadConfigurationError,
+                        "The Device Integration DeviceSet is not available.");
 
             // Fails early, before the node is built; PublishAsync checks again.
             ThrowIfDuplicate(effective, browseName);

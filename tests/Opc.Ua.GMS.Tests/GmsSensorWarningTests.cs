@@ -55,7 +55,8 @@ namespace Opc.Ua.GMS.Tests
             GmsBuilder builder = GmsSystemTests.Builder(context, "EnvironmentalWarnings", provider)
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.AdditionalSensors | GmsFeatures.SensorWarnings |
+                    Features = GmsFeatures.AdditionalSensors |
+                        GmsFeatures.SensorWarnings |
                         (includeProbe ? GmsFeatures.Sensors : GmsFeatures.None)
                 })
                 .WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()));
@@ -80,7 +81,7 @@ namespace Opc.Ua.GMS.Tests
             SensorWarningAlarmTypeRecord[] events = retained.Events.ToArray()!
                 .Select(item => item.Event).OfType<SensorWarningAlarmTypeRecord>().ToArray();
             Assert.That(events, Has.Length.EqualTo(1));
-            NodeId eventType = NodeId.Create(1010u, GmsModel.NamespaceUri, session.NamespaceUris);
+            var eventType = NodeId.Create(1010u, GmsModel.NamespaceUri, session.NamespaceUris);
             Assert.Multiple(() =>
             {
                 Assert.That(events[0].EventType, Is.EqualTo(eventType));

@@ -133,6 +133,7 @@ namespace Opc.Ua.SourceGeneration
         }
 
         private static readonly string[] sFactoryNames = ["CreateDeviceType", "CreateInstanceOfDeviceType"];
+
         private const string sDirectChildModel = """
             <?xml version="1.0" encoding="utf-8" ?>
             <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"

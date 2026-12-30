@@ -97,7 +97,9 @@ namespace Opc.Ua.Types.Tests.Schema
                     "</xs:schema>");
                 string target =
                     "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" targetNamespace=\"urn:inc\">" +
-                    "<xs:include schemaLocation=\"" + new Uri(includePath).AbsoluteUri + "\" />" +
+                    "<xs:include schemaLocation=\"" +
+                    new Uri(includePath).AbsoluteUri +
+                    "\" />" +
                     "<xs:element name=\"Own\" type=\"xs:int\" />" +
                     "</xs:schema>";
                 var validator = new XmlSchemaValidator(new Dictionary<string, byte[]>());
@@ -241,6 +243,7 @@ namespace Opc.Ua.Types.Tests.Schema
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
+
             public override long Position
             {
                 get => throw new NotSupportedException();

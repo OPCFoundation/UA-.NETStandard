@@ -379,5 +379,4 @@ namespace Quickstarts
             AggregateException exception,
             bool observed);
     }
-
 }

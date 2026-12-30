@@ -93,8 +93,11 @@ namespace Opc.Ua.GMS.Tests
             await using GmsHandle handle = await GmsSystemTests.Builder(context, "Validation" + mistake, provider)
                 .WithOptions(new GmsSystemOptions
                 {
-                    Features = GmsFeatures.Sensors | GmsFeatures.Identification | GmsFeatures.Loading |
-                        GmsFeatures.ToolMonitoring | GmsFeatures.Calibration,
+                    Features = GmsFeatures.Sensors |
+                        GmsFeatures.Identification |
+                        GmsFeatures.Loading |
+                        GmsFeatures.ToolMonitoring |
+                        GmsFeatures.Calibration,
                     MaximumTextLength = 128
                 }).WithResults(new InMemoryGmsResultStore(ModelTestContext.CreateMessageContext()))
                 .BuildAsync().ConfigureAwait(false);

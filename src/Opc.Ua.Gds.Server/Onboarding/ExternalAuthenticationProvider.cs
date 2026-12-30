@@ -84,7 +84,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
             }
-            using Certificate certificate = Certificate.FromRawData(channelCertificate.ToArray());
+            using var certificate = Certificate.FromRawData(channelCertificate.ToArray());
             if (!certificate.RawData.AsSpan().SequenceEqual(channelCertificate.Span) ||
                 X509Utils.IsCertificateAuthority(certificate))
             {
@@ -181,7 +181,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             DeviceRegistrarExternalAuthenticationResult result,
             ArrayOf<string> certificateUris)
         {
-            if (result == null || result.Decision?.Application == null ||
+            if (result == null ||
+                result.Decision?.Application == null ||
                 string.IsNullOrEmpty(result.ProductInstanceUri) ||
                 !certificateUris.Contains(result.ProductInstanceUri) ||
                 !certificateUris.Contains(result.Decision.Application.ApplicationUri ?? string.Empty) ||

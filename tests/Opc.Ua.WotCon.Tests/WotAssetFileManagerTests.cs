@@ -642,7 +642,8 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.Close!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.Close, _objectId, fileHandle))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             public ServiceResult Read(uint fileHandle, int length, ref ByteString data)
@@ -657,7 +658,8 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.Write!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.Write, _objectId, fileHandle, data))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             public ServiceResult GetPosition(uint fileHandle, ref ulong position)
@@ -672,13 +674,15 @@ namespace Opc.Ua.WotCon.Tests
             {
                 return Completed(File.SetPosition!.OnCall!.Invoke(
                     new NodeCallbackContext(Context), File.SetPosition, _objectId, fileHandle, position))
-                    .ServiceResult ?? ServiceResult.Good;
+                    .ServiceResult ??
+                    ServiceResult.Good;
             }
 
             /// <summary>
             /// Returns the result of a file method handler that completes synchronously,
             /// as the Thing Description file handlers do.
             /// </summary>
+            /// <typeparam name="T">The file handler's result type.</typeparam>
             private static T Completed<T>(ValueTask<T> pending)
             {
                 Assert.That(pending.IsCompleted, Is.True, "The file method handler completes synchronously.");

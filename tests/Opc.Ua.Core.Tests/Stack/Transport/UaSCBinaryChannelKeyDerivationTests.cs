@@ -37,8 +37,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
 
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using KeyProbe client = KeyProbe.Create(policyUri, mode, telemetry);
-            using KeyProbe server = KeyProbe.Create(policyUri, mode, telemetry);
+            using var client = KeyProbe.Create(policyUri, mode, telemetry);
+            using var server = KeyProbe.Create(policyUri, mode, telemetry);
             (ChannelToken clientToken, ChannelToken serverToken) = KeyProbe.Agree(client, server);
             bool signOnly = mode == MessageSecurityMode.Sign && !policy.NoSymmetricEncryptionPadding;
             int length = signOnly ? policy.DerivedSignatureKeyLength : policy.ClientKeyDataLength;

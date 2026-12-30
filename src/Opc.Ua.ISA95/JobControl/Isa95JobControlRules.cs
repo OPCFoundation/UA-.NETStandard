@@ -57,9 +57,10 @@ namespace Opc.Ua.ISA95.JobControl
             bool v1 = version == Isa95JobControlVersion.V1;
             if (version is not (Isa95JobControlVersion.V1 or Isa95JobControlVersion.V2) ||
                 operation is < Isa95JobOperation.Store or > Isa95JobOperation.MarkNotReady ||
-                (v1 && operation is not (Isa95JobOperation.Store or Isa95JobOperation.StoreAndStart or
-                    Isa95JobOperation.Start or Isa95JobOperation.Update or Isa95JobOperation.Stop or
-                    Isa95JobOperation.StopAndRemove or Isa95JobOperation.Cancel or Isa95JobOperation.Clear)) ||
+                (v1 &&
+                    operation is not (Isa95JobOperation.Store or Isa95JobOperation.StoreAndStart or
+                        Isa95JobOperation.Start or Isa95JobOperation.Update or Isa95JobOperation.Stop or
+                        Isa95JobOperation.StopAndRemove or Isa95JobOperation.Cancel or Isa95JobOperation.Clear)) ||
                 (!v1 && operation == Isa95JobOperation.StopAndRemove))
             {
                 return Reject(current, v1
@@ -89,7 +90,8 @@ namespace Opc.Ua.ISA95.JobControl
             }
             (uint parent, _) = Isa95V2StateMachine.TopLevel(state);
             bool beforeStart = (parent is Isa95V2StateMachine.NotAllowedToStartNumber
-                or Isa95V2StateMachine.AllowedToStartNumber) && state != Isa95JobCanonicalState.Loaded;
+                or Isa95V2StateMachine.AllowedToStartNumber) &&
+                state != Isa95JobCanonicalState.Loaded;
             bool active = parent is Isa95V2StateMachine.RunningNumber or Isa95V2StateMachine.InterruptedNumber;
             uint preparation = Isa95V2StateMachine.PreparationNumber(state);
             switch (operation)

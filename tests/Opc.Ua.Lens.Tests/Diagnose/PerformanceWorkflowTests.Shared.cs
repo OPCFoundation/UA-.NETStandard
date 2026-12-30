@@ -16,8 +16,9 @@ using UaLens.Tests.Desktop;
 using UaLens.Tests.Observe;
 using UaLens.ViewModels;
 
-namespace UaLens.Tests.Diagnose;
-
-public sealed partial class PerformanceWorkflowTests
+namespace UaLens.Tests.Diagnose
 {
+    public sealed partial class PerformanceWorkflowTests
+    {
+    }
 }

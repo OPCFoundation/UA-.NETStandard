@@ -87,7 +87,8 @@ namespace Opc.Ua.Server.Alarms
             {
                 return;
             }
-            if ((state == LimitAlarmStates.Inactive) != (m_state == LimitAlarmStates.Inactive))
+            bool inactive = state == LimitAlarmStates.Inactive;
+            if (inactive != (m_state == LimitAlarmStates.Inactive))
             {
                 // The delay that runs was for the change to the state the alarm has now.
                 m_delayStart = null;

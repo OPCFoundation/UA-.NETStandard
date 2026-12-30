@@ -205,7 +205,7 @@ public sealed class GdsWorkflowTests
         var client = new Mock<IGdsManagementClient>(MockBehavior.Strict);
         string endpoint = GdsEndpoint;
         client.SetupGet(value => value.EndpointUrl).Returns(() => endpoint);
-        GdsIssuanceTarget target = GdsIssuanceTarget.Create(
+        var target = GdsIssuanceTarget.Create(
             Application(), Registration(), GdsEndpoint, Opc.Ua.ObjectTypeIds.HttpsCertificateType, true);
         client.Setup(value => value.GetCertificateGroupsAsync(new NodeId(1), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ArrayOf<NodeId>.Empty);
@@ -231,7 +231,7 @@ public sealed class GdsWorkflowTests
                 RegistrationType = GdsRegistrationType.ServerPush,
                 PushEndpoint = new EndpointDescription("opc.tcp://application.example:4840/push")
             }));
-        GdsIssuanceTarget target = GdsIssuanceTarget.Create(
+        var target = GdsIssuanceTarget.Create(
             Application(), imported, GdsEndpoint, Opc.Ua.ObjectTypeIds.HttpsCertificateType, true);
         imported.PushEndpoint!.EndpointUrl = "opc.tcp://another.example:4840/push";
         target.DeliveryContext.PushEndpoint!.EndpointUrl = "opc.tcp://third.example:4840/push";
@@ -423,29 +423,33 @@ public sealed class GdsWorkflowTests
     }
 
     private static RegisteredApplicationContext Registration(int id = 1)
-        => new(new NodeId((uint)id), $"urn:application:{id}", $"Application {id}", "urn:product",
-            GdsRegistrationType.ClientPull, [], [],
-            Domains: $"application{id}.example, localhost",
-            CertificateSubjectName: $"CN=Application {id}",
-            CertificatePublicKeyPath: $"application{id}.cer",
-            CertificatePrivateKeyPath: $"application{id}.pfx",
-            HttpsCertificatePublicKeyPath: $"https{id}.cer",
-            HttpsCertificatePrivateKeyPath: $"https{id}.pfx")
+    {
+        return new(new NodeId((uint)id), $"urn:application:{id}", $"Application {id}", "urn:product",
+                GdsRegistrationType.ClientPull, [], [],
+                Domains: $"application{id}.example, localhost",
+                CertificateSubjectName: $"CN=Application {id}",
+                CertificatePublicKeyPath: $"application{id}.cer",
+                CertificatePrivateKeyPath: $"application{id}.pfx",
+                HttpsCertificatePublicKeyPath: $"https{id}.cer",
+                HttpsCertificatePrivateKeyPath: $"https{id}.pfx")
         {
             GdsEndpointUrl = GdsEndpoint
         };
+    }
 
     private static RegisteredApp Application(int id = 1)
-        => RegisteredApp.FromRecord(new ApplicationRecordDataType
+    {
+        return RegisteredApp.FromRecord(new ApplicationRecordDataType
         {
             ApplicationId = new NodeId((uint)id),
             ApplicationUri = $"urn:application:{id}",
             ApplicationNames = [new LocalizedText($"Application {id}")]
         }, GdsEndpoint);
+    }
 
     private static X509Certificate2 CreateCertificate()
     {
-        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest("CN=Application", key, HashAlgorithmName.SHA256);
         return request.CreateSelfSigned(
             new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero),

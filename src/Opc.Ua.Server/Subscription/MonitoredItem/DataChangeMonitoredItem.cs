@@ -846,7 +846,7 @@ namespace Opc.Ua.Server
                     Generation,
                     out emission);
             }
-            using var emissionLease = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;
@@ -1409,9 +1409,11 @@ namespace Opc.Ua.Server
         private DataValue m_lastValue;
         private bool m_lastValueOptional;
         private ServiceResult? m_lastError;
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by DisposeQueueHandlers, which the base Dispose calls once disposal is final.")]
         private DataChangeQueueHandler? m_dataChangeQueueHandler;
+
         private readonly IDataChangeMonitoredItemQueue? m_restoredDataChangeQueue;
         private bool m_semanticsChanged;
         private bool m_structureChanged;

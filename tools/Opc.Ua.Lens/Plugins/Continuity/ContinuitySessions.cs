@@ -116,7 +116,10 @@ internal sealed class ManagedContinuitySessionLease : IContinuitySessionLease
         }
     }
 
-    public ValueTask DisposeAsync() => m_owner.DisposeAsync();
+    public ValueTask DisposeAsync()
+    {
+        return m_owner.DisposeAsync();
+    }
 
     private readonly IConnectionSession m_owner;
     private readonly ManagedSession m_session;

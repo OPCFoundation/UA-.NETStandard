@@ -332,10 +332,13 @@ public sealed partial class ChannelV2EngineAdapterTests
         context.Subscription.Verify(subscription => subscription.DisposeAsync(), Times.Once);
         context.Session.Verify(session => session.Dispose(), Times.Never);
     }
+
     private static readonly uint[] s_twoPartitions = [500, 501];
     private static readonly uint[] s_sequences = [71, 71, 71, 72, 72, 73];
+
     private static readonly string[] s_eventFields
         = ["EventId", "EventType", "SourceName", "Time", "Message", "Severity"];
+
     private static readonly NotificationKind[] s_kinds =
     [
         NotificationKind.DataChange, NotificationKind.DataChange, NotificationKind.DataChange,

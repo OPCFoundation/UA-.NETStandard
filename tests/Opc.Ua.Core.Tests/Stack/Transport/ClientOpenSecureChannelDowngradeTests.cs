@@ -275,7 +275,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 m_clientChain.Dispose();
             }
 
-
             private readonly ITelemetryContext m_telemetry;
             private readonly MessageSecurityMode m_securityMode;
             private readonly string m_securityPolicyUri;

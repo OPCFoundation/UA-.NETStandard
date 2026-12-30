@@ -21,7 +21,7 @@ internal sealed class CellProviderTestSession
     public CellProviderTestSession(string modelUri, int maxTargets = 128, int maxFields = 256)
     {
         ITelemetryContext telemetry = DefaultTelemetry.Create(static _ => { });
-        ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+        var messageContext = ServiceMessageContext.Create(telemetry);
         NamespaceUris = messageContext.NamespaceUris;
         NamespaceIndex = (ushort)NamespaceUris.GetIndexOrAppend(modelUri);
         NamespaceUris.GetIndexOrAppend(Opc.Ua.Di.Namespaces.OpcUaDi);
@@ -207,6 +207,7 @@ internal sealed class CellProviderTestSession
 /// <summary>
 /// A deterministic enumerator that exposes whether the provider actually stops and disposes on failure.
 /// </summary>
+/// <typeparam name="T">The enumerated item type.</typeparam>
 internal sealed class CellProviderTestEntries<T> : IAsyncEnumerable<T>, IAsyncEnumerator<T>
 {
     public CellProviderTestEntries(ArrayOf<T> values)

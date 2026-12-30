@@ -50,6 +50,9 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Stages an inventory without holding an admission gate during any callback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask<PreparedUpdate> PrepareAsync(
             MachineToolSnapshot snapshot, bool initialize,
             Func<Batch, CancellationToken, ValueTask> stage, CancellationToken cancellationToken)
@@ -92,7 +95,9 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     await stage(batch, operationToken).ConfigureAwait(false);
                     operationToken.ThrowIfCancellationRequested();
-                    if (!batch.Initializing && batch.ReportChanges && batch.Root != null &&
+                    if (!batch.Initializing &&
+                        batch.ReportChanges &&
+                        batch.Root != null &&
                         (batch.Additions.Count != 0 || batch.Removals.Count != 0 || batch.OrderChanged))
                     {
                         PropertyState<string> version = batch.Root.GetNodeVersionProperty() ??
@@ -151,8 +156,12 @@ namespace Opc.Ua.MachineTool.Server
                 Context.Manager.FindPredefinedNode(node.NodeId) != null ||
                 batch.Additions.Exists(addition => addition.Node.NodeId == node.NodeId);
             BaseInstanceState? named = parent.FindChild(Context.Context, name);
-            if (knownNode || knownResource || node.NodeId.IsNull || !ReferenceEquals(node.Parent, parent) ||
-                node.BrowseName != name || expectedType.IsNull ||
+            if (knownNode ||
+                knownResource ||
+                node.NodeId.IsNull ||
+                !ReferenceEquals(node.Parent, parent) ||
+                node.BrowseName != name ||
+                expectedType.IsNull ||
                 (named != null && !ReferenceEquals(named, node)) ||
                 !Context.Context.TypeTable.IsTypeOf(node.TypeDefinitionId, expectedType) ||
                 Context.Manager.FindPredefinedNode(node.TypeDefinitionId) is not BaseObjectTypeState type ||
@@ -381,7 +390,9 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private void ValidateTree(NodeState node, HashSet<NodeState> nodes, HashSet<NodeId> ids)
         {
-            if (!nodes.Add(node) || node.NodeId.IsNull || !ids.Add(node.NodeId) ||
+            if (!nodes.Add(node) ||
+                node.NodeId.IsNull ||
+                !ids.Add(node.NodeId) ||
                 Context.Manager.FindPredefinedNode(node.NodeId) != null)
             {
                 throw Invalid("The inventory factory returned a duplicate or already registered descendant.");
@@ -452,7 +463,9 @@ namespace Opc.Ua.MachineTool.Server
                     await ReleaseNodeAsync(batch.Removals[batch.RemovalsCompleted]).ConfigureAwait(false);
                     batch.RemovalsCompleted++;
                 }
-                if (!batch.Initializing && batch.ReportChanges && batch.Root != null &&
+                if (!batch.Initializing &&
+                    batch.ReportChanges &&
+                    batch.Root != null &&
                     (batch.Additions.Count != 0 || batch.Removals.Count != 0 || batch.OrderChanged))
                 {
                     await PublishModelChangeAsync(batch).ConfigureAwait(false);
@@ -518,12 +531,15 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Gets the actual type of an object or variable included in a topology change.
         /// </summary>
-        private static NodeId TypeOf(BaseInstanceState node) => node switch
+        private static NodeId TypeOf(BaseInstanceState node)
         {
-            BaseObjectState value => value.TypeDefinitionId,
-            BaseVariableState value => value.TypeDefinitionId,
-            _ => NodeId.Null
-        };
+            return node switch
+            {
+                BaseObjectState value => value.TypeDefinitionId,
+                BaseVariableState value => value.TypeDefinitionId,
+                _ => NodeId.Null
+            };
+        }
 
         /// <summary>
         /// Releases a subtree and each transferred resource, including nested multitool members.
@@ -681,7 +697,10 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Creates a consistent invalid-observation error.
         /// </summary>
-        internal static ServiceResultException Invalid(string message) => new(StatusCodes.BadInvalidState, message);
+        internal static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadInvalidState, message);
+        }
 
         /// <summary>
         /// Owns one admission and the reversible batch supplied to the containing runtime.
@@ -709,7 +728,10 @@ namespace Opc.Ua.MachineTool.Server
             /// <summary>
             /// Checks cancellation before the containing runtime crosses its coherent commit boundary.
             /// </summary>
-            internal void ValidateCommit() => m_cancellationToken.ThrowIfCancellationRequested();
+            internal void ValidateCommit()
+            {
+                m_cancellationToken.ThrowIfCancellationRequested();
+            }
 
             /// <summary>
             /// Commits without awaiting or introducing a second cancellation boundary between sibling modules.

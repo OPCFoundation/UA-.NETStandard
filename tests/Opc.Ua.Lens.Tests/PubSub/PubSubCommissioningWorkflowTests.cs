@@ -46,7 +46,9 @@ public sealed class PubSubCommissioningWorkflowTests
             Assert.That(preset.Configuration.ActionResponderEnabled, Is.False);
             Assert.That(PubSubConfigurationValidation.Inspect(preset.Configuration, requireEndpoint: false).IsEmpty,
                 Is.True, preset.Name);
-            if (preset.Configuration.IsBroker || preset.Configuration.SecurityMode == MessageSecurityMode.None ||
+
+            if (preset.Configuration.IsBroker ||
+                preset.Configuration.SecurityMode == MessageSecurityMode.None ||
                 preset.Configuration.Publication != PubSubPublication.Disabled)
             {
                 Assert.That(() => PubSubConfigurationValidation.RequireAuthorization(preset.Configuration, new()),
@@ -69,7 +71,10 @@ public sealed class PubSubCommissioningWorkflowTests
         var id = new Guid("0018e36c-5e5c-4e9f-8fd8-6a2aa635ff5e");
         var original = new PubSubFieldConfiguration
         {
-            Name = "Temperature", Type = BuiltInType.Double, FieldId = id, SourceNodeId = "i=2258"
+            Name = "Temperature",
+            Type = BuiltInType.Double,
+            FieldId = id,
+            SourceNodeId = "i=2258"
         };
         var draft = new PubSubFieldDraft(original);
         Assert.That(draft.ToConfiguration(), Is.EqualTo(original));
@@ -225,7 +230,6 @@ public sealed class PubSubCommissioningWorkflowTests
                     It.IsAny<PubSubObservationStore>(), It.IsAny<CancellationToken>()), Times.Never);
             }
         }
-
     }
 
     [Test]

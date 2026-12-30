@@ -17,6 +17,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds one per-server Program host with explicitly registered concrete types.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPrograms(
             this IOpcUaServerBuilder builder,
             ArrayOf<ProgramDefinition> definitions,
@@ -37,6 +40,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Resolves Program providers and definitions from dependency injection once per server start.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> is <see langword="null"/>;
+        /// <paramref name="definitions"/> is <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPrograms(
             this IOpcUaServerBuilder builder,
             Func<IServiceProvider, ArrayOf<ProgramDefinition>> definitions,

@@ -60,6 +60,9 @@ namespace Opc.Ua.Machinery.Server
         /// <param name="abstractTypeId">The abstract event type to derive from.</param>
         /// <param name="name">The browse name of the concrete subtype.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<NodeId> EnsureAsync(
             AsyncCustomNodeManager manager,
             ushort instanceNamespaceIndex,

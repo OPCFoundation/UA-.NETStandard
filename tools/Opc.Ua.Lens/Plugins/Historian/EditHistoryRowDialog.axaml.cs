@@ -79,8 +79,8 @@ internal sealed partial class EditHistoryRowDialog : Window
                 PerformUpdateType.Update
             },
             DefaultAction: PerformUpdateType.Replace,
-            Hint: "Edit the value + status for the selected history row. "
-                + "Action selects the HistoryUpdate variant per OPC UA Part 11 §6.8."))
+            Hint: "Edit the value + status for the selected history row. " +
+                "Action selects the HistoryUpdate variant per OPC UA Part 11 §6.8."))
     {
     }
 
@@ -99,15 +99,15 @@ internal sealed partial class EditHistoryRowDialog : Window
         }
         else if (m_options.Mode == EditHistoryRowMode.Insert)
         {
-            hint.Text = "Insert a new history row at the chosen timestamp. "
-                + "Action selects the HistoryUpdate variant per OPC UA Part 11 §6.8.";
+            hint.Text = "Insert a new history row at the chosen timestamp. " +
+                "Action selects the HistoryUpdate variant per OPC UA Part 11 §6.8.";
         }
 
         this.RequiredControl<TextBlock>("NodeIdLabel").Text =
             m_options.NodeId.ToString() ?? "(null)";
 
-        var tsLabel = this.RequiredControl<TextBlock>("TimestampLabel");
-        var tsPicker = this.RequiredControl<UtcDateTimePicker>("TimestampPicker");
+        TextBlock tsLabel = this.RequiredControl<TextBlock>("TimestampLabel");
+        UtcDateTimePicker tsPicker = this.RequiredControl<UtcDateTimePicker>("TimestampPicker");
         if (m_options.Mode == EditHistoryRowMode.Insert)
         {
             tsPicker.IsVisible = true;
@@ -161,8 +161,8 @@ internal sealed partial class EditHistoryRowDialog : Window
             DateTime ts = m_options.Mode == EditHistoryRowMode.Insert
                 ? DateTime.SpecifyKind(tsPicker.Value, DateTimeKind.Utc)
                 : m_options.InitialTimestamp;
-            PerformUpdateType action = combo.SelectedIndex >= 0
-                && combo.SelectedIndex < allowed.Count
+            PerformUpdateType action = combo.SelectedIndex >= 0 &&
+                combo.SelectedIndex < allowed.Count
                     ? allowed[combo.SelectedIndex]
                     : defaultAction;
             Result = new EditHistoryRowResult

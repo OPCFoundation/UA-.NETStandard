@@ -285,7 +285,7 @@ public sealed class SubscriptionDocumentViewWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
-            Channel<NotificationEvent> input = Channel.CreateUnbounded<NotificationEvent>();
+            var input = Channel.CreateUnbounded<NotificationEvent>();
             var observed = new ObservingReader(input.Reader, 4);
             var recorder = new NotificationRecorder();
             using var view = new ScottPlotView();
@@ -370,8 +370,8 @@ public sealed class SubscriptionDocumentViewWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
-            Channel<NotificationEvent> first = Channel.CreateUnbounded<NotificationEvent>();
-            Channel<NotificationEvent> second = Channel.CreateUnbounded<NotificationEvent>();
+            var first = Channel.CreateUnbounded<NotificationEvent>();
+            var second = Channel.CreateUnbounded<NotificationEvent>();
             var firstReader = new ObservingReader(first.Reader, 1024);
             var secondReader = new ObservingReader(second.Reader, 2);
             var recorder = new NotificationRecorder();
@@ -382,7 +382,7 @@ public sealed class SubscriptionDocumentViewWorkflowTests
             second.Writer.TryWrite(ScottPlotPumpTests.Event(4, 2001, -4));
             second.Writer.TryWrite(ScottPlotPumpTests.Event(4, 2002, 9));
             using var view = new ScottPlotView();
-            var items = new[] { ScottPlotPumpTests.Item(4, "Temperature") };
+            MonitoredItemConfig[] items = new[] { ScottPlotPumpTests.Item(4, "Temperature") };
             view.Bind(firstReader, items, AnimationMode.Signal, recorder: recorder);
             DesktopInteraction.Owner.Content = view;
             try

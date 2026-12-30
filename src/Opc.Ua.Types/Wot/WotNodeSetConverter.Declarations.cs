@@ -104,7 +104,7 @@ namespace Opc.Ua.Wot
             {
                 if ((string.Equals(
                         GetElementString(link, "rel"), "tm:extends", StringComparison.Ordinal) ||
-                        IsReferenceTypeLink(document, link, WotVocabulary.HasSubtype, false)) &&
+                    IsReferenceTypeLink(document, link, WotVocabulary.HasSubtype, false)) &&
                     GetElementString(link, "href") is { Length: > 0 } href)
                 {
                     hrefs ??= [];
@@ -240,13 +240,14 @@ namespace Opc.Ua.Wot
             string local)
         {
             string? authored = GetElementString(affordance, "uav:id");
-            return authored ?? WotPortableIdentity.GenerateNodeId(
-                modelUri,
-                new ArrayOf<WotBrowsePathElement>(
-                [
-                    DocumentPathElement(document, document.RootElement, modelUri, rootLocal),
-                    DocumentPathElement(document, affordance, modelUri, local)
-                ]));
+            return authored ??
+                WotPortableIdentity.GenerateNodeId(
+                    modelUri,
+                    new ArrayOf<WotBrowsePathElement>(
+                    [
+                        DocumentPathElement(document, document.RootElement, modelUri, rootLocal),
+                        DocumentPathElement(document, affordance, modelUri, local)
+                    ]));
         }
 
         /// <summary>

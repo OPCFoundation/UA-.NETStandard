@@ -809,5 +809,4 @@ namespace Opc.Ua.Client
             this ILogger logger,
             [SensitiveText] string message);
     }
-
 }

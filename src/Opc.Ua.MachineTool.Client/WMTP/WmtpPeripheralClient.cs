@@ -87,14 +87,16 @@ namespace Opc.Ua.MachineTool.Client
                 await Proxy.GetMeasurementsAsync(m_owner.Telemetry, cancellationToken).ConfigureAwait(false) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError, "Measurements is mandatory.");
             var readings = new List<WmtpMeasurementReading>();
-            NodeId measurementType = NodeId.Create(Model.ObjectTypes.WMTPMeasurementType,
+            var measurementType = NodeId.Create(Model.ObjectTypes.WMTPMeasurementType,
                 Model.Namespaces.WMTP, m_owner.Session.NamespaceUris);
             await foreach (ReferenceDescription reference in m_owner.BrowseWmtpChildrenAsync(
                 folder.ObjectId, cancellationToken).ConfigureAwait(false))
             {
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_owner.Session.NamespaceUris);
-                NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, m_owner.Session.NamespaceUris);
-                if (type.IsNull || id.IsNull ||
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_owner.Session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(reference.NodeId, m_owner.Session.NamespaceUris);
+
+                if (type.IsNull ||
+                    id.IsNull ||
                     !await m_owner.Session.NodeCache.IsTypeOfAsync(type, measurementType, cancellationToken)
                         .ConfigureAwait(false))
                 {
@@ -155,11 +157,21 @@ namespace Opc.Ua.MachineTool.Client
                 cancellationToken).ConfigureAwait(false);
             return new WmtpPeripheralSnapshot
             {
-                NodeId = NodeId, Manufacturer = values[0], SerialNumber = values[1], CalibrationMode = values[2],
-                Battery = values[3], LicenseInformation = values[4], LicenseValidity = values[5],
-                NextServiceDate = values[6], LastService = values[7], LifeCycleStatus = values[8],
-                RemainingLifetime = values[9], RemainingCycles = values[10], NextService = values[11],
-                OperationHours = values[12], OperationSinceService = values[13]
+                NodeId = NodeId,
+                Manufacturer = values[0],
+                SerialNumber = values[1],
+                CalibrationMode = values[2],
+                Battery = values[3],
+                LicenseInformation = values[4],
+                LicenseValidity = values[5],
+                NextServiceDate = values[6],
+                LastService = values[7],
+                LifeCycleStatus = values[8],
+                RemainingLifetime = values[9],
+                RemainingCycles = values[10],
+                NextService = values[11],
+                OperationHours = values[12],
+                OperationSinceService = values[13]
             };
         }
 
@@ -178,6 +190,9 @@ namespace Opc.Ua.MachineTool.Client
         /// <summary>
         /// Sends UTC time with an explicit TimeZoneDataType, not a machine-local DateTime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="timeZone"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask SetDeviceTimeAsync(
             DateTimeUtc utcTime, TimeZoneDataType timeZone, CancellationToken cancellationToken = default)
         {
@@ -260,14 +275,27 @@ namespace Opc.Ua.MachineTool.Client
                     counters[0], counters[1]], cancellationToken).ConfigureAwait(false);
             return new WmtpMeasurementReading
             {
-                NodeId = id, ValueNodeId = nodes[0], BrowseName = browseName,
-                Sample = values[0], TypeOfMeasurement = values[1],
-                TypeOfSample = values[2], TriggerSettings = values[3], DeltaCondition = values[4],
-                Timestamp = values[5], Index = values[6], MeasurementPeriod = values[7],
-                InternalUpdateInterval = values[8], RelativeUncertainty = values[9], AbsoluteUncertainty = values[10],
-                Status = values[11], EngineeringUnits = values[12], EURange = values[13],
-                InstrumentRange = values[14], ValuePrecision = values[15],
-                OperationAboveHigh = values[16], OperationAboveHighHigh = values[17]
+                NodeId = id,
+                ValueNodeId = nodes[0],
+                BrowseName = browseName,
+                Sample = values[0],
+                TypeOfMeasurement = values[1],
+                TypeOfSample = values[2],
+                TriggerSettings = values[3],
+                DeltaCondition = values[4],
+                Timestamp = values[5],
+                Index = values[6],
+                MeasurementPeriod = values[7],
+                InternalUpdateInterval = values[8],
+                RelativeUncertainty = values[9],
+                AbsoluteUncertainty = values[10],
+                Status = values[11],
+                EngineeringUnits = values[12],
+                EURange = values[13],
+                InstrumentRange = values[14],
+                ValuePrecision = values[15],
+                OperationAboveHigh = values[16],
+                OperationAboveHighHigh = values[17]
             };
         }
 
@@ -302,7 +330,7 @@ namespace Opc.Ua.MachineTool.Client
             var values = new DataValue[nodes.Count];
             if (requests.Count != 0)
             {
-                ArrayOf<ReadValueId> request = requests.ToArrayOf();
+                var request = requests.ToArrayOf();
                 ReadResponse response = await m_owner.Session.ReadAsync(
                     null, 0, TimestampsToReturn.Both, request, cancellationToken).ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, request);

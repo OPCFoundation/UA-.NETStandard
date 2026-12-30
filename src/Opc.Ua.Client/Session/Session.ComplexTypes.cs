@@ -38,7 +38,9 @@ namespace Opc.Ua.Client
         /// Includes the outer managed client's backoff before the physical session starts reactivation.
         /// </summary>
         internal bool NotificationRecoveryInProgress =>
-            m_complexTypeOwner?.Reconnecting == true || Reconnecting || ChannelRecoveryInProgress ||
+            m_complexTypeOwner?.Reconnecting == true ||
+            Reconnecting ||
+            ChannelRecoveryInProgress ||
             ManagedChannel?.State is ChannelState.TransportReconnecting
                 or ChannelState.TransportConnectedSessionReactivating;
 
@@ -240,7 +242,8 @@ namespace Opc.Ua.Client
         {
             lock (m_requestContextIdentity)
             {
-                if (m_disposeAsyncCalled || !coordinator.IsCurrent ||
+                if (m_disposeAsyncCalled ||
+                    !coordinator.IsCurrent ||
                     !ReferenceEquals(m_borrowedTypes ?? m_complexTypes?.Origin, coordinator.Origin))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
@@ -265,7 +268,8 @@ namespace Opc.Ua.Client
             }
             lock (m_requestContextIdentity)
             {
-                if (m_complexTypes == null || !ReferenceEquals(m_complexTypes.Origin, origin) ||
+                if (m_complexTypes == null ||
+                    !ReferenceEquals(m_complexTypes.Origin, origin) ||
                     !m_complexTypes.IsCurrent)
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
@@ -289,8 +293,9 @@ namespace Opc.Ua.Client
             lock (m_requestContextIdentity)
             {
                 if (m_complexTypes is { IsCurrent: true } owner &&
-                    (registrationOwner == null || (ReferenceEquals(registrationOwner, owner) &&
-                    !owner.RegistrationsCurrent)))
+                    (registrationOwner == null ||
+                        (ReferenceEquals(registrationOwner, owner) &&
+                            !owner.RegistrationsCurrent)))
                 {
                     TrackRetirement(owner.ResetMetadataAsync());
                 }

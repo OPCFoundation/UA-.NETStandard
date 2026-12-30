@@ -185,5 +185,4 @@ namespace Opc.Ua.Server
         /// </summary>
         public IEventMonitoredItem[] MonitoredItems { get; set; } = [];
     }
-
 }

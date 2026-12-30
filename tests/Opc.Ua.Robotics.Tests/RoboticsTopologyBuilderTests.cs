@@ -1450,7 +1450,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             var firstReadStarted = new TaskCompletionSource<bool>();
             var releaseFirstRead = new TaskCompletionSource<bool>();
             DateTimeUtc firstTimestamp = DateTimeUtc.Now;
-            DateTimeUtc secondTimestamp =
+            var secondTimestamp =
                 (DateTimeUtc)firstTimestamp.ToDateTime().AddSeconds(1);
             int readCount = 0;
             IMotionDeviceBuilder motionDevice = null!;
@@ -1578,7 +1578,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         [Test]
         public async Task SpeedOverrideReadBindingValidatesGoodValues()
         {
-            DataValue callbackValue = new DataValue(50.0);
+            var callbackValue = new DataValue(50.0);
             IMotionDeviceBuilder motionDevice = null!;
 
             await m_fixture.CreateBuildContext()
@@ -1650,7 +1650,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         [Test]
         public async Task SpeedOverrideReadBindingValidatesUncertainValues()
         {
-            DataValue callbackValue = new DataValue(50.0);
+            var callbackValue = new DataValue(50.0);
             IMotionDeviceBuilder motionDevice = null!;
 
             await m_fixture.CreateBuildContext()
@@ -2088,7 +2088,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             uint referenceTypeIdentifier,
             NodeState target)
         {
-            NodeId referenceTypeId = NodeId.Create(
+            var referenceTypeId = NodeId.Create(
                 referenceTypeIdentifier,
                 Robotics.Namespaces.Robotics,
                 m_fixture.Manager.SystemContext.NamespaceUris);

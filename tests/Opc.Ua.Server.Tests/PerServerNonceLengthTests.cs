@@ -121,7 +121,8 @@ namespace Opc.Ua.Server.Tests
             ServerFixture<StandardServer> server)
         {
             var url = new Uri(
-                Utils.UriSchemeOpcTcp + "://localhost:" +
+                Utils.UriSchemeOpcTcp +
+                "://localhost:" +
                 server.Port.ToString(CultureInfo.InvariantCulture));
             ConfiguredEndpoint endpoint = await client
                 .GetEndpointAsync(url, SecurityPolicies.Basic256Sha256)

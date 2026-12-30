@@ -46,8 +46,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             uint attributeId,
             NumericRange indexRange)
         {
-            if (!typeDefinitionId.IsNull && typeDefinitionId != Ua.ObjectTypeIds.BaseEventType &&
-                typeDefinitionId != TypeDefinitionId && !context.TypeTree.IsTypeOf(TypeDefinitionId, typeDefinitionId))
+            if (!typeDefinitionId.IsNull &&
+                typeDefinitionId != Ua.ObjectTypeIds.BaseEventType &&
+                typeDefinitionId != TypeDefinitionId &&
+                !context.TypeTree.IsTypeOf(TypeDefinitionId, typeDefinitionId))
             {
                 return Variant.Null;
             }

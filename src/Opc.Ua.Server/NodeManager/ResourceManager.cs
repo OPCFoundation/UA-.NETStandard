@@ -122,9 +122,11 @@ namespace Opc.Ua.Server
                 return Variant.From(translated.ToArrayOf());
             }
 
-            if (value.TryGetValue(out ExtensionObject structure) && !structure.TypeId.IsNull &&
+            if (value.TryGetValue(out ExtensionObject structure) &&
+                !structure.TypeId.IsNull &&
                 structure.TryGetValue(out EUInformation? units) &&
-                units != null && units.GetType() == typeof(EUInformation))
+                units != null &&
+                units.GetType() == typeof(EUInformation))
             {
                 return Variant.From(new ExtensionObject(
                     structure.TypeId, TranslateEngineeringUnits(preferredLocales, units)));
@@ -574,7 +576,8 @@ namespace Opc.Ua.Server
             {
                 if (!values[ii].TypeId.IsNull &&
                     values[ii].TryGetValue(out EUInformation? units) &&
-                    units != null && units.GetType() == typeof(EUInformation))
+                    units != null &&
+                    units.GetType() == typeof(EUInformation))
                 {
                     translated ??= values.ToArray();
                     translated[ii] = new ExtensionObject(
@@ -589,8 +592,10 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool IsEngineeringUnits(ExtensionObject value)
         {
-            return !value.TypeId.IsNull && value.TryGetValue(out EUInformation? units) &&
-                units != null && units.GetType() == typeof(EUInformation);
+            return !value.TypeId.IsNull &&
+                value.TryGetValue(out EUInformation? units) &&
+                units != null &&
+                units.GetType() == typeof(EUInformation);
         }
 
         /// <summary>
@@ -1105,8 +1110,10 @@ namespace Opc.Ua.Server
 
         private readonly Lock m_lock = new();
         private readonly Func<string, CultureInfo> m_createCulture;
+
         private readonly Dictionary<string, (string LocaleId, bool IsNeutral)> m_localeIds =
             new(StringComparer.Ordinal);
+
         private readonly List<TranslationTable> m_translationTables;
 
         /// <summary>

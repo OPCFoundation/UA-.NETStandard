@@ -19,7 +19,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         {
             string json = SessionResources.ListSessions(McpTestEnvironment.SessionManager);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(
                 document.RootElement.TryGetProperty("sessionCount", out JsonElement sessionCount),
@@ -50,7 +50,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 McpTestEnvironment.SessionName);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(document.RootElement.GetProperty("name").GetString(), Is.EqualTo(McpTestEnvironment.SessionName));
             Assert.That(
@@ -68,7 +68,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 kUnknownSessionName);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("message").GetString(), Does.Contain("not found"));
@@ -81,7 +81,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 McpTestEnvironment.SessionName);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(document.RootElement.ValueKind, Is.EqualTo(JsonValueKind.Array));
             Assert.That(document.RootElement.GetArrayLength(), Is.GreaterThan(0));
@@ -99,7 +99,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 kUnknownSessionName);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("message").GetString(), Does.Contain("not found"));

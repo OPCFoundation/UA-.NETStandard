@@ -76,7 +76,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RecoveryReplaysInterruptedActivationEvenWhenAppliedStoresMatch()
         {
             ProvisionableDeviceCredentials credentials = Credentials();
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             int installations = 0;
             var failure = new IOException("Endpoint activation interrupted.");
             m_pullInstaller.Setup(value => value.InstallForPullAsync(
@@ -87,7 +87,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             m_applied.Setup(value => value.CaptureAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(credentials);
             await using SessionRequestContextTestContext session = PullSession();
-            using (var original = Create())
+            using (ProvisionableDeviceSecurity original = Create())
             {
                 IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                     await original.InstallFromPullAsync(
@@ -98,7 +98,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 m_applied.Verify(value => value.CaptureAsync(It.IsAny<CancellationToken>()), Times.Never);
             }
 
-            using var restarted = Create();
+            using ProvisionableDeviceSecurity restarted = Create();
             await restarted.RecoverAsync().ConfigureAwait(false);
             Assert.That(installations, Is.EqualTo(2));
             Assert.That(await restarted.GetStageAsync().ConfigureAwait(false),
@@ -115,12 +115,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task MissingPullKeyIsRejectedBeforeInstallingCheckpoint()
         {
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             m_pullInstaller.Setup(value => value.RequirePullKeyAsync(
                     attemptId, It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
                 .Throws(new ServiceResultException(StatusCodes.BadNotSupported));
             await using SessionRequestContextTestContext session = PullSession();
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await security.InstallFromPullAsync(
@@ -144,7 +144,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task FailedPromotionBlocksNewInstallationUntilRecoveryPublishesIt()
         {
             ProvisionableDeviceCredentials credentials = Credentials();
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             int publications = 0;
             var failure = new IOException("Journal promotion failed.");
             m_pullInstaller.Setup(value => value.InstallForPullAsync(
@@ -159,7 +159,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     ? new ValueTask(Task.FromException(failure))
                     : default);
             await using SessionRequestContextTestContext session = PullSession();
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
 
             IOException? error = await Assert.ThrowsAsync<IOException>(async () =>
                 await security.InstallFromPullAsync(
@@ -187,7 +187,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RecoveryDoesNotPromoteWhenPersistedIssuedKeyIsMissing()
         {
             ProvisionableDeviceCredentials credentials = Credentials();
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             int publications = 0;
             m_pullInstaller.Setup(value => value.InstallForPullAsync(
                     attemptId, It.IsAny<ProvisionableDeviceCredentials>(), It.IsAny<CancellationToken>()))
@@ -201,7 +201,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     ? new ValueTask(Task.FromException(new IOException("Journal promotion failed.")))
                     : default);
             await using SessionRequestContextTestContext session = PullSession();
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             await Assert.ThrowsAsync<IOException>(async () =>
                 await security.InstallFromPullAsync(
                     session.ManagedSession, kRegistrarUri, credentials, attemptId).ConfigureAwait(false));
@@ -230,7 +230,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ResetWaitsForInstallationVerificationAndPromotion()
         {
             ProvisionableDeviceCredentials credentials = Credentials();
-            Guid attemptId = Guid.NewGuid();
+            var attemptId = Guid.NewGuid();
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var events = new List<string>();
@@ -260,7 +260,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Callback(() => events.Add("complete-reset"))
                 .Returns(default(ValueTask));
             await using SessionRequestContextTestContext session = PullSession();
-            using var security = Create();
+            using ProvisionableDeviceSecurity security = Create();
             Task installing = security.InstallFromPullAsync(
                 session.ManagedSession, kRegistrarUri, credentials, attemptId).AsTask();
             Task? resetting = null;

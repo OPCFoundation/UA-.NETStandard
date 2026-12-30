@@ -279,8 +279,8 @@ namespace Opc.Ua.Machinery.Tests
                 BrowseNames.Monitoring);
             BaseInstanceState health = FindChild(monitoring, BrowseNames.Health);
 
-            var deviceHealth = FindChild(health, DiBrowseNames.DeviceHealth)
-                as BaseVariableState;
+            var deviceHealth = FindChild(health, DiBrowseNames.DeviceHealth) as
+                BaseVariableState;
             Assert.That(deviceHealth, Is.Not.Null);
             Assert.That(
                 deviceHealth!.BrowseName.NamespaceIndex,
@@ -327,8 +327,8 @@ namespace Opc.Ua.Machinery.Tests
             // EquipmentLife is declared on IMachineryEquipmentType, an
             // interface: the placeholder factory never creates it, so its
             // absence would go unnoticed without this.
-            var life = FindChild(die, BrowseNames.EquipmentLife)
-                as Opc.Ua.Di.LifetimeVariableState;
+            var life = FindChild(die, BrowseNames.EquipmentLife) as
+                Opc.Ua.Di.LifetimeVariableState;
             Assert.That(life, Is.Not.Null);
             Assert.That(life!.WrappedValue.TryGetValue(out double remaining), Is.True);
             Assert.That(remaining, Is.EqualTo(118_400.0));

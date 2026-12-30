@@ -27,7 +27,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task DiscoveryFollowsContinuationsAndVendorSubtypes()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 1 });
+            var continuation = ByteString.From(new byte[] { 1 });
             ReferenceDescription first = harness.Reference("First", harness.StandardType);
             ReferenceDescription second = harness.Reference("Second", harness.VendorType);
             harness.Browse(new BrowseResult { References = [first], ContinuationPoint = continuation });
@@ -55,7 +55,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task DiscoveryOverflowReleasesTheOutstandingContinuation()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 2 });
+            var continuation = ByteString.From(new byte[] { 2 });
             harness.Browse(new BrowseResult
             {
                 References =
@@ -94,7 +94,7 @@ namespace Opc.Ua.CranesHoists.Tests
         {
             var harness = new Harness();
             using var cancellation = new CancellationTokenSource();
-            ByteString continuation = ByteString.From(new byte[] { 3 });
+            var continuation = ByteString.From(new byte[] { 3 });
             harness.Browse(new BrowseResult { References = [], ContinuationPoint = continuation });
             harness.Session.Setup(session => session.BrowseNextAsync(It.IsAny<RequestHeader>(), false,
                 It.IsAny<ArrayOf<ByteString>>(), It.IsAny<CancellationToken>()))
@@ -116,7 +116,7 @@ namespace Opc.Ua.CranesHoists.Tests
         public async Task EmptyContinuationPagesRespectThePageBound()
         {
             var harness = new Harness();
-            ByteString continuation = ByteString.From(new byte[] { 4 });
+            var continuation = ByteString.From(new byte[] { 4 });
             var page = new BrowseResult { References = [], ContinuationPoint = continuation };
             harness.Browse(page);
             harness.Session.Setup(session => session.BrowseNextAsync(It.IsAny<RequestHeader>(), false,
@@ -142,8 +142,8 @@ namespace Opc.Ua.CranesHoists.Tests
                 It.IsAny<TimestampsToReturn>(), It.IsAny<ArrayOf<ReadValueId>>(), It.IsAny<CancellationToken>()))
                 .Returns((RequestHeader _, double _, TimestampsToReturn _, ArrayOf<ReadValueId> reads,
                     CancellationToken _) => new ValueTask<ReadResponse>(new ReadResponse
-                {
-                    Results = reads.Count == 5
+                    {
+                        Results = reads.Count == 5
                     ?
                     [
                         new DataValue(Variant.From(new LocalizedText("Manufacturer"))),
@@ -159,7 +159,7 @@ namespace Opc.Ua.CranesHoists.Tests
                         new DataValue(Variant.Null, StatusCodes.BadSensorFailure, CraneRuntimeTestData.SourceTime),
                         new DataValue((byte)AccessLevels.CurrentRead)
                     ]
-                }));
+                    }));
             CraneElementSnapshot result = await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false);
             CraneSignalValue on = result.Signals.ToArray()!.Single(value => value.Signal == CraneSignal.SystemOn);
             CraneSignalValue external = result.Signals.ToArray()!.Single(
@@ -183,9 +183,9 @@ namespace Opc.Ua.CranesHoists.Tests
                 It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
                     new TranslateBrowsePathsToNodeIdsResponse
-                {
-                    Results = [new BrowsePathResult { StatusCode = StatusCodes.BadUserAccessDenied }]
-                }));
+                    {
+                        Results = [new BrowsePathResult { StatusCode = StatusCodes.BadUserAccessDenied }]
+                    }));
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false)))!;
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
@@ -206,9 +206,9 @@ namespace Opc.Ua.CranesHoists.Tests
                     It.Is<ArrayOf<BrowsePath>>(paths => paths.Count > 1), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
                         new TranslateBrowsePathsToNodeIdsResponse
-                    {
-                        Results = []
-                    }));
+                        {
+                            Results = []
+                        }));
             }
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await harness.Client().ReadElementAsync(harness.Root).ConfigureAwait(false)))!;

@@ -9,233 +9,234 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Opc.Ua;
 
-namespace UaLens.Plugins.Performance;
-
-/// <summary>
-/// Bounded newest-first results and explicit comparison selection. Retention
-/// never silently substitutes another run for the user's chosen baseline.
-/// </summary>
-internal sealed partial class BenchmarkHistory : ObservableObject
+namespace UaLens.Plugins.Performance
 {
-    public BenchmarkHistory()
+    /// <summary>
+    /// Bounded newest-first results and explicit comparison selection. Retention
+    /// never silently substitutes another run for the user's chosen baseline.
+    /// </summary>
+    internal sealed partial class BenchmarkHistory : ObservableObject
     {
-        Runs = new ReadOnlyObservableCollection<BenchmarkRunRow>(m_runs);
-    }
-
-    public ReadOnlyObservableCollection<BenchmarkRunRow> Runs { get; }
-
-    public BenchmarkRunRow? SelectedRun
-    {
-        get => m_selectedRun;
-        set
+        public BenchmarkHistory()
         {
-            if (value is not null && !m_runs.Contains(value))
-            {
-                throw new ArgumentException("The selected run is not retained in this history.", nameof(value));
-            }
-            if (SetProperty(ref m_selectedRun, value))
-            {
-                RefreshComparison();
-            }
+            Runs = new ReadOnlyObservableCollection<BenchmarkRunRow>(m_runs);
         }
-    }
 
-    public BenchmarkRunRow? BaselineRun
-    {
-        get => m_baselineRun;
-        private set
+        public ReadOnlyObservableCollection<BenchmarkRunRow> Runs { get; }
+
+        public BenchmarkRunRow? SelectedRun
         {
-            if (m_baselineRun is { } previous)
+            get => m_selectedRun;
+            set
             {
-                previous.IsBaseline = false;
-            }
-            if (SetProperty(ref m_baselineRun, value))
-            {
-                OnPropertyChanged(nameof(BaselineText));
-                OnPropertyChanged(nameof(HasBaseline));
-            }
-            if (value is not null)
-            {
-                value.IsBaseline = true;
+                if (value is not null && !m_runs.Contains(value))
+                {
+                    throw new ArgumentException("The selected run is not retained in this history.", nameof(value));
+                }
+                if (SetProperty(ref m_selectedRun, value))
+                {
+                    RefreshComparison();
+                }
             }
         }
-    }
 
-    public BenchmarkComparison? Comparison
-    {
-        get => m_comparison;
-        private set
+        public BenchmarkRunRow? BaselineRun
         {
-            if (SetProperty(ref m_comparison, value))
+            get => m_baselineRun;
+            private set
             {
-                OnPropertyChanged(nameof(HasComparison));
+                if (m_baselineRun is { } previous)
+                {
+                    previous.IsBaseline = false;
+                }
+                if (SetProperty(ref m_baselineRun, value))
+                {
+                    OnPropertyChanged(nameof(BaselineText));
+                    OnPropertyChanged(nameof(HasBaseline));
+                }
+                if (value is not null)
+                {
+                    value.IsBaseline = true;
+                }
             }
         }
-    }
 
-    public bool HasComparison => Comparison is not null;
-    public bool HasBaseline => BaselineRun is not null;
-    public string BaselineText => BaselineRun?.SelectionDisplay ?? "No baseline chosen";
-    public string RetentionNotice { get; private set; } = string.Empty;
-    public int DiscardedOnImport { get; private set; }
-
-    public string Status
-    {
-        get
+        public BenchmarkComparison? Comparison
         {
-            string comparison = BaselineRun is null
-                ? "Select a run, choose Use as baseline, then select the run to compare."
-                : SelectedRun is null ? "Choose a run to compare with the selected baseline."
-                : ReferenceEquals(BaselineRun, SelectedRun)
-                    ? "Baseline and selected run are the same; all deltas are zero."
-                    : Comparison!.Summary;
-            return string.IsNullOrEmpty(RetentionNotice) ? comparison : RetentionNotice + "\n" + comparison;
-        }
-    }
-
-    public bool HighlightLatestThree
-    {
-        get => m_highlightLatestThree;
-        set
-        {
-            if (SetProperty(ref m_highlightLatestThree, value))
+            get => m_comparison;
+            private set
             {
-                RefreshHighlights();
+                if (SetProperty(ref m_comparison, value))
+                {
+                    OnPropertyChanged(nameof(HasComparison));
+                }
             }
         }
-    }
 
-    public void Add(BenchmarkRun run)
-    {
-        ArgumentNullException.ThrowIfNull(run);
-        run.Validate();
-        if (m_runs.Any(row => row.Run.Id == run.Id))
-        {
-            throw new ArgumentException("The run is already retained in this history.", nameof(run));
-        }
+        public bool HasComparison => Comparison is not null;
+        public bool HasBaseline => BaselineRun is not null;
+        public string BaselineText => BaselineRun?.SelectionDisplay ?? "No baseline chosen";
+        public string RetentionNotice { get; private set; } = string.Empty;
+        public int DiscardedOnImport { get; private set; }
 
-        var added = new BenchmarkRunRow(run);
-        int index = 0;
-        while (index < m_runs.Count && m_runs[index].Run.TimestampUtc > run.TimestampUtc)
+        public string Status
         {
-            index++;
-        }
-        m_runs.Insert(index, added);
-        if (m_runs.Count > Capacity)
-        {
-            BenchmarkRunRow removed = m_runs[^1];
-            m_runs.RemoveAt(m_runs.Count - 1);
-            if (ReferenceEquals(BaselineRun, removed))
+            get
             {
-                BaselineRun = null;
-                RetentionNotice = "The chosen baseline was evicted by the 64-run limit; choose another baseline.";
-            }
-            if (ReferenceEquals(SelectedRun, removed))
-            {
-                m_selectedRun = null;
-                OnPropertyChanged(nameof(SelectedRun));
+                string comparison = BaselineRun is null
+                    ? "Select a run, choose Use as baseline, then select the run to compare."
+                    : SelectedRun is null ? "Choose a run to compare with the selected baseline."
+                    : ReferenceEquals(BaselineRun, SelectedRun)
+                        ? "Baseline and selected run are the same; all deltas are zero."
+                        : Comparison!.Summary;
+                return string.IsNullOrEmpty(RetentionNotice) ? comparison : RetentionNotice + "\n" + comparison;
             }
         }
-        if (m_runs.Contains(added))
+
+        public bool HighlightLatestThree
         {
-            SelectedRun = added;
+            get => m_highlightLatestThree;
+            set
+            {
+                if (SetProperty(ref m_highlightLatestThree, value))
+                {
+                    RefreshHighlights();
+                }
+            }
         }
-        RefreshHighlights();
-        RefreshComparison();
-    }
 
-    public void Replace(BenchmarkArchive archive)
-    {
-        ArgumentNullException.ThrowIfNull(archive);
-        archive.Validate();
-        BenchmarkRunRow[] retained = archive.Runs.Span.ToArray()
-            .OrderByDescending(run => run.TimestampUtc)
-            .Take(Capacity)
-            .Select(run => new BenchmarkRunRow(run))
-            .ToArray();
-
-        BaselineRun = null;
-        SelectedRun = null;
-        m_runs.Clear();
-        foreach (BenchmarkRunRow row in retained)
+        public void Add(BenchmarkRun run)
         {
-            m_runs.Add(row);
+            ArgumentNullException.ThrowIfNull(run);
+            run.Validate();
+            if (m_runs.Any(row => row.Run.Id == run.Id))
+            {
+                throw new ArgumentException("The run is already retained in this history.", nameof(run));
+            }
+
+            var added = new BenchmarkRunRow(run);
+            int index = 0;
+            while (index < m_runs.Count && m_runs[index].Run.TimestampUtc > run.TimestampUtc)
+            {
+                index++;
+            }
+            m_runs.Insert(index, added);
+            if (m_runs.Count > Capacity)
+            {
+                BenchmarkRunRow removed = m_runs[^1];
+                m_runs.RemoveAt(m_runs.Count - 1);
+                if (ReferenceEquals(BaselineRun, removed))
+                {
+                    BaselineRun = null;
+                    RetentionNotice = "The chosen baseline was evicted by the 64-run limit; choose another baseline.";
+                }
+                if (ReferenceEquals(SelectedRun, removed))
+                {
+                    m_selectedRun = null;
+                    OnPropertyChanged(nameof(SelectedRun));
+                }
+            }
+            if (m_runs.Contains(added))
+            {
+                SelectedRun = added;
+            }
+            RefreshHighlights();
+            RefreshComparison();
         }
-        DiscardedOnImport = archive.Runs.Count - retained.Length;
-        BaselineRun = retained.FirstOrDefault(row => row.Run.Id == archive.BaselineId);
-        SelectedRun = retained.FirstOrDefault(row => row.Run.Id == archive.SelectedId) ?? retained.FirstOrDefault();
-        RetentionNotice = DiscardedOnImport == 0 ? string.Empty : string.Format(CultureInfo.InvariantCulture,
-            "Kept the newest {0} runs; discarded {1} older runs.", retained.Length, DiscardedOnImport);
-        if (archive.BaselineId.HasValue && BaselineRun is null)
+
+        public void Replace(BenchmarkArchive archive)
         {
-            RetentionNotice += " The chosen baseline was not retained; choose another baseline.";
+            ArgumentNullException.ThrowIfNull(archive);
+            archive.Validate();
+            BenchmarkRunRow[] retained = archive.Runs.Span.ToArray()
+                .OrderByDescending(run => run.TimestampUtc)
+                .Take(Capacity)
+                .Select(run => new BenchmarkRunRow(run))
+                .ToArray();
+
+            BaselineRun = null;
+            SelectedRun = null;
+            m_runs.Clear();
+            foreach (BenchmarkRunRow row in retained)
+            {
+                m_runs.Add(row);
+            }
+            DiscardedOnImport = archive.Runs.Count - retained.Length;
+            BaselineRun = retained.FirstOrDefault(row => row.Run.Id == archive.BaselineId);
+            SelectedRun = retained.FirstOrDefault(row => row.Run.Id == archive.SelectedId) ?? retained.FirstOrDefault();
+            RetentionNotice = DiscardedOnImport == 0 ? string.Empty : string.Format(CultureInfo.InvariantCulture,
+                "Kept the newest {0} runs; discarded {1} older runs.", retained.Length, DiscardedOnImport);
+            if (archive.BaselineId.HasValue && BaselineRun is null)
+            {
+                RetentionNotice += " The chosen baseline was not retained; choose another baseline.";
+            }
+            if (archive.SelectedId.HasValue && !retained.Any(row => row.Run.Id == archive.SelectedId))
+            {
+                RetentionNotice += " The selected run was not retained; showing the newest run.";
+            }
+            OnPropertyChanged(nameof(DiscardedOnImport));
+            RefreshHighlights();
+            RefreshComparison();
         }
-        if (archive.SelectedId.HasValue && !retained.Any(row => row.Run.Id == archive.SelectedId))
+
+        public BenchmarkArchive Capture()
         {
-            RetentionNotice += " The selected run was not retained; showing the newest run.";
+            return new BenchmarkArchive(
+                new ArrayOf<BenchmarkRun>(m_runs.Select(row => row.Run).ToArray()),
+                BaselineRun?.Run.Id,
+                SelectedRun?.Run.Id);
         }
-        OnPropertyChanged(nameof(DiscardedOnImport));
-        RefreshHighlights();
-        RefreshComparison();
-    }
 
-    public BenchmarkArchive Capture()
-    {
-        return new BenchmarkArchive(
-            new ArrayOf<BenchmarkRun>(m_runs.Select(row => row.Run).ToArray()),
-            BaselineRun?.Run.Id,
-            SelectedRun?.Run.Id);
-    }
-
-    private bool CanUseSelectedAsBaseline()
-    {
-        return SelectedRun is not null && !ReferenceEquals(SelectedRun, BaselineRun);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanUseSelectedAsBaseline))]
-    private void UseSelectedAsBaseline()
-    {
-        if (SelectedRun is null)
+        private bool CanUseSelectedAsBaseline()
         {
-            throw new InvalidOperationException("Select a retained run before choosing a baseline.");
+            return SelectedRun is not null && !ReferenceEquals(SelectedRun, BaselineRun);
         }
-        BaselineRun = SelectedRun;
-        RetentionNotice = string.Empty;
-        RefreshComparison();
-    }
 
-    [RelayCommand(CanExecute = nameof(HasBaseline))]
-    private void ClearBaseline()
-    {
-        BaselineRun = null;
-        RetentionNotice = string.Empty;
-        RefreshComparison();
-    }
-
-    private void RefreshComparison()
-    {
-        Comparison = BaselineRun is { } baseline && SelectedRun is { } selected
-            ? new BenchmarkComparison(baseline.Run, selected.Run)
-            : null;
-        OnPropertyChanged(nameof(Status));
-        OnPropertyChanged(nameof(RetentionNotice));
-        UseSelectedAsBaselineCommand.NotifyCanExecuteChanged();
-        ClearBaselineCommand.NotifyCanExecuteChanged();
-    }
-
-    private void RefreshHighlights()
-    {
-        for (int i = 0; i < m_runs.Count; i++)
+        [RelayCommand(CanExecute = nameof(CanUseSelectedAsBaseline))]
+        private void UseSelectedAsBaseline()
         {
-            m_runs[i].IsHighlighted = HighlightLatestThree && i < 3;
+            if (SelectedRun is null)
+            {
+                throw new InvalidOperationException("Select a retained run before choosing a baseline.");
+            }
+            BaselineRun = SelectedRun;
+            RetentionNotice = string.Empty;
+            RefreshComparison();
         }
+
+        [RelayCommand(CanExecute = nameof(HasBaseline))]
+        private void ClearBaseline()
+        {
+            BaselineRun = null;
+            RetentionNotice = string.Empty;
+            RefreshComparison();
+        }
+
+        private void RefreshComparison()
+        {
+            Comparison = BaselineRun is { } baseline && SelectedRun is { } selected
+                ? new BenchmarkComparison(baseline.Run, selected.Run)
+                : null;
+            OnPropertyChanged(nameof(Status));
+            OnPropertyChanged(nameof(RetentionNotice));
+            UseSelectedAsBaselineCommand.NotifyCanExecuteChanged();
+            ClearBaselineCommand.NotifyCanExecuteChanged();
+        }
+
+        private void RefreshHighlights()
+        {
+            for (int i = 0; i < m_runs.Count; i++)
+            {
+                m_runs[i].IsHighlighted = HighlightLatestThree && i < 3;
+            }
+        }
+
+        public const int Capacity = 64;
+
+        private readonly ObservableCollection<BenchmarkRunRow> m_runs = [];
+        private BenchmarkRunRow? m_selectedRun;
+        private BenchmarkRunRow? m_baselineRun;
+        private BenchmarkComparison? m_comparison;
+        private bool m_highlightLatestThree;
     }
-
-    public const int Capacity = 64;
-
-    private readonly ObservableCollection<BenchmarkRunRow> m_runs = [];
-    private BenchmarkRunRow? m_selectedRun;
-    private BenchmarkRunRow? m_baselineRun;
-    private BenchmarkComparison? m_comparison;
-    private bool m_highlightLatestThree;
 }

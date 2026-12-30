@@ -258,7 +258,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static JsonElement Parse(string json)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             return document.RootElement.Clone();
         }
     }

@@ -185,8 +185,11 @@ namespace Opc.Ua.LADS.Tests.Model
         [TestCase(ObjectTypes.LADSOperationCountersType, Machinery.ObjectTypes.MachineryOperationCounterType, 1009u)]
         public void MachineryBaseTypesKeepTheirNodeIds(uint ladsType, uint machineryType, uint expected)
         {
-            string machinery = "ns=" + LadsTestContext.NodeSetIndexOf(Machinery.Namespaces.Machinery)
-                .ToString(CultureInfo.InvariantCulture) + ";i=" + expected.ToString(CultureInfo.InvariantCulture);
+            string machinery = "ns=" +
+                LadsTestContext.NodeSetIndexOf(Machinery.Namespaces.Machinery)
+                    .ToString(CultureInfo.InvariantCulture) +
+                ";i=" +
+                expected.ToString(CultureInfo.InvariantCulture);
             XElement declaration = LadsTestContext.ReadDeclaration(ladsType);
             string?[] supertypes =
             [
@@ -205,8 +208,8 @@ namespace Opc.Ua.LADS.Tests.Model
             Dictionary<NodeId, NodeState> nodes = LadsTestContext.IndexNodes(
                 context,
                 new NodeStateCollection().AddLadsTypeSystem(context));
-            NodeId baseId = NodeId.Create(expected, Machinery.Namespaces.Machinery, context.NamespaceUris);
-            NodeId typeId = NodeId.Create(ladsType, LadsModel.NamespaceUri, context.NamespaceUris);
+            var baseId = NodeId.Create(expected, Machinery.Namespaces.Machinery, context.NamespaceUris);
+            var typeId = NodeId.Create(ladsType, LadsModel.NamespaceUri, context.NamespaceUris);
             Assert.Multiple(() =>
             {
                 Assert.That(nodes.TryGetValue(baseId, out NodeState? baseType), Is.True);

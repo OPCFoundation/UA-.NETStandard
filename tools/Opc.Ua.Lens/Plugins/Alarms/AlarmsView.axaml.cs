@@ -4,12 +4,13 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.Alarms;
-
-internal sealed partial class AlarmsView : UserControl
+namespace UaLens.Plugins.Alarms
 {
-    public AlarmsView()
+    internal sealed partial class AlarmsView : UserControl
     {
-        AvaloniaXamlLoader.Load(this);
+        public AlarmsView()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

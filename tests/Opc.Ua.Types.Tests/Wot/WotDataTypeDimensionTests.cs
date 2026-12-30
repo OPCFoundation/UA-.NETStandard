@@ -163,10 +163,13 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:fieldDataTypeName\":\"ua:Double\"," +
                 "\"uav:fieldDataTypeId\":\"i=11\"," +
                 "\"uav:valueRank\":" +
-                valueRank.ToString(System.Globalization.CultureInfo.InvariantCulture) + "," +
-                "\"uav:arrayDimensions\":" + dimensions + "}]}]}");
+                valueRank.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "," +
+                "\"uav:arrayDimensions\":" +
+                dimensions +
+                "}]}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
     }

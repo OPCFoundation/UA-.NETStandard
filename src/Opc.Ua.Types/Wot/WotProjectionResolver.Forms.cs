@@ -191,7 +191,7 @@ namespace Opc.Ua.Wot
                 ownedForms.Add(CloneObject(form));
             }
             affordance["forms"] = ownedForms;
-            WotDocument document = WotDocument.Parse(Serialize(root), m_options);
+            var document = WotDocument.Parse(Serialize(root), m_options);
             openDocuments.Add(document);
             return new ReferenceOwner(document, selection.DocumentHref, null);
         }

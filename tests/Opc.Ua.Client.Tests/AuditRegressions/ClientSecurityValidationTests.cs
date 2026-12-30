@@ -127,7 +127,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
         [Test]
         public async Task BatchedCreateRollbackIsBoundedAsync()
         {
-            using SessionMock sessionMock = SessionMock.Create();
+            using var sessionMock = SessionMock.Create();
             sessionMock.OperationLimits.MaxMonitoredItemsPerCall = 1;
             sessionMock.Channel.SetupGet(c => c.OperationTimeout).Returns(250);
 
@@ -160,7 +160,7 @@ namespace Opc.Ua.Client.Tests.AuditRegressions
                     WaitForCancellationAsync(
                         ((DeleteMonitoredItemsRequest)request).MonitoredItemIds, deleteSent, ct));
 
-            ArrayOf<MonitoredItemCreateRequest> items = Enumerable.Range(1, 2)
+            var items = Enumerable.Range(1, 2)
                 .Select(i => new MonitoredItemCreateRequest
                 {
                     ItemToMonitor = new ReadValueId

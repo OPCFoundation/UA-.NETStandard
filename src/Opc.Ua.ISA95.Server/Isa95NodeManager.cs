@@ -62,7 +62,8 @@ namespace Opc.Ua.ISA95.Server
         /// concurrently can reach it.
         /// </remarks>
         private Isa95JobControlV2Binder V2Binder =>
-            m_v2Binder ?? throw ServiceResultException.Create(
+            m_v2Binder ??
+            throw ServiceResultException.Create(
                 StatusCodes.BadInvalidState,
                 "The ISA-95 address space has not been created yet.");
 

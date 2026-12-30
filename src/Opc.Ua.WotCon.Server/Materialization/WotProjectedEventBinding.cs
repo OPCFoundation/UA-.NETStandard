@@ -109,7 +109,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     StatusCodes.BadConfigurationError,
                     "A projected Condition must select the namespace-zero EventId.");
             }
-            if (IsCondition && !m_nativePublication &&
+            if (IsCondition &&
+                !m_nativePublication &&
                 !m_fields.Contains(field => field.Path.Count == 0) &&
                 !CanIdentifyConditionWithoutField())
             {
@@ -324,7 +325,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             lock (m_gate)
             {
-                if (!m_disposed && !m_rejectedEvents.Contains(eventId) &&
+                if (!m_disposed &&
+                    !m_rejectedEvents.Contains(eventId) &&
                     m_origins.TryGetValue(eventId, out Origin? origin) &&
                     origin.Captured is { HasConditionId: true } source &&
                     source.ConditionId == SourceCondition &&
@@ -399,7 +401,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         {
             lock (m_gate)
             {
-                if (!m_disposed && !m_rejectedEvents.Contains(localEventId) &&
+                if (!m_disposed &&
+                    !m_rejectedEvents.Contains(localEventId) &&
                     m_routes.TryGetValue(localEventId, out Occurrence occurrence) &&
                     (SourceCondition.IsNull || occurrence.ConditionId == SourceCondition))
                 {
@@ -509,8 +512,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         StatusCodes.BadNodeIdInvalid,
                         "A Condition notification requires its source Condition identity.");
                 }
-                if (m_createCondition is null && Condition is not null &&
-                    !SourceCondition.IsNull && sourceCondition != SourceCondition)
+                if (m_createCondition is null &&
+                    Condition is not null &&
+                    !SourceCondition.IsNull &&
+                    sourceCondition != SourceCondition)
                 {
                     return null;
                 }
@@ -544,29 +549,34 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ExpandedNodeId branchId = captured is { HasBranchId: true } ? captured.BranchId :
                 m_fields.Contains(field => field.Path.Count == 1 &&
                     field.Path[0] == QualifiedName.From(Ua.BrowseNames.BranchId)) &&
-                    TryRead(notification, [Ua.BrowseNames.BranchId], out Variant branch)
+                TryRead(notification, [Ua.BrowseNames.BranchId], out Variant branch)
                     ? ReadPortableNodeId(branch, notification.NamespaceUris) : ExpandedNodeId.Null;
             var occurrence = new Occurrence(originalEventId, sourceCondition, branchId);
-            if (!m_nativePublication && captured is null && !originalEventId.IsEmpty &&
+            if (!m_nativePublication &&
+                captured is null &&
+                !originalEventId.IsEmpty &&
                 m_sourceEventIds.TryGetValue(originalEventId, out ByteString legacyId) &&
                 !m_rejectedEvents.Contains(legacyId) &&
-                m_origins[legacyId] is { Captured: null } legacy && legacy.Occurrence == occurrence)
+                m_origins[legacyId] is { Captured: null } legacy &&
+                legacy.Occurrence == occurrence)
             {
                 return null;
             }
-            IServiceMessageContext sourceContext = captured?.Source.Context ?? notification.Context ??
-                new ServiceMessageContext(m_context.Telemetry, m_context.EncodeableFactory)
-                {
-                    NamespaceUris = notification.NamespaceUris.IsEmpty
-                        ? new NamespaceTable() : new NamespaceTable(notification.NamespaceUris.Span.ToArray())
-                };
+            IServiceMessageContext sourceContext = captured?.Source.Context ??
+                notification.Context ??
+                    new ServiceMessageContext(m_context.Telemetry, m_context.EncodeableFactory)
+                    {
+                        NamespaceUris = notification.NamespaceUris.IsEmpty
+                            ? new NamespaceTable() : new NamespaceTable(notification.NamespaceUris.Span.ToArray())
+                    };
             ArrayOf<DataValue> sourceFields = CaptureFields(
                 notification, sourceContext, out Dictionary<int, SourceField>? unresolved);
             DateTimeUtc now = m_timeProvider.GetUtcNow().UtcDateTime;
             if (!originalEventId.IsEmpty && m_sourceEventIds.TryGetValue(originalEventId, out ByteString retainedId))
             {
                 Origin previous = m_origins[retainedId];
-                if (m_rejectedEvents.Contains(retainedId) || previous.Occurrence != occurrence ||
+                if (m_rejectedEvents.Contains(retainedId) ||
+                    previous.Occurrence != occurrence ||
                     !SameCapturedOccurrence(previous.Captured, captured) ||
                     !SameOccurrenceFields(previous, sourceFields, notification, sourceContext,
                         IsRetainedCondition(captured) ? previous.RefreshableFields : [],
@@ -644,7 +654,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             };
             ConditionState? stagedCondition = condition is not null && occurrence.BranchId.IsNull
                 ? (ConditionState)condition.Clone() : null;
-            List<PreparedField> fields = prepared.CapturedFields.ToList();
+            var fields = prepared.CapturedFields.ToList();
             for (int index = 0; index < m_fields.Count; index++)
             {
                 Field field = m_fields[index];
@@ -872,7 +882,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 if (!sameValue)
                 {
-                    if (refreshableFields.Count != m_fields.Count || !refreshableFields[index] ||
+                    if (refreshableFields.Count != m_fields.Count ||
+                        !refreshableFields[index] ||
                         type != right.WrappedValue.TypeInfo)
                     {
                         return false;
@@ -906,11 +917,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
             for (int index = 0; index < m_fields.Count; index++)
             {
                 Field field = m_fields[index];
-                if (field.Path.Count == 1 && field.Path[0].NamespaceIndex == 0 &&
+                if (field.Path.Count == 1 &&
+                    field.Path[0].NamespaceIndex == 0 &&
                     !HasCapturedField(captured, field.Path))
                 {
                     permitted[index] = children.Any(child =>
-                        child is PropertyState property && child.BrowseName == field.Path[0] &&
+                        child is PropertyState property &&
+                        child.BrowseName == field.Path[0] &&
                         IsNonStateCoreProperty(condition, property));
                 }
             }
@@ -970,7 +983,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 return current is null;
             }
-            if (current is null || !ReferenceEquals(previous.Source, current.Source) ||
+            if (current is null ||
+                !ReferenceEquals(previous.Source, current.Source) ||
                 previous.Clauses.Count != current.Clauses.Count)
             {
                 return false;
@@ -1006,7 +1020,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (value.IsNull)
                 {
                     if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission &&
-                        clause.TypeDefinitionId == WotEventSelectClauses.BaseEventTypeId && clause.BrowsePath is
+                        clause.TypeDefinitionId == WotEventSelectClauses.BaseEventTypeId &&
+                        clause.BrowsePath is
                             Ua.BrowseNames.EventId or Ua.BrowseNames.EventType or Ua.BrowseNames.SourceNode or
                             Ua.BrowseNames.Time or Ua.BrowseNames.ReceiveTime)
                     {
@@ -1033,8 +1048,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             if (clause.TypeDefinitionId == WotCapturedEvent.AcknowledgeableConditionTypeId)
             {
-                return IsCondition && m_context.TypeTable.IsTypeOf(
-                    EventTypeId, Ua.ObjectTypeIds.AcknowledgeableConditionType);
+                return IsCondition &&
+                    m_context.TypeTable.IsTypeOf(
+                        EventTypeId, Ua.ObjectTypeIds.AcknowledgeableConditionType);
             }
             if (clause.TypeDefinitionId == WotCapturedEvent.AlarmConditionTypeId)
             {
@@ -1054,7 +1070,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 WotResolvedEventSelectClause clause = captured.Clauses[index];
                 ArrayOf<string> capturedPath = clause.PathElements;
                 if (!IsApplicableCapturedClause(clause) ||
-                    captured.Fields[index].IsNull || path.Count != capturedPath.Count)
+                    captured.Fields[index].IsNull ||
+                    path.Count != capturedPath.Count)
                 {
                     continue;
                 }
@@ -1078,7 +1095,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             Variant mapped = value.WrappedValue;
             StatusCode status = value.StatusCode;
             if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission &&
-                path.Count == 1 && path[0] == QualifiedName.From(Ua.BrowseNames.BranchId))
+                path.Count == 1 &&
+                path[0] == QualifiedName.From(Ua.BrowseNames.BranchId))
             {
                 mapped = new Variant(branchId.IsNull ? NodeId.Null :
                     new NodeId(result.NodeId + "#Branch:" + branchId, EventTypeId.NamespaceIndex));
@@ -1101,16 +1119,21 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "The event did not originate from its prepared source binding.");
             }
-            if (captured is null || !captured.Source.IsAuthenticated ||
-                !captured.HasEventId || captured.EventId.IsEmpty ||
-                !captured.HasEventType || captured.EventType.IsNull ||
-                !captured.HasSourceNode || !captured.HasTime || !captured.HasReceiveTime)
+            if (captured is null ||
+                !captured.Source.IsAuthenticated ||
+                !captured.HasEventId ||
+                captured.EventId.IsEmpty ||
+                !captured.HasEventType ||
+                captured.EventType.IsNull ||
+                !captured.HasSourceNode ||
+                !captured.HasTime ||
+                !captured.HasReceiveTime)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed,
                     "Transparent forwarding requires captured authenticated source identity and time facts.");
             }
-            ExpandedNodeId localType = NodeId.ToExpandedNodeId(EventTypeId, m_context.NamespaceUris);
+            var localType = NodeId.ToExpandedNodeId(EventTypeId, m_context.NamespaceUris);
             if (captured.EventType != localType)
             {
                 throw new ServiceResultException(
@@ -1304,7 +1327,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             public bool IsSameOccurrence(IEventIdentitySource other)
             {
                 return ReferenceEquals(this, other) ||
-                    (Transparent && Captured is not null &&
+                    (Transparent &&
+                        Captured is not null &&
                         other is ProjectedIdentitySource { Transparent: true } projected &&
                         ReferenceEquals(Captured, projected.Captured));
             }
@@ -1332,6 +1356,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private TaskCompletionSource<bool>? m_actionCallsCompleted;
         private int m_actionCalls;
         private bool m_disposed;
+
         private static readonly ArrayOf<string> s_conditionMethods =
             ["Enable", "Disable", "AddComment", "Acknowledge", "Confirm"];
     }

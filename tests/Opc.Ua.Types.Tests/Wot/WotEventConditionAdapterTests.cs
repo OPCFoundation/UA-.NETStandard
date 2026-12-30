@@ -485,8 +485,8 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that residual native standard identity preserves its node class.
         /// </summary>
-        /// <param name="sourceKind">The source kind used by this test case.</param>
         /// <param name="archive">The archive flag for this test case.</param>
+        /// <param name="sourceKind">The source kind used by this test case.</param>
         [Test]
         public async Task ResidualNativeStandardIdentityPreservesItsNodeClassAsync(
             [Values(false, true)] bool archive,

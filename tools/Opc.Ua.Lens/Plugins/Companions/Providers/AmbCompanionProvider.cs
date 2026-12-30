@@ -41,7 +41,7 @@ namespace UaLens.Plugins.Companions.Providers
                     {
                         continue;
                     }
-                    NodeId node = ExpandedNodeId.ToNodeId(reference, context.Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference, context.Session.NamespaceUris);
                     if (node.IsNull)
                     {
                         throw new ServiceResultException(

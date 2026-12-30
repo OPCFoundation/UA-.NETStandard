@@ -48,7 +48,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             ReverseConnectManager manager,
             string operationName)
         {
-            Task timeout = Task.Delay(TimeSpan.FromSeconds(30));
+            var timeout = Task.Delay(TimeSpan.FromSeconds(30));
             Task first = await Task.WhenAny(closeGateEntered, operation, timeout)
                 .ConfigureAwait(false);
             if (first == closeGateEntered)
@@ -2905,7 +2905,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             {
                 ReportReloadState($"waiting:{stage}");
                 using var diagnosticCts = new CancellationTokenSource();
-                Task diagnosticDelay = Task.Delay(TimeSpan.FromSeconds(30), diagnosticCts.Token);
+                var diagnosticDelay = Task.Delay(TimeSpan.FromSeconds(30), diagnosticCts.Token);
                 Task completed = await Task.WhenAny(pending, diagnosticDelay).ConfigureAwait(false);
                 if (completed == diagnosticDelay)
                 {

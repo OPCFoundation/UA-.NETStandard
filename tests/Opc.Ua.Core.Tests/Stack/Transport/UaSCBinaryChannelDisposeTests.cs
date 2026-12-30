@@ -58,10 +58,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             var channel = new CountingChannel(m_buffers, m_quotas, m_telemetry, blockFirstDispose: true);
 
-            Task first = Task.Run(channel.Dispose);
+            var first = Task.Run(channel.Dispose);
             Assert.That(channel.FirstDisposeEntered.Wait(s_timeout), Is.True, "the first Dispose did not start");
 
-            Task second = Task.Run(channel.Dispose);
+            var second = Task.Run(channel.Dispose);
             Task completed = await Task.WhenAny(second, Task.Delay(s_timeout)).ConfigureAwait(false);
             Assert.That(completed, Is.SameAs(second), "the second Dispose waited for or re-ran the override");
 

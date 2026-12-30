@@ -108,7 +108,7 @@ namespace Opc.Ua.MachineTool.Tests
                 return default;
             };
 
-            var next = snapshot with
+            MachineToolSnapshot next = snapshot with
             {
                 Revision = 1,
                 Production = snapshot.Production with
@@ -161,7 +161,8 @@ namespace Opc.Ua.MachineTool.Tests
             await using var production = new MachineToolProductionController(fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
                         MachineToolFeatures.ProductionStatistics
                 }, TimeProvider.System);
             MachineToolSnapshot initial = Example();
@@ -198,7 +199,7 @@ namespace Opc.Ua.MachineTool.Tests
                 Phase = MachineToolProductionPhase.Running,
                 TransitionSequence = 1
             };
-            var running = initial with
+            MachineToolSnapshot running = initial with
             {
                 Revision = 1,
                 ActiveProgram = program,
@@ -264,8 +265,10 @@ namespace Opc.Ua.MachineTool.Tests
             await using var production = new MachineToolProductionController(fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
-                        MachineToolFeatures.ProductionStatistics | MachineToolFeatures.ProductionInterruptions
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics |
+                        MachineToolFeatures.ProductionInterruptions
                 }, TimeProvider.System);
             MachineToolSnapshot initial = Example();
             await production.InitializeAsync(initial).ConfigureAwait(false);
@@ -276,8 +279,8 @@ namespace Opc.Ua.MachineTool.Tests
             };
             var running = initial with { Revision = 1, Production = initial.Production with { Jobs = [job] } };
             await production.ApplyAsync(running).ConfigureAwait(false);
-            NodeId missing = NodeId.Create(54u, Namespaces.MachineTool, fixture.Context.Context.NamespaceUris);
-            NodeId toolChange = NodeId.Create(58u, Namespaces.MachineTool, fixture.Context.Context.NamespaceUris);
+            var missing = NodeId.Create(54u, Namespaces.MachineTool, fixture.Context.Context.NamespaceUris);
+            var toolChange = NodeId.Create(58u, Namespaces.MachineTool, fixture.Context.Context.NamespaceUris);
             var first = new MachineToolProductionInterruption
             {
                 Identifier = "Missing",
@@ -286,7 +289,7 @@ namespace Opc.Ua.MachineTool.Tests
                 IsActive = true,
                 Sample = job.Sample
             };
-            var second = first with
+            MachineToolProductionInterruption second = first with
             {
                 Identifier = "Tool",
                 ConditionClassId = toolChange,
@@ -390,6 +393,7 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Reads real generated children at the public address-space seam.
         /// </summary>
+        /// <typeparam name="TState">The generated child node state type to select.</typeparam>
         private static List<TState> Children<TState>(NodeState parent, ISystemContext context)
             where TState : BaseInstanceState
         {

@@ -162,10 +162,20 @@ namespace Opc.Ua.Client.Tests
             Assert.That(
                 text,
                 Is.EqualTo(
-                    "Sign " + SecurityPolicies.Basic256Sha256 + " level 5 " + Profiles.UaTcpTransport +
-                    " tokens [Anonymous:anonymous:, UserName:username:" + SecurityPolicies.Basic256Sha256 + "]; " +
-                    "SignAndEncrypt " + SecurityPolicies.Basic256Sha256 + " level 10 " + Profiles.UaTcpTransport +
-                    " tokens [Anonymous:anonymous:, UserName:username:" + SecurityPolicies.Basic256Sha256 + "]"));
+                    "Sign " +
+                    SecurityPolicies.Basic256Sha256 +
+                    " level 5 " +
+                    Profiles.UaTcpTransport +
+                    " tokens [Anonymous:anonymous:, UserName:username:" +
+                    SecurityPolicies.Basic256Sha256 +
+                    "]; " +
+                    "SignAndEncrypt " +
+                    SecurityPolicies.Basic256Sha256 +
+                    " level 10 " +
+                    Profiles.UaTcpTransport +
+                    " tokens [Anonymous:anonymous:, UserName:username:" +
+                    SecurityPolicies.Basic256Sha256 +
+                    "]"));
             Assert.That(Session.FormatSecurityOptions(default), Is.Empty);
         }
 

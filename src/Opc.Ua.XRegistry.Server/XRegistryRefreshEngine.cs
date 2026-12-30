@@ -513,7 +513,8 @@ namespace Opc.Ua.XRegistry.Server
                             ContentDigest = member.ContentDigest,
                             Message =
                                 "Dry run; projection would be retired at candidate generation " +
-                                generation.ToString(CultureInfo.InvariantCulture) + "."
+                                generation.ToString(CultureInfo.InvariantCulture) +
+                                "."
                         });
                     }
                     if (dryRun)
@@ -570,7 +571,8 @@ namespace Opc.Ua.XRegistry.Server
                     MaterializedNodeCount = (uint)(projection?.MaterializedNodeCount ?? 0),
                     ContentDigest = member.ContentDigest,
                     Message = "Dry run; no projection committed. Candidate generation " +
-                        generation.ToString(CultureInfo.InvariantCulture) + "."
+                        generation.ToString(CultureInfo.InvariantCulture) +
+                        "."
                 });
             }
             return results.ToArrayOf();

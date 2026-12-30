@@ -343,10 +343,7 @@ namespace Opc.Ua.Configuration.Tests
             await stop.ConfigureAwait(false);
             Assert.That(host.Sequence, Is.EqualTo("stopping stop dispose"));
 
-            void DisposeServer()
-            {
-                host.Steps.Add("serverdisposed");
-            }
+            void DisposeServer() => host.Steps.Add("serverdisposed");
         }
 
         /// <summary>

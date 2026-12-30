@@ -202,7 +202,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 ContainsNoLoops = false
             };
 
-            PropertyState<uint> viewVersion = PropertyState<uint>.With<VariantBuilder>(view);
+            var viewVersion = PropertyState<uint>.With<VariantBuilder>(view);
             viewVersion.SymbolicName = ViewVersionBrowseName;
             viewVersion.NodeId = new NodeId(baseId + "/ViewVersion", namespaceIndex);
             viewVersion.BrowseName = new QualifiedName(ViewVersionBrowseName);

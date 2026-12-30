@@ -742,7 +742,8 @@ namespace Opc.Ua
             // trailing optional input arguments may be omitted by the client
             // (Part 4 5.12.2.2); only a missing non-optional one is an error.
             if (expectedCount > inputArguments.Count &&
-                expectedCount - GetOptionalInputArgumentCount(
+                expectedCount -
+                GetOptionalInputArgumentCount(
                     context,
                     expectedInputArguments!.Value) > inputArguments.Count)
             {
@@ -812,7 +813,8 @@ namespace Opc.Ua
             try
             {
                 result = await CallAsync(new NodeCallbackContext(context, cancellationToken), call)
-                    .ConfigureAwait(false) ?? ServiceResult.Good;
+                    .ConfigureAwait(false) ??
+                    ServiceResult.Good;
             }
             catch (Exception e)
             {

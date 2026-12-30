@@ -697,8 +697,10 @@ namespace Opc.Ua.Server.Nodes
         private readonly IReadOnlyCollection<INodeBehaviorFactory>? m_factoriesRequiringMatch;
         private readonly Lock m_gate = new();
         private readonly List<LeaseEntry> m_leases = [];
+
         private readonly HashSet<INodeBehaviorLease> m_leaseSet =
             new(ReferenceComparer.Instance);
+
         private Task? m_activationTask;
         private Task? m_cleanupTask;
         private ActivationState m_state;

@@ -91,10 +91,10 @@ internal sealed partial class ViewNodeStateDialog : Window
         m_offline = browser.OfflineSource;
         InitializeComponent();
 
-        var tree = this.RequiredControl<TreeView>("StateTree");
-        var header = this.RequiredControl<TextBlock>("HeaderBlock");
-        var copy = this.RequiredControl<Button>("CopyButton");
-        var close = this.RequiredControl<Button>("CloseButton");
+        TreeView tree = this.RequiredControl<TreeView>("StateTree");
+        TextBlock header = this.RequiredControl<TextBlock>("HeaderBlock");
+        Button copy = this.RequiredControl<Button>("CopyButton");
+        Button close = this.RequiredControl<Button>("CloseButton");
 
         tree.ItemsSource = m_roots;
         header.Text = $"NodeId: {(m_nodeId.IsNull ? "(none)" : m_nodeId.ToString())}";
@@ -224,7 +224,7 @@ internal sealed partial class ViewNodeStateDialog : Window
                 }
                 else
                 {
-                    valueItem.Children.Add(new NodeStateItem($"WrappedValue = {valDv.WrappedValue.ToString()}"));
+                    valueItem.Children.Add(new NodeStateItem($"WrappedValue = {valDv.WrappedValue}"));
                     if (valDv.SourceTimestamp != default)
                     {
                         valueItem.Children.Add(new NodeStateItem(
@@ -283,8 +283,7 @@ internal sealed partial class ViewNodeStateDialog : Window
         {
             ArrayOf<BrowseDescription> descriptions = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = m_nodeId,
                     BrowseDirection = m_offline is null ? BrowseDirection.Forward : BrowseDirection.Both,
                     ReferenceTypeId = ReferenceTypeIds.References,
@@ -380,7 +379,7 @@ internal sealed partial class ViewNodeStateDialog : Window
 
         // Group locally by ReferenceTypeId and render one branch per
         // reference type, ordered alphabetically for stable output.
-        var groups = refs
+        IOrderedEnumerable<IGrouping<NodeId, ReferenceDescription>> groups = refs
             .GroupBy(r => r.ReferenceTypeId)
             .OrderBy(
                 g => refTypeNames.TryGetValue(g.Key, out string? n) ? n : g.Key.ToString(),
@@ -545,18 +544,21 @@ internal sealed partial class ViewNodeStateDialog : Window
             : sym;
     }
 
-    private static string Glyph(NodeClass cls) => cls switch
+    private static string Glyph(NodeClass cls)
     {
-        NodeClass.Object => "\u25C9",
-        NodeClass.ObjectType => "\u25C7",
-        NodeClass.Variable => "\u25CB",
-        NodeClass.VariableType => "\u25CE",
-        NodeClass.Method => "\u25B6",
-        NodeClass.ReferenceType => "\u25E6",
-        NodeClass.DataType => "\u25A1",
-        NodeClass.View => "\u25A3",
-        _ => "?"
-    };
+        return cls switch
+        {
+            NodeClass.Object => "\u25C9",
+            NodeClass.ObjectType => "\u25C7",
+            NodeClass.Variable => "\u25CB",
+            NodeClass.VariableType => "\u25CE",
+            NodeClass.Method => "\u25B6",
+            NodeClass.ReferenceType => "\u25E6",
+            NodeClass.DataType => "\u25A1",
+            NodeClass.View => "\u25A3",
+            _ => "?"
+        };
+    }
 
     /// <summary>
     /// Renders the currently-loaded tree (root → branch → leaf) as an

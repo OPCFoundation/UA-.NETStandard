@@ -120,7 +120,7 @@ namespace Opc.Ua.PubSub.Tests.Security.Policies
 
         private static void Fill(byte[] buffer)
         {
-            using RandomNumberGenerator rng = RandomNumberGenerator.Create();
+            using var rng = RandomNumberGenerator.Create();
             rng.GetBytes(buffer);
         }
 

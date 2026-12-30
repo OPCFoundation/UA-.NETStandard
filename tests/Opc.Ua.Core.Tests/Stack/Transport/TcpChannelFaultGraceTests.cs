@@ -26,7 +26,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public void StaleGraceCallbackDoesNotCancelALaterFault()
         {
             var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-            using var channel = CreateChannel(time);
+            using TestChannel channel = CreateChannel(time);
 
             // first fault: its timer callback fires but waits for the gate
             using (channel.Gate.Enter())
@@ -67,7 +67,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public void ReconnectWithinTheGracePeriodKeepsTheRequests()
         {
             var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-            using var channel = CreateChannel(time);
+            using TestChannel channel = CreateChannel(time);
             CancellationToken token = channel.RequestCancellationToken;
 
             using (channel.Gate.Enter())

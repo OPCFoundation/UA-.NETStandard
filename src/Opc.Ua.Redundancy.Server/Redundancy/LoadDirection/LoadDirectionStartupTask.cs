@@ -112,5 +112,4 @@ namespace Opc.Ua.Redundancy.Server
             Message = "Load direction disabled: the local ServerUri is unavailable.")]
         public static partial void LoadDirectionDisabledLocalServerUriUnavailable(this ILogger logger);
     }
-
 }

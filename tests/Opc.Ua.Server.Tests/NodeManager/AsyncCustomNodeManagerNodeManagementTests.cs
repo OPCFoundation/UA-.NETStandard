@@ -263,7 +263,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         [TestCase(3, 0u, true)]
         public Task AddByteArrayVariableEnforcesMaximumForByteStringValue(int length, uint maximum, bool valid)
         {
-            ByteString bytes = Enumerable.Range(1, length).Select(value => (byte)value).ToByteString();
+            var bytes = Enumerable.Range(1, length).Select(value => (byte)value).ToByteString();
             return AssertVariableDimensionAdmissionAsync(
                 new Variant(bytes), DataTypeIds.Byte, ValueRanks.OneDimension, [maximum], valid);
         }
@@ -1897,7 +1897,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         [new LocalReference(new NodeId((uint)index, ns), ReferenceTypeIds.HasComponent, false, target)]);
                 }
             }))];
-            Task reader = Task.Run(() =>
+            var reader = Task.Run(() =>
             {
                 start.Wait();
                 while (!stop.IsCancellationRequested)
@@ -2105,7 +2105,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             BuiltInType builtInType,
             NodeId dataType)
         {
-            ArrayOf<T> values = ArrayOf.Wrapped(seed, seed);
+            var values = ArrayOf.Wrapped(seed, seed);
             if (!VariantHelper.TryCastFrom(values, out Variant array) ||
                 !VariantHelper.TryCastFrom(values.ToMatrix(1, 2), out Variant matrix))
             {

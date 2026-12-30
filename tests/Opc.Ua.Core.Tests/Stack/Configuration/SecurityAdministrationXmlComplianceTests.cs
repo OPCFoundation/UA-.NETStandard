@@ -134,6 +134,7 @@ namespace Opc.Ua.Core.Tests.Stack.Configuration
             Assert.That(imported.ApplicationUri, Is.EqualTo("urn:localhost:SecAdminServer"));
             Assert.That(imported.ApplicationCertificate!.SubjectName, Is.EqualTo("CN=SecAdminServer"));
         }
+
         /// <summary>
         /// A truncated (corrupt) XML file, a file with renamed required tags
         /// and a large binary "garbage" file are refused with Bad_NotReadable.
@@ -201,6 +202,7 @@ namespace Opc.Ua.Core.Tests.Stack.Configuration
             Assert.That(imported.ApplicationUri, Is.Null.Or.Empty);
             Assert.That(imported.TrustedCertificateStore!.StorePath, Is.EqualTo("%LocalApplicationData%/OPC/trusted"));
         }
+
         /// <summary>
         /// Garbage values in the settings (a store location that does not
         /// exist, an unknown store type, an application type out of range)

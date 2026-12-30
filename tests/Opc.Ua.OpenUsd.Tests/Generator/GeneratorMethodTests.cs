@@ -3,8 +3,8 @@
 
 using System.Collections.Generic;
 using Generators;
-using GeneratorModel = Opc.Ua.Generators;
 using NUnit.Framework;
+using GeneratorModel = Opc.Ua.Generators;
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
 {
@@ -41,7 +41,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 Assert.That(seen, Is.EqualTo(new[]
                 {
                     GeneratorRunState.Ready,
-                    GeneratorRunState.Starting,
+                    GeneratorRunState.Starting
                 }));
             });
         }
@@ -154,7 +154,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 (GeneratorRunState.Paralleled, true),
                 (GeneratorRunState.Off, false),
                 (GeneratorRunState.Starting, false),
-                (GeneratorRunState.Warmup, false),
+                (GeneratorRunState.Warmup, false)
             ];
 
             Assert.Multiple(() =>

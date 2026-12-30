@@ -267,5 +267,4 @@ namespace Opc.Ua.PubSub.Adapter.Subscriber
             Message = "Write of node {NodeId} failed; returning Bad status for this field.")]
         public static partial void WriteFailed(this ILogger logger, Exception exception, NodeId nodeId);
     }
-
 }

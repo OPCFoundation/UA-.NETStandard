@@ -55,14 +55,15 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 }
                 foreach (XmlNode child in extension.ChildNodes)
                 {
-                    if (child is not System.Xml.XmlElement member || member.LocalName != "Member" ||
+                    if (child is not System.Xml.XmlElement member ||
+                        member.LocalName != "Member" ||
                         member.NamespaceURI != WotNodeSetConverter.VocabularyNamespace ||
                         member.GetAttribute("Encoding") != "base64")
                     {
                         throw new InvalidOperationException("Binding enrichment added malformed routing residue.");
                     }
                     string pointer = member.GetAttribute("Pointer");
-                    JsonNode? value = JsonNode.Parse(Convert.FromBase64String(member.InnerText));
+                    var value = JsonNode.Parse(Convert.FromBase64String(member.InnerText));
                     if (!permitted.TryGetValue(pointer, out List<JsonNode>? candidates) ||
                         !candidates.Any(candidate => JsonNode.DeepEquals(candidate, value)))
                     {
@@ -129,6 +130,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
         }
 
         private static readonly string[] s_affordanceMaps = ["properties", "actions", "events"];
+
         private static readonly string[] s_bindingResidueTerms =
         [
             "forms", "uav:mapToNodeId", "input",

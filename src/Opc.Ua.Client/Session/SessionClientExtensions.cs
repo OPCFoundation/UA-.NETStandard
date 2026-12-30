@@ -499,8 +499,10 @@ namespace Opc.Ua.Client
             DataValue dataValue = await session.ReadValueAsync(nodeId, ct).ConfigureAwait(false);
             object? value;
 
-            if (typeof(T) != typeof(ExtensionObject) && typeof(T) != typeof(ArrayOf<ExtensionObject>) &&
-                typeof(T) != typeof(MatrixOf<ExtensionObject>) && typeof(T) != typeof(ExtensionObject[]))
+            if (typeof(T) != typeof(ExtensionObject) &&
+                typeof(T) != typeof(ArrayOf<ExtensionObject>) &&
+                typeof(T) != typeof(MatrixOf<ExtensionObject>) &&
+                typeof(T) != typeof(ExtensionObject[]))
             {
                 ExtensionObjectResolution.RequireTypedValue(dataValue.WrappedValue);
             }

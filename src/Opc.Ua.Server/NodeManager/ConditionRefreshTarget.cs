@@ -218,7 +218,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            using var admission = emission;
+            using NodeManagerEventSources.SourceEmissionAdmission? admission = emission;
             if (MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? concrete))
             {
                 concrete.QueueEventIfCurrent(

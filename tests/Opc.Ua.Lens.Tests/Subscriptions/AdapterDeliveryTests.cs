@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Moq;
@@ -10,125 +11,126 @@ using Opc.Ua.Client;
 using UaLens.Subscriptions;
 using UaLens.Telemetry;
 
-namespace UaLens.Tests.Subscriptions;
-
-[TestFixture]
-public sealed class AdapterDeliveryTests
+namespace UaLens.Tests.Subscriptions
 {
-    [TestCase(true, 8191)]
-    [TestCase(true, 8192)]
-    [TestCase(true, 8193)]
-    [TestCase(true, 24585)]
-    [TestCase(false, 8191)]
-    [TestCase(false, 8192)]
-    [TestCase(false, 8193)]
-    [TestCase(false, 24585)]
-    public async Task QueueCountsOnlyEvictionsAtCapacityEdgesAndWraparound(bool classic, int count)
+    [TestFixture]
+    public sealed class AdapterDeliveryTests
     {
-        (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
-        await using var lifetime = adapter.ConfigureAwait(false);
-        for (int index = 1; index <= count; index++)
+        [TestCase(true, 8191)]
+        [TestCase(true, 8192)]
+        [TestCase(true, 8193)]
+        [TestCase(true, 24585)]
+        [TestCase(false, 8191)]
+        [TestCase(false, 8192)]
+        [TestCase(false, 8193)]
+        [TestCase(false, 24585)]
+        public async Task QueueCountsOnlyEvictionsAtCapacityEdgesAndWraparound(bool classic, int count)
         {
-            write(Notification(index));
-        }
-
-        Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(Math.Max(0, count - Capacity)));
-        Assert.That(adapter.Events.Count, Is.EqualTo(Math.Min(Capacity, count)));
-        Assert.That(adapter.Events.TryRead(out NotificationEvent first), Is.True);
-        Assert.That(first.SequenceNumber, Is.EqualTo(Math.Max(1, count - Capacity + 1)));
-    }
-
-    [TestCase(true)]
-    [TestCase(false)]
-    public async Task ConsumptionAtTheCapacityBoundaryDoesNotCountAsLoss(bool classic)
-    {
-        (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
-        await using var lifetime = adapter.ConfigureAwait(false);
-        for (int index = 0; index < Capacity; index++)
-        {
-            write(Notification(index));
-        }
-        for (int cycle = 0; cycle < 5; cycle++)
-        {
-            for (int index = 0; index < Capacity / 2; index++)
-            {
-                Assert.That(adapter.Events.TryRead(out _), Is.True);
-            }
-            for (int index = 0; index < Capacity / 2; index++)
+            (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
+            await using ConfiguredAsyncDisposable lifetime = adapter.ConfigureAwait(false);
+            for (int index = 1; index <= count; index++)
             {
                 write(Notification(index));
             }
-            Assert.That(adapter.DroppedNotificationCount, Is.Zero);
-        }
-        for (int index = 0; index < 7; index++)
-        {
-            write(Notification(index));
-        }
-        Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(7));
-    }
 
-    [TestCase(true)]
-    [TestCase(false)]
-    public async Task ConcurrentWritersAndReaderAccountForEveryNotificationExactlyOnce(bool classic)
-    {
-        (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
-        Task<int> consuming = ConsumeAsync(adapter.Events);
-        var producers = new Task[4];
-        for (int producer = 0; producer < producers.Length; producer++)
+            Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(Math.Max(0, count - Capacity)));
+            Assert.That(adapter.Events.Count, Is.EqualTo(Math.Min(Capacity, count)));
+            Assert.That(adapter.Events.TryRead(out NotificationEvent first), Is.True);
+            Assert.That(first.SequenceNumber, Is.EqualTo(Math.Max(1, count - Capacity + 1)));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ConsumptionAtTheCapacityBoundaryDoesNotCountAsLoss(bool classic)
         {
-            int offset = producer * 10_000;
-            producers[producer] = Task.Run(() =>
+            (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
+            await using ConfiguredAsyncDisposable lifetime = adapter.ConfigureAwait(false);
+            for (int index = 0; index < Capacity; index++)
             {
-                for (int index = 0; index < 10_000; index++)
+                write(Notification(index));
+            }
+            for (int cycle = 0; cycle < 5; cycle++)
+            {
+                for (int index = 0; index < Capacity / 2; index++)
                 {
-                    write(Notification(offset + index));
+                    Assert.That(adapter.Events.TryRead(out _), Is.True);
                 }
-            });
+                for (int index = 0; index < Capacity / 2; index++)
+                {
+                    write(Notification(index));
+                }
+                Assert.That(adapter.DroppedNotificationCount, Is.Zero);
+            }
+            for (int index = 0; index < 7; index++)
+            {
+                write(Notification(index));
+            }
+            Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(7));
         }
-        try
-        {
-            await Task.WhenAll(producers).ConfigureAwait(false);
-        }
-        finally
-        {
-            await adapter.DisposeAsync().ConfigureAwait(false);
-        }
-        int consumed = await consuming.ConfigureAwait(false);
-        Assert.That(consumed + adapter.DroppedNotificationCount, Is.EqualTo(40_000));
-        long dropped = adapter.DroppedNotificationCount;
-        write(Notification(40_001));
-        Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(dropped),
-            "A rejected write after completion is not a queue eviction.");
-    }
 
-    private static (ISubscriptionAdapter Adapter, Action<NotificationEvent> Write) CreateAdapter(bool classic)
-    {
-        var session = new Mock<ISession>();
-        var telemetry = new AppTelemetryContext(new LogRingBuffer(16));
-        if (classic)
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ConcurrentWritersAndReaderAccountForEveryNotificationExactlyOnce(bool classic)
         {
-            var adapter = new ClassicEngineAdapter(session.Object, telemetry);
-            return (adapter, adapter.WriteEventOrCount);
+            (ISubscriptionAdapter adapter, Action<NotificationEvent> write) = CreateAdapter(classic);
+            Task<int> consuming = ConsumeAsync(adapter.Events);
+            var producers = new Task[4];
+            for (int producer = 0; producer < producers.Length; producer++)
+            {
+                int offset = producer * 10_000;
+                producers[producer] = Task.Run(() =>
+                {
+                    for (int index = 0; index < 10_000; index++)
+                    {
+                        write(Notification(offset + index));
+                    }
+                });
+            }
+            try
+            {
+                await Task.WhenAll(producers).ConfigureAwait(false);
+            }
+            finally
+            {
+                await adapter.DisposeAsync().ConfigureAwait(false);
+            }
+            int consumed = await consuming.ConfigureAwait(false);
+            Assert.That(consumed + adapter.DroppedNotificationCount, Is.EqualTo(40_000));
+            long dropped = adapter.DroppedNotificationCount;
+            write(Notification(40_001));
+            Assert.That(adapter.DroppedNotificationCount, Is.EqualTo(dropped),
+                "A rejected write after completion is not a queue eviction.");
         }
-        var channel = new ChannelV2EngineAdapter(session.Object, telemetry);
-        return (channel, channel.WriteEventOrCount);
-    }
 
-    private static NotificationEvent Notification(int sequence)
-    {
-        return new NotificationEvent(NotificationKind.DataChange, 1, 1, checked((uint)sequence),
-            new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-    }
-
-    private static async Task<int> ConsumeAsync(ChannelReader<NotificationEvent> reader)
-    {
-        int consumed = 0;
-        await foreach (NotificationEvent notification in reader.ReadAllAsync().ConfigureAwait(false))
+        private static (ISubscriptionAdapter Adapter, Action<NotificationEvent> Write) CreateAdapter(bool classic)
         {
-            consumed++;
+            var session = new Mock<ISession>();
+            var telemetry = new AppTelemetryContext(new LogRingBuffer(16));
+            if (classic)
+            {
+                var adapter = new ClassicEngineAdapter(session.Object, telemetry);
+                return (adapter, adapter.WriteEventOrCount);
+            }
+            var channel = new ChannelV2EngineAdapter(session.Object, telemetry);
+            return (channel, channel.WriteEventOrCount);
         }
-        return consumed;
-    }
 
-    private const int Capacity = 8192;
+        private static NotificationEvent Notification(int sequence)
+        {
+            return new NotificationEvent(NotificationKind.DataChange, 1, 1, checked((uint)sequence),
+                new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        }
+
+        private static async Task<int> ConsumeAsync(ChannelReader<NotificationEvent> reader)
+        {
+            int consumed = 0;
+            await foreach (NotificationEvent notification in reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                consumed++;
+            }
+            return consumed;
+        }
+
+        private const int Capacity = 8192;
+    }
 }

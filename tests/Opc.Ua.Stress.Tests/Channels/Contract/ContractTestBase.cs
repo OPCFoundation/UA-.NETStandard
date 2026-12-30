@@ -48,6 +48,9 @@ namespace Opc.Ua.Stress.Tests.Channels.Contract
         /// Creates isolated channel-manager contracts with owned certificate references and injectable transport
         /// timing.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="applicationCertificate"/> compares equal to <see langword="null"/>.
+        /// </exception>
         protected static ContractTestEnvironment CreateEnvironment(
             Certificate applicationCertificate,
             Func<string, FakeTransport>? transportFactory = null,

@@ -447,7 +447,7 @@ namespace Opc.Ua.Core.Tests.Security.Identity
         private static byte[] RandomBytes(int length)
         {
             byte[] bytes = new byte[length];
-            using RandomNumberGenerator rng = RandomNumberGenerator.Create();
+            using var rng = RandomNumberGenerator.Create();
             rng.GetBytes(bytes);
             return bytes;
         }

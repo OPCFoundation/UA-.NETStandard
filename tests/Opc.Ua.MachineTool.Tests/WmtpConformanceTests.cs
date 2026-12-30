@@ -160,8 +160,12 @@ namespace Opc.Ua.MachineTool.Tests
                 .BuildAsync().ConfigureAwait(false);
             await using WmtpPeripheral second = await secondEquipment.Builder(fixture.Context, "Second")
                 .AddMeasurement(WmtpTestEquipment.Definition(WmtpMeasurementKind.Force))
-                .WithWorkRecords(secondStore, WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime |
-                    WmtpRecordFeatures.ReportTime | WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast)
+
+                .WithWorkRecords(secondStore, WmtpRecordFeatures.DeleteIndex |
+                    WmtpRecordFeatures.DeleteTime |
+                    WmtpRecordFeatures.ReportTime |
+                    WmtpRecordFeatures.ReportFirst |
+                    WmtpRecordFeatures.ReportLast)
                 .BuildAsync().ConfigureAwait(false);
             await using (first.ConfigureAwait(false))
             {
@@ -209,7 +213,7 @@ namespace Opc.Ua.MachineTool.Tests
                 .AddMeasurement(WmtpTestEquipment.Definition(features: WmtpMeasurementFeatures.All))
                 .WithWorkRecords(work, WmtpRecordFeatures.All).BuildAsync().ConfigureAwait(false);
             WMTPMeasurementState measurement = peripheral.Measurements[0].State;
-            var firmware = peripheral.Nodes.UpdateFirmware!.OnCall;
+            UpdateFirmwareMethodStateMethodCallHandler? firmware = peripheral.Nodes.UpdateFirmware!.OnCall;
             peripheral.Nodes.UpdateFirmware.OnCall = null;
             Assert.That(Units(peripheral), Does.Not.Contain("WMTP Firmware Services"));
             Assert.That(Units(peripheral), Does.Contain("WMTP License Services"));
@@ -225,7 +229,7 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(Units(peripheral), Does.Not.Contain("WMTP WorkCycleData Deleting Advanced"));
             Assert.That(Units(peripheral), Does.Contain("WMTP WorkCycleData Deleting All"));
             peripheral.State.WMTPWorkCycleData.DeleteStoredRecordsTime.OnCall = deletion;
-            var trigger = measurement.SetTriggerSettings!.OnCall;
+            SetTriggerSettingsMethodStateMethodCallHandler? trigger = measurement.SetTriggerSettings!.OnCall;
             measurement.SetTriggerSettings.OnCall = null;
             Assert.That(Units(peripheral), Does.Not.Contain("WMTP Temperature Measurement"));
             Assert.That(Units(peripheral), Does.Not.Contain("WMTP Measurement LimitCounters"));
@@ -236,7 +240,7 @@ namespace Opc.Ua.MachineTool.Tests
             Assert.That(Units(peripheral), Does.Not.Contain("WMTP Measurement Information for WorkCycleData"));
             Assert.That(Units(peripheral), Does.Contain("WMTP Temperature Measurement"));
             measurement.Index = index;
-            var lifetimeStart = peripheral.Nodes.NextService!.StartValue;
+            PropertyState? lifetimeStart = peripheral.Nodes.NextService!.StartValue;
             peripheral.Nodes.NextService.StartValue = null;
             Assert.That(peripheral.ServerProfiles.ToArray(),
                 Does.Not.Contain(kPrefix + "WMTPServiceAndLifeCycleAdvancedFacet"));
@@ -326,7 +330,7 @@ namespace Opc.Ua.MachineTool.Tests
         private static ValueTask PublishAsync(WmtpTestFixture fixture)
         {
             return fixture.Context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>() is
-                { ConformanceUnitsManager: { } catalog }
+            { ConformanceUnitsManager: { } catalog }
                 ? catalog.PublishAsync()
                 : throw new InvalidOperationException("The fixture requires the standard conformance catalog.");
         }

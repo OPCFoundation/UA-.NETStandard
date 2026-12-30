@@ -145,7 +145,10 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(values[3].StatusCode).IsEqualTo(StatusCodes.Good);
             await Assert.That(values[3].WrappedValue).IsEqualTo(Variant.FromStructure(new ScanDataEpc
             {
-                PC = 7, UId = ByteString.From(3, 4), XPC_W1 = 8, XPC_W2 = 9
+                PC = 7,
+                UId = ByteString.From(3, 4),
+                XPC_W1 = 8,
+                XPC_W2 = 9
             }));
             await Assert.That(values[2].SourceTimestamp).IsEqualTo(values[3].SourceTimestamp);
             await Assert.That(values[2].SourceTimestamp.IsNull).IsFalse();
@@ -287,7 +290,9 @@ namespace Opc.Ua.Aot.Tests
             await m_hostedReader.ReportAccessAsync("Scan", "Device",
                 [new RfidAccessResult
                 {
-                    EncodingMask = (uint)(RfidAccessResultFields.Identifier | RfidAccessResultFields.Timestamp |
+
+                    EncodingMask = (uint)(RfidAccessResultFields.Identifier |
+                        RfidAccessResultFields.Timestamp |
                         RfidAccessResultFields.RWData),
                     Identifier = new ScanData
                     {
@@ -504,7 +509,9 @@ namespace Opc.Ua.Aot.Tests
             try
             {
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                return "opc.tcp://localhost:" + port.ToString(CultureInfo.InvariantCulture) +
+
+                return "opc.tcp://localhost:" +
+                    port.ToString(CultureInfo.InvariantCulture) +
                     "/AutoIdAotServer";
             }
             finally

@@ -33,7 +33,7 @@ namespace Opc.Ua.WotCon.Tests
             string directory = Path.Combine(fixture.Options.ThingDescriptionStorageFolder!, "registry");
             bool interrupt = false;
             using var preparedStorage = new PreparedWotTestStorage(directory);
-            using var store = preparedStorage.OpenStore(
+            using FileWotRegistryStore store = preparedStorage.OpenStore(
                 manifestReplace: (source, destination, backup) =>
                 {
                     if (interrupt)

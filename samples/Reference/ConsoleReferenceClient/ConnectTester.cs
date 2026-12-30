@@ -584,5 +584,4 @@ namespace Quickstarts
             Message = "{ServiceResult}")]
         public static partial void ServiceResult(this ILogger logger, ServiceResult serviceResult);
     }
-
 }

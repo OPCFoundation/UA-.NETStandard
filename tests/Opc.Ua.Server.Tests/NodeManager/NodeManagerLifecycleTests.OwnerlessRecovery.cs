@@ -50,7 +50,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 RestoredDataChangeQueue = queue
             };
             using var item = new DataChangeMonitoredItem(server, stored);
-            var owner = new Mock<ISubscription>().Object;
+            ISubscription owner = new Mock<ISubscription>().Object;
             item.SubscriptionCallback = owner;
             var binding = (IMonitoredItemGenerationBinding)item;
             binding.BindSubscription(owner);

@@ -411,6 +411,7 @@ namespace Opc.Ua.InformationModel.Tests
         /// <summary>
         /// Returns the structure in the variant or null if it holds another value.
         /// </summary>
+        /// <typeparam name="T">The expected structure type.</typeparam>
         public static T? AsStructure<T>(Variant value)
             where T : class, IEncodeable
         {

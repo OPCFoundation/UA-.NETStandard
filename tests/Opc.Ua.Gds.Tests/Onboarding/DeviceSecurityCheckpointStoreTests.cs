@@ -113,7 +113,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new PushRegistrarCheckpointFiles(m_directory);
             var store = new DeviceSecurityCheckpointStore(files, kScope);
             string name = Identifier(store, defaults: false).Name;
-            var id = scenario switch
+            SecretIdentifier id = scenario switch
             {
                 0 => new SecretIdentifier("DeviceSecurity-invalid", store.StoreType),
                 1 => new SecretIdentifier(name, "AnotherStore"),

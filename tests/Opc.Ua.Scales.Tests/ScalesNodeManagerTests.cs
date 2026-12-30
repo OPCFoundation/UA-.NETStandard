@@ -42,24 +42,27 @@ namespace Opc.Ua.Scales.Tests
             await m_fixture.DisposeAsync().ConfigureAwait(false);
         }
 
-        internal static ScaleIdentification Identity(string serial) => new()
+        internal static ScaleIdentification Identity(string serial)
         {
-            Manufacturer = new LocalizedText("Contoso Weighing"),
-            SerialNumber = serial,
-            ProductInstanceUri = "urn:contoso:scale:" + serial,
-            ManufacturerUri = "https://contoso.invalid",
-            Model = new LocalizedText("CW-30"),
-            ProductCode = "CW30",
-            HardwareRevision = "1.0",
-            SoftwareRevision = "2.1",
-            DeviceClass = "Scale",
-            AssetId = "A-" + serial,
-            ComponentName = new LocalizedText("Scale " + serial),
-            Location = "Line 1",
-            YearOfConstruction = 2026,
-            MonthOfConstruction = 3,
-            InitialOperationDate = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc)
-        };
+            return new()
+            {
+                Manufacturer = new LocalizedText("Contoso Weighing"),
+                SerialNumber = serial,
+                ProductInstanceUri = "urn:contoso:scale:" + serial,
+                ManufacturerUri = "https://contoso.invalid",
+                Model = new LocalizedText("CW-30"),
+                ProductCode = "CW30",
+                HardwareRevision = "1.0",
+                SoftwareRevision = "2.1",
+                DeviceClass = "Scale",
+                AssetId = "A-" + serial,
+                ComponentName = new LocalizedText("Scale " + serial),
+                Location = "Line 1",
+                YearOfConstruction = 2026,
+                MonthOfConstruction = 3,
+                InitialOperationDate = new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc)
+            };
+        }
 
         internal static void FullScale(IScaleBuilder builder, string serial)
         {

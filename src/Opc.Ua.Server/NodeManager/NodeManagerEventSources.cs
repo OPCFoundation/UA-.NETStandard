@@ -336,7 +336,6 @@ namespace Opc.Ua.Server
             private readonly SourceEmissionOrigin m_origin;
         }
 
-
         /// <summary>
         /// Determines whether a source generation may currently emit notifications.
         /// </summary>
@@ -559,7 +558,8 @@ namespace Opc.Ua.Server
             NodeManagerGenerationReference? reference)
         {
             return reference is null &&
-                nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, server) &&
+                nodeManager is AsyncCustomNodeManager raw &&
+                ReferenceEquals(raw.Server, server) &&
                 server is ChangePreparer.StagingServer staging &&
                 (staging.IsStaging || staging.IsDetached);
         }

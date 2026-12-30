@@ -225,22 +225,26 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Lists only the properties declared by the actual concrete accessory kind.
         /// </summary>
-        private static ArrayOf<(string Name, DataValue Value)> AccessoryFields(GmsAccessory value) =>
-            value.Kind == GmsAccessoryKind.RotaryTable
+        private static ArrayOf<(string Name, DataValue Value)> AccessoryFields(GmsAccessory value)
+        {
+            return value.Kind == GmsAccessoryKind.RotaryTable
                 ? [(BrowseNames.IsIntegrated, value.IsIntegrated), (BrowseNames.NumberOfAxes, value.NumberOfAxes)]
                 : [(BrowseNames.IsAvailable, value.IsAvailable)];
+        }
 
         /// <summary>
         /// Lists native additional-sensor metadata while keeping its primary analog sample separate.
         /// </summary>
-        private static ArrayOf<(string Name, DataValue Value)> AdditionalFields(GmsAdditionalSensor value) =>
-        [
+        private static ArrayOf<(string Name, DataValue Value)> AdditionalFields(GmsAdditionalSensor value)
+        {
+            return [
             (BrowseNames.Identifier, new DataValue(Variant.From(value.Identifier),
                 value.Value.StatusCode, value.Value.SourceTimestamp)),
             (BrowseNames.Name, value.Name == null ? DataValue.Null :
                 new DataValue(Variant.From(value.Name), value.Value.StatusCode, value.Value.SourceTimestamp)),
             (BrowseNames.Class, value.Class)
         ];
+        }
 
         /// <summary>Static native accessory nodes owned by the containing root.</summary>
         private readonly Dictionary<string, BaseObjectState> m_accessories = new(StringComparer.Ordinal);

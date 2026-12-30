@@ -17,8 +17,8 @@ namespace Opc.Ua.Security.Certificates.Tests
     /// private key files underneath it cross 260 characters. Directory
     /// enumeration happily returns those paths, but handing one to the platform
     /// certificate loader reaches CryptoAPI on Windows, which is not long-path
-    /// aware and fails with <c>CryptographicException: The system cannot find
-    /// the path specified</c>. Reading the file first sidesteps that, and these
+    /// aware and fails with <code>CryptographicException: The system cannot find
+    /// the path specified</code>. Reading the file first sidesteps that, and these
     /// tests pin the behaviour so the shortcut is not reintroduced.
     /// </remarks>
     [TestFixture]

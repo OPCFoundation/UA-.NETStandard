@@ -954,7 +954,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private static RuntimeNodeSetOptions CreateBatchComplexTypeOptions(bool includeAlias)
         {
             using Stream source = RuntimeNodeSetTestServer.OpenTestStream();
-            XDocument document = XDocument.Load(source);
+            var document = XDocument.Load(source);
             XElement root = RequireLifecycleValue(document.Root);
             XNamespace ns = root.Name.Namespace;
             if (includeAlias)

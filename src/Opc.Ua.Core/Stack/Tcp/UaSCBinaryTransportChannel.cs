@@ -770,5 +770,4 @@ namespace Opc.Ua.Bindings
             Message = "TransportChannel: received UA-TCP server retry-after hint {Delay} ms.")]
         public static partial void UaSCTransportLog5(this ILogger logger, double delay);
     }
-
 }

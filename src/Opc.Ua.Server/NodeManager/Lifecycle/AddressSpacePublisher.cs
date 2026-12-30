@@ -56,7 +56,8 @@ namespace Opc.Ua.Server
                 {
                     if (epoch.IsDrained ||
                         !epoch.TryGetSnapshot(out NodeManagerRoutingTable.RoutingSnapshot? snapshot) ||
-                        snapshot is null || snapshot.Revision == 0)
+                        snapshot is null ||
+                        snapshot.Revision == 0)
                     {
                         continue;
                     }
@@ -124,12 +125,16 @@ namespace Opc.Ua.Server
         private readonly EncodeableFactory m_factory;
         private readonly ChangePreparer.StagingServer?[] m_stagingServers;
         private readonly NodeState.ReferenceUpdate[] m_referenceUpdates;
+
         private readonly KeyValuePair<
             NodeManagerRoutingTable.RoutingSnapshot,
             Dictionary<NodeState, ArrayOf<IReference>>>[] m_referenceImages;
+
         private readonly Dictionary<NodeState, ArrayOf<IReference>> m_nextReferenceImages;
+
         private readonly Dictionary<NodeState, ArrayOf<IReference>> m_emptyReferenceImages =
             new(RefEqualityComparer.Default);
+
         private readonly Action<bool> m_viewPublished;
 
         /// <summary>The transaction recording whether core publication has started.</summary>

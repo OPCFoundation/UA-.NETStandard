@@ -35,7 +35,7 @@ public sealed partial class ClassicEngineAdapterTests
             MaxNotificationsPerPublish = 88,
             Priority = 5
         }, CancellationToken.None).ConfigureAwait(false);
-        var create = context.Requests.OfType<CreateSubscriptionRequest>().Single();
+        CreateSubscriptionRequest create = context.Requests.OfType<CreateSubscriptionRequest>().Single();
         Assert.That(create.RequestedPublishingInterval, Is.EqualTo(10));
         Assert.That(create.Priority, Is.EqualTo(5));
         Assert.That(create.MaxNotificationsPerPublish, Is.EqualTo(88));
@@ -117,6 +117,7 @@ public sealed partial class ClassicEngineAdapterTests
         adapter.OnPublishStatus(subscription, PublishStateChangedMask.KeepAlive);
         Assert.That(adapter.Counters.KeepAlives, Is.EqualTo(1));
     }
+
     [Test]
     public async Task ClassicCallbacksPreserveItemIdentityValuesAndEventCounters()
     {

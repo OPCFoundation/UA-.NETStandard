@@ -3,7 +3,6 @@
 
 using System;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua.Server.Alarms;
 
 namespace Opc.Ua.Server.Fluent
@@ -387,7 +386,8 @@ namespace Opc.Ua.Server.Fluent
                     return configured;
                 }
                 double milliseconds = published.Value;
-                if (double.IsNaN(milliseconds) || milliseconds < 0 ||
+                if (double.IsNaN(milliseconds) ||
+                    milliseconds < 0 ||
                     milliseconds >= TimeSpan.MaxValue.TotalMilliseconds)
                 {
                     throw ServiceResultException.Create(

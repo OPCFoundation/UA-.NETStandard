@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Tests.Historian
             using var serving = new HistorianProviderRegistry(namespaceTable);
             using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
             var previous = new TrackingProvider();
-            var replacement = sameProvider ? previous : new TrackingProvider();
+            TrackingProvider replacement = sameProvider ? previous : new TrackingProvider();
             var node = new BaseDataVariableState(null)
             {
                 NodeId = new NodeId("live-exact-replacement", 0),

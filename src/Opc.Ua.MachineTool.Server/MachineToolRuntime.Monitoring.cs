@@ -56,10 +56,13 @@ namespace Opc.Ua.MachineTool.Server
             var byName = new Dictionary<string, MachineToolChannel>(StringComparer.Ordinal);
             foreach (MachineToolChannel channel in snapshot.Channels)
             {
-                if (channel == null || string.IsNullOrWhiteSpace(channel.Name) ||
+                if (channel == null ||
+                    string.IsNullOrWhiteSpace(channel.Name) ||
                     !byName.TryAdd(channel.Name, channel) ||
-                    (int)channel.State is < 0 or > 2 || (int)channel.Mode is < 0 or > 7 ||
-                    !IsFinite(channel.MaximumOverride) || channel.MaximumOverride <= 0 ||
+                    (int)channel.State is < 0 or > 2 ||
+                    (int)channel.Mode is < 0 or > 7 ||
+                    !IsFinite(channel.MaximumOverride) ||
+                    channel.MaximumOverride <= 0 ||
                     !ValidOverride(channel.FeedOverride, channel.MaximumOverride) ||
                     (channel.RapidOverride is double rapid && !ValidOverride(rapid, channel.MaximumOverride)))
                 {
@@ -87,7 +90,9 @@ namespace Opc.Ua.MachineTool.Server
                 var sources = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string name in channel.CombinedChannels)
                 {
-                    if (name == null || !sources.Add(name) || !byName.TryGetValue(name, out MachineToolChannel? source) ||
+                    if (name == null ||
+                        !sources.Add(name) ||
+                        !byName.TryGetValue(name, out MachineToolChannel? source) ||
                         source.CombinedChannels.Count != 0)
                     {
                         throw new ServiceResultException(StatusCodes.BadInvalidArgument,
@@ -137,7 +142,7 @@ namespace Opc.Ua.MachineTool.Server
                 if (!m_channels.TryGetValue(channel.Name, out ChannelMonitoringState? state) ||
                     channel.RapidOverride.HasValue != (state.RapidOverride != null) ||
                     channel.Modifiers.HasValue != (state.ChannelModifiers != null) ||
-                    (channel.CombinedChannels.Count != 0) != (state is CombinedChannelMonitoringState))
+                    channel.CombinedChannels.Count != 0 != (state is CombinedChannelMonitoringState))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState,
                         "A refresh cannot change the selected channel topology.");

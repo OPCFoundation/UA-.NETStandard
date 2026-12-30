@@ -22,8 +22,10 @@ namespace Opc.Ua.Types.Tests.State
     public sealed class AttributeMiddlewareTests
     {
         private static readonly string[] s_readOrder = ["a.OnReading", "b.OnReading", "source", "a.OnRead", "b.OnRead"];
+
         private static readonly string[] s_writeOrder =
             ["a.OnWriting", "b.OnWriting", "source", "a.OnWritten", "b.OnWritten"];
+
         private static readonly string[] s_rejectedWriteOrder = ["reject.OnWriting", "reject.OnWritten"];
 
         [Test]

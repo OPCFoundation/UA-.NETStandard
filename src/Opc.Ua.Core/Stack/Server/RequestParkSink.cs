@@ -144,6 +144,7 @@ namespace Opc.Ua
 
         private readonly TaskCompletionSource<bool> m_tcs = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly PublishRequest? m_publish;
 
         /// <summary>

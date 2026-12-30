@@ -137,7 +137,8 @@ namespace MachineToolSample.Client
                 };
             }
             if (!Uri.TryCreate(options.Endpoint, UriKind.Absolute, out Uri? endpoint) ||
-                endpoint.Scheme != "opc.tcp" || endpoint.Port < 1)
+                endpoint.Scheme != "opc.tcp" ||
+                endpoint.Port < 1)
             {
                 throw new ArgumentException(
                     "--endpoint must be an absolute opc.tcp URL with a port.", nameof(arguments));

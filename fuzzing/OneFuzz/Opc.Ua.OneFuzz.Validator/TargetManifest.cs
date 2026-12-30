@@ -28,7 +28,7 @@ namespace Opc.Ua.OneFuzz
     {
         internal static List<TargetArea> Read(string path, string? selectedAreas)
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path));
+            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
             JsonElement root = document.RootElement;
             JsonContract.RejectDuplicateProperties(root);
             if (root.GetProperty("schemaVersion").GetInt32() != 1)

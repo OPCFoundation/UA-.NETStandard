@@ -34,7 +34,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void GeneratedIdsUseQualifiedPathsAndTheActualModelNamespace()
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": {
@@ -74,7 +74,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("nsu=urn%3Atest%3Aidentity;i=2")]
         public void AnAuthoredIdentityCannotBelongToTwoDeclarations(string secondId)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@type": ["tm:ThingModel", "uav:objectType"],
@@ -105,7 +105,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ArgumentIdsRetainTheQualifiedMethodPath()
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 """
                 {
                   "@context": {
@@ -147,7 +147,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("urn%3Atest%3Aidentity")]
         public void NamespaceUriEscapingDoesNotCreateAnotherModelNamespace(string namespaceForm)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(
+            using var document = WotDocument.Parse(WotTestData.Utf8(
                 $$"""
                 {
                   "@context": { "m": "urn:test:identity" },
@@ -402,8 +402,9 @@ namespace Opc.Ua.Types.Tests.Wot
 
             UAVariable speed = nodeSet.Items!.OfType<UAVariable>()
                 .Single(v => string.Equals(v.BrowseName, "1:Speed", StringComparison.Ordinal));
-            string expected = "ns=1;s=" + WotPortableIdentity.GenerateBrowsePath(
-                Path(("Tank", ModelNamespace), ("Speed", ModelNamespace)));
+            string expected = "ns=1;s=" +
+                WotPortableIdentity.GenerateBrowsePath(
+                    Path(("Tank", ModelNamespace), ("Speed", ModelNamespace)));
 
             Assert.That(speed.NodeId, Is.EqualTo(expected));
         }
@@ -451,11 +452,12 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(
                 arguments.NodeId,
-                Is.EqualTo("ns=1;s=" + WotPortableIdentity.GenerateBrowsePath(
-                    Path(
-                        ("Tank", ModelNamespace),
-                        ("Reset", ModelNamespace),
-                        ("InputArguments", null)))));
+                Is.EqualTo("ns=1;s=" +
+                    WotPortableIdentity.GenerateBrowsePath(
+                        Path(
+                            ("Tank", ModelNamespace),
+                            ("Reset", ModelNamespace),
+                            ("InputArguments", null)))));
         }
 
         /// <summary>
@@ -466,7 +468,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void TheDeclarationViewAndTheSynthesisAgree()
         {
-            using WotDocument model = WotDocument.Parse(
+            using var model = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(TypeDocument()));
 
             Assert.That(
@@ -492,7 +494,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ARelativeBrowsePathWithoutAnAnchorIsRefused()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(Document(
                     "\"Speed\":{\"type\":\"number\",\"uav:browsePath\":\"Speed\"}")));
             WotConversionResult<UANodeSet> result =
@@ -512,7 +514,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void AnAnchoredRelativeBrowsePathIsAccepted()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(Document(
                     "\"Speed\":{\"type\":\"number\",\"uav:browsePath\":\"Speed\"," +
                     "\"uav:browsePathAnchor\":\"nsu=urn:test:identity;s=Tank\"}")));
@@ -645,15 +647,19 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("uav:nodeSet")]
         public void APreservationSubtreeKeepsItsOwnIndices(string term)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":\"uav:object\",\"id\":\"" + ModelNamespace + "\"," +
+                "\"@type\":\"uav:object\",\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"Tank\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Speed\":{\"type\":\"number\"," +
-                "\"" + term + "\":{\"uav:id\":\"ns=1;i=5\"}}}}"));
+                "\"" +
+                term +
+                "\":{\"uav:id\":\"ns=1;i=5\"}}}}"));
 
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
@@ -674,15 +680,19 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("svr=1;nsu=urn:t;s=A", "not an ExpandedNodeId a persisted document may carry")]
         public void ANonPortableIdentityIsRefusedOnAPersistedTerm(string value, string reason)
         {
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":\"uav:object\",\"id\":\"" + ModelNamespace + "\"," +
+                "\"@type\":\"uav:object\",\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"Tank\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"properties\":{\"Speed\":{\"type\":\"number\"," +
-                "\"uav:mapToNodeId\":\"" + value + "\"}}}"));
+                "\"uav:mapToNodeId\":\"" +
+                value +
+                "\"}}}"));
 
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
@@ -851,10 +861,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 WotTestData.Utf8(auxiliaryFirst));
             UANodeSet reordered = WotNodeSetConverter.ToNodeSet(
                 WotTestData.Utf8(modelFirst));
-            NodeId firstId = NodeId.Parse(
+            var firstId = NodeId.Parse(
                 first.Items!.OfType<UAVariable>().Single(
                     node => node.NodeId!.Contains("Speed", StringComparison.Ordinal)).NodeId!);
-            NodeId reorderedId = NodeId.Parse(
+            var reorderedId = NodeId.Parse(
                 reordered.Items!.OfType<UAVariable>().Single(
                     node => node.NodeId!.Contains("Speed", StringComparison.Ordinal)).NodeId!);
             string firstNamespace = first.NamespaceUris![firstId.NamespaceIndex - 1];
@@ -987,9 +997,13 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
-                "\"id\":\"" + ModelNamespace + "\"," +
+                "\"id\":\"" +
+                ModelNamespace +
+                "\"," +
                 "\"title\":\"TankType\"," +
-                "\"uav:browseName\":\"nsu=" + ModelNamespace + ";TankType\"," +
+                "\"uav:browseName\":\"nsu=" +
+                ModelNamespace +
+                ";TankType\"," +
                 "\"security\":\"nosec_sc\"," +
                 "\"securityDefinitions\":{\"nosec_sc\":{\"scheme\":\"nosec\"}}," +
                 "\"actions\":{\"Reset\":{\"uav:modellingRule\":\"Mandatory\"}}}";

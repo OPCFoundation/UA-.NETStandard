@@ -78,7 +78,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Property("Compliance", "Security Administration | 007")]
         public async Task ClientOfAnUntrustedCaIsRejectedAsync()
         {
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.IssuerStore, m_root, m_rootCrl).ConfigureAwait(false);
             await AddAsync(manager.IssuerStore, m_intermediate, m_intermediateCrl).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
@@ -129,7 +129,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                     .CreateForRSA();
                 using Certificate client = CreateClient(
                     "CN=Compliance Basic Constraints Client, O=OPC Foundation", issuer);
-                using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+                using var manager = TemporaryCertificateManager.Create(m_telemetry);
                 await AddAsync(manager.TrustedStore, m_root, m_rootCrl).ConfigureAwait(false);
                 await AddAsync(
                     manager.TrustedStore,
@@ -151,7 +151,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Property("Compliance", "Security Certificate Validation | 056")]
         public async Task ChainSentByTheClientCompletesTheTrustedRootAsync()
         {
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.TrustedStore, m_root, m_rootCrl).ConfigureAwait(false);
             // the intermediate only arrives with the client chain, so its CRL
             // cannot be in the stores: accept only the (suppressible)
@@ -184,7 +184,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         {
             using var revoked = new CertificateCollection { m_intermediate };
             X509CRL rootCrlRevokingIntermediate = s_issuer.RevokeCertificates(m_root, [m_rootCrl], revoked);
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.TrustedStore, m_root, rootCrlRevokingIntermediate).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
 
@@ -208,7 +208,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             X509CRL impostorCrl = s_issuer.RevokeCertificates(impostor, null!, null!);
             Assert.That(impostor.Subject, Is.EqualTo(m_intermediate.Subject));
 
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.TrustedStore, m_root, m_rootCrl).ConfigureAwait(false);
             await AddAsync(manager.IssuerStore, impostor, impostorCrl).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
@@ -250,7 +250,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 .CreateForRSA();
             using Certificate client = CreateClient("CN=Compliance Loop Client, O=OPC Foundation", a0);
 
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.IssuerStore, a1, s_issuer.RevokeCertificates(a0, null!, null!)).ConfigureAwait(false);
             await AddAsync(manager.IssuerStore, b, s_issuer.RevokeCertificates(b, null!, null!)).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
@@ -291,7 +291,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         public async Task Sha1CertificateIsRejectedUnlessTheAdministratorAllowsItAsync(int keySize)
         {
             using Certificate certificate = CreateSha1Certificate(keySize);
-            using TemporaryCertificateManager manager = TemporaryCertificateManager.Create(m_telemetry);
+            using var manager = TemporaryCertificateManager.Create(m_telemetry);
             await AddAsync(manager.TrustedStore, certificate, null).ConfigureAwait(false);
             CertificateManager validator = await manager.UpdateAsync().ConfigureAwait(false);
             using var chain = new CertificateCollection { certificate };
@@ -320,13 +320,13 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             Certificate certificate,
             CancellationToken ct = default)
         {
-            using Certificate publicOnly = Certificate.FromRawData(certificate.RawData);
+            using var publicOnly = Certificate.FromRawData(certificate.RawData);
             return await validator.ValidateAsync(publicOnly, ct: ct).ConfigureAwait(false);
         }
 
         private static async Task AddAsync(ICertificateStore store, Certificate certificate, X509CRL? crl)
         {
-            using (Certificate publicOnly = Certificate.FromRawData(certificate.RawData))
+            using (var publicOnly = Certificate.FromRawData(certificate.RawData))
             {
                 await store.AddAsync(publicOnly).ConfigureAwait(false);
             }

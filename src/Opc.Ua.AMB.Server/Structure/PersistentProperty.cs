@@ -97,10 +97,12 @@ namespace Opc.Ua.AMB.Server.Structure
             }
             int delimiter = text.IndexOf(':', StringComparison.Ordinal);
             int second = delimiter < 0 ? -1 : text.IndexOf(':', delimiter + 1, StringComparison.Ordinal);
-            if (delimiter < 1 || second < 0 ||
+            if (delimiter < 1 ||
+                second < 0 ||
                 !TryParseLength(text, 0, delimiter, out int localeLength) ||
                 !TryParseLength(text, delimiter + 1, second - delimiter - 1, out int textLength) ||
-                localeLength < -1 || textLength < -1 ||
+                localeLength < -1 ||
+                textLength < -1 ||
                 (long)Math.Max(0, localeLength) + Math.Max(0, textLength) != text.Length - second - 1)
             {
                 throw new FormatException("The persisted LocalizedText has an invalid locale length.");

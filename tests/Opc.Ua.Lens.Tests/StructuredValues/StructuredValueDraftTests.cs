@@ -249,7 +249,7 @@ public sealed class StructuredValueDraftTests
         Assert.That(nested.TryCommit(Edits(nested).ConvertAll(edit =>
             edit.Name == nameof(Argument.Name) ? edit with { Value = Variant.From("Edited") } : edit),
             out Variant nestedValue, out string? error), Is.True, error);
-        StructuredArrayValue array = StructuredArrayValue.Read(parent.Fields[1].Value, context.MessageContext);
+        var array = StructuredArrayValue.Read(parent.Fields[1].Value, context.MessageContext);
         Variant editedArray = array.WithElements([nestedValue], context.MessageContext);
 
         Assert.That(child.Name, Is.EqualTo("Original"), "Closing/canceling the parent at this point changes nothing.");
@@ -365,7 +365,7 @@ public sealed class StructuredValueDraftTests
         using var context = new StructuredValueTestContext();
         DataTypeDefinition definition = ArgumentActivator.Instance.GetDataTypeDefinition(
             context.MessageContext.NamespaceUris);
-        Variant opaque = Variant.From(new ExtensionObject(
+        var opaque = Variant.From(new ExtensionObject(
             new ExpandedNodeId(987654u), ByteString.From([1, 2, 3])));
 
         await Assert.ThatAsync(() => context.Service.OpenAsync(DataTypeIds.Argument, definition, opaque),
@@ -425,7 +425,7 @@ public sealed class StructuredValueDraftTests
             encoder.WriteEncodeable(null, source, source.TypeId);
             bytes = ByteString.From(encoder.CloseAndReturnBuffer());
         }
-        Variant opaque = Variant.From(new ExtensionObject(source.BinaryEncodingId, bytes));
+        var opaque = Variant.From(new ExtensionObject(source.BinaryEncodingId, bytes));
         var messageContext = new ServiceMessageContext(context.MessageContext.Telemetry, EncodeableFactory.Create());
         messageContext.NamespaceUris.Update(context.MessageContext.NamespaceUris.ToArray());
         context.MessageContext = messageContext;
@@ -490,7 +490,7 @@ public sealed class StructuredValueDraftTests
         StructuredArrayValue reshaped = matrixDraft.Reshape(matrixDraft.InitialValue, [2, 2], allowResize: true);
         Assert.That(matrixDraft.TryCommit(reshaped, out Variant editedCells, out error), Is.True, error);
 
-        Variant invalidShape = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([3, 2]));
+        var invalidShape = Variant.From(((ArrayOf<int>)[1, 2, 3, 4, 5, 6]).ToMatrix([3, 2]));
         Assert.That(parent.TryCommit([new("Flags", editedFlags), new("Cells", invalidShape)],
             out Variant failed, out error), Is.False);
         Assert.That(failed.IsNull, Is.True);

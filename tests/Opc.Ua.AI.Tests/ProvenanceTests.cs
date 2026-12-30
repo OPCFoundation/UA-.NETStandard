@@ -34,7 +34,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -49,7 +49,7 @@ namespace Opc.Ua.AI.Tests
             Assert.That(result.ModelUsed, Is.Not.EqualTo(NodeId.Null));
 
             // The step that matters: the NodeId a caller was handed must resolve.
-            var model = nm.FindPredefinedNode<ModelState>(result.ModelUsed);
+            ModelState model = nm.FindPredefinedNode<ModelState>(result.ModelUsed);
 
             Assert.Multiple(() =>
             {
@@ -66,13 +66,13 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
             NodeId modelId = TargetOf(
                 nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel);
 
             Assert.That(modelId, Is.Not.EqualTo(NodeId.Null), "UsesModel must be present");
 
-            var model = nm.FindPredefinedNode<ModelState>(modelId);
+            ModelState model = nm.FindPredefinedNode<ModelState>(modelId);
             NodeId sourceId = TargetOf(
                 nm, model, Opc.Ua.AI.ReferenceTypeIds.ImportedFrom);
 
@@ -81,7 +81,7 @@ namespace Opc.Ua.AI.Tests
                 Is.Not.EqualTo(NodeId.Null),
                 "a model this Server did not author must say where it came from");
 
-            var source = nm.FindPredefinedNode<ModelSourceState>(sourceId);
+            ModelSourceState source = nm.FindPredefinedNode<ModelSourceState>(sourceId);
 
             Assert.Multiple(() =>
             {
@@ -96,8 +96,8 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            var model = nm.FindPredefinedNode<ModelState>(
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            ModelState model = nm.FindPredefinedNode<ModelState>(
                 TargetOf(nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel));
 
             // A hosted endpoint that will not say which weights answered cannot be
@@ -133,8 +133,8 @@ namespace Opc.Ua.AI.Tests
                     backendOptions)
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            var model = nm.FindPredefinedNode<ModelState>(
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            ModelState model = nm.FindPredefinedNode<ModelState>(
                 TargetOf(nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel));
 
             Assert.Multiple(() =>
@@ -167,7 +167,7 @@ namespace Opc.Ua.AI.Tests
             var references = new List<IReference>();
             node.GetReferences(nm.SystemContext, references);
 
-            NodeId wanted = ExpandedNodeId.ToNodeId(
+            var wanted = ExpandedNodeId.ToNodeId(
                 referenceTypeId, nm.SystemContext.NamespaceUris);
 
             foreach (IReference reference in references)

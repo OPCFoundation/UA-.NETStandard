@@ -129,7 +129,7 @@ namespace Opc.Ua.Client.Subscriptions
             const int kPerWriter = 5000;
             using var queue = new SingleReaderPriorityQueue<int>((a, b) => a - b);
 
-            Task reader = Task.Run(async () =>
+            var reader = Task.Run(async () =>
             {
                 int count = 0;
                 while (await queue.WaitToReadAsync(CancellationToken.None))
@@ -195,12 +195,12 @@ namespace Opc.Ua.Client.Subscriptions
                 using var cts = new CancellationTokenSource();
                 ValueTask<bool> wait = queue.WaitToReadAsync(cts.Token);
                 using var start = new Barrier(2);
-                Task cancel = Task.Run(() =>
+                var cancel = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     cts.Cancel();
                 });
-                Task write = Task.Run(() =>
+                var write = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     Assert.That(queue.TryWrite(i), Is.True);
@@ -236,12 +236,12 @@ namespace Opc.Ua.Client.Subscriptions
                 ValueTask<bool> wait = queue.WaitToReadAsync(CancellationToken.None);
                 using var start = new Barrier(2);
                 bool accepted = false;
-                Task complete = Task.Run(() =>
+                var complete = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     queue.TryComplete();
                 });
-                Task write = Task.Run(() =>
+                var write = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     accepted = queue.TryWrite(i);

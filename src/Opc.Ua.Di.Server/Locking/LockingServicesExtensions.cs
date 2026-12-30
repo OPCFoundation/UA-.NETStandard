@@ -143,6 +143,11 @@ namespace Opc.Ua.Di.Server.Locking
         /// Publishes lease expiry or session-close changes for monitored properties without renewing the lease.
         /// The address-space owner schedules this alongside its other acquisitions.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="lockState"/> compares equal to <see langword="null"/>;
+        /// <paramref name="service"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask RefreshLockStateAsync(
             this LockingServicesState lockState,
             ILockService service,
@@ -215,8 +220,10 @@ namespace Opc.Ua.Di.Server.Locking
             ILockService service,
             NodeId elementId)
         {
-            if (node.Locked == null && node.LockingClient == null &&
-                node.LockingUser == null && node.RemainingLockTime == null)
+            if (node.Locked == null &&
+                node.LockingClient == null &&
+                node.LockingUser == null &&
+                node.RemainingLockTime == null)
             {
                 return false;
             }

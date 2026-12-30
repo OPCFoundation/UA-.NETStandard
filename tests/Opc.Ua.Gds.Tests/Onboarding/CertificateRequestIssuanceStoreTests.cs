@@ -319,7 +319,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public void IssuanceRejectsMissingGroupTypeCertificateAndIssuerMaterial()
         {
-            ByteString certificate = ByteString.From(new byte[] { 1 });
+            var certificate = ByteString.From(new byte[] { 1 });
             Assert.Throws<ArgumentNullException>(() =>
                 new CertificateRequestIssuance(null!, "type", certificate, default, []));
             Assert.Throws<ArgumentException>(() =>

@@ -165,7 +165,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 m_session.NamespaceUris.GetIndexOrAppend(m_server.CurrentInstance.NamespaceUris.GetString((uint)i)!);
             }
-            NodeId registryId = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
+            var registryId = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
             BrowseResponse browsed = await m_session.BrowseAsync(null, null, 0,
                 [new BrowseDescription
                 {
@@ -175,7 +175,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }], CancellationToken.None).ConfigureAwait(false);
             ReferenceDescription property = browsed.Results[0].References.ToList().Single(
                 reference => reference.BrowseName.Name == BrowseNames.LastRefreshPlan);
-            NodeId planId = ExpandedNodeId.ToNodeId(property.NodeId, m_session.NamespaceUris);
+            var planId = ExpandedNodeId.ToNodeId(property.NodeId, m_session.NamespaceUris);
             ReadResponse initial = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [new ReadValueId { NodeId = planId, AttributeId = Attributes.Value }],
                 CancellationToken.None).ConfigureAwait(false);

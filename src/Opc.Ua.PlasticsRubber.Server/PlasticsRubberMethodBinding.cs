@@ -32,6 +32,11 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Binds a parameterless standard method to an asynchronous provider operation.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="action"/> compares equal to <see langword="null"/>;
+        /// <paramref name="method"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void Bind(
             MethodState method,
             Func<PlasticsRubberRequestContext, CancellationToken, ValueTask> action)
@@ -158,6 +163,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Binds an authorized scalar write that is acknowledged only after the provider commits it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void BindWrite(
             BaseVariableState variable,
             Func<PlasticsRubberRequestContext, Variant, CancellationToken, ValueTask> write)

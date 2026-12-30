@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Opc.Ua.SpecTraceability
@@ -13,12 +14,12 @@ namespace Opc.Ua.SpecTraceability
     {
         internal static List<JsonElement> Cases(string group)
         {
-            var assembly = typeof(WotSpecVectors).Assembly;
+            Assembly assembly = typeof(WotSpecVectors).Assembly;
             string resource = assembly.GetManifestResourceNames()
                 .Single(name => name.EndsWith("wot-binding-vectors.json", StringComparison.Ordinal));
             using Stream stream = assembly.GetManifestResourceStream(resource)
                 ?? throw new InvalidOperationException("The specification vectors are not embedded.");
-            using JsonDocument document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream);
             JsonElement cases = document.RootElement.GetProperty("groups").GetProperty(group).GetProperty("cases");
             if (cases.GetArrayLength() == 0)
             {

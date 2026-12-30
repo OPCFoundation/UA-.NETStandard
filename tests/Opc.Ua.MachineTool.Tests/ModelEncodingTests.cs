@@ -129,7 +129,7 @@ namespace Opc.Ua.MachineTool.Tests
         public void WmtpOutputArraysRoundTripWithoutReorderingOrAliasing(int count)
         {
             ServiceMessageContext context = ModelTestContext.CreateMessageContext(MachineToolParts.All);
-            ArrayOf<WMTPOutputDataType> expected = Enumerable.Range(0, count)
+            var expected = Enumerable.Range(0, count)
                 .Select(index =>
                 {
                     WMTPOutputDataType record = CreateOutput();

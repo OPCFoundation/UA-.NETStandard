@@ -366,7 +366,7 @@ namespace Opc.Ua
 
             PropertyState<ByteString> trunkEventId = EventId!; // ConditionState.Initialize creates EventId
             branch.EventId!.Value = Uuid.NewUuid().ToByteString();
-            var (branchEventId, reported) = branch.CaptureReportedEvent();
+            (ByteString branchEventId, ReportedConditionEvent? reported) = branch.CaptureReportedEvent();
             lock (m_reportedEventIdsLock)
             {
                 RecordEventId(this, trunkEventId.Value);
@@ -459,7 +459,7 @@ namespace Opc.Ua
                 return;
             }
 
-            PropertyState<bool> copy = PropertyState<bool>.With<VariantBuilder>(branch);
+            var copy = PropertyState<bool>.With<VariantBuilder>(branch);
             copy.Create(context, source);
             branch.SupportsFilteredRetain = copy;
         }
@@ -1374,7 +1374,8 @@ namespace Opc.Ua
         /// <param name="context">The context.</param>
         protected virtual void UpdateEffectiveState(ISystemContext context)
         {
-            SetEffectiveSubState(context, EnabledState!.Value, DateTime.MinValue); // condition states always have EnabledState after construction
+            // Condition states always have EnabledState after construction.
+            SetEffectiveSubState(context, EnabledState!.Value, DateTime.MinValue);
         }
 
         /// <summary>
@@ -1874,7 +1875,7 @@ namespace Opc.Ua
         /// </summary>
         private void RecordEventId(ConditionState owner, ByteString eventId)
         {
-            var (_, reported) = owner.CaptureReportedEvent();
+            (ByteString _, ReportedConditionEvent? reported) = owner.CaptureReportedEvent();
             RecordEventId(eventId, reported);
         }
 
@@ -1913,7 +1914,9 @@ namespace Opc.Ua
             }
 
             (m_reportedEventIdOrder ??= new Queue<ByteString>()).Enqueue(eventId);
-            for (int i = m_reportedEventIdOrder.Count; i > 0 && m_reportedEventIdOrder.Count > kMaxReportedEventIds; i--)
+            for (int i = m_reportedEventIdOrder.Count;
+                i > 0 && m_reportedEventIdOrder.Count > kMaxReportedEventIds;
+                i--)
             {
                 ByteString oldest = m_reportedEventIdOrder.Dequeue();
                 if (m_eventQueue?.Contains(oldest) == true)

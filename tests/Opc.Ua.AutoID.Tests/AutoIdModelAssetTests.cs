@@ -66,7 +66,6 @@ namespace Opc.Ua.AutoID.Tests
             {
                 Assert.That(actualHash, Is.EqualTo(AutoIdModel.NodeSetSha256).IgnoreCase);
             }
-
         }
 
         /// <summary>

@@ -72,7 +72,8 @@ namespace Opc.Ua.MachineTool.Server
             return m_context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>() is
             {
                 ConformanceUnitsManager: { } catalog
-            } && m_context.Manager.Context.CurrentState != ServerState.Shutdown
+            } &&
+                m_context.Manager.Context.CurrentState != ServerState.Shutdown
                 ? catalog.PublishAsync(cancellationToken)
                 : default;
         }
@@ -82,9 +83,11 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private (ArrayOf<QualifiedName> Units, ArrayOf<string> Profiles) ComputeConformance()
         {
-            if (!IsConformanceActive || m_configuration.Device == null ||
+            if (!IsConformanceActive ||
+                m_configuration.Device == null ||
                 !HasType(State, Model.ObjectTypes.WirelessMachineToolPeripheralType) ||
-                !Child(State, State.DeviceInformation) || !Child(State, State.Measurements) ||
+                !Child(State, State.DeviceInformation) ||
+                !Child(State, State.Measurements) ||
                 !Child(State, State.MachineryBuildingBlocks) ||
                 !Child(State.DeviceInformation!, Nodes.Identification) ||
                 !Child(Nodes.Identification, Nodes.Identification.Manufacturer) ||
@@ -102,28 +105,43 @@ namespace Opc.Ua.MachineTool.Server
             FolderState? configuration = State.DeviceConfiguration;
             bool hasConfiguration = Child(State, configuration);
             AddUnit(units, "WMTP DeviceConfiguration Calibration Capabilities",
-                Selected(WmtpFeatures.Calibration) && authorized && m_configuration.Calibration != null &&
-                hasConfiguration && Child(configuration!, Nodes.CalibrationMode) &&
+                Selected(WmtpFeatures.Calibration) &&
+                authorized &&
+                m_configuration.Calibration != null &&
+                hasConfiguration &&
+                Child(configuration!, Nodes.CalibrationMode) &&
                 Method(configuration!, Nodes.SwitchCalibrationMode, IsBound(Nodes.SwitchCalibrationMode),
                     1, 0));
             AddUnit(units, "WMTP DeviceConfiguration Time Capabilities",
-                Selected(WmtpFeatures.DeviceTime) && authorized && m_configuration.DeviceTime != null &&
-                hasConfiguration && Method(configuration!, Nodes.SetDeviceTime,
+                Selected(WmtpFeatures.DeviceTime) &&
+                authorized &&
+                m_configuration.DeviceTime != null &&
+                hasConfiguration &&
+                Method(configuration!, Nodes.SetDeviceTime,
                     IsBound(Nodes.SetDeviceTime), 2, 0));
             AddUnit(units, "WMTP Firmware Services",
-                Selected(WmtpFeatures.Firmware) && authorized && m_configuration.Transfers != null &&
-                hasConfiguration && Method(configuration!, Nodes.UpdateFirmware,
+                Selected(WmtpFeatures.Firmware) &&
+                authorized &&
+                m_configuration.Transfers != null &&
+                hasConfiguration &&
+                Method(configuration!, Nodes.UpdateFirmware,
                     IsBound(Nodes.UpdateFirmware), 1, 0));
             AddUnit(units, "WMTP License Services",
-                Selected(WmtpFeatures.License) && authorized && m_configuration.Transfers != null &&
-                hasConfiguration && Method(configuration!, Nodes.SendLicenseData,
+                Selected(WmtpFeatures.License) &&
+                authorized &&
+                m_configuration.Transfers != null &&
+                hasConfiguration &&
+                Method(configuration!, Nodes.SendLicenseData,
                     IsBound(Nodes.SendLicenseData), 1, 0) &&
                 Child(State.DeviceInformation!, Nodes.LicenseInformation) &&
-                Child(State, State.LifetimeCounters) && BuildingBlock(State.LifetimeCounters!) &&
+                Child(State, State.LifetimeCounters) &&
+                BuildingBlock(State.LifetimeCounters!) &&
                 Lifetime(State.LifetimeCounters!, Nodes.LicenseValidity));
             AddUnit(units, "WMTP BatteryLevel",
-                Selected(WmtpFeatures.Battery) && m_battery != null &&
-                Child(State.DeviceInformation!, Nodes.Battery) && ProcessValue(Nodes.Battery!));
+                Selected(WmtpFeatures.Battery) &&
+                m_battery != null &&
+                Child(State.DeviceInformation!, Nodes.Battery) &&
+                ProcessValue(Nodes.Battery!));
 
             bool service = (Selected(WmtpFeatures.ServiceInformation) ||
                 Selected(WmtpFeatures.AdvancedServiceInformation)) &&
@@ -136,12 +154,15 @@ namespace Opc.Ua.MachineTool.Server
                 "WMTPServiceAndLifeCycleBasicFacet", service);
             AddFacet(units, profiles, "WMTP Service and LifeCycle Information Advanced",
                 "WMTPServiceAndLifeCycleAdvancedFacet",
-                service && Selected(WmtpFeatures.AdvancedServiceInformation) &&
-                Child(State, State.LifetimeCounters) && BuildingBlock(State.LifetimeCounters!) &&
+                service &&
+                Selected(WmtpFeatures.AdvancedServiceInformation) &&
+                Child(State, State.LifetimeCounters) &&
+                BuildingBlock(State.LifetimeCounters!) &&
                 Lifetime(State.LifetimeCounters!, Nodes.RemainingLifetime) &&
                 Lifetime(State.LifetimeCounters!, Nodes.RemainingCycles) &&
                 Lifetime(State.LifetimeCounters!, Nodes.NextService) &&
-                Child(State, State.OperationCounters) && BuildingBlock(State.OperationCounters!) &&
+                Child(State, State.OperationCounters) &&
+                BuildingBlock(State.OperationCounters!) &&
                 Child(State.OperationCounters!, State.OperationCounters!.OperationDuration) &&
                 Child(State.OperationCounters, Nodes.OperationSinceService));
 
@@ -152,8 +173,11 @@ namespace Opc.Ua.MachineTool.Server
                     AddMeasurementConformance(measurement, units, profiles);
                 }
             }
-            if (Selected(WmtpFeatures.WorkRecords) && authorized && m_configuration.WorkRecords != null &&
-                WorkRecords != null && Child(State, State.WMTPWorkCycleData) &&
+            if (Selected(WmtpFeatures.WorkRecords) &&
+                authorized &&
+                m_configuration.WorkRecords != null &&
+                WorkRecords != null &&
+                Child(State, State.WMTPWorkCycleData) &&
                 HasType(State.WMTPWorkCycleData!, Model.ObjectTypes.WMTPWorkCycleDataType))
             {
                 WMTPWorkCycleDataState work = State.WMTPWorkCycleData!;
@@ -171,8 +195,11 @@ namespace Opc.Ua.MachineTool.Server
                     Method(work, work.CombinedReportLastValue,
                         IsBound(work.CombinedReportLastValue), 0, 1));
             }
-            if (Selected(WmtpFeatures.ServiceRecords) && authorized && m_configuration.ServiceRecords != null &&
-                ServiceRecords != null && Child(State, State.WMTPServiceCycleData) &&
+            if (Selected(WmtpFeatures.ServiceRecords) &&
+                authorized &&
+                m_configuration.ServiceRecords != null &&
+                ServiceRecords != null &&
+                Child(State, State.WMTPServiceCycleData) &&
                 HasType(State.WMTPServiceCycleData!, Model.ObjectTypes.WMTPServiceCycleDataType))
             {
                 WMTPServiceCycleDataState data = State.WMTPServiceCycleData!;
@@ -209,8 +236,10 @@ namespace Opc.Ua.MachineTool.Server
         {
             WMTPMeasurementState state = measurement.State;
             WmtpMeasurementDefinition configured = measurement.Configuration;
-            if (!Child(State.Measurements!, state) || !HasType(state, Model.ObjectTypes.WMTPMeasurementType) ||
-                !ProcessValue(state) || !Child(state, state.TypeOfMeasurement) ||
+            if (!Child(State.Measurements!, state) ||
+                !HasType(state, Model.ObjectTypes.WMTPMeasurementType) ||
+                !ProcessValue(state) ||
+                !Child(state, state.TypeOfMeasurement) ||
                 !Child(state.TypeOfMeasurement!, state.TypeOfMeasurement!.EnumValues) ||
                 !Child(state.TypeOfMeasurement, state.TypeOfMeasurement.ValueAsText) ||
                 state.TypeOfMeasurement.Value != (uint)configured.Kind ||
@@ -241,16 +270,19 @@ namespace Opc.Ua.MachineTool.Server
             AddFacet(units, profiles, unit, profile, true);
             WmtpMeasurementFeatures features = configured.Features;
             bool counters = (features & WmtpMeasurementFeatures.LimitCounters) != 0 &&
-                Child(state, state.LimitCounters) && BuildingBlock(state.LimitCounters!) &&
+                Child(state, state.LimitCounters) &&
+                BuildingBlock(state.LimitCounters!) &&
                 Child(state, state.Status) &&
-                Child(state.Status!, state.Status!.EnumValues) && Child(state.Status, state.Status.ValueAsText);
+                Child(state.Status!, state.Status!.EnumValues) &&
+                Child(state.Status, state.Status.ValueAsText);
             if (counters)
             {
                 ushort ns = (ushort)Context.NamespaceUris.GetIndex(Model.Namespaces.WMTP);
                 BaseInstanceState? high = state.Status!.FindChild(Context, new QualifiedName("OperationAboveHigh", ns));
                 BaseInstanceState? highHigh = state.Status.FindChild(
                     Context, new QualifiedName("OperationAboveHighHigh", ns));
-                counters = Child(state.Status, high) && Child(state.Status, highHigh) &&
+                counters = Child(state.Status, high) &&
+                    Child(state.Status, highHigh) &&
                     state.LimitCounters!.ReferenceExists(Opc.Ua.ReferenceTypeIds.HasProperty, false, high!.NodeId) &&
                     state.LimitCounters.ReferenceExists(Opc.Ua.ReferenceTypeIds.HasProperty, false, highHigh!.NodeId);
             }
@@ -260,7 +292,9 @@ namespace Opc.Ua.MachineTool.Server
                 Child(state, state.InternalUpdateInterval));
             AddUnit(units, "WMTP Measurement Information for WorkCycleData",
                 (features & WmtpMeasurementFeatures.WorkCycleInformation) != 0 &&
-                Child(state, state.Timestamp) && Child(state, state.Index) && Child(state, state.MeasurementPeriod));
+                Child(state, state.Timestamp) &&
+                Child(state, state.Index) &&
+                Child(state, state.MeasurementPeriod));
         }
 
         /// <summary>
@@ -285,7 +319,8 @@ namespace Opc.Ua.MachineTool.Server
                 Method(state, deleteAll, IsBound(deleteAll), 0, 1);
             AddUnit(units, prefix + " Deleting All", all);
             AddUnit(units, prefix + " Deleting Advanced",
-                all && (features & (WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime)) ==
+                all &&
+                (features & (WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime)) ==
                     (WmtpRecordFeatures.DeleteIndex | WmtpRecordFeatures.DeleteTime) &&
                 Method(state, deleteIndex, IsBound(deleteIndex), 2, 0) &&
                 Method(state, deleteTime, IsBound(deleteTime), 2, 0));
@@ -297,8 +332,12 @@ namespace Opc.Ua.MachineTool.Server
             AddUnit(units, prefix + " CombinedReport Index", index);
             AddUnit(units, prefix + " CombinedReport Time", time);
             AddUnit(units, prefix + " CombinedReport Advanced",
-                index && time && (features & (WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast)) ==
-                    (WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast) && firstReport && lastReport);
+                index &&
+                time &&
+                (features & (WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast)) ==
+                    (WmtpRecordFeatures.ReportFirst | WmtpRecordFeatures.ReportLast) &&
+                firstReport &&
+                lastReport);
         }
 
         /// <summary>
@@ -315,7 +354,9 @@ namespace Opc.Ua.MachineTool.Server
 
         private bool Method(NodeState parent, MethodState? method, bool bound, int inputs, int outputs)
         {
-            return bound && Child(parent, method) && method!.Executable &&
+            return bound &&
+                Child(parent, method) &&
+                method!.Executable &&
                 (inputs == 0 ||
                     (Child(method, method.InputArguments) && method.InputArguments!.Value.Count == inputs)) &&
                 (outputs == 0 ||
@@ -327,8 +368,11 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private bool ProcessValue(ProcessValueState state)
         {
-            return Child(state, state.SignalTag) && state.AnalogSignal is ProcessValueVariableState signal &&
-                Child(state, signal) && Child(signal, signal.EngineeringUnits) && Child(signal, signal.EURange);
+            return Child(state, state.SignalTag) &&
+                state.AnalogSignal is ProcessValueVariableState signal &&
+                Child(state, signal) &&
+                Child(signal, signal.EngineeringUnits) &&
+                Child(signal, signal.EURange);
         }
 
         /// <summary>
@@ -336,8 +380,10 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private bool Lifetime(NodeState parent, LifetimeVariableState? lifetime)
         {
-            return Child(parent, lifetime) && Child(lifetime!, lifetime!.EngineeringUnits) &&
-                Child(lifetime, lifetime.StartValue) && Child(lifetime, lifetime.LimitValue);
+            return Child(parent, lifetime) &&
+                Child(lifetime!, lifetime!.EngineeringUnits) &&
+                Child(lifetime, lifetime.StartValue) &&
+                Child(lifetime, lifetime.LimitValue);
         }
 
         /// <summary>
@@ -354,7 +400,8 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private bool Present(NodeState? node)
         {
-            return node != null && !node.NodeId.IsNull &&
+            return node != null &&
+                !node.NodeId.IsNull &&
                 ReferenceEquals(m_context.Manager.FindPredefinedNode(node.NodeId), node);
         }
 

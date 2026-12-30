@@ -896,12 +896,12 @@ namespace Opc.Ua.Schema.Tests
 
             _ = await system.LoadTypeAsync(TestIds.StructureType, throwOnError: true).ConfigureAwait(false);
 
-            var registry = system.RegisterDataTypeDefinitions(new DataTypeDefinitionRegistry());
+            DataTypeDefinitionRegistry registry = system.RegisterDataTypeDefinitions(new DataTypeDefinitionRegistry());
             Assert.That(registry.TryResolve(new ExpandedNodeId(id), out UaTypeDescription? exported), Is.True);
             var definition = (StructureDefinition)exported!.Definition;
             Assert.That(definition.DefaultEncodingId, Is.EqualTo(resolver.EncodingId(id, 1)));
             var current = NodeId.ToExpandedNodeId(definition.DefaultEncodingId, resolver.NamespaceUris);
-            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out IEncodeableType? type), Is.True);
             Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
         }
 
@@ -927,7 +927,7 @@ namespace Opc.Ua.Schema.Tests
             var stale = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 0), resolver.NamespaceUris);
             var current = NodeId.ToExpandedNodeId(resolver.EncodingId(id, 1), resolver.NamespaceUris);
             Assert.That(resolver.Factory.TryGetEncodeableType(stale, out _), Is.False);
-            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out IEncodeableType? type), Is.True);
             Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
             Assert.That(resolver.EncodingBrowseCount(id), Is.EqualTo(2));
         }
@@ -1792,7 +1792,7 @@ namespace Opc.Ua.Schema.Tests
                 ExpandedNodeId nodeId,
                 CancellationToken ct = default)
             {
-                NodeId localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+                var localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                 NodeId dataTypeId = m_dictionaryDescriptions.TryGetValue(localNodeId, out NodeId mappedId)
                     ? mappedId
                     : localNodeId;
@@ -1811,7 +1811,7 @@ namespace Opc.Ua.Schema.Tests
                 EncodingBrowseRequestCount++;
                 foreach (ExpandedNodeId nodeId in nodeIds)
                 {
-                    NodeId localId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+                    var localId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                     m_prefetchedEncodingTypes.Add(localId);
                     if (FactoryBuilder.TryGetType(NodeId.ToExpandedNodeId(localId, NamespaceUris), out _))
                     {
@@ -1835,7 +1835,7 @@ namespace Opc.Ua.Schema.Tests
                 string[] supportedEncodings,
                 CancellationToken ct = default)
             {
-                NodeId localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+                var localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                 m_encodingBrowseCounts.TryGetValue(localNodeId, out int count);
                 m_encodingBrowseCounts[localNodeId] = count + 1;
                 if (!m_prefetchedEncodingTypes.Contains(localNodeId))
@@ -1864,7 +1864,7 @@ namespace Opc.Ua.Schema.Tests
                 bool filterUATypes = true,
                 CancellationToken ct = default)
             {
-                NodeId requestedType = ExpandedNodeId.ToNodeId(dataType, NamespaceUris);
+                var requestedType = ExpandedNodeId.ToNodeId(dataType, NamespaceUris);
                 var result = new List<INode>();
 
                 if (requestedType == DataTypeIds.Structure)
@@ -1904,7 +1904,7 @@ namespace Opc.Ua.Schema.Tests
                     InvalidateOnEnumRead = false;
                     _ = Interlocked.Increment(ref m_generation);
                 }
-                NodeId localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
+                var localNodeId = ExpandedNodeId.ToNodeId(nodeId, NamespaceUris);
                 return Task.FromResult(m_enumTypeArrays.TryGetValue(localNodeId, out Variant value) ? value : default);
             }
 

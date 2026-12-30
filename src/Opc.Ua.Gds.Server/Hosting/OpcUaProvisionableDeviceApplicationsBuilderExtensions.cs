@@ -18,6 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers application push targets to publish beneath a non-singleton ProvisionableDevice.
         /// The provider is separate from the GDS ManagedApplications provider.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddProvisionableDeviceApplications(
             this IOpcUaServerBuilder builder,
             Func<IServiceProvider, IProvisionableDeviceApplicationsProvider> factory)
@@ -33,6 +36,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers the provider used to publish application components on a provisionable device.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="factory"/> compares equal to <see langword="null"/>;
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProvisionableDeviceApplications(
             this IServiceCollection services,
             Func<IServiceProvider, IProvisionableDeviceApplicationsProvider> factory)

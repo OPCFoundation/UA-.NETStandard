@@ -167,5 +167,4 @@ namespace Opc.Ua.PubSub.Adapter.Publisher
             Message = "Cyclic read of {Count} node(s) failed; returning Bad values for this publish cycle.")]
         public static partial void CyclicReadFailed(this ILogger logger, Exception exception, int count);
     }
-
 }

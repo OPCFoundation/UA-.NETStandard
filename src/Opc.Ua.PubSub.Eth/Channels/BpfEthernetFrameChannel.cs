@@ -398,5 +398,4 @@ namespace Opc.Ua.PubSub.Eth.Channels
             Level = LogLevel.Trace, Message = "BPF receive queue full; frame dropped.")]
         public static partial void BpfReceiveQueueFull(this ILogger logger);
     }
-
 }

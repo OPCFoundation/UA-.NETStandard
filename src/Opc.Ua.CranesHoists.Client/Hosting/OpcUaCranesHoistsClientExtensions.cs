@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds an injectable typed client factory without constructing or owning another session.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddCranesHoistsClient(
             this IOpcUaClientBuilder builder,
             CranesHoistsClientOptions? options = null)

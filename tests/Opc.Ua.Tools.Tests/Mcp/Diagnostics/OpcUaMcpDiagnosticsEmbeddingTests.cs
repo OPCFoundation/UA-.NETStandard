@@ -106,7 +106,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             services.AddOpcUaMcpDiagnostics();
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var options = provider.GetService<PcapOptions>();
+            PcapOptions? options = provider.GetService<PcapOptions>();
 
             Assert.That(options, Is.Not.Null);
             Assert.That(options!.EnableDiagnosticsTools, Is.False,
@@ -121,7 +121,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             services.AddOpcUaMcpDiagnostics(options => options.MaxActiveSessions = 7);
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var options = provider.GetService<PcapOptions>();
+            PcapOptions? options = provider.GetService<PcapOptions>();
 
             Assert.That(options!.MaxActiveSessions, Is.EqualTo(7));
         }

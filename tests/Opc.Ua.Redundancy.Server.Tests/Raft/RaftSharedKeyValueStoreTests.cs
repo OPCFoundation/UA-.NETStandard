@@ -36,8 +36,8 @@ namespace Opc.Ua.Server.Tests.Redundancy
         public async Task GuardedMutationRequiresBothCommittedComparisonsAsync()
         {
             await using var store = new RaftSharedKeyValueStore();
-            ByteString first = ByteString.From(new byte[] { 1 });
-            ByteString second = ByteString.From(new byte[] { 2 });
+            var first = ByteString.From(new byte[] { 1 });
+            var second = ByteString.From(new byte[] { 2 });
             await store.SetAsync("grant", first).ConfigureAwait(false);
             await store.SetAsync("grant", second).ConfigureAwait(false);
 

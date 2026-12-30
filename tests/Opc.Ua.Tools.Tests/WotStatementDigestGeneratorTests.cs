@@ -842,8 +842,9 @@ namespace Opc.Ua.Tools.Tests
 
             private static string Digest(string statement)
             {
-                return "sha256:" + Convert.ToHexString(
-                    SHA256.HashData(Encoding.UTF8.GetBytes(statement))).ToLowerInvariant();
+                return "sha256:" +
+                    Convert.ToHexString(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(statement))).ToLowerInvariant();
             }
 
             private static string BindingLedger(string alphaHash)

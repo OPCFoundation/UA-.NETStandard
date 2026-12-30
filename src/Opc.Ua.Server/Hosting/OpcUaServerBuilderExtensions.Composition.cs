@@ -79,7 +79,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 (services, validator) =>
                 [
                     factory(services, validator) ??
-                        throw new InvalidOperationException("The identity authenticator factory returned null.")
+                    throw new InvalidOperationException("The identity authenticator factory returned null.")
                 ]));
             return builder;
         }

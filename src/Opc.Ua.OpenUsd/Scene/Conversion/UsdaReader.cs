@@ -52,9 +52,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         private const string InstanceablePattern = "instanceable\\s*=\\s*(true|false)";
         private const string ApiSchemasPattern = "apiSchemas\\s*=\\s*\\[([^\\]]*)\\]";
         private const string QuotedTokenPattern = "\"([^\"]*)\"";
+
         private const string ArcPattern =
             "(?:(prepend|append|delete)\\s+)?(references|payload|inherits|specializes)" +
             "\\s*=\\s*@([^@]+)@(?:<([^>]*)>)?";
+
         private const string VariantPattern = "variants\\s*=\\s*\\{\\s*string\\s+(\\w+)\\s*=\\s*\"([^\"]*)\"\\s*\\}";
         private const string VariantSetBlockPattern = "^\\s*variantSet\\s+\"([^\"]+)\"\\s*=\\s*\\{(.*)$";
 
@@ -183,6 +185,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// <c>false</c> when parsing an already-flattened composed layer (for example a layer emitted
         /// by <see cref="UsdaWriter"/>) to avoid composing overlays twice.</param>
         /// <returns>The composed stage.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="path"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static UsdStage ParseFile(string path, string? stageName = null, bool applyExampleOverlays = true)
         {
             if (path == null)
@@ -203,6 +208,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// <param name="stageName">The stage name.</param>
         /// <returns>The composed stage. Example overlays are not applied — the text is treated as an
         /// already-flattened composed layer.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="text"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static UsdStage Parse(string text, string stageName)
         {
             if (text == null)
@@ -229,7 +237,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 TimeCodesPerSecond = meta.TimeCodesPerSecond,
                 StartTimeCode = meta.StartTimeCode,
                 EndTimeCode = meta.EndTimeCode,
-                Documentation = meta.Documentation,
+                Documentation = meta.Documentation
             };
 
             ParseBody(body, stage);
@@ -343,8 +351,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         {
                             "over" => UsdSpecifierEnum.Over,
                             "class" => UsdSpecifierEnum.Class,
-                            _ => UsdSpecifierEnum.Def,
-                        },
+                            _ => UsdSpecifierEnum.Def
+                        }
                     };
 
                     if (paren || FindUnquoted(ln, '(') >= 0)
@@ -424,8 +432,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     // the sample block, not a prim scope; route it to attribute handling below
                     // instead of popping the stack.
                     Match tsm = AttrRegex().Match(ln);
-                    if (!tsm.Success
-                        || !string.Equals(tsm.Groups[5].Value, ".timeSamples", StringComparison.Ordinal))
+                    if (!tsm.Success ||
+                        !string.Equals(tsm.Groups[5].Value, ".timeSamples", StringComparison.Ordinal))
                     {
                         do
                         {
@@ -452,7 +460,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 {
                     var rel = new UsdRelationship(rm.Groups[2].Value)
                     {
-                        Custom = rm.Groups[1].Value.Length > 0,
+                        Custom = rm.Groups[1].Value.Length > 0
                     };
                     foreach (string target in ParseTargets(rm.Groups[3].Value))
                     {
@@ -876,8 +884,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             for (int i = prim.Attributes.Count - 1; i >= 0; i--)
             {
                 UsdAttribute existing = prim.Attributes[i];
-                if (string.Equals(existing.Name, name, StringComparison.Ordinal)
-                    && existing.TimeSamples.Count == 0)
+                if (string.Equals(existing.Name, name, StringComparison.Ordinal) &&
+                    existing.TimeSamples.Count == 0)
                 {
                     return existing;
                 }
@@ -885,7 +893,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             var created = new UsdAttribute(name, typeName)
             {
                 Variability = uniform ? UsdVariabilityEnum.Uniform : UsdVariabilityEnum.Varying,
-                Custom = custom,
+                Custom = custom
             };
             prim.Attributes.Add(created);
             return created;
@@ -913,7 +921,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             var created = new UsdAttribute(name, typeName)
             {
                 Variability = uniform ? UsdVariabilityEnum.Uniform : UsdVariabilityEnum.Varying,
-                Custom = custom,
+                Custom = custom
             };
             prim.Attributes.Add(created);
             return created;
@@ -1007,8 +1015,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
             string timeText = inner[start..colon].Trim();
             string valueText = inner.Substring(colon + 1, end - colon - 1).Trim();
-            if (timeText.Length == 0
-                || !double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeCode))
+            if (timeText.Length == 0 ||
+                !double.TryParse(timeText, NumberStyles.Float, CultureInfo.InvariantCulture, out double timeCode))
             {
                 // Fail closed: never publish a sample under an unparseable time code.
                 return;
@@ -1016,13 +1024,15 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             attr.TimeSamples[timeCode] = ParseValue(valueText);
         }
 
-        // Scans one line of a prim '( ... )' metadata block and returns the index of the ')' that
-        // closes the block, or -1 when the block continues on a later line. Honours double/single
-        // quoted spans and '@…@' asset spans, and tracks nesting of (), [] and {} across lines via
-        // <paramref name="depth"/> (the metadata's own opening paren is depth 0, already consumed),
-        // so a ')' inside a quoted string, a tuple/array or a customData dictionary never closes the
-        // block prematurely (§6.3). Callers reset depth to 0 before scanning a new block's first
-        // line and carry the updated value into the scan of each continuation line.
+        /// <summary>
+        /// Scans one line of a prim '( ... )' metadata block and returns the index of the ')' that
+        /// closes the block, or -1 when the block continues on a later line. Honours double/single
+        /// quoted spans and '@…@' asset spans, and tracks nesting of (), [] and {} across lines via
+        /// <paramref name="depth"/> (the metadata's own opening paren is depth 0, already consumed),
+        /// so a ')' inside a quoted string, a tuple/array or a customData dictionary never closes the
+        /// block prematurely (§6.3). Callers reset depth to 0 before scanning a new block's first
+        /// line and carry the updated value into the scan of each continuation line.
+        /// </summary>
         private static int ScanPrimMetaClose(string line, ref int depth)
         {
             bool inQuote = false;
@@ -1173,15 +1183,17 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 return TryParsePathReference(s, ref pos, out result);
             }
-            if (c is '-' or '+' or '.' or >= '0' and <= '9')
+            if (c is '-' or '+' or '.' or (>= '0' and <= '9'))
             {
                 return TryParseNumber(s, ref pos, out result);
             }
             return false;
         }
 
-        // A USD asset-path element inside a bracketed array literal is authored '@path@'
-        // (symmetric with the writer's asset[] rendering, §6.2), so accept it as a leaf.
+        /// <summary>
+        /// A USD asset-path element inside a bracketed array literal is authored '@path@'
+        /// (symmetric with the writer's asset[] rendering, §6.2), so accept it as a leaf.
+        /// </summary>
         private static bool TryParseAssetReference(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
@@ -1195,8 +1207,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return true;
         }
 
-        // A path-reference element inside a bracketed list is authored '<path>' — used by a
-        // multi-target '.connect' list (§5.4). Accept it so the list re-parses to its targets.
+        /// <summary>
+        /// A path-reference element inside a bracketed list is authored <c>&lt;path&gt;</c> — used by a
+        /// multi-target '.connect' list (§5.4). Accept it so the list re-parses to its targets.
+        /// </summary>
         private static bool TryParsePathReference(string s, ref int pos, out UsdValue result)
         {
             result = UsdValue.Null;
@@ -1280,7 +1294,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                         'n' => '\n',
                         't' => '\t',
                         'r' => '\r',
-                        _ => next,
+                        _ => next
                     });
                     pos += 2;
                     continue;
@@ -1304,7 +1318,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             while (pos < s.Length)
             {
                 char c = s[pos];
-                if (c is >= '0' and <= '9' or '+' or '-' or '.' or 'e' or 'E')
+                if (c is (>= '0' and <= '9') or '+' or '-' or '.' or 'e' or 'E')
                 {
                     pos++;
                     continue;
@@ -1538,13 +1552,13 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     "payload" => UsdArcKindEnum.Payload,
                     "inherits" => UsdArcKindEnum.Inherit,
                     "specializes" => UsdArcKindEnum.Specialize,
-                    _ => UsdArcKindEnum.Reference,
+                    _ => UsdArcKindEnum.Reference
                 };
                 prim.Composition.Add(new UsdCompositionArc(arcKind)
                 {
                     AssetPath = arc.Groups[3].Value,
                     PrimPath = arc.Groups[4].Success ? arc.Groups[4].Value : string.Empty,
-                    ListPosition = ParseListPosition(arc.Groups[1].Success ? arc.Groups[1].Value : "prepend"),
+                    ListPosition = ParseListPosition(arc.Groups[1].Success ? arc.Groups[1].Value : "prepend")
                 });
             }
 
@@ -1563,7 +1577,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     {
                         AssetPath = reference.AssetPath,
                         PrimPath = reference.PrimPath,
-                        ListPosition = reference.ListPosition,
+                        ListPosition = reference.ListPosition
                     });
                 }
             }
@@ -1610,15 +1624,17 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return text.ToString();
         }
 
-        // Metadata field keys the reader already binds to typed prim state above; they are excluded
-        // from the §6.3 custom-metadata dictionary so a round trip re-emits them from that typed
-        // state, not twice. A list-op arc (prepend/append/delete references/payload/… and
-        // apiSchemas/variantSets) is excluded by its qualifier rather than by name.
+        /// <summary>
+        /// Metadata field keys the reader already binds to typed prim state above; they are excluded
+        /// from the §6.3 custom-metadata dictionary so a round trip re-emits them from that typed
+        /// state, not twice. A list-op arc (prepend/append/delete references/payload/… and
+        /// apiSchemas/variantSets) is excluded by its qualifier rather than by name.
+        /// </summary>
         private static readonly HashSet<string> s_wellKnownPrimMeta = new(
             [
                 "doc", "documentation", "kind", "active", "instanceable",
                 "apiSchemas", "references", "payload", "inherits", "specializes",
-                "variants", "variantSets", "typeName", "specifier",
+                "variants", "variantSets", "typeName", "specifier"
             ], StringComparer.Ordinal);
 
         /// <summary>
@@ -1643,10 +1659,12 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             }
         }
 
-        // Reads one '[qualifier] [type] key = value' entry from a metadata block or dictionary body.
-        // Returns false only when no further entry remains. When the chunk is not a well-formed
-        // 'key = value' (for example leftover list-op arc text), it still advances <paramref
-        // name="pos"/> and returns true with an empty key so the caller skips it and keeps scanning.
+        /// <summary>
+        /// Reads one '[qualifier] [type] key = value' entry from a metadata block or dictionary body.
+        /// Returns false only when no further entry remains. When the chunk is not a well-formed
+        /// 'key = value' (for example leftover list-op arc text), it still advances <paramref
+        /// name="pos"/> and returns true with an empty key so the caller skips it and keeps scanning.
+        /// </summary>
         private static bool TryReadMetaEntry(
             string s, ref int pos, out string key, out UsdValue value, out bool qualified)
         {
@@ -1710,9 +1728,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             key = words[^1];
             for (int i = 0; i < words.Count - 1; i++)
             {
-                if (string.Equals(words[i], "prepend", StringComparison.Ordinal)
-                    || string.Equals(words[i], "append", StringComparison.Ordinal)
-                    || string.Equals(words[i], "delete", StringComparison.Ordinal))
+                if (string.Equals(words[i], "prepend", StringComparison.Ordinal) ||
+                    string.Equals(words[i], "append", StringComparison.Ordinal) ||
+                    string.Equals(words[i], "delete", StringComparison.Ordinal))
                 {
                     qualified = true;
                 }
@@ -1722,9 +1740,11 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return true;
         }
 
-        // Reads a single metadata value: a nested '{ … }' dictionary (parsed recursively into a
-        // Dictionary<string, UsdValue>), or a scalar/tuple/array/asset/path token read up to the next
-        // depth-0 ',' or newline and parsed by ParseValue. Honours quoted and '@…@' spans.
+        /// <summary>
+        /// Reads a single metadata value: a nested '{ … }' dictionary (parsed recursively into a
+        /// <c>Dictionary&lt;string, UsdValue&gt;</c>), or a scalar/tuple/array/asset/path token read up to the next
+        /// depth-0 ',' or newline and parsed by ParseValue. Honours quoted and '@…@' spans.
+        /// </summary>
         private static UsdValue ReadMetaValue(string s, ref int pos)
         {
             SkipInlineMetaWhitespace(s, ref pos);
@@ -1849,7 +1869,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 "assembly" => UsdPrimKindEnum.Assembly,
                 "component" => UsdPrimKindEnum.Component,
                 "subcomponent" => UsdPrimKindEnum.Subcomponent,
-                _ => UsdPrimKindEnum.Unspecified,
+                _ => UsdPrimKindEnum.Unspecified
             };
         }
 
@@ -1859,7 +1879,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 "append" => UsdListOpTypeEnum.Append,
                 "delete" => UsdListOpTypeEnum.Delete,
-                _ => UsdListOpTypeEnum.Prepend,
+                _ => UsdListOpTypeEnum.Prepend
             };
         }
 
@@ -1955,7 +1975,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 AssetPath = asset,
                 PrimPath = primPath,
-                ListPosition = position,
+                ListPosition = position
             };
         }
 
@@ -1988,7 +2008,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 Kind = source.Kind,
                 Active = source.Active,
                 Instanceable = source.Instanceable,
-                Documentation = source.Documentation,
+                Documentation = source.Documentation
             };
             foreach (UsdAttribute a in source.Attributes)
             {
@@ -2034,7 +2054,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 Variability = source.Variability,
                 Custom = source.Custom,
                 Interpolation = source.Interpolation,
-                Live = source.Live,
+                Live = source.Live
             };
             foreach (string connection in source.Connections)
             {
@@ -2065,7 +2085,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                 PrimPath = source.PrimPath,
                 ListPosition = source.ListPosition,
                 VariantSet = source.VariantSet,
-                VariantSelection = source.VariantSelection,
+                VariantSelection = source.VariantSelection
             };
         }
 
@@ -2109,8 +2129,8 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 return newPrefix;
             }
-            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal)
-                || path.StartsWith(oldPrefix + ".", StringComparison.Ordinal))
+            if (path.StartsWith(oldPrefix + "/", StringComparison.Ordinal) ||
+                path.StartsWith(oldPrefix + ".", StringComparison.Ordinal))
             {
                 var remapped = new StringBuilder(newPrefix.Length + (path.Length - oldPrefix.Length));
                 remapped.Append(newPrefix);
@@ -2120,8 +2140,10 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             return path;
         }
 
-        // Ordinal single-character containment without String.Contains(char, StringComparison),
-        // which is unavailable on the down-level library target (net48).
+        /// <summary>
+        /// Ordinal single-character containment without String.Contains(char, StringComparison),
+        /// which is unavailable on the down-level library target (net48).
+        /// </summary>
         private static bool ContainsChar(string value, char c)
         {
             for (int i = 0; i < value.Length; i++)

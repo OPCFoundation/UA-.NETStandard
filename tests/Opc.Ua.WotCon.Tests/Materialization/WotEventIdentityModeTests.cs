@@ -21,7 +21,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public void EventDeclarationsDefaultToLocalReEmission()
         {
             WotProjectedAffordance direct = CreateDeclaration(WotAffordanceKind.Event);
-            using JsonDocument document = JsonDocument.Parse("{}");
+            using var document = JsonDocument.Parse("{}");
             WotProjectedAffordance converted = ConvertDeclaration(document.RootElement);
             Assert.That(direct.IdentityMode, Is.EqualTo(WoTEventIdentityModeEnum.LocalReEmission));
             Assert.That(converted.IdentityMode, Is.EqualTo(WoTEventIdentityModeEnum.LocalReEmission));
@@ -56,7 +56,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase("transparent-forwarding", WoTEventIdentityModeEnum.TransparentForwarding)]
         public void ConvertedDeclarationRetainsItsExplicitMode(string mode, WoTEventIdentityModeEnum expected)
         {
-            using JsonDocument document = JsonDocument.Parse($$"""{"uav:eventIdentityMode":"{{mode}}"}""");
+            using var document = JsonDocument.Parse($$"""{"uav:eventIdentityMode":"{{mode}}"}""");
             WotProjectedAffordance declaration = ConvertDeclaration(document.RootElement);
             Assert.That(declaration.IdentityMode, Is.EqualTo(expected));
         }
@@ -71,7 +71,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase("\"unknown\"")]
         public void InvalidModeDeclarationsFailWithoutFallback(string value)
         {
-            using JsonDocument document = JsonDocument.Parse($$"""{"uav:eventIdentityMode":{{value}}}""");
+            using var document = JsonDocument.Parse($$"""{"uav:eventIdentityMode":{{value}}}""");
             ServiceResultException? error = Assert.Throws<ServiceResultException>(
                 () => ConvertDeclaration(document.RootElement));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));

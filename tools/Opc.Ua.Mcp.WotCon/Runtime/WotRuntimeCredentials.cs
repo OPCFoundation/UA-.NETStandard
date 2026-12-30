@@ -143,7 +143,7 @@ namespace Opc.Ua.Mcp
             {
                 throw new ArgumentException("The credential size is invalid for the selected transport.");
             }
-            var headers = ImmutableDictionary<string, string>.Empty;
+            ImmutableDictionary<string, string> headers = ImmutableDictionary<string, string>.Empty;
             if (reference.Scheme == WotSecurityScheme.Basic)
             {
                 using ISecret username = await m_secrets.ResolveAsync(

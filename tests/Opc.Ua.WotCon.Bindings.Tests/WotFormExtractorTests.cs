@@ -24,21 +24,21 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void ExtractReturnsEmptyForNonObject()
         {
-            var forms = WotFormExtractor.Extract(Utf8("[]"));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8("[]"));
             Assert.That(forms.IsEmpty, Is.True);
         }
 
         [Test]
         public void ExtractReturnsEmptyForEmptyDocument()
         {
-            var forms = WotFormExtractor.Extract(Utf8("{}"));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8("{}"));
             Assert.That(forms.IsEmpty, Is.True);
         }
 
         [Test]
         public void ExtractReturnsEmptyForMalformedJson()
         {
-            var forms = WotFormExtractor.Extract(Utf8("{not valid json}"));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8("{not valid json}"));
             Assert.That(forms.IsEmpty, Is.True);
         }
 
@@ -48,10 +48,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"temp\":{\"type\":\"number\"," +
                 "\"forms\":[{\"href\":\"http://example.com/temp\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
-            var form = forms[0];
+            WotAffordanceForm form = forms[0];
             Assert.That(form.Kind, Is.EqualTo(WotAffordanceKind.Property));
             Assert.That(form.AffordanceName, Is.EqualTo("temp"));
             Assert.That(form.Href, Is.EqualTo("http://example.com/temp"));
@@ -65,7 +65,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"sensor\":{\"readOnly\":true," +
                 "\"forms\":[{\"href\":\"http://example.com/sensor\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Operations, Does.Contain("readproperty"));
@@ -78,7 +78,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"actuator\":{\"writeOnly\":true," +
                 "\"forms\":[{\"href\":\"http://example.com/actuator\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Operations, Does.Not.Contain("readproperty"));
@@ -91,7 +91,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"power\":{\"observable\":true," +
                 "\"forms\":[{\"href\":\"http://example.com/power\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Operations, Does.Contain("observeproperty"));
@@ -103,7 +103,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             string td =
                 "{\"actions\":{\"reset\":{\"forms\":[{\"href\":\"http://example.com/reset\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Kind, Is.EqualTo(WotAffordanceKind.Action));
@@ -116,7 +116,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             string td =
                 "{\"events\":{\"alarm\":{\"forms\":[{\"href\":\"http://example.com/alarm\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Kind, Is.EqualTo(WotAffordanceKind.Event));
@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"sensor\":{\"forms\":[{\"href\":\"http://example.com/sensor\"," +
                 "\"op\":\"readproperty\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Operations, Does.Contain("readproperty"));
@@ -143,7 +143,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"sensor\":{\"forms\":[{\"href\":\"http://example.com/sensor\"," +
                 "\"op\":[\"readproperty\",\"observeproperty\"]}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].Operations, Does.Contain("readproperty"));
@@ -156,7 +156,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"security\":\"nosec_sc\",\"properties\":{\"sensor\":{\"forms\":[{" +
                 "\"href\":\"http://example.com/sensor\",\"security\":\"basic_sc\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].SecuritySchemes, Does.Contain("basic_sc"));
@@ -169,7 +169,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"security\":\"nosec_sc\",\"properties\":{\"sensor\":{\"forms\":[{" +
                 "\"href\":\"http://example.com/sensor\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].SecuritySchemes, Does.Contain("nosec_sc"));
@@ -181,7 +181,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"security\":[\"auth1_sc\",\"auth2_sc\"],\"properties\":{\"p\":{\"forms\":[{" +
                 "\"href\":\"http://example.com/p\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].SecuritySchemes, Does.Contain("auth1_sc"));
             Assert.That(forms[0].SecuritySchemes, Does.Contain("auth2_sc"));
@@ -191,7 +191,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public void ExtractFormlessAffordanceProducesFormlessDescriptor()
         {
             string td = "{\"properties\":{\"nada\":{\"type\":\"string\"}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(1));
             Assert.That(forms[0].AffordanceName, Is.EqualTo("nada"));
@@ -205,7 +205,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 "{\"properties\":{\"p\":{\"forms\":[" +
                 "{\"href\":\"http://example.com/p\"}," +
                 "{\"href\":\"http://backup.com/p\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(2));
         }
@@ -217,7 +217,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 "{\"properties\":{\"temp\":{\"forms\":[{\"href\":\"http://example.com/temp\"}]}}," +
                 "\"actions\":{\"reset\":{\"forms\":[{\"href\":\"http://example.com/reset\"}]}}," +
                 "\"events\":{\"alarm\":{\"forms\":[{\"href\":\"http://example.com/alarm\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms, Has.Length.EqualTo(3));
             Assert.That(forms.Any(f => f.Kind == WotAffordanceKind.Property), Is.True);
@@ -230,7 +230,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             string td =
                 "{\"properties\":{\"temp\":{\"forms\":[{\"href\":\"http://example.com/temp\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].JsonPointer, Is.EqualTo("/properties/temp/forms/0"));
         }
@@ -241,7 +241,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"temp\":{\"forms\":[" +
                 "{\"href\":\"http://a.com/t\"},{\"href\":\"http://b.com/t\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].JsonPointer, Is.EqualTo("/properties/temp/forms/0"));
             Assert.That(forms[1].JsonPointer, Is.EqualTo("/properties/temp/forms/1"));
@@ -252,7 +252,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             string td =
                 "{\"properties\":{\"te~mp/val\":{\"forms\":[{\"href\":\"http://example.com/temp\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].JsonPointer, Does.Contain("te~0mp~1val"));
         }
@@ -263,7 +263,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"data\":{\"forms\":[{\"href\":\"http://example.com/data\"," +
                 "\"contentType\":\"application/octet-stream\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].ContentType, Is.EqualTo("application/octet-stream"));
         }
@@ -274,7 +274,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string td =
                 "{\"properties\":{\"odd\":{\"readOnly\":true,\"writeOnly\":true," +
                 "\"forms\":[{\"href\":\"http://example.com/odd\"}]}}}";
-            var forms = WotFormExtractor.Extract(Utf8(td));
+            ImmutableArray<WotAffordanceForm> forms = WotFormExtractor.Extract(Utf8(td));
 
             Assert.That(forms[0].Operations, Does.Contain("readproperty"));
         }
@@ -290,7 +290,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "published-device",
                 WoTDocumentKindEnum.ThingDescription,
                 Utf8(SelectionDocument(revision)),
@@ -343,7 +343,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [TestCase("1.0")]
         public void FromDocumentDefaultsToCurrentDespiteBindingVocabularyAndRevision(string? revision)
         {
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "default-device",
                 WoTDocumentKindEnum.ThingDescription,
                 Utf8(SelectionDocument(revision)));
@@ -445,14 +445,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
+            var request = WotBindingPlanRequest.FromDocument(
                 "published-property-defaults",
                 WoTDocumentKindEnum.ThingDescription,
                 Utf8(document),
                 selection: selection);
             WotBindingPlanContext context = request.CreateContext(
                 WotPayloadCodecRegistry.Default, WotBindingBounds.Default);
-            var forms = request.Forms;
+            ImmutableArray<WotAffordanceForm> forms = request.Forms;
 
             Assert.Multiple(() =>
             {

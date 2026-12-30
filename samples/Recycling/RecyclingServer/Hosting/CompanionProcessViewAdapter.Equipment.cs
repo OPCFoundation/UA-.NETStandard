@@ -421,6 +421,7 @@ namespace Opc.Ua.Recycling
 
         /// <summary>The owner's shared Scales runtime; disposal is idempotent with owner cleanup.</summary>
         private ScalesRuntime? m_scalesRuntime;
+
         /// <summary>The owner's shared Pumps runtime; disposal is idempotent with owner cleanup.</summary>
         private PumpsRuntime? m_pumpsRuntime;
     }

@@ -470,8 +470,9 @@ internal sealed partial class GdsDiscoveryPlugin : ObservableObject, IPlugin
         };
         node.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(DiscoveryNode.IsExpanded)
-                && node.IsExpanded && node.Children.Count == 0)
+            if (e.PropertyName == nameof(DiscoveryNode.IsExpanded) &&
+                node.IsExpanded &&
+                node.Children.Count == 0)
             {
                 _ = LoadRootAsync(node);
             }
@@ -577,9 +578,9 @@ internal sealed partial class GdsDiscoveryPlugin : ObservableObject, IPlugin
         };
         folder.Children.Add(new DiscoveryNode
         {
-            Display = "Cross-host mDNS discovery would require an additional library "
-                + "(e.g. Makaretu.Mdns) which UaLens does not currently reference. "
-                + "Listing local network interfaces instead.",
+            Display = "Cross-host mDNS discovery would require an additional library " +
+                "(e.g. Makaretu.Mdns) which UaLens does not currently reference. " +
+                "Listing local network interfaces instead.",
             Glyph = DiscoveryGlyphs.Info
         });
         List<DiscoveryNode> rows;

@@ -201,6 +201,9 @@ namespace Opc.Ua.Wot
         /// Gets complete DataType definitions for a graph identity, retaining their owning contexts.
         /// </summary>
         /// <param name="graphId">The graph ID.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="graphId"/> is <see langword="null"/>.
+        /// </exception>
         public ArrayOf<WotDataTypeDefinitionSource> ResolveDataTypeDefinitions(string graphId)
         {
             if (graphId is null)
@@ -408,8 +411,11 @@ namespace Opc.Ua.Wot
         {
             foreach (WotTypeDeclaration declaration in declarations)
             {
-                string key = declaration.NamespaceUri + "\u0000" + declaration.BrowseName +
-                    "\u0000" + ((int)declaration.Kind).ToString(
+                string key = declaration.NamespaceUri +
+                    "\u0000" +
+                    declaration.BrowseName +
+                    "\u0000" +
+                    ((int)declaration.Kind).ToString(
                         System.Globalization.CultureInfo.InvariantCulture);
 
                 // The nearest declaration wins: a subtype that redeclares a

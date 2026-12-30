@@ -125,25 +125,25 @@ namespace Opc.Ua.GMS.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(reverseNamespaces: reverseNamespaces);
             GMSState machine = context.CreateInstanceOfGMSType();
-            var identification = ModelTestContext.RequireChild<GMSIdentificationState>(
+            GMSIdentificationState identification = ModelTestContext.RequireChild<GMSIdentificationState>(
                 context, machine, "Identification", Di.Namespaces.OpcUaDi);
-            var equipment = ModelTestContext.RequireChild<GMSEquipmentState>(
+            GMSEquipmentState equipment = ModelTestContext.RequireChild<GMSEquipmentState>(
                 context, machine, "Equipment", MachineTool.Namespaces.MachineTool);
-            var monitoring = ModelTestContext.RequireChild<GMSMonitoringState>(
+            GMSMonitoringState monitoring = ModelTestContext.RequireChild<GMSMonitoringState>(
                 context, machine, "Monitoring", MachineTool.Namespaces.MachineTool);
-            var operation = ModelTestContext.RequireChild<MachineOperationMonitoringState>(
+            MachineOperationMonitoringState operation = ModelTestContext.RequireChild<MachineOperationMonitoringState>(
                 context, monitoring, "MachineTool", MachineTool.Namespaces.MachineTool);
-            var mode = ModelTestContext.RequireChild<BaseVariableState>(
+            BaseVariableState mode = ModelTestContext.RequireChild<BaseVariableState>(
                 context, operation, "OperationMode", MachineTool.Namespaces.MachineTool);
-            var production = ModelTestContext.RequireChild<ProductionState>(
+            ProductionState production = ModelTestContext.RequireChild<ProductionState>(
                 context, machine, "Production", MachineTool.Namespaces.MachineTool);
-            var active = ModelTestContext.RequireChild<ProductionActiveProgramState>(
+            ProductionActiveProgramState active = ModelTestContext.RequireChild<ProductionActiveProgramState>(
                 context, production, "ActiveProgram", MachineTool.Namespaces.MachineTool);
             var state = ModelTestContext.RequireChild<ProductionProgramStateMachineState>(
                 context, active, "State", MachineTool.Namespaces.MachineTool);
-            var current = ModelTestContext.RequireChild<FiniteStateVariableState>(
+            FiniteStateVariableState current = ModelTestContext.RequireChild<FiniteStateVariableState>(
                 context, state, "CurrentState", Opc.Ua.Namespaces.OpcUa);
-            var result = ModelTestContext.RequireChild<GMSResultManagementState>(
+            GMSResultManagementState result = ModelTestContext.RequireChild<GMSResultManagementState>(
                 context, machine, "ResultManagement", GmsModel.NamespaceUri);
             ModelTestContext.RequireChild<NotificationState>(
                 context, machine, "Notification", MachineTool.Namespaces.MachineTool);
@@ -189,9 +189,9 @@ namespace Opc.Ua.GMS.Tests
         {
             SystemContext context = ModelTestContext.CreateSystemContext(reverseNamespaces: true);
             SensorState sensor = context.CreateInstanceOfSensorType();
-            var life = ModelTestContext.RequireChild<BaseObjectState>(
+            BaseObjectState life = ModelTestContext.RequireChild<BaseObjectState>(
                 context, sensor, "ToolLife", MachineTool.Namespaces.MachineTool);
-            var classification = ModelTestContext.RequireChild<BaseVariableState>(
+            BaseVariableState classification = ModelTestContext.RequireChild<BaseVariableState>(
                 context, sensor, "Class", GmsModel.NamespaceUri);
             ModelTestContext.RequireChild<BaseDataVariableState<uint>>(
                 context, sensor, "ControlIdentifier1", MachineTool.Namespaces.MachineTool);
@@ -276,11 +276,11 @@ namespace Opc.Ua.GMS.Tests
             SystemContext context = ModelTestContext.CreateSystemContext();
             GMSMonitoringState monitoring = context.CreateInstanceOfGMSMonitoringType();
             monitoring.AddLoadingMonitoring(context).AddToolMonitoring(context);
-            var load = ModelTestContext.RequireChild<LoadingMonitoringState>(
+            LoadingMonitoringState load = ModelTestContext.RequireChild<LoadingMonitoringState>(
                 context, monitoring, "LoadingMonitoring", GmsModel.NamespaceUri);
-            var tool = ModelTestContext.RequireChild<ToolMonitoringState>(
+            ToolMonitoringState tool = ModelTestContext.RequireChild<ToolMonitoringState>(
                 context, monitoring, "ToolMonitoring", GmsModel.NamespaceUri);
-            var status = ModelTestContext.RequireChild<BaseVariableState>(
+            BaseVariableState status = ModelTestContext.RequireChild<BaseVariableState>(
                 context, load, "LoadStatus", GmsModel.NamespaceUri);
             ModelTestContext.RequireChild<BaseVariableState>(
                 context, load, "Name", MachineTool.Namespaces.MachineTool);
@@ -313,7 +313,7 @@ namespace Opc.Ua.GMS.Tests
                 context, job, "RunsPlanned", MachineTool.Namespaces.MachineTool);
             ModelTestContext.RequireChild<OrderedListState>(
                 context, job, "ProductionPrograms", MachineTool.Namespaces.MachineTool);
-            var state = ModelTestContext.RequireChild<ProductionStateMachineState>(
+            ProductionStateMachineState state = ModelTestContext.RequireChild<ProductionStateMachineState>(
                 context, job, "State", MachineTool.Namespaces.MachineTool);
             ModelTestContext.RequireChild<FiniteStateVariableState>(
                 context, state, "CurrentState", Opc.Ua.Namespaces.OpcUa);
@@ -355,7 +355,7 @@ namespace Opc.Ua.GMS.Tests
             ProductionState production = machine.Production!;
             Assert.That(production.Statistics, Is.Null);
             production.AddStatistics(context);
-            var statistics = ModelTestContext.RequireChild<ProductionStatisticsState>(
+            ProductionStatisticsState statistics = ModelTestContext.RequireChild<ProductionStatisticsState>(
                 context, production, "Statistics", MachineTool.Namespaces.MachineTool);
             Assert.That(statistics.PartsProducedInLifetime, Is.Null);
             statistics.AddPartsProducedInLifetime(context);

@@ -193,7 +193,7 @@ namespace Opc.Ua
                     DecoderRecoveries recoveries = m_recoveries.ForDecode(m_decoded);
                     // the arrays of the notification are rented and go back to their pool
                     // when the consumer releases the body with recycle.
-                    BinaryDecoder decoder = BinaryDecoder.RentThreadDecoder(
+                    var decoder = BinaryDecoder.RentThreadDecoder(
                         new ArraySegment<byte>(buffer, 0, m_length), m_context);
                     bool decoded = false;
                     try

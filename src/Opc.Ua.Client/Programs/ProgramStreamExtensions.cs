@@ -299,7 +299,8 @@ namespace Opc.Ua.Client.Programs
             for (int i = 0; i < filter.SelectClauses.Count; i++)
             {
                 ArrayOf<QualifiedName> path = filter.SelectClauses[i].BrowsePath;
-                if (path.Count == (child is null ? 1 : 2) && path[0] == QualifiedName.From(name) &&
+                if (path.Count == (child is null ? 1 : 2) &&
+                    path[0] == QualifiedName.From(name) &&
                     (child is null || path[1] == QualifiedName.From(child)))
                 {
                     return values[i];
@@ -332,6 +333,11 @@ namespace Opc.Ua.Client.Programs
         /// <summary>
         /// Validates the invocation, notifier and caller-owned subscription.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="proxy"/> is <see langword="null"/>;
+        /// <paramref name="streaming"/> is <see langword="null"/>.
+        /// </exception>
         private static void ValidateInputs(
             ProgramStateMachineTypeClient proxy,
             IStreamingSubscription streaming,

@@ -87,7 +87,8 @@ namespace Opc.Ua.Server
                 throw new ArgumentException("The target has no configuration.", nameof(target));
             if (string.IsNullOrEmpty(configuration.ApplicationUri) ||
                 !string.Equals(node.ApplicationUri?.Value, configuration.ApplicationUri, StringComparison.Ordinal) ||
-                node.NodeId.IsNull || node.NodeId.NamespaceIndex == 0)
+                node.NodeId.IsNull ||
+                node.NodeId.NamespaceIndex == 0)
             {
                 throw new ArgumentException("The node must identify the target application in an own namespace.",
                     nameof(node));

@@ -28,8 +28,11 @@ namespace Opc.Ua.Recycling
                 : "assets";
             string uri = context.NamespaceUris.GetString(node.BrowseName.NamespaceIndex) ?? string.Empty;
             return new NodeId(
-                parent + "/" + Uri.EscapeDataString(uri) + ":" +
-                    Uri.EscapeDataString(node.BrowseName.Name ?? string.Empty),
+                parent +
+                "/" +
+                Uri.EscapeDataString(uri) +
+                ":" +
+                Uri.EscapeDataString(node.BrowseName.Name ?? string.Empty),
                 namespaceIndex);
         }
     }

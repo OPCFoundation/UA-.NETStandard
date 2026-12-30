@@ -36,7 +36,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
             using TrustListData snapshot = TrustList(
                 [managedTrusted], [managedIssuer], [trustedCrl], [issuerCrl]);
-            var manager = CreateManager(
+            Mock<ICertificateManager> manager = CreateManager(
                 () => snapshot,
                 valid: true,
                 out ValidationCapture capture);
@@ -107,7 +107,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate authority = CreateAuthority("CN=Identity authority with revocation");
             using Certificate identity = CreateIdentityCertificate("CN=Identity", extensionOid);
-            var manager = CreateManager(static () => new TrustListData(), valid: true,
+            Mock<ICertificateManager> manager = CreateManager(static () => new TrustListData(), valid: true,
                 out ValidationCapture capture);
             var logger = new RecordingLogger<OnboardingIdentityTrustProvider>();
             var provider = new OnboardingIdentityTrustProvider(manager.Object, logger);
@@ -126,7 +126,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate authority = CreateAuthority("CN=Identity authority without revocation");
             using Certificate identity = CreateIdentityCertificate("CN=Identity without revocation");
-            var manager = CreateManager(static () => new TrustListData(), valid: true,
+            Mock<ICertificateManager> manager = CreateManager(static () => new TrustListData(), valid: true,
                 out ValidationCapture capture);
             var logger = new RecordingLogger<OnboardingIdentityTrustProvider>();
             var provider = new OnboardingIdentityTrustProvider(manager.Object, logger);
@@ -148,7 +148,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using Certificate authority = CreateAuthority("CN=Rejected identity authority");
             using Certificate identity = CreateIdentityCertificate("CN=Rejected identity");
-            var manager = CreateManager(static () => new TrustListData(), valid: false,
+            Mock<ICertificateManager> manager = CreateManager(static () => new TrustListData(), valid: false,
                 out ValidationCapture capture);
             var provider = new OnboardingIdentityTrustProvider(
                 manager.Object, new RecordingLogger<OnboardingIdentityTrustProvider>());
@@ -168,7 +168,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using Certificate authority = CreateAuthority("CN=Snapshot failure authority");
             using Certificate identity = CreateIdentityCertificate("CN=Snapshot failure identity");
             using TrustListData snapshot = TrustList([authority], [authority], [], []);
-            var manager = CreateManager(() => snapshot, valid: true, out _);
+            Mock<ICertificateManager> manager = CreateManager(() => snapshot, valid: true, out _);
             manager.Setup(value => value.ValidateAsync(
                     It.IsAny<CertificateCollection>(),
                     OnboardingIdentityTrustProvider.DeviceIdentityAuthorities,
@@ -351,7 +351,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var collection = new CertificateCollection();
             foreach (Certificate certificate in certificates)
             {
-                using Certificate copy = Certificate.FromRawData(certificate.RawData);
+                using var copy = Certificate.FromRawData(certificate.RawData);
                 collection.Add(copy);
             }
             return collection;
@@ -401,7 +401,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static Certificate CreateIdentityCertificate(string subject, string? extensionOid = null)
         {
-            var builder = CertificateBuilder.Create(subject)
+            ICertificateBuilder builder = CertificateBuilder.Create(subject)
                 .SetNotBefore(s_notBefore)
                 .SetNotAfter(s_notAfter);
             if (extensionOid != null)
@@ -422,6 +422,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         private static readonly DateTime s_notBefore =
             new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static readonly DateTime s_notAfter =
             new(2090, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
@@ -445,7 +446,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 return null;
             }
 
-            public bool IsEnabled(LogLevel logLevel) => true;
+            public bool IsEnabled(LogLevel logLevel)
+            {
+                return true;
+            }
 
             public void Log<TState>(
                 LogLevel logLevel,

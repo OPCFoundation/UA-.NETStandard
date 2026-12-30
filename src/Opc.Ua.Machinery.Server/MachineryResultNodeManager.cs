@@ -341,11 +341,13 @@ namespace Opc.Ua.Machinery.Server
         private readonly IMachineryResultStore m_store;
         private readonly ILogger m_resultLogger;
         private MachineryResultTransferManager? m_transfer;
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
             "CA2213:Disposable fields should be disposed",
             Justification = "The binder is attached to the fluent builder, which disposes it.")]
         private MachineryResultManagementBinder? m_pendingBinder;
+
         private uint m_lastUsedNodeId;
 
         /// <summary>

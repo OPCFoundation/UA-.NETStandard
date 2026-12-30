@@ -56,7 +56,7 @@ namespace Opc.Ua.Pumps.Tests
         public async Task ReferenceLimitFailsWithoutReadingAndReleasesTheExactContinuationAsync(bool emptyReleaseResults)
         {
             (Mock<ISession> session, ITelemetryContext telemetry) = CreateSession();
-            ByteString point = ByteString.From("owned-page"u8);
+            var point = ByteString.From("owned-page"u8);
             SetupBrowse(
                 session,
                 new BrowseResult
@@ -308,7 +308,7 @@ namespace Opc.Ua.Pumps.Tests
         public async Task EmptyContinuationPagesStopAt128AndReleaseOwnershipAsync()
         {
             (Mock<ISession> session, ITelemetryContext telemetry) = CreateSession();
-            ByteString point = ByteString.From("empty-pages"u8);
+            var point = ByteString.From("empty-pages"u8);
             SetupBrowse(session, new BrowseResult { ContinuationPoint = point });
             int nextCalls = 0;
             int releases = 0;
@@ -354,7 +354,7 @@ namespace Opc.Ua.Pumps.Tests
         {
             (Mock<ISession> session, ITelemetryContext telemetry) = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString point = ByteString.From("canceled-page"u8);
+            var point = ByteString.From("canceled-page"u8);
             session.Setup(
                 value => value.BrowseAsync(
                     It.IsAny<RequestHeader?>(),
@@ -459,7 +459,7 @@ namespace Opc.Ua.Pumps.Tests
         public async Task BrowseAndCleanupFailuresRemainSeparatelyObservableAsync()
         {
             (Mock<ISession> session, ITelemetryContext telemetry) = CreateSession();
-            ByteString point = ByteString.From("owned"u8);
+            var point = ByteString.From("owned"u8);
             SetupBrowse(
                 session,
                 new BrowseResult
@@ -766,7 +766,7 @@ namespace Opc.Ua.Pumps.Tests
         private static (Mock<ISession> Session, ITelemetryContext Telemetry) CreateSession()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Namespaces.Pumps);
             var session = new Mock<ISession>(MockBehavior.Strict);
             session.SetupGet(value => value.MessageContext).Returns(context).Verifiable();

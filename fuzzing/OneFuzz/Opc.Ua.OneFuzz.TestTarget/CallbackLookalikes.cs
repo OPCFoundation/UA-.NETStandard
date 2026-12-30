@@ -34,7 +34,10 @@ namespace Opc.Ua.OneFuzz.TestTarget
             return input.Length;
         }
 
-        /// <summary>An open generic method is not a callback.</summary>
+        /// <summary>
+        /// An open generic method is not a callback.
+        /// </summary>
+        /// <typeparam name="T">The generic fixture method's type argument.</typeparam>
         public static void Generic<T>(ReadOnlySpan<byte> input)
         {
             throw new InvalidOperationException(typeof(T).Name + FixtureDependency.Hash(input));

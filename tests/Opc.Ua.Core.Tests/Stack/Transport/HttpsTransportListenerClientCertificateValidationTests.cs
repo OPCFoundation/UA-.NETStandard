@@ -96,7 +96,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             using var pki = new TemporaryPkiDirectory();
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using IDisposable? telemetryScope = telemetry as IDisposable;
+            using var telemetryScope = telemetry as IDisposable;
             using var manager = new CertificateManager(telemetry);
             manager.RegisterTrustList(TrustListIdentifier.Peers, pki.PeersPath);
             manager.RegisterTrustList(TrustListIdentifier.Https, pki.HttpsPath);
@@ -131,7 +131,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             using var pki = new TemporaryPkiDirectory();
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            using IDisposable? telemetryScope = telemetry as IDisposable;
+            using var telemetryScope = telemetry as IDisposable;
             using var manager = new CertificateManager(telemetry);
             manager.RegisterTrustList(TrustListIdentifier.Https, pki.HttpsPath);
 

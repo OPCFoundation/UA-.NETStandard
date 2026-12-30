@@ -124,11 +124,27 @@ namespace Opc.Ua.MachineTool
         /// <summary>
         /// Selects all currently supported observation features.
         /// </summary>
-        All = Channels | SoftwareIdentification | AdditionalIdentification | WorkingUnits |
-            Stacklights | LegacyPowerOnDuration | OperationCounters | PartsProducedInLifetime |
-            MachineryState | Obligation | MaintenanceMode | Production | DynamicProductionPlan |
-            ProductionParts | ProductionStatistics | ProductionInterruptions | Tools | DynamicTools | ToolLife |
-            Prognoses | DynamicPrognoses
+        All = Channels |
+            SoftwareIdentification |
+            AdditionalIdentification |
+            WorkingUnits |
+            Stacklights |
+            LegacyPowerOnDuration |
+            OperationCounters |
+            PartsProducedInLifetime |
+            MachineryState |
+            Obligation |
+            MaintenanceMode |
+            Production |
+            DynamicProductionPlan |
+            ProductionParts |
+            ProductionStatistics |
+            ProductionInterruptions |
+            Tools |
+            DynamicTools |
+            ToolLife |
+            Prognoses |
+            DynamicPrognoses
     }
 
     /// <summary>

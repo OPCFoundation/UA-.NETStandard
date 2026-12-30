@@ -329,7 +329,7 @@ namespace Opc.Ua.SourceGeneration
 
         private ServiceMessageContext CreateContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(new TestTelemetry());
+            var context = ServiceMessageContext.CreateEmpty(new TestTelemetry());
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append(NamespaceUri);
             context.NamespaceUris = namespaceUris;
@@ -380,7 +380,7 @@ namespace Opc.Ua.SourceGeneration
             object line = Create("Line");
             Set(line, "Qty", 1);
             Type lineType = line.GetType();
-            Array lines = Array.CreateInstance(lineType, 1);
+            var lines = Array.CreateInstance(lineType, 1);
             lines.SetValue(line, 0);
             object order = Create("Order");
             Type linesType = typeof(ArrayOf<>).MakeGenericType(lineType);
@@ -939,7 +939,7 @@ namespace Opc.Ua.SourceGeneration
             Set(circle, "R", 2.5);
             object shape = Activator.CreateInstance(shapeType!)!;
             Set(shape!, "Id", 2);
-            Array shapes = Array.CreateInstance(shapeType, 1, 2);
+            var shapes = Array.CreateInstance(shapeType, 1, 2);
             shapes.SetValue(circle, 0, 0);
             shapes.SetValue(shape, 0, 1);
             object drawing = Activator.CreateInstance(
@@ -1345,8 +1345,10 @@ namespace Opc.Ua.SourceGeneration
         private static readonly int[] s_cellDimensions = [1, 2];
         private static readonly int[] s_emptyDimensions = [0, 0];
         private static readonly uint[] s_unknownTwoDimensions = [0, 0];
+
         private static readonly string[] s_imgMatrices =
             ["Pixels", "Cells", "Perms", "Names", "Objects", "Values"];
+
         private Assembly m_assembly;
         private string m_generated = null!;
         private ServiceMessageContext m_context;

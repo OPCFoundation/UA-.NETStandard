@@ -240,7 +240,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 .AddNodeIdFactory(NodeIdAssignmentMode.Guid);
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registered = provider.GetService<IRebasableNodeIdFactory>();
+            IRebasableNodeIdFactory? registered = provider.GetService<IRebasableNodeIdFactory>();
 
             Assert.That(registered, Is.Not.Null);
             Assert.That(registered!.Mode, Is.EqualTo(NodeIdAssignmentMode.Guid));
@@ -262,7 +262,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 .AddNodeIdFactory(new DefaultNodeIdFactory(NodeIdAssignmentMode.Counter, 7));
 
             using ServiceProvider provider = services.BuildServiceProvider();
-            var registered = provider.GetService<IRebasableNodeIdFactory>();
+            IRebasableNodeIdFactory? registered = provider.GetService<IRebasableNodeIdFactory>();
 
             Assert.Multiple(() =>
             {

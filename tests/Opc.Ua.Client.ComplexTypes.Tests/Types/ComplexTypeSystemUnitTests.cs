@@ -443,7 +443,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             Assert.That(loaded!.XmlName, Is.EqualTo(new XmlQualifiedName("CarType", Namespaces.MockResolverUrl)));
             var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
             Assert.That(resolver.Factory.TryGetEncodeableType(stale, out _), Is.False);
-            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var registered), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out IEncodeableType? registered), Is.True);
             Assert.That(registered!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
             Assert.That(factory.GetTypes(), Has.Count.EqualTo(1));
             Assert.That(factory.GetTypes()[0].Type, Is.EqualTo(loaded.Type));
@@ -501,7 +501,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             Assert.That(system.GetDefinedTypes(), Is.EqualTo(new[] { loaded!.XmlName }));
             Assert.That(inner.GetTypes().Single().Type, Is.EqualTo(loaded.Type));
             var current = NodeId.ToExpandedNodeId(node.References[0].TargetId.InnerNodeId, resolver.NamespaceUris);
-            Assert.That(resolver.Factory.TryGetEncodeableType(current, out var type), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(current, out IEncodeableType? type), Is.True);
             Assert.That(type!.CreateInstance().BinaryEncodingId, Is.EqualTo(current));
         }
 
@@ -791,7 +791,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             out StructureDefinition structureDefinition,
             MockResolver? resolver = null)
         {
-            var mockResolver = resolver ?? new MockResolver();
+            MockResolver mockResolver = resolver ?? new MockResolver();
             ushort namespaceIndex = mockResolver.NamespaceUris.GetIndexOrAppend(
                 Namespaces.MockResolverUrl);
             uint nodeId = 7000;
@@ -900,7 +900,8 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             {
                 get
                 {
-                    if (Changes < changes && factory.GetTypes() is [.., IType emitted] &&
+                    if (Changes < changes &&
+                        factory.GetTypes() is [.., IType emitted] &&
                         emitted.Type != DiscardedType)
                     {
                         DiscardedType = emitted.Type;

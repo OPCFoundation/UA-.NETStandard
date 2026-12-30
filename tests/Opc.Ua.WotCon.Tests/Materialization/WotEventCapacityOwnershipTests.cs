@@ -301,7 +301,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             public CapacityHarness()
             {
                 var session = new Mock<ISessionBinding>();
-                ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
                 context.NamespaceUris = new NamespaceTable(
                     [Ua.Namespaces.OpcUa, SourceNamespace, "urn:wot:capacity:undeclared"]);
                 session.SetupGet(value => value.MessageContext).Returns(context);
@@ -389,9 +389,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// Builds a source notification whose captured event carries the required select clauses.
             /// </summary>
             /// <param name="id">The final byte of the event identifier.</param>
-            /// <param name="isCondition">The condition flag supplied by the caller.</param>
             /// <param name="branch">The branch flag supplied by the caller.</param>
             /// <param name="severity">The event severity.</param>
+            /// <param name="isCondition">The condition flag supplied by the caller.</param>
             /// <param name="sourceNamespace">The namespace index of the source node at the source.</param>
             /// <param name="typeNamespace">The namespace index of the event type at the source.</param>
             public WotNotification Notification(

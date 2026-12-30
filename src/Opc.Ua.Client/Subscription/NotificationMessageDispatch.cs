@@ -20,6 +20,12 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="manager">The subscription manager.</param>
         /// <param name="handler">The complete-message handler.</param>
         /// <param name="options">The subscription's options.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="handler"/> compares equal to <see langword="null"/>;
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>;
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ISubscription Add(
             this ISubscriptionManager manager,
             ISubscriptionNotificationMessageHandler handler,

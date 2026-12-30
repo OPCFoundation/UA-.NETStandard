@@ -261,7 +261,7 @@ namespace Opc.Ua.Server.UserDatabase
 
             private static ExpandedNodeId ReadLegacyObject(ref Utf8JsonReader reader)
             {
-                using JsonDocument document = JsonDocument.ParseValue(ref reader);
+                using var document = JsonDocument.ParseValue(ref reader);
                 JsonElement value = document.RootElement;
                 uint serverIndex = value.GetProperty("serverIndex").GetUInt32();
                 ushort namespaceIndex = value.GetProperty("namespaceIndex").GetUInt16();
@@ -306,8 +306,8 @@ namespace Opc.Ua.Server.UserDatabase
                         serverIndex),
                     "string" => new ExpandedNodeId(
                         identifierValue.GetString() ??
-                            throw new JsonException(
-                                "The legacy ExpandedNodeId identifier is invalid."),
+                        throw new JsonException(
+                            "The legacy ExpandedNodeId identifier is invalid."),
                         namespaceIndex,
                         namespaceUri,
                         serverIndex),
@@ -362,5 +362,4 @@ namespace Opc.Ua.Server.UserDatabase
             this ILogger logger,
             [FilePath] string? fileName);
     }
-
 }

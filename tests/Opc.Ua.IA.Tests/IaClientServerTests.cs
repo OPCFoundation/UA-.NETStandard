@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using IndustrialAutomationSample;
@@ -48,9 +49,9 @@ namespace Opc.Ua.IA.Tests
             string endpoint = $"opc.tcp://localhost:{port}/IA";
             string pki = Path.GetFullPath(Path.Combine("artifacts", "ia-tests", Guid.NewGuid().ToString("N")));
             IHost server = IaSampleHost.CreateServer(endpoint, pki, demoTrust: true);
-            await using var serverLifetime = ((IAsyncDisposable)server).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable serverLifetime = ((IAsyncDisposable)server).ConfigureAwait(false);
             IHost clientHost = IaSampleHost.CreateClient(endpoint, pki, demoTrust: true);
-            await using var clientLifetime = ((IAsyncDisposable)clientHost).ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable clientLifetime = ((IAsyncDisposable)clientHost).ConfigureAwait(false);
             try
             {
                 await server.StartAsync(ct).ConfigureAwait(false);
@@ -84,7 +85,7 @@ namespace Opc.Ua.IA.Tests
                 Assert.That(initial.DataValue.SourceTimestamp.IsNull, Is.False);
                 IAsyncEnumerator<ClientRead<StacklightOperationMode>> changes =
                     stack.StacklightModeVariable().ObserveAsync(cancellationToken: ct).GetAsyncEnumerator(ct);
-                await using var changesLifetime = changes.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable changesLifetime = changes.ConfigureAwait(false);
                 Assert.That(await changes.MoveNextAsync().ConfigureAwait(false), Is.True);
                 await model.AdvanceAsync(StacklightOperationMode.Levelmeter, 4, ct).ConfigureAwait(false);
                 while (changes.Current.Value != StacklightOperationMode.Levelmeter)
@@ -140,7 +141,7 @@ namespace Opc.Ua.IA.Tests
                 Assert.That(numericFeatures, Is.EqualTo(2));
                 Assert.That(customFeatures, Is.EqualTo(1));
                 CalibrationTargetTypeClient target = client.CalibrationTarget(targetId);
-                var conditions = await target.GetOperationalConditionsAsync(
+                FolderTypeClient? conditions = await target.GetOperationalConditionsAsync(
                     clientHost.Services.GetRequiredService<ITelemetryContext>(), ct).ConfigureAwait(false);
                 Assert.That(conditions, Is.Not.Null);
                 var environment = new ClientVariable<string>(conditions!, IaSampleModel.InstanceUri,

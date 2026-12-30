@@ -72,8 +72,8 @@ namespace Opc.Ua.OpenUsd.Client
         /// Returns <c>true</c> if a value was written for the given prim property.
         /// </summary>
         public bool WasWritten(string primPath, string propertyName)
-            => m_state.TryGetValue(primPath + "." + propertyName, out (Variant Value, int Count) v)
-               && v.Count > 0;
+            => m_state.TryGetValue(primPath + "." + propertyName, out (Variant Value, int Count) v) &&
+                v.Count > 0;
 
         /// <summary>
         /// Gets the most recent value written for a prim property, for test assertions.

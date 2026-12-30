@@ -100,6 +100,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Copies each schema field, array, and localized application name into a standard application description.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="application"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static ApplicationDescription Create(ApplicationDescription application)
         {
             if (application == null)
@@ -134,6 +137,5 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             return snapshot;
         }
-
     }
 }

@@ -88,8 +88,10 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentNullException(nameof(provider));
             }
-            if (node.EnableAutomaticRun == null || node.DisableAutomaticRun == null ||
-                node.AutomaticRunEnabled == null || node.ProductionReleasedByMES == null ||
+            if (node.EnableAutomaticRun == null ||
+                node.DisableAutomaticRun == null ||
+                node.AutomaticRunEnabled == null ||
+                node.ProductionReleasedByMES == null ||
                 node.ProductionStatus == null)
             {
                 throw new ArgumentException("Mandatory production-control members are missing.", nameof(node));

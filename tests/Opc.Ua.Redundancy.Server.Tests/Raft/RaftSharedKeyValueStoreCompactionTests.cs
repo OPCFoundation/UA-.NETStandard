@@ -178,7 +178,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 long positionBeforeRestart;
                 await using (var network = new InMemoryNetwork())
                 {
-                    using var storage = OpenStorage(directory, initialize: true);
+                    using FileRaftStorage storage = OpenStorage(directory, initialize: true);
                     await using var store = new RaftSharedKeyValueStore(
                         CreateSingleNode(network, storage), true, TimeSpan.Zero, compactionInterval: 5);
                     for (int ii = 0; ii < 12; ii++)
@@ -193,7 +193,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
                 await using (var network = new InMemoryNetwork())
                 {
-                    using var storage = OpenStorage(directory, initialize: false);
+                    using FileRaftStorage storage = OpenStorage(directory, initialize: false);
                     Snapshot? snapshot = storage.LatestSnapshot();
                     Assert.That(snapshot, Is.Not.Null);
                     Assert.That(snapshot!.IsEmpty, Is.False);
@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 RaftKeyValueSnapshot restored;
                 await using (var network = new InMemoryNetwork())
                 {
-                    using var storage = OpenStorage(directory, initialize: true);
+                    using FileRaftStorage storage = OpenStorage(directory, initialize: true);
                     await using var store = new RaftSharedKeyValueStore(
                         CreateSingleNode(network, storage), true, TimeSpan.Zero, compactionInterval: 10);
                     for (int ii = 0; ii < 10; ii++)
@@ -248,7 +248,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
 
                 await using (var network = new InMemoryNetwork())
                 {
-                    using var storage = OpenStorage(directory, initialize: false);
+                    using FileRaftStorage storage = OpenStorage(directory, initialize: false);
                     await using var store = new RaftSharedKeyValueStore(
                         CreateSingleNode(network, storage), true, TimeSpan.Zero, compactionInterval: 10);
                     await store.RestoreSnapshotAsync(restored.Data, RaftSnapshotLogReplay.FromFirstCommand, cts.Token);
@@ -345,7 +345,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var consensus = new ScriptedSnapshotConsensus();
             await using var source = new RaftSharedKeyValueStore(
                 consensus, false, TimeSpan.Zero, compactionInterval: 3);
-            await source.SetAsync("toNull", default(ByteString));
+            await source.SetAsync("toNull", default);
             await source.SetAsync("toEmpty", ByteString.From(Array.Empty<byte>()));
             await source.TryGetAsync("toEmpty");
             await consensus.WaitForCompactionAsync();
@@ -354,7 +354,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             var target = new ScriptedSnapshotConsensus();
             await using var store = new RaftSharedKeyValueStore(target, false, TimeSpan.Zero, compactionInterval: 0);
             await store.SetAsync("toNull", ByteString.From(Array.Empty<byte>()));
-            await store.SetAsync("toEmpty", default(ByteString));
+            await store.SetAsync("toEmpty", default);
             var changes = new List<KeyValueChange>();
             using var watching = new CancellationTokenSource();
             Task watch = CollectAsync(store, changes, 2, watching.Token);
@@ -535,7 +535,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             await using var network = new InMemoryNetwork();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var storage = new MemoryStorage(new ConfState([1]));
-            await using var consensus = CreateSingleNode(network, storage);
+            await using DefaultRaftConsensus consensus = CreateSingleNode(network, storage);
             await using var store = new RaftSharedKeyValueStore(consensus);
             await store.SetAsync("a", Value(1), timeout.Token);
             RaftKeyValueSnapshot exported = await store.CreateSnapshotAsync(timeout.Token);
@@ -881,10 +881,13 @@ namespace Opc.Ua.Server.Tests.Redundancy
             private readonly Lock m_proposedLock = new();
             private readonly Lock m_compactionsLock = new();
             private readonly SemaphoreSlim m_gate = new(1, 1);
+
             private readonly TaskCompletionSource<bool> m_compacted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_proposed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private ulong m_index;
         }
     }

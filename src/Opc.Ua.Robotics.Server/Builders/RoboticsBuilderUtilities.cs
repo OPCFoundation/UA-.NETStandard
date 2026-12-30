@@ -43,7 +43,7 @@ namespace Opc.Ua.Robotics.Server.Builders
                     "The companion factory must preserve the supplied parent and browse name '{0}'.",
                     browseName);
             }
-            NodeId baseTypeId = NodeId.Create(
+            var baseTypeId = NodeId.Create(
                 baseTypeIdentifier,
                 Namespaces.Robotics,
                 context.NamespaceUris);

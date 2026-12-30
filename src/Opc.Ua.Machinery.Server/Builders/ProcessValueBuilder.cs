@@ -375,11 +375,11 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         internal static ProcessValueBuilder Adopt(MachineryBuildScope scope, ProcessValueState processValue)
         {
-            NodeId processType = NodeId.Create(
+            var processType = NodeId.Create(
                 Opc.Ua.Machinery.ProcessValues.ObjectTypes.ProcessValueType,
                 Opc.Ua.Machinery.ProcessValues.Namespaces.MachineryProcessValues,
                 scope.Context.NamespaceUris);
-            NodeId signalType = NodeId.Create(
+            var signalType = NodeId.Create(
                 Opc.Ua.Machinery.ProcessValues.VariableTypes.ProcessValueVariableType,
                 Opc.Ua.Machinery.ProcessValues.Namespaces.MachineryProcessValues,
                 scope.Context.NamespaceUris);

@@ -40,10 +40,10 @@ namespace Generators
             return simulation.State switch
             {
                 GeneratorRunState.Off =>
-                    simulation.RequestState(GeneratorRunState.Ready)
-                        && simulation.RequestState(GeneratorRunState.Starting),
+                    simulation.RequestState(GeneratorRunState.Ready) &&
+                    simulation.RequestState(GeneratorRunState.Starting),
                 GeneratorRunState.Ready => simulation.RequestState(GeneratorRunState.Starting),
-                _ => false,
+                _ => false
             };
         }
 

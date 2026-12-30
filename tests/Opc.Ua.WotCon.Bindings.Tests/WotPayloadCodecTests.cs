@@ -14,13 +14,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     public sealed class WotPayloadCodecTests
     {
         private static readonly WotPayloadDescriptor s_jsonPayload =
-            new WotPayloadDescriptor("application/json", "json");
+            new("application/json", "json");
 
         private static readonly WotPayloadDescriptor s_textPayload =
-            new WotPayloadDescriptor("text/plain", "text");
+            new("text/plain", "text");
 
         private static readonly WotPayloadDescriptor s_octetPayload =
-            new WotPayloadDescriptor("application/octet-stream", "octet-stream");
+            new("application/octet-stream", "octet-stream");
 
         [TestCase(null, true)]
         [TestCase("", true)]
@@ -504,7 +504,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public void WotEncodeResultOkCarriesData()
         {
             byte[] data = { 1, 2, 3 };
-            WotEncodeResult result = WotEncodeResult.Ok(data);
+            var result = WotEncodeResult.Ok(data);
 
             Assert.That(result.Success, Is.True);
             Assert.That(result.Error, Is.Null);
@@ -514,7 +514,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void WotEncodeResultFailCarriesError()
         {
-            WotEncodeResult result = WotEncodeResult.Fail("something went wrong");
+            var result = WotEncodeResult.Fail("something went wrong");
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Error, Is.EqualTo("something went wrong"));
@@ -524,7 +524,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void WotDecodeResultOkCarriesValue()
         {
-            WotDecodeResult result = WotDecodeResult.Ok(new Variant(99));
+            var result = WotDecodeResult.Ok(new Variant(99));
 
             Assert.That(result.Success, Is.True);
             Assert.That(result.Error, Is.Null);
@@ -534,7 +534,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public void WotDecodeResultFailCarriesError()
         {
-            WotDecodeResult result = WotDecodeResult.Fail("decode failure");
+            var result = WotDecodeResult.Fail("decode failure");
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Error, Is.EqualTo("decode failure"));

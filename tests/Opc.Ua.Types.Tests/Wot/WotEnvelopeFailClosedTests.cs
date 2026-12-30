@@ -49,8 +49,12 @@ namespace Opc.Ua.Types.Tests.Wot
                 "{\"@type\":\"tm:ThingModel\",\"title\":\"Pump\"," +
                 "\"uav:browseName\":\"1:Pump\",\"uav:nodeSet\":{" +
                 "\"@type\":\"uav:nodeSet\",\"encoding\":\"base64\"," +
-                "\"sha256\":\"" + Digest(Payload()) + "\"," +
-                "\"data\":\"" + Convert.ToBase64String(Payload()) + "\"}}",
+                "\"sha256\":\"" +
+                Digest(Payload()) +
+                "\"," +
+                "\"data\":\"" +
+                Convert.ToBase64String(Payload()) +
+                "\"}}",
                 WotDiagnosticCode.UnsupportedContentType);
         }
 
@@ -71,7 +75,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":\"uav:nodeSet\"," +
                 "\"contentType\":\"application/opcua-nodeset+xml\"," +
                 "\"encoding\":\"base64\"," +
-                "\"sha256\":\"" + Digest(Payload()) + "\"}}",
+                "\"sha256\":\"" +
+                Digest(Payload()) +
+                "\"}}",
                 WotDiagnosticCode.EnvelopeInvalid);
         }
 
@@ -92,7 +98,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":\"uav:nodeSet\"," +
                 "\"contentType\":\"application/opcua-nodeset+xml\"," +
                 "\"encoding\":\"base64\"," +
-                "\"data\":\"" + Convert.ToBase64String(Payload()) + "\"}}",
+                "\"data\":\"" +
+                Convert.ToBase64String(Payload()) +
+                "\"}}",
                 WotDiagnosticCode.InvalidDigest);
         }
 
@@ -109,7 +117,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":\"uav:nodeSet\"," +
                 "\"contentType\":\"application/opcua-nodeset+xml\"," +
                 "\"encoding\":\"base64\",\"sha256\":12345," +
-                "\"data\":\"" + Convert.ToBase64String(Payload()) + "\"}}",
+                "\"data\":\"" +
+                Convert.ToBase64String(Payload()) +
+                "\"}}",
                 WotDiagnosticCode.InvalidDigest);
         }
 
@@ -137,7 +147,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void APayloadOverTheConfiguredBoundFailsClosed()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 WotTestData.Utf8(Envelope()));
 
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(
@@ -190,8 +200,9 @@ namespace Opc.Ua.Types.Tests.Wot
             string withoutEnvelope =
                 "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                plaintext.TrimEnd(',') + "}";
-            using WotDocument synthesizing = WotDocument.Parse(
+                plaintext.TrimEnd(',') +
+                "}";
+            using var synthesizing = WotDocument.Parse(
                 WotTestData.Utf8(withoutEnvelope));
             Assert.That(
                 WotNodeSetConverter.ToNodeSetResult(synthesizing).Value,
@@ -205,15 +216,19 @@ namespace Opc.Ua.Types.Tests.Wot
                 plaintext +
                 "\"uav:nodeSet\":{\"@type\":\"uav:nodeSet\"," +
                 "\"contentType\":\"application/opcua-nodeset+xml\"," +
-                "\"encoding\":\"base64\",\"sha256\":\"" + new string('a', 64) + "\"," +
-                "\"data\":\"" + Convert.ToBase64String(Payload()) + "\"}}";
+                "\"encoding\":\"base64\",\"sha256\":\"" +
+                new string('a', 64) +
+                "\"," +
+                "\"data\":\"" +
+                Convert.ToBase64String(Payload()) +
+                "\"}}";
 
             AssertFailsClosed(withBrokenEnvelope, WotDiagnosticCode.DigestMismatch);
         }
 
         private static void AssertFailsClosed(string json, WotDiagnosticCode code)
         {
-            using WotDocument document = WotDocument.Parse(WotTestData.Utf8(json));
+            using var document = WotDocument.Parse(WotTestData.Utf8(json));
 
             WotConversionResult<UANodeSet>? result = null;
             Assert.That(
@@ -262,10 +277,18 @@ namespace Opc.Ua.Types.Tests.Wot
             return "{\"@type\":\"tm:ThingModel\",\"title\":\"Pump\"," +
                 "\"uav:browseName\":\"1:Pump\",\"uav:nodeSet\":{" +
                 "\"@type\":\"uav:nodeSet\"," +
-                "\"contentType\":\"" + contentType + "\"," +
-                "\"encoding\":\"" + encoding + "\"," +
-                "\"sha256\":\"" + (digest ?? Digest(bytes)) + "\"," +
-                "\"data\":\"" + (data ?? Convert.ToBase64String(bytes)) + "\"}}";
+                "\"contentType\":\"" +
+                contentType +
+                "\"," +
+                "\"encoding\":\"" +
+                encoding +
+                "\"," +
+                "\"sha256\":\"" +
+                (digest ?? Digest(bytes)) +
+                "\"," +
+                "\"data\":\"" +
+                (data ?? Convert.ToBase64String(bytes)) +
+                "\"}}";
         }
 
         private static string Digest(byte[] data)

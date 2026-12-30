@@ -3062,7 +3062,7 @@ namespace Opc.Ua.Client.Subscriptions
                 return default;
             };
             m_session.CreateSubscriptionFactory = (_, _, _) => subscription;
-            SubscriptionStateSnapshot snapshot = SubscriptionStateSnapshot.AsOptions(
+            var snapshot = SubscriptionStateSnapshot.AsOptions(
                 new SubscriptionOptions { DisableUnboundedItemMode = true },
                 42,
                 [],

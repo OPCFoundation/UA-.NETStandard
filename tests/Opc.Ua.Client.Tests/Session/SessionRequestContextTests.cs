@@ -656,7 +656,8 @@ namespace Opc.Ua.Client.Tests.SessionContexts
             int calls = 0;
             transport.RequestHandler = (request, _) =>
             {
-                if (request is ReadRequest { NodesToRead.Count: 1 } read && read.NodesToRead[0].NodeId == id &&
+                if (request is ReadRequest { NodesToRead.Count: 1 } read &&
+                    read.NodesToRead[0].NodeId == id &&
                     Interlocked.Increment(ref reads) == 2)
                 {
                     throw new ServiceResultException(StatusCodes.BadConnectionClosed);

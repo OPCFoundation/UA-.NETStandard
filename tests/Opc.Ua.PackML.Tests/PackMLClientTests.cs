@@ -83,7 +83,7 @@ namespace Opc.Ua.PackML.Tests
             var namespaceUris = new NamespaceTable();
             namespaceUris.GetIndexOrAppend(Namespaces.PackML);
             ushort namespaceIndex = checked((ushort)namespaceUris.GetIndex(Namespaces.PackML));
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris = namespaceUris;
             int requestCount = 0;
             var session = new Mock<ISession>(MockBehavior.Strict);
@@ -133,7 +133,7 @@ namespace Opc.Ua.PackML.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var namespaceUris = new NamespaceTable();
             namespaceUris.GetIndexOrAppend(Namespaces.PackML);
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris = namespaceUris;
             var session = new Mock<ISession>(MockBehavior.Strict);
             session.SetupGet(value => value.NamespaceUris).Returns(namespaceUris);

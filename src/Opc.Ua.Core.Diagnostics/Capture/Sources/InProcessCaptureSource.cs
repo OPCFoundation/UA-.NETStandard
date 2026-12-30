@@ -806,7 +806,6 @@ namespace Opc.Ua.Pcap.Capture.Sources
                 Directory.CreateDirectory(directory);
             }
         }
-
     }
 
     /// <summary>
@@ -839,5 +838,4 @@ namespace Opc.Ua.Pcap.Capture.Sources
             Message = "Dropped captured key material because the capture session is stopping.")]
         public static partial void DroppedCapturedKeyMaterial(this ILogger logger);
     }
-
 }

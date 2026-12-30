@@ -23,7 +23,7 @@ namespace Opc.Ua.AMB.Tests
         [Test]
         public void RemoteMappingsRequireExplicitTraversalOptIn()
         {
-            AmbClientOptions options = AmbClientOptions.Parse(
+            var options = AmbClientOptions.Parse(
                 ["--remote-server", "urn:amb:remote=opc.tcp://localhost:62554/AmbServer"]);
 
             Assert.That(options.FollowRemoteSubAssets, Is.False);

@@ -244,6 +244,9 @@ namespace Opc.Ua.Server.AliasNames
         /// <summary>
         /// Checks legacy ownership compatibility without acquiring or exposing any serving registration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="store"/> is <see langword="null"/>.
+        /// </exception>
         internal static void ValidateRegistryRegistration(
             IAliasNameStoreRegistry registry, IAliasNameStore store, bool replacesRegisteredStore)
         {

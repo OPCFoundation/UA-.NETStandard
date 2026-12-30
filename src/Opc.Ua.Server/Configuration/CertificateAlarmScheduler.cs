@@ -73,6 +73,11 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="monitor">The monitor evaluating the group's alarms.</param>
         /// <param name="group">The certificate group the monitor observes.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="group"/> compares equal to <see langword="null"/>;
+        /// <paramref name="monitor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void Add(CertificateGroupAlarmMonitor monitor, ServerCertificateGroup group)
         {
             if (monitor == null)
@@ -278,7 +283,7 @@ namespace Opc.Ua.Server
 
                         try
                         {
-                            using Certificate cert = Certificate.FromRawData(certIdent.RawData);
+                            using var cert = Certificate.FromRawData(certIdent.RawData);
                             ConsiderCertificate(cert, certIdent.CertificateType);
                         }
                         catch (Exception ex)

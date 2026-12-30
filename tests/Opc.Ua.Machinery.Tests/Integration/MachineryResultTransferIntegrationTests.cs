@@ -44,7 +44,7 @@ namespace Opc.Ua.Machinery.Tests.Integration
             NodeId transferId = fixture.Manager.ResultManagement!.ResultTransfer!.NodeId;
             var firstTransfer = new TemporaryFileTransferTypeClient(first, transferId, telemetry);
             var secondTransfer = new TemporaryFileTransferTypeClient(second, transferId, telemetry);
-            Variant options = Variant.FromStructure(new ResultTransferOptionsDataType { ResultId = "file" });
+            var options = Variant.FromStructure(new ResultTransferOptionsDataType { ResultId = "file" });
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = cancellation.Token;
             (NodeId firstFile, uint firstHandle, _) = await firstTransfer.GenerateFileForReadAsync(options, ct);

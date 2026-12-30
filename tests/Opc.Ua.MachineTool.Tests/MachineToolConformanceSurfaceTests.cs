@@ -264,7 +264,7 @@ namespace Opc.Ua.MachineTool.Tests
                 Assert.That(session.TryGetSubscriptionManager(out ISubscriptionManager? manager), Is.True);
                 await using var streaming = new StreamingSubscription(manager!,
                     new SubscriptionOptions { PublishingInterval = TimeSpan.FromMilliseconds(25) });
-                NodeId declaration = ExpandedNodeId.ToNodeId(
+                var declaration = ExpandedNodeId.ToNodeId(
                     condition ? ObjectTypeIds.AlertType : ObjectTypeIds.NotificationEventType, session.NamespaceUris);
                 var registry = new EventRecordDecoderRegistry();
                 EventFilter filter;
@@ -381,7 +381,7 @@ namespace Opc.Ua.MachineTool.Tests
                 Assert.That(matches, Has.Length.EqualTo(1));
                 Assert.That(matches[0].ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HasComponent));
                 Assert.That(matches[0].NodeClass, Is.EqualTo(NodeClass.Variable));
-                NodeId counterId = ExpandedNodeId.ToNodeId(matches[0].NodeId, session.NamespaceUris);
+                var counterId = ExpandedNodeId.ToNodeId(matches[0].NodeId, session.NamespaceUris);
                 DataValue dataType = await ReadAttributeAsync(session, counterId, Attributes.DataType)
                     .ConfigureAwait(false);
                 Assert.That(dataType.StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -558,7 +558,9 @@ namespace Opc.Ua.MachineTool.Tests
         /// Supplies the modern UInt64 observation without enabling or populating deprecated statistics.
         /// </summary>
         private static MachineToolSnapshot CounterSnapshot(
-            ulong parts, double milliseconds, MachineToolSampleInfo sample) => new()
+            ulong parts, double milliseconds, MachineToolSampleInfo sample)
+        {
+            return new()
             {
                 Operation = new MachineToolOperation
                 {
@@ -568,6 +570,7 @@ namespace Opc.Ua.MachineTool.Tests
                     Sample = sample
                 }
             };
+        }
 
         /// <summary>
         /// Reads the actual attribute through the connected session, never from NodeState.EventNotifier.

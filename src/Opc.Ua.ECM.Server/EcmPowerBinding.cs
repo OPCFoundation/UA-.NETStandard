@@ -43,7 +43,7 @@ namespace Opc.Ua.ECM.Server
             m_context = context ?? throw new ArgumentNullException(nameof(context));
             Standby = standby ?? throw new ArgumentNullException(nameof(standby));
             m_provider = provider ?? throw new ArgumentNullException(nameof(provider));
-            if ((powerOff == null) != (wolProvider == null))
+            if (powerOff == null != (wolProvider == null))
             {
                 throw new ArgumentException("WOL nodes and provider must be configured together.");
             }
@@ -314,7 +314,9 @@ namespace Opc.Ua.ECM.Server
                         await m_wolProvider.SwitchOffWolAsync(cancellationToken).ConfigureAwait(false),
                     _ => new EcmControlResult(StatusCodes.BadNotSupported, null)
                 };
-                if (operation == EcmPowerOperation.StartPause && StatusCode.IsUncertain(result.Status) &&
+
+                if (operation == EcmPowerOperation.StartPause &&
+                    StatusCode.IsUncertain(result.Status) &&
                     result.ModeId != 0)
                 {
                     throw new InvalidOperationException("Rejected StartPause requires ModeID zero.");
@@ -353,7 +355,7 @@ namespace Opc.Ua.ECM.Server
             ValidateSnapshot(snapshot);
             Required(Standby.StandbyManagementStatus).Value = (byte)snapshot.Status;
             Required(Standby.PauseTime).Value = snapshot.PauseTime;
-            var modeStatus = Required(Standby.EnergySavingModeStatus);
+            EnergySavingModeStatusState modeStatus = Required(Standby.EnergySavingModeStatus);
             Required(modeStatus.StateInformation).Value = new EnergyStateInformationDataType
             {
                 IDSource = snapshot.SourceModeId,
@@ -415,7 +417,9 @@ namespace Opc.Ua.ECM.Server
                     "Arrived states require zero remaining transition time and energy.");
             }
             if (snapshot.Status == EcmStandbyStatus.ReadyToOperate &&
-                (snapshot.SourceModeId != 0xFF || snapshot.DestinationModeId != 0xFF ||
+
+                (snapshot.SourceModeId != 0xFF ||
+                    snapshot.DestinationModeId != 0xFF ||
                     snapshot.RegularTimeToOperate != 0))
             {
                 throw new InvalidOperationException("Ready state requires source/destination 0xFF and zero recovery.");
@@ -444,8 +448,10 @@ namespace Opc.Ua.ECM.Server
                 {
                     throw new InvalidOperationException("The ECM provider returned duplicate mode identities.");
                 }
-                if (m_initialized && (!m_modes.TryGetValue(mode.Id, out EnergySavingModeState? existing) ||
-                    existing.BrowseName.Name != mode.Name))
+
+                if (m_initialized &&
+                    (!m_modes.TryGetValue(mode.Id, out EnergySavingModeState? existing) ||
+                        existing.BrowseName.Name != mode.Name))
                 {
                     throw new InvalidOperationException("A provider cannot replace published mode identities.");
                 }
@@ -456,7 +462,8 @@ namespace Opc.Ua.ECM.Server
                 }
             }
             if ((snapshot.Status == EcmStandbyStatus.EnergySavingMode &&
-                    !ids.Contains(snapshot.DestinationModeId)) ||
+
+                !ids.Contains(snapshot.DestinationModeId)) ||
                 (snapshot.Status == EcmStandbyStatus.MovingToEnergySavingMode &&
                     !ids.Contains(snapshot.DestinationModeId)) ||
                 (snapshot.Status is EcmStandbyStatus.MovingToSleepWol or EcmStandbyStatus.SleepWol &&
@@ -467,7 +474,9 @@ namespace Opc.Ua.ECM.Server
                 throw new InvalidOperationException("The published state does not identify a supported destination.");
             }
             if ((snapshot.Status == EcmStandbyStatus.MovingToEnergySavingMode &&
-                    snapshot.SourceModeId != 0xFF && !ids.Contains(snapshot.SourceModeId)) ||
+
+                snapshot.SourceModeId != 0xFF &&
+                !ids.Contains(snapshot.SourceModeId)) ||
                 (snapshot.Status == EcmStandbyStatus.MovingToReadyToOperate &&
                     !ids.Contains(snapshot.SourceModeId)) ||
                 (snapshot.Status == EcmStandbyStatus.SleepWol && snapshot.SourceModeId != 0xFE) ||
@@ -493,11 +502,14 @@ namespace Opc.Ua.ECM.Server
                     Required(Standby.EnergySavingModes), new QualifiedName(mode.Name, m_ecmNamespace));
                 node.ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent;
                 Required(Required(node.ModePowerConsumption).EngineeringUnits).Value = new EUInformation(
-                    "kW", "kilowatt", "http://www.opcfoundation.org/UA/units/un/cefact") { UnitId = 0x4B5754 };
+                    "kW", "kilowatt", "http://www.opcfoundation.org/UA/units/un/cefact")
+                { UnitId = 0x4B5754 };
                 Required(Required(node.EnergyConsumptionToPause).EngineeringUnits).Value = new EUInformation(
-                    "kWh", "kilowatt hour", "http://www.opcfoundation.org/UA/units/un/cefact") { UnitId = 0x4B5748 };
+                    "kWh", "kilowatt hour", "http://www.opcfoundation.org/UA/units/un/cefact")
+                { UnitId = 0x4B5748 };
                 Required(Required(node.EnergyConsumptionToOperate).EngineeringUnits).Value = new EUInformation(
-                    "kWh", "kilowatt hour", "http://www.opcfoundation.org/UA/units/un/cefact") { UnitId = 0x4B5748 };
+                    "kWh", "kilowatt hour", "http://www.opcfoundation.org/UA/units/un/cefact")
+                { UnitId = 0x4B5748 };
                 Required(Standby.EnergySavingModes).AddChild(node);
                 m_modes.Add(mode.Id, node);
             }

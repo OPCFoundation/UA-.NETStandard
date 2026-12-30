@@ -288,8 +288,10 @@ namespace Opc.Ua.Server.FileSystem
             }
 
             public ValueTask CommitAsync(
-                NodeId session, uint handle, CancellationToken cancellationToken = default) =>
-                CommitCoreAsync(session, handle, gateHeld: false, cancellationToken);
+                NodeId session, uint handle, CancellationToken cancellationToken = default)
+            {
+                return CommitCoreAsync(session, handle, gateHeld: false, cancellationToken);
+            }
 
             private async ValueTask CommitCoreAsync(
                 NodeId session, uint handle, bool gateHeld, CancellationToken cancellationToken)
@@ -820,26 +822,40 @@ namespace Opc.Ua.Server.FileSystem
             }
 
             /// <inheritdoc/>
-            public ValueTask<Stream> OpenReadWriteAsync(string path, FileWriteMode mode, CancellationToken ct) =>
-                OpenWriteAsync(path, mode, ct);
+            public ValueTask<Stream> OpenReadWriteAsync(string path, FileWriteMode mode, CancellationToken ct)
+            {
+                return OpenWriteAsync(path, mode, ct);
+            }
 
-            public IAsyncEnumerable<FileSystemEntry> EnumerateAsync(string path, CancellationToken ct) =>
+            public IAsyncEnumerable<FileSystemEntry> EnumerateAsync(string path, CancellationToken ct)
+            {
                 throw new NotSupportedException("A FileType content provider has no directory operations.");
+            }
 
-            public ValueTask CreateDirectoryAsync(string path, CancellationToken ct) =>
+            public ValueTask CreateDirectoryAsync(string path, CancellationToken ct)
+            {
                 throw new NotSupportedException("A FileType content provider has no directory operations.");
+            }
 
-            public ValueTask CreateFileAsync(string path, CancellationToken ct) =>
+            public ValueTask CreateFileAsync(string path, CancellationToken ct)
+            {
                 throw new NotSupportedException("The bound file already exists.");
+            }
 
-            public ValueTask DeleteAsync(string path, CancellationToken ct) =>
+            public ValueTask DeleteAsync(string path, CancellationToken ct)
+            {
                 throw new NotSupportedException("The binding owns the file lifetime.");
+            }
 
-            public ValueTask MoveAsync(string source, string target, CancellationToken ct) =>
+            public ValueTask MoveAsync(string source, string target, CancellationToken ct)
+            {
                 throw new NotSupportedException("The binding owns the file identity.");
+            }
 
-            public ValueTask CopyAsync(string source, string target, CancellationToken ct) =>
+            public ValueTask CopyAsync(string source, string target, CancellationToken ct)
+            {
                 throw new NotSupportedException("The binding owns the file identity.");
+            }
         }
     }
 }

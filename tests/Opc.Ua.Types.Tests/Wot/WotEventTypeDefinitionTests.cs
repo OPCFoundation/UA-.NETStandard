@@ -311,7 +311,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"pump\":\"urn:test:pump\"}]," +
                 "\"@type\":[\"tm:ThingModel\",\"uav:objectType\"]," +
                 "\"title\":\"Pump\",\"uav:browseName\":\"pump:PumpType\"," +
-                "\"uav:id\":\"nsu=urn:test:pump;i=1001\"," + members + "}";
+                "\"uav:id\":\"nsu=urn:test:pump;i=1001\"," +
+                members +
+                "}";
         }
 
         /// <summary>

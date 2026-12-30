@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.AutoID.Server.Builders;
+using Opc.Ua.Server.FileSystem;
 
 namespace Opc.Ua.AutoID.Server
 {
@@ -266,7 +267,7 @@ namespace Opc.Ua.AutoID.Server
                 m_controlGate.Release();
             }
             await drained.ConfigureAwait(false);
-            foreach (var image in m_images.Values)
+            foreach ((IFileTypeBinding Binding, int MaximumBytes) image in m_images.Values)
             {
                 await TryAsync(image.Binding.DisposeAsync, "disposing an image binding").ConfigureAwait(false);
             }

@@ -58,7 +58,10 @@ namespace UaLens.Plugins.Companions
             return !m_closing && !IsBusy && !IsOffline && SelectedTarget is not null && m_valueBinding is not null;
         }
 
-        private bool CanOpenPackMl() => ShowPackMlAction && CanOpenAlarms();
+        private bool CanOpenPackMl()
+        {
+            return ShowPackMlAction && CanOpenAlarms();
+        }
 
         [RelayCommand(CanExecute = nameof(CanOpenPackMl))]
         private Task OpenPackMlAsync(CancellationToken cancellationToken)

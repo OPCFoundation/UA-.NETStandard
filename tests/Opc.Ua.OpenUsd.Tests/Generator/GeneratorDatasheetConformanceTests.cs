@@ -39,8 +39,8 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
         [Test]
         public void RatedCurrentFollowsFromApparentPowerAndVoltage()
         {
-            double expected = GeneratorDatasheet.Ratings.PrimeApparentPowerVoltAmperes
-                / (Math.Sqrt(3.0) * GeneratorDatasheet.Electrical.RatedLineVoltage);
+            double expected = GeneratorDatasheet.Ratings.PrimeApparentPowerVoltAmperes /
+                (Math.Sqrt(3.0) * GeneratorDatasheet.Electrical.RatedLineVoltage);
             Assert.That(
                 GeneratorDatasheet.Electrical.RatedCurrentAmperes,
                 Is.EqualTo(expected).Within(Tolerance));
@@ -77,8 +77,8 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
         public void EfficiencyReconcilesWithPowerAndFuelRate(double load)
         {
             double outputKilowatts = load * GeneratorDatasheet.Ratings.PrimePowerWatts / 1000.0;
-            double inputKilowatts = GeneratorDatasheet.Curves.FuelLitresPerHour(load)
-                * GeneratorDatasheet.Fuel.EnergyPerLitreKilowattHours;
+            double inputKilowatts = GeneratorDatasheet.Curves.FuelLitresPerHour(load) *
+                GeneratorDatasheet.Fuel.EnergyPerLitreKilowattHours;
 
             Assert.That(
                 GeneratorDatasheet.Curves.EfficiencyPercent(load),

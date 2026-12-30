@@ -22,6 +22,7 @@ namespace Opc.Ua.Server.TestFramework
         public const uint DefaultMaxResponseMessageSize = 128 * 1024;
         public const int MinTestPort = 50000;
         public const int MaxTestPort = 65000;
+
         private const string kDefaultClientApplicationUri =
             "urn:localhost:opcfoundation.org:ServerFixtureClient";
 

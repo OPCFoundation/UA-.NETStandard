@@ -823,5 +823,4 @@ namespace Opc.Ua.PubSub.Kafka
             Message = "Dropped inbound Kafka frame for connection '{Connection}': receive queue full.")]
         public static partial void DroppedInboundKafkaFrame(this ILogger logger, string? connection);
     }
-
 }

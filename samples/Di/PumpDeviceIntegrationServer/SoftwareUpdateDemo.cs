@@ -24,6 +24,11 @@ namespace Pumps
         /// Creates a separate DI device with the standard software-update facet.
         /// Call only during explicit repository-sample setup.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="manager"/> is <see langword="null"/>;
+        /// <paramref name="packages"/> is <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<NodeId> CreateAsync(
             DiNodeManager manager,
             ISoftwarePackageStore packages,

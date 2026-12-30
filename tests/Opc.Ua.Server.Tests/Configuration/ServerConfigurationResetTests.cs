@@ -252,7 +252,7 @@ namespace Opc.Ua.Server.Tests
                     Options = options
                 });
 
-            Dictionary<NodeId, IList<IReference>> externalReferences =
+            var externalReferences =
                 new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);
             await manager.ServerConfiguration!.CreateServerConfigurationAsync(

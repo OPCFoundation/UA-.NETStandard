@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             {
                 services.AddSingleton(resourceStore);
             }
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             services.AddSingleton<IServiceMessageContext>(context);
             services.AddSingleton<IWotProjectionHost>(runtime.Observe(host.RecordCommitted));
             using var views = new LifecycleWotViewProjectionHost(runtime.Lifecycle);
@@ -319,6 +319,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
 
         private static readonly string[] s_mergedNamespaces =
             ["urn:test:extra:first", "urn:test:extra:second", "urn:test:shared"];
+
         private static readonly string[] s_mergedNodeIds = ["ns=3;i=1", "ns=3;i=2"];
         private static readonly string[] s_singleNamespaces = ["urn:test:extra:first", "urn:test:shared"];
     }

@@ -476,7 +476,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
         [TestCase("leaderless")]
         public async Task StandaloneModelChangeRefreshesMetadataWithoutRetiringHandlesAsync(string source)
         {
-            await using SessionMock transport = SessionMock.Create();
+            await using var transport = SessionMock.Create();
             transport.SetConnected();
             await using SessionRequestContext context = transport.CreateRequestContext(owner: null);
             var session = (Client.Session)context.Session;
@@ -495,7 +495,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
 
             var fake = new FakeStreamingSubscription();
             var facade = new MovableSession { Current = transport };
-            await using var tracker = source switch
+            await using ModelChangeTracker tracker = source switch
             {
                 "session" => new ModelChangeTracker(fake, namespaceTables: session),
                 "cache" => new ModelChangeTracker(fake, session.NodeCache),
@@ -521,7 +521,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
         [Test]
         public async Task ExplicitModelChangeInvalidatesTheAffectedNodeWithoutChangingTheEvent()
         {
-            await using SessionMock session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
                 new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);

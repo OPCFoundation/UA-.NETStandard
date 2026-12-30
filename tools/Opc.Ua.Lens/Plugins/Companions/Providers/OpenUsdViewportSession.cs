@@ -272,7 +272,10 @@ namespace UaLens.Plugins.Companions.Providers
             m_source!.RequireCurrent();
         }
 
-        private void OnNativeFailed(object? sender, Exception error) => ReportFailure(error);
+        private void OnNativeFailed(object? sender, Exception error)
+        {
+            ReportFailure(error);
+        }
 
         private void ReportFailure(Exception error)
         {

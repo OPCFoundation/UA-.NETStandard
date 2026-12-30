@@ -235,7 +235,6 @@ namespace RedundantServer
             INodeManagerBuilder builder,
             CancellationToken cancellationToken)
         {
-
             // Unparented, so the staged folder organises itself under the
             // Objects folder; the manager used to add that reference and its
             // externalReferences counterpart by hand.

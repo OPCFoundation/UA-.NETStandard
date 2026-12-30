@@ -99,7 +99,8 @@ namespace Opc.Ua.PubSub.Security.Sks
             {
                 throw new OpcUaSksException(StatusCodes.BadSecurityPolicyRejected, "Unsupported pushed key policy.");
             }
-            int packedLength = policy.SigningKeyLength + policy.EncryptingKeyLength +
+            int packedLength = policy.SigningKeyLength +
+                policy.EncryptingKeyLength +
                 AesCtrNonceLayout.GetKeyNonceLength(policy);
             if (currentKey.Length != packedLength)
             {
@@ -187,7 +188,8 @@ namespace Opc.Ua.PubSub.Security.Sks
                     PubSubSecurityKey? previous = null;
                     if (currentTokenId != m_currentTokenId &&
                         m_keys.TryGetValue(m_currentTokenId, out PubSubSecurityKey? candidate) &&
-                        IsValid(candidate) && !scheduled.Exists(key => key.TokenId == candidate.TokenId))
+                        IsValid(candidate) &&
+                        !scheduled.Exists(key => key.TokenId == candidate.TokenId))
                     {
                         previous = candidate;
                         m_keys.Remove(candidate.TokenId);
@@ -235,8 +237,10 @@ namespace Opc.Ua.PubSub.Security.Sks
                 PubSubSecurityKey? key = null;
                 foreach (PubSubSecurityKey candidate in m_keys.Values)
                 {
-                    if (IsValid(candidate) && (key is null || candidate.IssuedAt > key.IssuedAt ||
-                        (candidate.IssuedAt == key.IssuedAt && candidate.TokenId == m_currentTokenId)))
+                    if (IsValid(candidate) &&
+                        (key is null ||
+                        candidate.IssuedAt > key.IssuedAt ||
+                            (candidate.IssuedAt == key.IssuedAt && candidate.TokenId == m_currentTokenId)))
                     {
                         key = candidate;
                     }
@@ -297,8 +301,9 @@ namespace Opc.Ua.PubSub.Security.Sks
                 {
                     if (IsValid(candidate) &&
                         (tokenId.HasValue ? candidate.TokenId == tokenId.Value :
-                            key is null || candidate.IssuedAt > key.IssuedAt ||
-                                (candidate.IssuedAt == key.IssuedAt && candidate.TokenId == m_currentTokenId)))
+                            key is null ||
+                            candidate.IssuedAt > key.IssuedAt ||
+                            (candidate.IssuedAt == key.IssuedAt && candidate.TokenId == m_currentTokenId)))
                     {
                         key = candidate;
                     }
@@ -365,5 +370,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             Message = "Received {Count} pushed SKS key(s) for SecurityGroupId {GroupId}.")]
         public static partial void ReceivedPushedSksKeys(this ILogger logger, int count, string groupId);
     }
-
 }

@@ -72,7 +72,7 @@ namespace Opc.Ua.ECM.Server
                     StringComparison.Ordinal) &&
                 EcmMeasurementProfiles.TryGetMember(name, out EcmProfileMember? standardMember))
             {
-                NodeId expectedDataType = ExpandedNodeId.ToNodeId(
+                var expectedDataType = ExpandedNodeId.ToNodeId(
                     EcmMeasurementProfiles.DataTypeOf(standardMember.Kind),
                     context.NamespaceUris);
                 if (dataTypeId != expectedDataType ||

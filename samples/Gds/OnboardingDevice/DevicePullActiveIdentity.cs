@@ -35,7 +35,9 @@ namespace OnboardingDevice
         {
             using CertificateEntry? active = m_certificates.AcquireApplicationCertificateByType(
                 ObjectTypeIds.RsaSha256ApplicationCertificateType);
-            if (selectedIdentity.IsEmpty || active == null || !active.Certificate.HasPrivateKey ||
+            if (selectedIdentity.IsEmpty ||
+                active == null ||
+                !active.Certificate.HasPrivateKey ||
                 !active.Certificate.RawData.AsSpan().SequenceEqual(selectedIdentity.Span))
             {
                 throw new ServiceResultException(

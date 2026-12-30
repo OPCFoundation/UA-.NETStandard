@@ -23,7 +23,7 @@ internal sealed class FileSystemProtocolTestDriver
 {
     public FileSystemProtocolTestDriver(int chunkSize = 4)
     {
-        ServiceMessageContext messages = ServiceMessageContext.Create(new AppTelemetryContext(new LogRingBuffer(32)));
+        var messages = ServiceMessageContext.Create(new AppTelemetryContext(new LogRingBuffer(32)));
         Session.SetupGet(s => s.MessageContext).Returns(messages);
         Session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
         Session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
@@ -66,7 +66,8 @@ internal sealed class FileSystemProtocolTestDriver
                 }
                 return new ValueTask<BrowseResponse>(new BrowseResponse
                 {
-                    ResponseHeader = new ResponseHeader(), Results = results
+                    ResponseHeader = new ResponseHeader(),
+                    Results = results
                 });
             });
         Session.Setup(s => s.ReadAsync(
@@ -91,7 +92,8 @@ internal sealed class FileSystemProtocolTestDriver
                 }
                 return new ValueTask<ReadResponse>(new ReadResponse
                 {
-                    ResponseHeader = new ResponseHeader(), Results = values
+                    ResponseHeader = new ResponseHeader(),
+                    Results = values
                 });
             });
         Session.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
@@ -122,7 +124,8 @@ internal sealed class FileSystemProtocolTestDriver
                 return new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
                     new TranslateBrowsePathsToNodeIdsResponse
                     {
-                        ResponseHeader = new ResponseHeader(), Results = results
+                        ResponseHeader = new ResponseHeader(),
+                        Results = results
                     });
             });
         Session.Setup(s => s.CallAsync(
@@ -141,14 +144,17 @@ internal sealed class FileSystemProtocolTestDriver
                 }
                 Calls.Add(new CallMethodRequest
                 {
-                    ObjectId = request.ObjectId, MethodId = request.MethodId, InputArguments = arguments
+                    ObjectId = request.ObjectId,
+                    MethodId = request.MethodId,
+                    InputArguments = arguments
                 });
                 CallTokens.Add(token);
                 Assert.That(m_calls, Is.Not.Empty, $"Unexpected call: {request.MethodId}");
                 CallMethodResult result = m_calls.Dequeue()(request);
                 return new ValueTask<CallResponse>(new CallResponse
                 {
-                    ResponseHeader = new ResponseHeader(), Results = [result]
+                    ResponseHeader = new ResponseHeader(),
+                    Results = [result]
                 });
             });
         Children[RootId] = [];

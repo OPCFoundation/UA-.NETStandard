@@ -29,6 +29,7 @@ namespace UaLens.Workspace
         /// <summary>
         /// Executes a call with linked cancellation and tracks it until its actual completion.
         /// </summary>
+        /// <typeparam name="TResult">The tracked operation's result type.</typeparam>
         public async ValueTask<TResult> ExecuteAsync<TResult>(
             Func<CancellationToken, ValueTask<TResult>> operation, CancellationToken cancellationToken)
         {

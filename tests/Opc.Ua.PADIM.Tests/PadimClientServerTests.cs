@@ -19,6 +19,7 @@ using Opc.Ua.Client.Alarms;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Client;
 using Opc.Ua.PADIM.Server;
 using Opc.Ua.Server;
@@ -102,7 +103,7 @@ namespace Opc.Ua.PADIM.Tests
                 options.EndpointUrls.Add(endpoint);
             }).AddPadim().ConfigurePadim(async context =>
             {
-                var builder = await context.Manager.CreatePadimDeviceAsync(
+                IDeviceBuilder<PADIMState> builder = await context.Manager.CreatePadimDeviceAsync(
                     new QualifiedName("Transmitter", context.Manager.InstanceNamespaceIndex));
                 PadimDevice device = builder.BindPadim();
                 healthBinding = device.WithHealthAlarms("health", provider.Object);
@@ -351,7 +352,7 @@ namespace Opc.Ua.PADIM.Tests
                 {
                     foreach (PadimDeviceKind kind in PadimRuntimeTests.GetEnumValues<PadimDeviceKind>())
                     {
-                        var builder = await context.Manager.CreatePadimDeviceAsync(
+                        IDeviceBuilder<PADIMState> builder = await context.Manager.CreatePadimDeviceAsync(
                             new QualifiedName($"FacetDevice{kind}", context.Manager.InstanceNamespaceIndex), kind);
                         PadimDevice device = builder.BindPadim();
                         SetIdentity(device);
@@ -380,7 +381,7 @@ namespace Opc.Ua.PADIM.Tests
                         SignalState signal = await catalog.AddSignalAsync(
                             new QualifiedName(browseName, catalog.Manager.InstanceNamespaceIndex), kind, $"TAG-{kind}");
                         string primaryName = PrimaryVariableName(kind);
-                        var primary =
+                        BaseVariableState primary =
                             signal.FindChild(catalog.Context, ModelName(catalog, primaryName)) as BaseVariableState ??
                             throw new InvalidOperationException($"The {kind} primary value '{primaryName}' is absent.");
                         NodeId primaryType = PadimRuntimeTests.PublishedVariableTypeId(
@@ -790,7 +791,7 @@ namespace Opc.Ua.PADIM.Tests
                 options.EndpointUrls.Add(endpoint);
             }).AddPadim().ConfigurePadim(async context =>
             {
-                var builder = await context.Manager.CreatePadimDeviceAsync(
+                IDeviceBuilder<PADIMState> builder = await context.Manager.CreatePadimDeviceAsync(
                     new QualifiedName("RuntimeDevice", context.Manager.InstanceNamespaceIndex));
                 configured.TrySetResult(builder.BindPadim());
             });
@@ -882,7 +883,7 @@ namespace Opc.Ua.PADIM.Tests
         private static async Task AssertDynamicMembersRequireRegistrationAsync(
             PadimDevice namespaceSource, ISession session, PadimClient client, CancellationToken cancellationToken)
         {
-            var builder = await namespaceSource.Manager.CreatePadimDeviceAsync(
+            IDeviceBuilder<PADIMState> builder = await namespaceSource.Manager.CreatePadimDeviceAsync(
                 new QualifiedName("LateRegisteredDevice", namespaceSource.Manager.InstanceNamespaceIndex),
                 cancellationToken: cancellationToken);
             PadimDevice device = builder.BindPadim();

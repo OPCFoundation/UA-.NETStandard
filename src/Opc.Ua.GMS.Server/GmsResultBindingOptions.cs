@@ -51,7 +51,8 @@ namespace Opc.Ua.GMS.Server
                 throw new ArgumentNullException(nameof(Limits));
             }
             Limits.Validate();
-            if (PublishedResults < 0 || PublishedResults > Limits.MaximumResults ||
+            if (PublishedResults < 0 ||
+                PublishedResults > Limits.MaximumResults ||
                 Corrections.Count > Limits.MaximumCorrections)
             {
                 throw new ArgumentOutOfRangeException(nameof(PublishedResults));

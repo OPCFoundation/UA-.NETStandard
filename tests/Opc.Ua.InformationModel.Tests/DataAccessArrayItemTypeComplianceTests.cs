@@ -312,7 +312,7 @@ namespace Opc.Ua.InformationModel.Tests
             var types = new HashSet<NodeId> { typeId };
             await CollectSubtypesAsync(typeId, types).ConfigureAwait(false);
 
-            NodeId folder = ExpandedNodeId.ToNodeId(
+            var folder = ExpandedNodeId.ToNodeId(
                 new ExpandedNodeId("DataAccess_ArrayItemType", Client.TestFramework.Constants.ReferenceServerNamespaceUri),
                 Session.NamespaceUris);
             List<ReferenceDescription> children = await BrowseForwardAsync(Session, folder).ConfigureAwait(false);
@@ -336,7 +336,7 @@ namespace Opc.Ua.InformationModel.Tests
                 foreach (KeyValuePair<string, BrowsePathResult> path in paths)
                 {
                     Assert.That(path.Value.StatusCode, Is.EqualTo(StatusCodes.Good), $"{instance} {path.Key}");
-                    NodeId propertyId = ExpandedNodeId.ToNodeId(path.Value.Targets[0].TargetId, Session.NamespaceUris);
+                    var propertyId = ExpandedNodeId.ToNodeId(path.Value.Targets[0].TargetId, Session.NamespaceUris);
                     DataValue dataType = await ReadAsync(Session, propertyId, Attributes.DataType).ConfigureAwait(false);
                     Assert.That(dataType.WrappedValue.GetNodeId(), Is.EqualTo(PropertyDataType(path.Key)),
                         $"{instance} {path.Key} DataType.");
@@ -364,7 +364,7 @@ namespace Opc.Ua.InformationModel.Tests
             List<ReferenceDescription> refs = await BrowseForwardAsync(Session, typeId).ConfigureAwait(false);
             foreach (ReferenceDescription r in refs.Where(r => r.ReferenceTypeId == ReferenceTypeIds.HasSubtype))
             {
-                NodeId subtype = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
+                var subtype = ExpandedNodeId.ToNodeId(r.NodeId, Session.NamespaceUris);
                 if (types.Add(subtype))
                 {
                     await CollectSubtypesAsync(subtype, types).ConfigureAwait(false);

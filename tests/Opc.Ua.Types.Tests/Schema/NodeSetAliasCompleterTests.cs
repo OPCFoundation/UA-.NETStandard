@@ -350,16 +350,18 @@ namespace Opc.Ua.Types.Tests.Schema
             "Double",
             "HasComponent",
             "HasSubtype",
-            "HasTypeDefinition",
+            "HasTypeDefinition"
         ];
+
         private static readonly string[] s_stringValues2 = ["i=11", "i=47", "i=45", "i=40"];
+
         private static readonly string[] s_stringValues3 =
         [
             "MachineTypeAlias",
             "HasComponent",
             "Double",
             "HasSubtype",
-            "HasTypeDefinition",
+            "HasTypeDefinition"
         ];
     }
 }

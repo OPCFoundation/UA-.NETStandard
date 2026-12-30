@@ -586,8 +586,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
 #if NET5_0_OR_GREATER
-        // The pending receive can only be cancelled where Socket.ReceiveAsync takes
-        // a token; on .NET Framework it waits for data or the close of the transport.
+        /// <summary>
+        /// The pending receive can only be cancelled where Socket.ReceiveAsync takes
+        /// a token; on .NET Framework it waits for data or the close of the transport.
+        /// </summary>
         [Test]
         public async Task ReceiveChunkAsyncHonoursCancellationAndKeepsStagedBytesAsync()
         {
@@ -871,11 +873,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 async () => await receive.ConfigureAwait(false)))!;
             Assert.That(
                 ex is SocketException ||
-                    (ex is ServiceResultException sre && sre.StatusCode == StatusCodes.BadConnectionClosed),
+                (ex is ServiceResultException sre && sre.StatusCode == StatusCodes.BadConnectionClosed),
                 Is.True,
                 ex.ToString());
 
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
             while (true)
             {
                 try

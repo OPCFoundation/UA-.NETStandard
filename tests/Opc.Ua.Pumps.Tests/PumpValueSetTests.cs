@@ -166,11 +166,13 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(raised, Has.Count.EqualTo(2));
                 Assert.That(
                     raised,
-                    Does.Contain(BrowseNames.SupervisionProcessFluid + "/" +
+                    Does.Contain(BrowseNames.SupervisionProcessFluid +
+                        "/" +
                         BrowseNames.Cavitation));
                 Assert.That(
                     raised,
-                    Does.Contain(BrowseNames.SupervisionPumpOperation + "/" +
+                    Does.Contain(BrowseNames.SupervisionPumpOperation +
+                        "/" +
                         BrowseNames.Leakage));
             });
         }

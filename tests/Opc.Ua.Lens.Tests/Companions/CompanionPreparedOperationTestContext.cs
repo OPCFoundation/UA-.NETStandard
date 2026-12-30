@@ -12,7 +12,6 @@ using UaLens.Plugins.Companions;
 
 namespace UaLens.Tests.Companions
 {
-
     internal sealed class CompanionPreparedOperationTestContext : IAsyncDisposable
     {
         public CompanionPreparedOperationTestContext(

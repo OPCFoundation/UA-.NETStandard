@@ -90,7 +90,7 @@ namespace Vision.BinPickingCell
                 wristPosition[2] + (axis[2] * BinPickingPalletizerGeometry.FlangeToTcpMetres)
             ];
 
-            ArrayOf<Pose3DDataType> frames = ArrayOf.Create(
+            var frames = ArrayOf.Create(
             [
                 Pose(shoulderPosition, baseOrientation),
                 Pose(shoulderPosition, shoulderOrientation),
@@ -141,7 +141,7 @@ namespace Vision.BinPickingCell
             const double upper = BinPickingPalletizerGeometry.UpperArmLengthMetres;
             const double forearm = BinPickingPalletizerGeometry.ForearmLengthMetres;
             double cosineElbow =
-                (((radius * radius) + (verticalDrop * verticalDrop)) -
+                ((radius * radius) + (verticalDrop * verticalDrop) -
                     (upper * upper) -
                     (forearm * forearm)) /
                 (2.0 * upper * forearm);

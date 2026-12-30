@@ -84,7 +84,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             // Enough churn to walk a numeric counter into the model's id range,
             // which starts at 1001 and runs to 7001.
@@ -126,7 +126,7 @@ namespace Opc.Ua.AI.Tests
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
             BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
@@ -135,7 +135,7 @@ namespace Opc.Ua.AI.Tests
                 "application/json",
                 16).ConfigureAwait(false);
 
-            var root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
+            AiRootState root = nm.FindPredefinedNode<AiRootState>(nm.RootId);
 
             Assert.That(root.Jobs, Is.Not.Null);
 
@@ -165,7 +165,7 @@ namespace Opc.Ua.AI.Tests
                     })
                 .ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+            DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
             var started = new List<NodeId>();
 
             for (int index = 0; index < 6; index++)

@@ -2374,6 +2374,9 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Resolves an exact logical owner, creating a live legacy generation only for a new identity.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeManager"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// <para>
         /// Transparent stack aliases share an association. A terminal association never creates a new generation.
@@ -2472,6 +2475,11 @@ namespace Opc.Ua.Server
         /// The replacement identity already belongs to a live, retired or incompatible prepared generation,
         /// or its cleaned identity can no longer be reused.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="current"/> is <see langword="null"/>;
+        /// <paramref name="replacement"/> is <see langword="null"/>.
+        /// </exception>
         internal NodeManagerGeneration CreateReplacement(
             NodeManagerGeneration current,
             IAsyncNodeManager replacement)
@@ -2528,6 +2536,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="nodeManager">The new manager.</param>
         /// <returns>The prepared generation.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="nodeManager"/> is <see langword="null"/>.
+        /// </exception>
         internal NodeManagerGeneration CreateAddition(IAsyncNodeManager nodeManager)
         {
             if (nodeManager is null)
@@ -2876,7 +2887,8 @@ namespace Opc.Ua.Server
                     {
                         return false;
                     }
-                    return !m_owners.Any(owner => !ReferenceEquals(owner, facade) && owner.WasRouted &&
+                    return !m_owners.Any(owner => !ReferenceEquals(owner, facade) &&
+                        owner.WasRouted &&
                         owner.Gate.State is NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live);
                 }
             }

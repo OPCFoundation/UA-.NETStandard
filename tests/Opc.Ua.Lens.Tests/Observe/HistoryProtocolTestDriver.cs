@@ -59,8 +59,10 @@ internal sealed class HistoryProtocolTestDriver
 
     public Func<ReadCall, ValueTask<HistoryReadResponse>> Read { get; set; } =
         _ => throw new InvalidOperationException("Unexpected history read.");
+
     public Func<UpdateCall, ValueTask<HistoryUpdateResponse>> Update { get; set; } =
         _ => throw new InvalidOperationException("Unexpected history update.");
+
     public Func<TranslateCall, ValueTask<TranslateBrowsePathsToNodeIdsResponse>> Translate { get; set; } =
         _ => throw new InvalidOperationException("Unexpected history translation.");
 

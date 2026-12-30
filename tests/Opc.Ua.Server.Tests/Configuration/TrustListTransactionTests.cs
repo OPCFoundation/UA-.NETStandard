@@ -508,7 +508,7 @@ namespace Opc.Ua.Server.Tests
     /// <see cref="ISystemContext"/> built by this fixture's
     /// <c>CreateContext</c>.
     /// </summary>
-    file static class SystemContextExtensions
+    static file class SystemContextExtensions
     {
         public static NodeId SessionId(this ISystemContext context)
         {

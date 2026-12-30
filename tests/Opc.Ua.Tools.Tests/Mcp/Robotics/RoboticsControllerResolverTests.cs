@@ -128,7 +128,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 new RobotIntentNodeLookupEntry(new NodeId("T2", 2), new QualifiedName("Tool2"), "Tool2")
             ];
 
-            var ex = Assert.Throws<ArgumentException>(
+            ArgumentException? ex = Assert.Throws<ArgumentException>(
                 () => RoboticsControllerResolver.ResolveScopedResource("NoSuchTool", entries, "tool"));
 
             Assert.That(ex!.Message, Does.Contain("Tool1"));
@@ -166,7 +166,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 new RobotIntentNodeLookupEntry(new NodeId("T2", 2), new QualifiedName("Tool"), "Tool")
             ];
 
-            var ex = Assert.Throws<ArgumentException>(
+            ArgumentException? ex = Assert.Throws<ArgumentException>(
                 () => RoboticsControllerResolver.ResolveScopedResource("Tool", entries, "tool"));
 
             Assert.Multiple(() =>

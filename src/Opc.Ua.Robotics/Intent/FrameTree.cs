@@ -33,6 +33,12 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// <c>true</c> if the frame was added.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="frameId"/> is <see langword="null"/>;
+        /// <paramref name="parentFrameId"/> is <see langword="null"/>;
+        /// <paramref name="transform"/> is <see langword="null"/>.
+        /// </exception>
         public bool TryAdd(
             string frameId,
             string parentFrameId,
@@ -101,6 +107,9 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// <c>true</c> if the frame was resolved.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="frameId"/> is <see langword="null"/>.
+        /// </exception>
         public bool TryResolveToRoot(string frameId, out Pose3DDataType transform, out string? error)
         {
             if (frameId is null)
@@ -132,6 +141,11 @@ namespace Opc.Ua.RobotIntent
         /// <returns>
         /// <c>true</c> if both frames were resolved and the pose was re-expressed.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="pose"/> is <see langword="null"/>;
+        /// <paramref name="targetFrameId"/> is <see langword="null"/>.
+        /// </exception>
         public bool TryExpress(
             in Pose3DDataType pose,
             string targetFrameId,

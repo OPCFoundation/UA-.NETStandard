@@ -29,7 +29,7 @@ public sealed class DeviceUpdateLifecycleQualificationTests
     {
         byte[] storage = CreatePackage();
         byte[] reviewed = storage.ToArray();
-        ByteString digest = ByteString.From(SHA256.HashData(reviewed));
+        var digest = ByteString.From(SHA256.HashData(reviewed));
         var context = new DeviceUpdateTestContext { Package = new ByteString(storage) };
         var chunks = new List<int>();
         Func<CallMethodRequest, CancellationToken, CallMethodResult> upload = context.Server.CallHandler!;
@@ -127,7 +127,7 @@ public sealed class DeviceUpdateLifecycleQualificationTests
     public async Task CanceledPartialUploadCleansOnlyItsOpenHandleWithoutMaskingCancellationAsync(bool cleanupFails)
     {
         byte[] package = CreatePackage();
-        ByteString digest = ByteString.From(SHA256.HashData(package));
+        var digest = ByteString.From(SHA256.HashData(package));
         var context = new DeviceUpdateTestContext { Package = ByteString.From(package) };
         using var cancellation = new CancellationTokenSource();
         CancellationToken uploadToken = default;

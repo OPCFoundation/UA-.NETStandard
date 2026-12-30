@@ -461,7 +461,7 @@ namespace Opc.Ua.Bindings
                     // messages are always a single final chunk. Rejected before any
                     // security processing so no chunk of them is ever reassembled.
                     else if ((TcpMessageType.IsType(messageType, TcpMessageType.Open) ||
-                            TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
+                        TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
                         !TcpMessageType.IsFinal(messageType))
                     {
                         ForceChannelFaultCore(

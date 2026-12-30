@@ -447,5 +447,4 @@ namespace Opc.Ua.Pcap.Capture.Sources
             Exception exception,
             string? interfaceName);
     }
-
 }

@@ -154,7 +154,7 @@ namespace UaLens.Tests.Companions
             NodeId condition = session.Id("condition");
             session.AddObject(condition, UaTypes.AcknowledgeableConditionType);
             session.AddChild(folder, condition);
-            ByteString eventId = ByteString.From("current-event"u8);
+            var eventId = ByteString.From("current-event"u8);
             NodeId eventNode = session.AddProperty(condition, Opc.Ua.Namespaces.OpcUa, UaNames.EventId, Variant.From(eventId));
             NodeId source = session.AddProperty(
                 condition, Opc.Ua.Namespaces.OpcUa, UaNames.SourceNode, Variant.From(test.Target.NodeId));

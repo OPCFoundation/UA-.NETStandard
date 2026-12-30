@@ -155,7 +155,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return ServiceResult.Good;
             }
             if (!value.TryGetValue(out ExtensionObject extension) ||
-                ServiceResult.IsBad(TryDecodeExtensionObject(extension, context, out options)) || options is null)
+                ServiceResult.IsBad(TryDecodeExtensionObject(extension, context, out options)) ||
+                options is null)
             {
                 return ServiceResult.Create(
                     StatusCodes.BadInvalidArgument,
@@ -334,10 +335,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         private static bool GetBoolean(Structure structure, string fieldName)
-            => structure[fieldName].TryGetValue(out bool value) && value;
+        {
+            return structure[fieldName].TryGetValue(out bool value) && value;
+        }
 
         private static double GetDouble(Structure structure, string fieldName)
-            => structure[fieldName].TryGetValue(out double value) ? value : 0;
+        {
+            return structure[fieldName].TryGetValue(out double value) ? value : 0;
+        }
 
         private static TEnum GetEnum<TEnum>(Structure structure, string fieldName)
             where TEnum : struct, Enum
@@ -348,6 +353,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         private static uint GetUInt32(Structure structure, string fieldName)
-            => structure[fieldName].TryGetValue(out uint value) ? value : 0;
+        {
+            return structure[fieldName].TryGetValue(out uint value) ? value : 0;
+        }
     }
 }

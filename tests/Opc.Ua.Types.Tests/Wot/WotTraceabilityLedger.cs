@@ -56,7 +56,7 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <returns>The clauses, in file order.</returns>
         public static List<WotTraceabilityClause> Load(Assembly assembly)
         {
-            using JsonDocument document = JsonDocument.Parse(Read(assembly));
+            using var document = JsonDocument.Parse(Read(assembly));
             var clauses = new List<WotTraceabilityClause>();
             foreach (JsonElement clause in
                 document.RootElement.GetProperty("clauses").EnumerateArray())

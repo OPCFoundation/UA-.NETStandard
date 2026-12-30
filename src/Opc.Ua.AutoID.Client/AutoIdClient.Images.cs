@@ -14,6 +14,9 @@ namespace Opc.Ua.AutoID.Client
         /// <summary>
         /// Discovers the FileType images of a reader, with MIME type and other metadata populated.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reader"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Returns detached file handles because Images is a FolderType, not a FileDirectoryType.
         /// Use the standard file client's asynchronous read operations; no image encoding is assumed.
@@ -46,17 +49,18 @@ namespace Opc.Ua.AutoID.Client
                 {
                     continue;
                 }
-                NodeId folderId = ExpandedNodeId.ToNodeId(folder.NodeId, Session.NamespaceUris);
+                var folderId = ExpandedNodeId.ToNodeId(folder.NodeId, Session.NamespaceUris);
                 ArrayOf<ReferenceDescription> files = await BrowseReferencesAsync(
                     folderId, BrowseDirection.Forward, Types.ReferenceTypeIds.Organizes,
                     NodeClass.Object, cancellationToken).ConfigureAwait(false);
-                FileSystemClient owner = FileSystemClient.OpenServerFileSystem(Session);
+                var owner = FileSystemClient.OpenServerFileSystem(Session);
                 for (int j = 0; j < files.Count; j++)
                 {
                     ReferenceDescription file = files[j];
-                    NodeId fileId = ExpandedNodeId.ToNodeId(file.NodeId, Session.NamespaceUris);
-                    NodeId typeId = ExpandedNodeId.ToNodeId(file.TypeDefinition, Session.NamespaceUris);
-                    if (fileId.IsNull || typeId.IsNull ||
+                    var fileId = ExpandedNodeId.ToNodeId(file.NodeId, Session.NamespaceUris);
+                    var typeId = ExpandedNodeId.ToNodeId(file.TypeDefinition, Session.NamespaceUris);
+                    if (fileId.IsNull ||
+                        typeId.IsNull ||
                         !await Session.NodeCache.IsTypeOfAsync(
                             typeId, global::Opc.Ua.ObjectTypeIds.FileType, cancellationToken).ConfigureAwait(false))
                     {

@@ -298,5 +298,4 @@ namespace Opc.Ua.PubSub.Udp.Dtls
             string profiles,
             DtlsPrimitiveSupport support);
     }
-
 }

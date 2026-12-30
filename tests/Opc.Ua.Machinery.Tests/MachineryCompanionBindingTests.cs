@@ -367,7 +367,7 @@ namespace Opc.Ua.Machinery.Tests
             var slots = new List<ResultState>();
             ResultReadyEventState? createdEvent = null;
             ResultManagementState? management = null;
-            NodeId eventBaseType = NodeId.Create(
+            var eventBaseType = NodeId.Create(
                 Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                 Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                 context.Context.NamespaceUris);
@@ -525,7 +525,7 @@ namespace Opc.Ua.Machinery.Tests
             await using var fixture = new MachineryServerFixture();
             await fixture.StartAsync();
             IMachineryBuildContext context = fixture.CreateBuildContext();
-            NodeId readyBase = NodeId.Create(
+            var readyBase = NodeId.Create(
                 Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                 Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                 context.Context.NamespaceUris);
@@ -626,7 +626,7 @@ namespace Opc.Ua.Machinery.Tests
             await using var fixture = new MachineryServerFixture();
             await fixture.StartAsync();
             IMachineryBuildContext context = fixture.CreateBuildContext();
-            NodeId readyBase = NodeId.Create(
+            var readyBase = NodeId.Create(
                 Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                 Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                 context.Context.NamespaceUris);
@@ -673,7 +673,7 @@ namespace Opc.Ua.Machinery.Tests
                 entered.TrySetResult(true);
                 return new ValueTask(release.Task);
             };
-            Task publish = Task.Run(async () =>
+            var publish = Task.Run(async () =>
             {
                 ValueTask pending = machine.Results!.PublishAsync(new MachineryResult(new ResultDataType
                 {

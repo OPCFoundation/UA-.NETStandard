@@ -28,7 +28,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 namespaces.Append(uri);
             }
-            ExpandedNodeId id = ExpandedNodeId.Parse(portable);
+            var id = ExpandedNodeId.Parse(portable);
             if (id.NamespaceUri is { Length: > 0 } namespaceUri && namespaces.GetIndex(namespaceUri) < 0)
             {
                 throw new InvalidOperationException($"The NodeSet does not declare '{namespaceUri}'.");

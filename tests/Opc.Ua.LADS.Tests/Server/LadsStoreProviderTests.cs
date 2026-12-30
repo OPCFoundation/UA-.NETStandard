@@ -412,7 +412,7 @@ namespace Opc.Ua.LADS.Tests.Server
                     await stream.CopyToAsync(buffer).ConfigureAwait(false);
                     persisted = buffer.ToArray();
                 }
-                XDocument xml = XDocument.Parse(Encoding.UTF8.GetString(persisted));
+                var xml = XDocument.Parse(Encoding.UTF8.GetString(persisted));
                 Assert.That(xml.Root!.Element("Identity")!.Value, Is.EqualTo(identity));
                 Assert.That(xml.Root.Element("SchemaVersion")!.Value, Is.EqualTo("1"));
                 XElement result = xml.Root.Element("FunctionalUnits")!.Element("Item")!
@@ -793,7 +793,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 return Encoding.UTF8.GetBytes(
                     "<!DOCTYPE LadsDevice [<!ENTITY x 'unsafe'>]><LadsDevice>&x;</LadsDevice>");
             }
-            XDocument document = XDocument.Parse(text);
+            var document = XDocument.Parse(text);
             XElement root = document.Root!;
             switch (invalidKind)
             {

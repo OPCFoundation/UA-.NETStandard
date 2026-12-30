@@ -41,7 +41,10 @@ namespace Opc.Ua.Recycling
         }
 
         /// <inheritdoc/>
-        public bool CanControl(ISystemContext context) => false;
+        public bool CanControl(ISystemContext context)
+        {
+            return false;
+        }
 
         /// <inheritdoc/>
         public ValueTask<StatusCode> AuthorizeAsync(

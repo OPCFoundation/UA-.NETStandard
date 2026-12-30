@@ -116,7 +116,7 @@ namespace Opc.Ua.AMB.Tests
         [Test]
         public void NodeSetRequiresTheBaseNamespaceOnly()
         {
-            XDocument nodeSet = XDocument.Load(ModelFile("Opc.Ua.AMB.NodeSet2.xml"));
+            var nodeSet = XDocument.Load(ModelFile("Opc.Ua.AMB.NodeSet2.xml"));
             XElement model = nodeSet.Descendants(s_ua + "Model").Single();
             XElement[] required = [.. model.Elements(s_ua + "RequiredModel")];
 
@@ -494,9 +494,9 @@ namespace Opc.Ua.AMB.Tests
             await using var fixture = new AmbModelServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
 
-            NodeId assets = fixture.ToNodeId(ObjectIds.Assets);
-            NodeId byUri = fixture.ToNodeId(ObjectIds.AssetsByProductInstanceUri);
-            NodeId byId = fixture.ToNodeId(ObjectIds.AssetsByAssetId);
+            var assets = fixture.ToNodeId(ObjectIds.Assets);
+            var byUri = fixture.ToNodeId(ObjectIds.AssetsByProductInstanceUri);
+            var byId = fixture.ToNodeId(ObjectIds.AssetsByAssetId);
 
             IReadOnlyList<ReferenceDescription> objects = await fixture.BrowseAsync(
                 Ua.ObjectIds.ObjectsFolder,

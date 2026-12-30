@@ -175,7 +175,10 @@ internal static class CorrelatedDiagnostics
             : Number(value);
     }
 
-    private static string Number(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+    private static string Number(long value)
+    {
+        return value.ToString("N0", CultureInfo.InvariantCulture);
+    }
 
     private const int MaxSubscriptions = 256;
 }

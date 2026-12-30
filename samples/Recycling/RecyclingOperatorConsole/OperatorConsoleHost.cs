@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Opc.Ua.Client;
 using Opc.Ua.Configuration;
@@ -32,7 +33,7 @@ public static class OperatorConsoleHost
             WebRootPath = Path.Combine(contentRoot, "wwwroot")
         });
         configureBuilder?.Invoke(builder);
-        ConsoleOptions options = ConsoleOptions.Read(builder.Configuration);
+        var options = ConsoleOptions.Read(builder.Configuration);
         builder.WebHost.UseUrls(options.ContainerBind ? $"http://0.0.0.0:{options.Port}" : options.Origin);
         builder.WebHost.ConfigureKestrel(static server => server.Limits.MaxRequestBodySize = 8192);
         // Framework request-start messages include query strings, including the local bootstrap credential.
@@ -139,9 +140,10 @@ public static class OperatorConsoleHost
             }
             if (!context.Request.Path.StartsWithSegments("/api", StringComparison.Ordinal))
             {
-                if (HttpMethods.IsGet(context.Request.Method) && context.Request.Path.Value is
-                    "/" or "/index.html" or "/styles/site.css" or "/scripts/app.js" or "/scripts/api.js" or
-                    "/scripts/format.js" or "/scripts/render.js" or "/assets/symbols.svg")
+                if (HttpMethods.IsGet(context.Request.Method) &&
+                    context.Request.Path.Value is
+                        "/" or "/index.html" or "/styles/site.css" or "/scripts/app.js" or "/scripts/api.js" or
+                        "/scripts/format.js" or "/scripts/render.js" or "/assets/symbols.svg")
                 {
                     await next(context).ConfigureAwait(false);
                 }
@@ -207,7 +209,7 @@ public static class OperatorConsoleHost
         using var expiry = new CancellationTokenSource(lifetime, timeProvider);
         using var streamStop = CancellationTokenSource.CreateLinkedTokenSource(
             context.RequestAborted, expiry.Token, applicationLifetime.ApplicationStopping);
-        var channel = feed.Subscribe();
+        Channel<ConsoleState>? channel = feed.Subscribe();
         if (channel == null)
         {
             await ErrorAsync(context, 429, "Maximum live browser consumers reached.").ConfigureAwait(false);
@@ -221,7 +223,8 @@ public static class OperatorConsoleHost
                 .ConfigureAwait(false))
             {
                 await context.Response.WriteAsync("event: state\ndata: " +
-                    JsonSerializer.Serialize(state, ConsoleJsonContext.Default.ConsoleState) + "\n\n",
+                    JsonSerializer.Serialize(state, ConsoleJsonContext.Default.ConsoleState) +
+                    "\n\n",
                     streamStop.Token).ConfigureAwait(false);
                 await context.Response.Body.FlushAsync(streamStop.Token).ConfigureAwait(false);
             }
@@ -312,8 +315,10 @@ public static class OperatorConsoleHost
         }
         string filter = context.Request.Query["disposition"].FirstOrDefault() ?? "All";
         HoldDisposition disposition = default;
-        if (filter != "All" && (!Enum.TryParse(filter, false, out disposition) ||
-            !Enum.IsDefined(disposition) || disposition.ToString() != filter))
+        if (filter != "All" &&
+            (!Enum.TryParse(filter, false, out disposition) ||
+                !Enum.IsDefined(disposition) ||
+            disposition.ToString() != filter))
         {
             return Failure(400, "Disposition must be All, Held, Released or Rejected.");
         }
@@ -391,9 +396,14 @@ public static class OperatorConsoleHost
         {
             return Failure(400, "Invalid command JSON.");
         }
-        if (request == null || request.RequestId == null || request.RunId == null ||
-            request.ExpectedRevision == null || request.Kind == null || request.Process == null ||
-            request.HoldId == null || request.Disposition == null)
+        if (request == null ||
+            request.RequestId == null ||
+            request.RunId == null ||
+            request.ExpectedRevision == null ||
+            request.Kind == null ||
+            request.Process == null ||
+            request.HoldId == null ||
+            request.Disposition == null)
         {
             return Failure(400, "Command fields must not be null.");
         }
@@ -412,27 +422,38 @@ public static class OperatorConsoleHost
         snapshot = feed.Snapshot;
         after = 0;
         limit = 50;
-        return feed.State.Available && snapshot != null && context.Request.Query["runId"] == snapshot.RunId &&
-            (context.Request.Query["after"].Count == 0 || long.TryParse(context.Request.Query["after"],
-                NumberStyles.None, CultureInfo.InvariantCulture, out after)) &&
-            (context.Request.Query["limit"].Count == 0 || int.TryParse(context.Request.Query["limit"],
-                NumberStyles.None, CultureInfo.InvariantCulture, out limit)) && after >= 0 && limit is >= 1 and <= 100;
+        return feed.State.Available &&
+            snapshot != null &&
+            context.Request.Query["runId"] == snapshot.RunId &&
+            (context.Request.Query["after"].Count == 0 ||
+                long.TryParse(context.Request.Query["after"],
+                    NumberStyles.None, CultureInfo.InvariantCulture, out after)) &&
+            (context.Request.Query["limit"].Count == 0 ||
+                int.TryParse(context.Request.Query["limit"],
+                    NumberStyles.None, CultureInfo.InvariantCulture, out limit)) &&
+            after >= 0 &&
+            limit is >= 1 and <= 100;
     }
 
     /// <summary>
     /// Projects exact retained material genealogy.
     /// </summary>
-    private static MaterialDto Material(MaterialParcel parcel, long tick, string kind) => new(
+    private static MaterialDto Material(MaterialParcel parcel, long tick, string kind)
+    {
+        return new(
         ConsoleFeed.Text(parcel.Id), ConsoleFeed.Text(tick), kind, parcel.Stage, parcel.Form.ToString(),
         ConsoleFeed.Mass(parcel.Mass), parcel.HoldIds.Span.ToArray().Select(ConsoleFeed.Text).ToArray(),
         parcel.Contributions.Span.ToArray().Select(static contribution => new SourceDto(
             contribution.SourceId, contribution.SourceZone, ConsoleFeed.Mass(contribution.Mass))).ToArray());
+    }
 
     /// <summary>
     /// Creates an explicit generated-JSON failure.
     /// </summary>
-    private static IResult Failure(int status, string detail) =>
-        Results.Json(new ErrorDto(detail), ConsoleJsonContext.Default.ErrorDto, statusCode: status);
+    private static IResult Failure(int status, string detail)
+    {
+        return Results.Json(new ErrorDto(detail), ConsoleJsonContext.Default.ErrorDto, statusCode: status);
+    }
 
     /// <summary>
     /// Writes a guarded middleware failure without reflection serialization.

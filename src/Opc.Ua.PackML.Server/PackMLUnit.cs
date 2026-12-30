@@ -183,6 +183,11 @@ namespace Opc.Ua.PackML.Server
         /// <summary>
         /// Materializes the private model and admits its nodes before initializing provider-backed state.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="provider"/> is <see langword="null"/>.
+        /// </exception>
         internal static async ValueTask<PackMLUnit> CreateCoreAsync(
             ISystemContext context,
             NodeState? parent,
@@ -301,6 +306,11 @@ namespace Opc.Ua.PackML.Server
         /// <summary>
         /// Validates and executes one admitted request in acceptance order.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> is <see langword="null"/>;
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         private async ValueTask<ServiceResult> RequestSerializedAsync(
             ISystemContext context,
             PackMLRequest request,
@@ -584,7 +594,8 @@ namespace Opc.Ua.PackML.Server
             {
                 return ServiceResult.Create(StatusCodes.BadInvalidArgument, "The PackML operation is unknown.");
             }
-            if (ContainsNull(request.Products) || ContainsNull(request.Parameters) ||
+            if (ContainsNull(request.Products) ||
+                ContainsNull(request.Parameters) ||
                 ContainsNull(request.RemoteInterfaces))
             {
                 return ServiceResult.Create(
@@ -614,8 +625,10 @@ namespace Opc.Ua.PackML.Server
                     }
                     break;
                 case PackMLOperation.SetMachSpeed:
-                    if (float.IsNaN(request.MachineSpeed) || float.IsInfinity(request.MachineSpeed) ||
-                        request.MachineSpeed < 0 || request.MachineSpeed > m_options.MaximumSpeed)
+                    if (float.IsNaN(request.MachineSpeed) ||
+                        float.IsInfinity(request.MachineSpeed) ||
+                        request.MachineSpeed < 0 ||
+                        request.MachineSpeed > m_options.MaximumSpeed)
                     {
                         return ServiceResult.Create(
                             StatusCodes.BadInvalidArgument, "The requested speed is out of range.");
@@ -842,10 +855,12 @@ namespace Opc.Ua.PackML.Server
         /// </summary>
         private void ValidateSnapshot(PackMLEquipmentSnapshot snapshot)
         {
-            if (snapshot is null || !m_modes.ContainsKey(snapshot.CurrentMode) ||
+            if (snapshot is null ||
+                !m_modes.ContainsKey(snapshot.CurrentMode) ||
                 snapshot.MaterialReadiness.Count != m_options.MaterialCount ||
                 ContainsNull(snapshot.RemoteParameters) ||
-                float.IsNaN(snapshot.CurrentMachineSpeed) || float.IsInfinity(snapshot.CurrentMachineSpeed) ||
+                float.IsNaN(snapshot.CurrentMachineSpeed) ||
+                float.IsInfinity(snapshot.CurrentMachineSpeed) ||
                 snapshot.SourceTimestamp.IsNull)
             {
                 throw new InvalidOperationException("The equipment snapshot violates the configured PackML contract.");

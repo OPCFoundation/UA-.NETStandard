@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Reflection;
 using System.Runtime.Serialization;
 using NUnit.Framework;
 
@@ -36,7 +37,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
                 ValueRanks.OneDimension => nameof(StructurePropertyHolder.Array),
                 _ => nameof(StructurePropertyHolder.Matrix)
             };
-            var reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
+            PropertyInfo? reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
             var property = new ComplexTypePropertyInfo(
                 reflectionProperty!,
                 new StructureFieldAttribute { BuiltInType = (int)builtInType, ValueRank = valueRank },
@@ -90,7 +91,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             string propertyName = valueRank == ValueRanks.OneDimension
                 ? nameof(StructurePropertyHolder.Array)
                 : nameof(StructurePropertyHolder.Matrix);
-            var reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
+            PropertyInfo? reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
             var property = new ComplexTypePropertyInfo(
                 reflectionProperty!,
                 new StructureFieldAttribute { BuiltInType = (int)builtInType, ValueRank = valueRank },
@@ -138,7 +139,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             string propertyName = structure
                 ? nameof(StructurePropertyHolder.Matrix)
                 : nameof(StructurePropertyHolder.Int32Matrix);
-            var reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
+            PropertyInfo? reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
             var property = new ComplexTypePropertyInfo(
                 reflectionProperty!,
                 new StructureFieldAttribute
@@ -185,7 +186,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             string propertyName = valueRank == ValueRanks.OneDimension
                 ? nameof(StructurePropertyHolder.ExtensionArray)
                 : nameof(StructurePropertyHolder.ExtensionMatrix);
-            var reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
+            PropertyInfo? reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
             var property = new ComplexTypePropertyInfo(
                 reflectionProperty!,
                 new StructureFieldAttribute { BuiltInType = (int)BuiltInType.ExtensionObject, ValueRank = valueRank },
@@ -229,7 +230,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
             string propertyName = valueRank == ValueRanks.OneDimension
                 ? nameof(StructurePropertyHolder.Array)
                 : nameof(StructurePropertyHolder.Matrix);
-            var reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
+            PropertyInfo? reflectionProperty = typeof(StructurePropertyHolder).GetProperty(propertyName);
             var previous = (Array)reflectionProperty!.GetValue(holder)!;
             var property = new ComplexTypePropertyInfo(
                 reflectionProperty,
@@ -338,6 +339,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
                 }
             }
         }
+
         private sealed class StructurePropertyHolder
         {
             public Argument Scalar { get; set; } = null!;

@@ -57,7 +57,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static WotConversionResult<UANodeSet> Convert(byte[] json)
         {
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
 

@@ -814,5 +814,4 @@ namespace Opc.Ua.PubSub.Adapter.Session
             [NetworkAddress] string? endpointUrl,
             MessageSecurityMode securityMode);
     }
-
 }

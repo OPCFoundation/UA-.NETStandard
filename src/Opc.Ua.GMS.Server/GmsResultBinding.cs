@@ -53,6 +53,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Creates a typed publisher only for the committed machine that owns this binding.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="machine"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public GmsResultPublisher CreatePublisher(IMachineHandle<GMSState> machine)
         {
             if (machine == null)
@@ -171,6 +174,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Publishes through the one shared ingestion and notification path without holding a gate across providers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="result"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask PublishAsync(
             IMachineryResultPublisher publisher,
             GmsResult result,
@@ -272,6 +278,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Updates only an already-declared correction with the same shape and characteristic reference.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="correction"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal async ValueTask PublishCorrectionAsync(GmsCorrection correction, CancellationToken cancellationToken)
         {
             if (correction == null)
@@ -385,6 +394,7 @@ namespace Opc.Ua.GMS.Server
         private readonly Dictionary<string, CorrectionEntry> m_corrections = new(StringComparer.Ordinal);
         private int m_active;
         private static readonly Lock s_ownershipGate = new();
+
         private static readonly ConditionalWeakTable<IGmsResultStore, GmsResultBinding> s_storeOwners =
 #if NET8_0_OR_GREATER
             [];

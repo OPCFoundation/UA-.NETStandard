@@ -241,7 +241,6 @@ namespace Opc.Ua.Types.Tests.State
             }
         }
 
-
         /// <summary>
         /// Creates a context that can validate built-in argument data types.
         /// </summary>

@@ -258,7 +258,10 @@ namespace UaLens.Tests.Companions
         private sealed class AssetClock : TimeProvider
         {
             public DateTimeOffset Now { get; set; } = new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
-            public override DateTimeOffset GetUtcNow() => Now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return Now;
+            }
         }
     }
 }

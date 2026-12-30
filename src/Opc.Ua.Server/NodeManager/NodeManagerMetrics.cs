@@ -195,11 +195,20 @@ namespace Opc.Ua.Server
         private const string kOperationTag = "opcua.operation";
         private const int kReused = 0;
         private const int kValidated = 1;
-        // stripes of the verdict counts, so that sampling threads do not share a counter
+
+        /// <summary>
+        /// stripes of the verdict counts, so that sampling threads do not share a counter
+        /// </summary>
         private const int kStripes = 16;
-        // reused and validated, by sampled and reported path
+
+        /// <summary>
+        /// reused and validated, by sampled and reported path
+        /// </summary>
         private const int kSlots = 4;
-        // one counter per cache line
+
+        /// <summary>
+        /// one counter per cache line
+        /// </summary>
         private const int kPadding = 8;
         private readonly long[] m_counts = new long[kStripes * kSlots * kPadding];
         private readonly ObservableCounter<long> m_verdictReused;

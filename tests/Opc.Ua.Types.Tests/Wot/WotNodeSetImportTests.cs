@@ -39,7 +39,7 @@ namespace Opc.Ua.Types.Tests.Wot
             var imported = new List<string>();
             foreach (string name in names)
             {
-                using WotDocument document = WotDocument.Parse(ReadExample(name));
+                using var document = WotDocument.Parse(ReadExample(name));
                 WotConversionResult<UANodeSet> result =
                     WotNodeSetConverter.ToNodeSetResult(document);
                 if (result.Value is null || result.HasErrors)
@@ -64,7 +64,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task SynthesizedNodeSetCanBeImportedAsync()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadExample("01-opcua-td-pump.jsonld"));
 
             WotConversionResult<UANodeSet> result =
@@ -82,7 +82,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void NativelyProjectedNodeSetCanBeImported()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadExample("05-native-node-model.jsonld"));
             Assert.That(
                 document.TryGetNativeProjection(out _),
@@ -97,7 +97,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void EnvelopeRestoredNodeSetCanBeImported()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadExample("03-nodeset-preservation-envelope.jsonld"));
             Assert.That(
                 document.TryGetEnvelope(out _),
@@ -112,7 +112,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void DataTypeDefinitionNodeSetCanBeImported()
         {
-            using WotDocument document = WotDocument.Parse(
+            using var document = WotDocument.Parse(
                 ReadExample("23-datatype-definitions.jsonld"));
 
             UANodeSet nodeSet = WotNodeSetConverter.ToNodeSet(document);

@@ -4,8 +4,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using Generators;
-using GeneratorModel = Opc.Ua.Generators;
 using NUnit.Framework;
+using GeneratorModel = Opc.Ua.Generators;
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
 {
@@ -39,7 +39,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                     GeneratorModel.GeneratorProtectionFunctionEnum.LowOilPressure,
                     GeneratorModel.GeneratorProtectionFunctionEnum.HighCoolantTemperature,
                     GeneratorModel.GeneratorProtectionFunctionEnum.Overspeed,
-                    GeneratorModel.GeneratorProtectionFunctionEnum.Overload,
+                    GeneratorModel.GeneratorProtectionFunctionEnum.Overload
                 }));
                 Assert.That(functions.Distinct().Count(), Is.EqualTo(functions.Length));
             });
@@ -226,8 +226,9 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 Assert.That(
                     GeneratorDatasheet.TripPoints.HighCoolantCelsius,
                     Is.GreaterThan(
-                        GeneratorDatasheet.Engine.ThermostatCelsius
-                            + GeneratorDatasheet.Curves.CoolantRiseKelvin));
+
+                        GeneratorDatasheet.Engine.ThermostatCelsius +
+                        GeneratorDatasheet.Curves.CoolantRiseKelvin));
             });
         }
 
@@ -308,7 +309,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 (GeneratorFault.OilPressureLoss, "LowOilPressureAlarm"),
                 (GeneratorFault.CoolingFailure, "HighCoolantTemperatureAlarm"),
                 (GeneratorFault.GovernorFailure, "OverspeedAlarm"),
-                (GeneratorFault.Overload, "OverloadAlarm"),
+                (GeneratorFault.Overload, "OverloadAlarm")
             ];
 
             foreach ((GeneratorFault fault, string name) in cases)

@@ -733,7 +733,7 @@ namespace Opc.Ua.PubSub.Tests.Security.Sks
         {
             // Small steps with a real yield let the background loop run its
             // timers as the fake clock moves.
-            TimeSpan step = TimeSpan.FromSeconds(15);
+            var step = TimeSpan.FromSeconds(15);
             for (TimeSpan elapsed = TimeSpan.Zero; elapsed < duration; elapsed += step)
             {
                 clock.Advance(step);

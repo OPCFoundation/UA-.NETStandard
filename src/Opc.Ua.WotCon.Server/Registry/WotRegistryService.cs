@@ -933,6 +933,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// <inheritdoc/>
         /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="request">The WoT upsert resource request.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="request"/> is <see langword="null"/>.
+        /// </exception>
         public async ValueTask<WotRegistryMutationResult> UpsertResourceAsync(
             WotUpsertResourceRequest request,
             CancellationToken cancellationToken = default)
@@ -1642,14 +1645,14 @@ namespace Opc.Ua.WotCon.Server.Registry
                     Bounds.MaxJsonDepth,
                     ReadContentAsync,
                     cancellationToken).ConfigureAwait(false);
-            ImmutableArray<WotDependent> dependents = found.Dependents
+            var dependents = found.Dependents
                 .Where(dependent => !deletionCohort.Contains(dependent.Xid)).ToImmutableArray();
 
             // The target's own blob being unreadable says nothing about
             // whether anything depends on it, and it is being removed
             // anyway. Every other unreadable document might be a dependent,
             // and no policy may treat "not checked" as "checked and clear".
-            ImmutableArray<string> unknown = Except(found.Unreadable, resource.Xid)
+            var unknown = Except(found.Unreadable, resource.Xid)
                 .Where(xid => !deletionCohort.Contains(xid)).ToImmutableArray();
             ImmutableArray<string>.Builder xids = ImmutableArray.CreateBuilder<string>();
             foreach (WotDependent dependent in dependents)
@@ -1658,9 +1661,13 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             ImmutableArray<string> dependentXids = xids.ToImmutable();
 
-            if (delete && policy == WoTDeletePolicyEnum.Retire && !resource.Enabled &&
-                resource.LoadState == WoTLoadStateEnum.Retired && resource.ActiveVersionId is null &&
-                resource.RootNodeId.IsNull && resource.MaterializedNodeCount == 0)
+            if (delete &&
+                policy == WoTDeletePolicyEnum.Retire &&
+                !resource.Enabled &&
+                resource.LoadState == WoTLoadStateEnum.Retired &&
+                resource.ActiveVersionId is null &&
+                resource.RootNodeId.IsNull &&
+                resource.MaterializedNodeCount == 0)
             {
                 return new WotRegistryLifecyclePlan(null, resource, new WotDeleteResult(
                     WoTOutcomeEnum.Unchanged, policy, snapshot.Generation, deleted: false, retired: true,
@@ -1669,7 +1676,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             if (policy == WoTDeletePolicyEnum.Reject &&
                 (dependents.Any(dependent => delete || dependent.Resource.ActiveVersionId is not null) ||
-                 unknown.Length != 0))
+                    unknown.Length != 0))
             {
                 // Nothing is written: a rejected delete has to leave every
                 // piece of state exactly as the caller found it, or the

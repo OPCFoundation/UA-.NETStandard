@@ -108,6 +108,9 @@ namespace Opc.Ua
         /// <summary>
         /// The callback source of the variable, or <c>null</c> when it stores its value.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="variable"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static CallbackValueSource? Callback(BaseVariableState variable)
         {
             if (variable == null)

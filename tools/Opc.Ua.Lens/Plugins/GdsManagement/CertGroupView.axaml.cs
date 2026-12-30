@@ -4,24 +4,25 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.GdsManagement;
-
-/// <summary>
-/// Sub-panel displaying the certificate groups attached to the
-/// currently-selected application in the GDS Management view.  Embedded
-/// inside <see cref="GdsManagementView"/> via a <c>ContentControl</c>; the
-/// DataContext is the parent <see cref="GdsManagementPlugin"/>, exposing
-/// <c>CertGroups</c> as the bound collection.
-/// </summary>
-internal sealed partial class CertGroupView : UserControl
+namespace UaLens.Plugins.GdsManagement
 {
-    public CertGroupView()
+    /// <summary>
+    /// Sub-panel displaying the certificate groups attached to the
+    /// currently-selected application in the GDS Management view.  Embedded
+    /// inside <see cref="GdsManagementView"/> via a <c>ContentControl</c>; the
+    /// DataContext is the parent <see cref="GdsManagementPlugin"/>, exposing
+    /// <c>CertGroups</c> as the bound collection.
+    /// </summary>
+    internal sealed partial class CertGroupView : UserControl
     {
-        InitializeComponent();
-    }
+        public CertGroupView()
+        {
+            InitializeComponent();
+        }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

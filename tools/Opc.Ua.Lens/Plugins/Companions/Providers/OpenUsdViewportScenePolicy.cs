@@ -37,7 +37,8 @@ namespace UaLens.Plugins.Companions.Providers
             {
                 OpenUsdCompanionExporter.ValidateAssetIdentifier(asset.Identifier);
                 total += asset.Content.Length;
-                if (!names.Add(asset.Identifier) || asset.Content.Length is < 1 or > 8 * 1024 * 1024 ||
+                if (!names.Add(asset.Identifier) ||
+                    asset.Content.Length is < 1 or > 8 * 1024 * 1024 ||
                     total > OpenUsdCompanionProvider.MaxTotalAssetBytes)
                 {
                     throw new InvalidDataException("The preview asset closure exceeds its size or identity bounds.");
@@ -190,13 +191,15 @@ namespace UaLens.Plugins.Companions.Providers
                     if (++numbers > MaximumNumbers ||
                         !double.TryParse(
                             token.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
-                        !double.IsFinite(value) || Math.Abs(value) > 1_000_000_000)
+                        !double.IsFinite(value) ||
+                        Math.Abs(value) > 1_000_000_000)
                     {
                         throw new InvalidDataException("The preview numeric/geometry budget was exceeded.");
                     }
                     if (array == "faceVertexCounts")
                     {
-                        if (value != Math.Truncate(value) || value is < 3 or > 64 ||
+                        if (value != Math.Truncate(value) ||
+                            value is < 3 or > 64 ||
                             (faceIndices += (int)value) > MaximumNumbers)
                         {
                             throw new InvalidDataException("Mesh face expansion exceeds the preview geometry bound.");
@@ -319,7 +322,8 @@ namespace UaLens.Plugins.Companions.Providers
                 prims += childPrims;
                 numbers += childNumbers;
                 bytes += childBytes;
-                if (prims > MaximumPrims || numbers > MaximumNumbers ||
+                if (prims > MaximumPrims ||
+                    numbers > MaximumNumbers ||
                     bytes > OpenUsdCompanionProvider.MaxTotalAssetBytes)
                 {
                     throw new InvalidDataException("Expanded preview composition exceeds its scene budget.");
@@ -331,10 +335,15 @@ namespace UaLens.Plugins.Companions.Providers
 
         private static long ValidateTexture(ReadOnlySpan<byte> png)
         {
-            if (png.Length < 33 || !png[..8].SequenceEqual(s_pngSignature) ||
+            if (png.Length < 33 ||
+                !png[..8].SequenceEqual(s_pngSignature) ||
                 BinaryPrimitives.ReadUInt32BigEndian(png[8..]) != 13 ||
-                !png.Slice(12, 4).SequenceEqual("IHDR"u8) || png[24] != 8 ||
-                png[25] is not (2 or 6) || png[26] != 0 || png[27] != 0 || png[28] != 0)
+                !png.Slice(12, 4).SequenceEqual("IHDR"u8) ||
+                png[24] != 8 ||
+                png[25] is not (2 or 6) ||
+                png[26] != 0 ||
+                png[27] != 0 ||
+                png[28] != 0)
             {
                 throw new NotSupportedException("Preview textures require non-interlaced 8-bit RGB/RGBA PNG.");
             }
@@ -354,7 +363,8 @@ namespace UaLens.Plugins.Companions.Providers
                 {
                     throw new InvalidDataException("A preview PNG chunk is truncated.");
                 }
-                if (!kind.SequenceEqual("IHDR"u8) && !kind.SequenceEqual("IDAT"u8) &&
+                if (!kind.SequenceEqual("IHDR"u8) &&
+                    !kind.SequenceEqual("IDAT"u8) &&
                     !kind.SequenceEqual("IEND"u8))
                 {
                     throw new NotSupportedException("PNG metadata/profile expansion is not admitted in previews.");
@@ -382,6 +392,7 @@ namespace UaLens.Plugins.Companions.Providers
         internal const int MaximumTextureBytes = 32 * 1024 * 1024;
         private static readonly UTF8Encoding s_utf8 = new(false, true);
         private static readonly byte[] s_pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+
         private static readonly HashSet<string> s_primTypes = new(StringComparer.Ordinal)
         {
             "Xform", "Scope", "Cube", "Cylinder", "Cone", "Capsule", "Sphere", "Mesh",
@@ -494,7 +505,8 @@ namespace UaLens.Plugins.Companions.Providers
                 if (first is '"' or '\'' or '@')
                 {
                     bool triple = m_position + 1 < text.Length &&
-                        text[m_position] == first && text[m_position + 1] == first;
+                        text[m_position] == first &&
+                        text[m_position + 1] == first;
                     if (triple && first == '@')
                     {
                         throw new NotSupportedException("Triple-delimited asset paths are not admitted in previews.");
@@ -522,9 +534,11 @@ namespace UaLens.Plugins.Companions.Providers
                             m_position += 2;
                             continue;
                         }
-                        if (text[m_position] == first && (!triple ||
-                            (m_position + 2 < text.Length && text[m_position + 1] == first &&
-                                text[m_position + 2] == first)))
+                        if (text[m_position] == first &&
+                            (!triple ||
+                                (m_position + 2 < text.Length &&
+                                text[m_position + 1] == first &&
+                                    text[m_position + 2] == first)))
                         {
                             string value = text[start..m_position];
                             m_position += triple ? 3 : 1;
@@ -548,7 +562,8 @@ namespace UaLens.Plugins.Companions.Providers
                     }
                     return new Token(TokenKind.Identifier, text[start..m_position]);
                 }
-                if (char.IsAsciiDigit(first) || first is '-' or '+' ||
+                if (char.IsAsciiDigit(first) ||
+                    first is '-' or '+' ||
                     (first == '.' && m_position < text.Length && char.IsAsciiDigit(text[m_position])))
                 {
                     int start = m_position - 1;

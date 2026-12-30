@@ -118,7 +118,7 @@ namespace Opc.Ua.Configuration.Tests
                 application.CertificateStoreProviders.Add(new TestStoreProvider());
                 string root = TestCertStore.StoreTypePrefix + m_tempPath + Path.DirectorySeparatorChar + "production-ca";
 
-                ApplicationConfigurationBuilder builder = (ApplicationConfigurationBuilder)application
+                var builder = (ApplicationConfigurationBuilder)application
                     .Build(
                         applicationUri: "urn:localhost:CertStoreTypeTest",
                         productUri: "uri:opcfoundation.org:Tests:CertStoreTypeTest");

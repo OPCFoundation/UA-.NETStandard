@@ -212,10 +212,12 @@ internal sealed record AlarmCommandResult(AlarmCommandOutcome Outcome, string De
         ArgumentNullException.ThrowIfNull(exception);
         StatusCode code = exception.StatusCode;
         AlarmCommandOutcome outcome = code == StatusCodes.BadUserAccessDenied ||
-            code == StatusCodes.BadIdentityTokenRejected || code == StatusCodes.BadIdentityTokenInvalid ||
+            code == StatusCodes.BadIdentityTokenRejected ||
+            code == StatusCodes.BadIdentityTokenInvalid ||
             code == StatusCodes.BadSecurityChecksFailed
             ? AlarmCommandOutcome.Denied
-            : code == StatusCodes.BadNotSupported || code == StatusCodes.BadMethodInvalid ||
+            : code == StatusCodes.BadNotSupported ||
+                code == StatusCodes.BadMethodInvalid ||
                 code == StatusCodes.BadNotImplemented
                 ? AlarmCommandOutcome.Unsupported
                 : AlarmCommandOutcome.Failed;

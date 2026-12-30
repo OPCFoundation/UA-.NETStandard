@@ -178,7 +178,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
                 TrustedPeerCertificates = new CertificateTrustList { StoreType = "InvalidScopedStore", StorePath = "scoped-trusted" },
                 TrustedIssuerCertificates = new CertificateTrustList
                 {
-                    StoreType = "InvalidScopedStore", StorePath = failure == "missing-path" ? string.Empty : "scoped-issuer"
+                    StoreType = "InvalidScopedStore",
+                    StorePath = failure == "missing-path" ? string.Empty : "scoped-issuer"
                 }
             };
             using CertificateManager manager = CertificateManagerFactory.Create(security, m_telemetry, options =>
@@ -190,8 +191,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             });
             var configuration = new ApplicationConfiguration(m_telemetry)
             {
-                ApplicationName = "ScopedFailure", ClientConfiguration = new ClientConfiguration(),
-                SecurityConfiguration = security, CertificateManager = manager
+                ApplicationName = "ScopedFailure",
+                ClientConfiguration = new ClientConfiguration(),
+                SecurityConfiguration = security,
+                CertificateManager = manager
             };
             ServiceResultException? error = null;
             try

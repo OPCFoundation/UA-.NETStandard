@@ -38,7 +38,7 @@ namespace Opc.Ua.MigrationAnalyzer.Analyzers
                 ["RemovePredefinedNodeAsync"] =
                     "Override OnPredefinedNodeRemoved(context, node) to observe removed nodes.",
                 ["AddReverseReferencesAsync"] =
-                    "Remove the override: activation publishes the references to other node managers.",
+                    "Remove the override: activation publishes the references to other node managers."
             };
 
         /// <summary>
@@ -71,7 +71,7 @@ namespace Opc.Ua.MigrationAnalyzer.Analyzers
                 ["SealConfigurationAsync"] =
                     "Remove the call: activation seals the fluent configuration.",
                 ["NotifyPredefinedNodeAdded"] =
-                    "Remove the call: nodes added through AddressSpace reach the fluent dispatcher.",
+                    "Remove the call: nodes added through AddressSpace reach the fluent dispatcher."
             };
 
         /// <summary>The replacement of the removed <c>IAsyncNodeManager.AddNode</c> (UA0034).</summary>
@@ -102,7 +102,7 @@ namespace Opc.Ua.MigrationAnalyzer.Analyzers
                 ["AddExternalReferenceAsync"] =
                     "AddressSpace.AddReferenceAsync(sourceId, referenceTypeId, isInverse, target.NodeId, cancellationToken)",
                 ["SetNamespaces"] = "the namespace URIs of the AsyncCustomNodeManager constructor",
-                ["SetNamespaceIndexes"] = "the namespace URIs of the AsyncCustomNodeManager constructor",
+                ["SetNamespaceIndexes"] = "the namespace URIs of the AsyncCustomNodeManager constructor"
             };
 
         /// <summary>

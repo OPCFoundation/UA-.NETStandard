@@ -322,7 +322,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             (WotMaterializationCoordinator coordinator, WotResource source, WotResource unrelated, WotResource view) =
                 await CreateViewFootprintViolationAsync().ConfigureAwait(false);
-            using var lifetime = coordinator;
+            using WotMaterializationCoordinator lifetime = coordinator;
             WotRegistrySnapshot before = m_registry.Current;
 
             await Assert.ThatAsync(async () => await coordinator.RefreshAsync(new WotRefreshRequest

@@ -55,7 +55,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void MultiStage_DisambiguatesByStage_ReturningTheCorrectStagesNode()
         {
             (_, _, UsdMaterializationResult a, UsdMaterializationResult b) = TwoStages();
-            var all = new[] { a, b };
+            UsdMaterializationResult[] all = new[] { a, b };
 
             Assert.That(
                 all.TryResolveBindingTarget(a.Stage.NodeId, "/Shared", "value", out UsdAttributeState? rA),
@@ -74,7 +74,7 @@ namespace Opc.Ua.OpenUsd.Tests
         public void MultiStage_UnknownStage_ResolvesToNull()
         {
             (_, ushort ns, UsdMaterializationResult a, UsdMaterializationResult b) = TwoStages();
-            var all = new[] { a, b };
+            UsdMaterializationResult[] all = new[] { a, b };
 
             var unknownStage = new NodeId(999999u, ns);
             Assert.That(
@@ -146,7 +146,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 ms.Context, binding, "/Shared", "value", ms.Namespace);
             Assert.That(authored, Is.True);
 
-            List<BaseVariableState> members =
+            var members =
                 MaterializationHarness.ChildrenOfType<BaseVariableState>(ms.Context, binding)
                     .Where(v => v.BrowseName.Name == UsdSceneDiscovery.TargetNodeIdName)
                     .ToList();
@@ -162,7 +162,7 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             (SystemContext context, ushort ns, UsdMaterializationResult a, UsdMaterializationResult b) =
                 TwoStages();
-            var all = new[] { a, b };
+            UsdMaterializationResult[] all = new[] { a, b };
             BaseObjectState binding = NewBinding(ns);
 
             bool authored = all.TryAuthorBindingTargetNodeId(
@@ -181,7 +181,7 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             (SystemContext context, ushort ns, UsdMaterializationResult a, UsdMaterializationResult b) =
                 TwoStages();
-            var all = new[] { a, b };
+            UsdMaterializationResult[] all = new[] { a, b };
             BaseObjectState binding = NewBinding(ns);
 
             var unknownStage = new NodeId(987654u, ns);

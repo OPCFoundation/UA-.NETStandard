@@ -80,6 +80,9 @@ namespace Opc.Ua.PackML.Server
         /// <summary>
         /// Validates namespace ownership before base initialization.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> is <see langword="null"/>.
+        /// </exception>
         private static string[] GetNamespaces(PackMLServerOptions options)
         {
             if (options is null)

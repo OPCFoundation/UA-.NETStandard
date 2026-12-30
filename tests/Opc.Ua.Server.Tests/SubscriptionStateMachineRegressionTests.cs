@@ -512,7 +512,7 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(m_session, DiagnosticsMasks.None);
             var observations = new List<(string Event, bool Rejected)>();
 
-            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
+            Mock<IEventMonitoredItem> eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -577,7 +577,7 @@ namespace Opc.Ua.Server.Tests
         {
             using Subscription subscription = CreateSubscription(new FakeTimeProvider(), 1000, 10);
             using var context = new OperationContext(m_session, DiagnosticsMasks.None);
-            var eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
+            Mock<IEventMonitoredItem> eventItem = new Mock<IEventMonitoredItem>().WithEventFacet();
             eventItem.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             eventItem.SetupGet(i => i.Id).Returns(1);
             eventItem.SetupGet(i => i.EventFilter).Returns(new EventFilter());
@@ -887,7 +887,7 @@ namespace Opc.Ua.Server.Tests
         private static (Mock<IDataChangeMonitoredItem> Item, Mock<ITriggeredMonitoredItem> Trigger)
             CreateTriggeredItem(uint id)
         {
-            var item = new Mock<IDataChangeMonitoredItem>().WithDataChangePublish();
+            Mock<IDataChangeMonitoredItem> item = new Mock<IDataChangeMonitoredItem>().WithDataChangePublish();
             item.SetupGet(i => i.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
             item.SetupGet(i => i.MonitoringMode).Returns(MonitoringMode.Reporting);
             item.SetupGet(i => i.Id).Returns(id);

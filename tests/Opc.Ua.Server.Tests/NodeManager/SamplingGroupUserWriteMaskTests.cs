@@ -63,7 +63,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RolePermissionType
                     {
                         RoleId = ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read |
+                        Permissions = (uint)(PermissionType.Browse |
+                            PermissionType.Read |
                             PermissionType.WriteHistorizing)
                     }
                 ]

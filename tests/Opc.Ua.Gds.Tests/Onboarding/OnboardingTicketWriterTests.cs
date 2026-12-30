@@ -42,20 +42,20 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task WriteAsyncCreatesCompactReversibleSignedGeneralJwsAndPreservesProviderOwnership()
         {
             var identifier = new CertificateIdentifier { Thumbprint = m_rsaCertificate.Thumbprint };
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
-            var ticket = DeviceTicket();
+            DeviceIdentityTicketType ticket = DeviceTicket();
             ArrayOf<ByteString> issuers = [new ByteString((ReadOnlyMemory<byte>)m_issuerCertificate.RawData)];
             string encoded = await writer.WriteAsync(ticket, identifier, issuers).ConfigureAwait(false);
 
-            using JsonDocument envelope = JsonDocument.Parse(encoded);
+            using var envelope = JsonDocument.Parse(encoded);
             JsonElement root = envelope.RootElement;
             Assert.That(root.EnumerateObject().Select(property => property.Name),
                 Is.EquivalentTo(s_envelopeProperties));
             string payloadText = root.GetProperty("payload").GetString()!;
             JsonElement signatureEntry = root.GetProperty("signatures")[0];
             string protectedText = signatureEntry.GetProperty("protected").GetString()!;
-            using JsonDocument header = JsonDocument.Parse(DecodeBase64Url(protectedText));
+            using var header = JsonDocument.Parse(DecodeBase64Url(protectedText));
             JsonElement protectedHeader = header.RootElement;
             Assert.That(root.GetProperty("signatures").GetArrayLength(), Is.EqualTo(1));
             Assert.That(protectedHeader.GetProperty("alg").GetString(), Is.EqualTo("RS256"));
@@ -104,13 +104,13 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 _ => throw new ArgumentOutOfRangeException(nameof(curveBits))
             };
             using Certificate certificate = CreateEcdsaCertificate(curve, $"CN=Ticket writer {expectedAlgorithm}");
-            var provider = PrivateKeyProvider(certificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(certificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             string encoded = await writer.WriteAsync(DeviceTicket(), Identifier(certificate)).ConfigureAwait(false);
-            using JsonDocument envelope = JsonDocument.Parse(encoded);
+            using var envelope = JsonDocument.Parse(encoded);
             string protectedText = envelope.RootElement.GetProperty("signatures")[0]
                 .GetProperty("protected").GetString()!;
-            using JsonDocument header = JsonDocument.Parse(DecodeBase64Url(protectedText));
+            using var header = JsonDocument.Parse(DecodeBase64Url(protectedText));
 
             Assert.That(header.RootElement.GetProperty("alg").GetString(), Is.EqualTo(expectedAlgorithm));
             string payload = envelope.RootElement.GetProperty("payload").GetString()!;
@@ -135,7 +135,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task WriteAsyncAddsCompositeUriOnlyForCompositeTicket()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             var ticket = new CompositeIdentityTicketType
             {
@@ -152,27 +152,27 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ticket, Identifier(m_rsaCertificate), compositeInstanceUri: "urn:acme:line:4")
                 .ConfigureAwait(false);
 
-            using JsonDocument envelope = JsonDocument.Parse(encoded);
+            using var envelope = JsonDocument.Parse(encoded);
             string protectedText = envelope.RootElement.GetProperty("signatures")[0]
                 .GetProperty("protected").GetString()!;
-            using JsonDocument header = JsonDocument.Parse(DecodeBase64Url(protectedText));
+            using var header = JsonDocument.Parse(DecodeBase64Url(protectedText));
             Assert.That(header.RootElement.GetProperty("cty").GetString(),
                 Is.EqualTo("opc-ticket+json;type=CompositeIdentityTicketType"));
             Assert.That(header.RootElement.GetProperty("opc-uri").GetString(), Is.EqualTo("urn:acme:line:4"));
 
             string deviceEncoded = await writer.WriteAsync(
                 DeviceTicket(), Identifier(m_rsaCertificate)).ConfigureAwait(false);
-            using JsonDocument deviceEnvelope = JsonDocument.Parse(deviceEncoded);
+            using var deviceEnvelope = JsonDocument.Parse(deviceEncoded);
             string deviceProtectedText = deviceEnvelope.RootElement.GetProperty("signatures")[0]
                 .GetProperty("protected").GetString()!;
-            using JsonDocument deviceHeader = JsonDocument.Parse(DecodeBase64Url(deviceProtectedText));
+            using var deviceHeader = JsonDocument.Parse(DecodeBase64Url(deviceProtectedText));
             Assert.That(deviceHeader.RootElement.TryGetProperty("opc-uri", out _), Is.False);
         }
 
         [Test]
         public async Task WriteAsyncRejectsNullArgumentsAndInvalidCompositeUri()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             Assert.That(
                 () => new OnboardingTicketWriter(null!, m_messageContext),
@@ -227,7 +227,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task WriteAsyncRejectsWeakRsaSigningKey()
         {
             using Certificate weakCertificate = CreateRsaCertificate(1024, "CN=Weak ticket writer key");
-            var provider = PrivateKeyProvider(weakCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(weakCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
 
             ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
@@ -244,7 +244,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var preCancelled = new CancellationTokenSource();
             preCancelled.Cancel();
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             await Assert.ThatAsync(
                 async () => await writer.WriteAsync(
@@ -300,7 +300,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 It.IsAny<CertificateCollection>(), OnboardingTicketSource.Device, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             var validator = new OnboardingTicketValidator(trust.Object, m_messageContext);
-            var provider = PrivateKeyProvider(m_issuerCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_issuerCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             int validations = 0;
             string appended = await writer.AppendSignatureAsync(
@@ -314,8 +314,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 }, compositeInstanceUri: "urn:composite:shipment:7").ConfigureAwait(false);
 
             Assert.That(validations, Is.EqualTo(1));
-            using JsonDocument before = JsonDocument.Parse(original);
-            using JsonDocument after = JsonDocument.Parse(appended);
+            using var before = JsonDocument.Parse(original);
+            using var after = JsonDocument.Parse(appended);
             JsonElement root = after.RootElement;
             Assert.That(root.GetProperty("payload").GetString(),
                 Is.EqualTo(before.RootElement.GetProperty("payload").GetString()));
@@ -326,7 +326,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(signatures[0].GetRawText(),
                 Is.EqualTo(before.RootElement.GetProperty("signatures")[0].GetRawText()));
             string protectedText = signatures[1].GetProperty("protected").GetString()!;
-            using JsonDocument header = JsonDocument.Parse(DecodeBase64Url(protectedText));
+            using var header = JsonDocument.Parse(DecodeBase64Url(protectedText));
             Assert.That(header.RootElement.GetProperty("opc-uri").GetString(), Is.EqualTo("urn:composite:shipment:7"));
             Assert.That(header.RootElement.GetProperty("cty").GetString(),
                 Is.EqualTo("opc-ticket+json;type=DeviceIdentityTicketType"));
@@ -384,8 +384,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 compositeInstanceUri: "urn:composite:outer").ConfigureAwait(false);
             string third = await writer.AppendSignatureAsync(
                 second, Identifier(m_rsaCertificate), ValidateAsync).ConfigureAwait(false);
-            using JsonDocument before = JsonDocument.Parse(second);
-            using JsonDocument after = JsonDocument.Parse(third);
+            using var before = JsonDocument.Parse(second);
+            using var after = JsonDocument.Parse(third);
             Assert.That(after.RootElement.GetProperty("payload").GetString(),
                 Is.EqualTo(before.RootElement.GetProperty("payload").GetString()));
             JsonElement signatures = after.RootElement.GetProperty("signatures");
@@ -395,7 +395,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(signatures[i].GetRawText(),
                     Is.EqualTo(before.RootElement.GetProperty("signatures")[i].GetRawText()));
             }
-            using JsonDocument header = JsonDocument.Parse(
+            using var header = JsonDocument.Parse(
                 DecodeBase64Url(signatures[2].GetProperty("protected").GetString()!));
             Assert.That(header.RootElement.GetProperty("cty").GetString(),
                 Is.EqualTo("opc-ticket+json;type=CompositeIdentityTicketType"));
@@ -408,7 +408,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task AppendSignaturePropagatesValidationFailureBeforeAccessingSigningKey()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             var rejected = new ServiceResultException(StatusCodes.BadTicketInvalid);
             ServiceResultException? actual = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -431,7 +431,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 cancellation.Cancel();
             }
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             int validations = 0;
             OperationCanceledException? error = await Assert.ThrowsAsync<OperationCanceledException>(async () =>
@@ -454,7 +454,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task AppendSignatureRequiresValidationAndValidArguments()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             ValueTask<BaseTicketType> ValidateAsync(string _, CancellationToken ct) =>
                 new(DeviceTicket());
@@ -485,12 +485,15 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 PrivateKeyProvider(m_rsaCertificate).Object, m_messageContext);
             string original = await originalWriter.WriteAsync(
                 DeviceTicket(), Identifier(m_rsaCertificate)).ConfigureAwait(false);
-            using JsonDocument document = JsonDocument.Parse(original);
+            using var document = JsonDocument.Parse(original);
             string payload = document.RootElement.GetProperty("payload").GetString()!;
             string signature = document.RootElement.GetProperty("signatures")[0].GetRawText();
-            string input = "{\"payload\":\"" + payload + "\",\"signatures\":[" +
-                string.Join(",", Enumerable.Repeat(signature, count)) + "]}";
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            string input = "{\"payload\":\"" +
+                payload +
+                "\",\"signatures\":[" +
+                string.Join(",", Enumerable.Repeat(signature, count)) +
+                "]}";
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             var trust = new Mock<IOnboardingTicketTrustProvider>();
             trust.Setup(t => t.IsTrustedAsync(
@@ -506,7 +509,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 string appended = await writer.AppendSignatureAsync(
                     input, Identifier(m_rsaCertificate), ValidateAsync).ConfigureAwait(false);
-                using JsonDocument result = JsonDocument.Parse(appended);
+                using var result = JsonDocument.Parse(appended);
                 Assert.That(result.RootElement.GetProperty("signatures").GetArrayLength(),
                     Is.EqualTo(OnboardingTicketWriter.MaximumSignatureCount));
                 ValidatedOnboardingTicket validated = await validator.ValidateAsync(
@@ -531,7 +534,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(16, false)]
         public async Task WriteAsyncBoundsIssuerChainBeforeAccessingPrivateKey(int count, bool allowed)
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             ArrayOf<ByteString> issuers = Enumerable.Repeat(
                 ByteString.From(m_issuerCertificate.RawData.AsSpan()), count).ToArray().ToArrayOf();
@@ -539,8 +542,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 string encoded = await writer.WriteAsync(
                     DeviceTicket(), Identifier(m_rsaCertificate), issuers).ConfigureAwait(false);
-                using JsonDocument envelope = JsonDocument.Parse(encoded);
-                using JsonDocument header = JsonDocument.Parse(DecodeBase64Url(
+                using var envelope = JsonDocument.Parse(encoded);
+                using var header = JsonDocument.Parse(DecodeBase64Url(
                     envelope.RootElement.GetProperty("signatures")[0].GetProperty("protected").GetString()!));
                 Assert.That(header.RootElement.GetProperty("x5c").GetArrayLength(),
                     Is.EqualTo(OnboardingTicketWriter.MaximumCertificateCount));
@@ -561,7 +564,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task AppendSignatureRejectsOversizedInputBeforeValidationOrSigning()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             int validations = 0;
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -583,14 +586,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task AppendSignatureRejectsOutputWhichExceedsTheEncodedLengthLimit()
         {
-            var provider = PrivateKeyProvider(m_rsaCertificate);
+            Mock<ICertificateProvider> provider = PrivateKeyProvider(m_rsaCertificate);
             var writer = new OnboardingTicketWriter(provider.Object, m_messageContext);
             string original = await writer.WriteAsync(
                 DeviceTicket(), Identifier(m_rsaCertificate)).ConfigureAwait(false);
             const string prefix = "\"padding\":\"";
             const string suffix = "\",";
             int paddingLength = OnboardingTicketWriter.MaximumEncodedLength -
-                original.Length - prefix.Length - suffix.Length;
+                original.Length -
+                prefix.Length -
+                suffix.Length;
             string padded = original.Insert(1, prefix + new string('x', paddingLength) + suffix);
             Assert.That(padded, Has.Length.EqualTo(OnboardingTicketWriter.MaximumEncodedLength));
             var trust = new Mock<IOnboardingTicketTrustProvider>();

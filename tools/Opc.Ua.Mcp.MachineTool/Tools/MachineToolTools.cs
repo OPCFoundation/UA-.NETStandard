@@ -4,6 +4,7 @@
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -44,7 +45,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 ArrayOf<MachineToolDeviceEntry> entries = await client.DiscoverAsync(maximumResults, ct)
                     .ConfigureAwait(false);
                 return MachineToolJson.Result(new JsonObject
@@ -79,7 +80,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolReadSnapshot snapshot = await client.ReadSnapshotAsync(node, ct).ConfigureAwait(false);
                 MachineToolCapabilityReadSnapshot capabilities = await client.GetCapabilitiesAsync(node, ct)
                     .ConfigureAwait(false);
@@ -131,7 +132,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolEquipmentReadSnapshot snapshot = await client.ReadEquipmentAsync(
                     node, maximumTools, maximumLifeEntries, ct).ConfigureAwait(false);
                 return MachineToolJson.Result(MachineToolJson.Equipment(client, snapshot), maximumResponseBytes);
@@ -174,7 +175,7 @@ namespace Opc.Ua.Mcp.Tools
                 options.Validate();
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolProductionReadSnapshot snapshot = await client.ReadProductionAsync(node, options, ct)
                     .ConfigureAwait(false);
                 return MachineToolJson.Result(MachineToolJson.Production(client, snapshot), maximumResponseBytes);
@@ -207,7 +208,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolPrognosisReadSnapshot snapshot = await client.ReadPrognosesAsync(node, maximumPrognoses, ct)
                     .ConfigureAwait(false);
                 return MachineToolJson.Result(MachineToolJson.Prognoses(client, snapshot), maximumResponseBytes);
@@ -242,7 +243,7 @@ namespace Opc.Ua.Mcp.Tools
                     durationSeconds, maximumNotifications, maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolDataObservation observation = await client.ObserveValuesAsync(nodes, options, ct)
                     .ConfigureAwait(false);
                 return MachineToolJson.Result(MachineToolJson.Observation(client, observation),
@@ -278,7 +279,7 @@ namespace Opc.Ua.Mcp.Tools
                     durationSeconds, maximumNotifications, maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolDataObservation observation = await client.ObserveDataAsync(node, options, ct)
                     .ConfigureAwait(false);
                 return MachineToolJson.Result(MachineToolJson.Observation(client, observation),
@@ -316,7 +317,7 @@ namespace Opc.Ua.Mcp.Tools
                     durationSeconds, maximumNotifications, maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 MachineToolEventObservation observation = retainedConditions
                     ? await client.ObserveConditionsAsync(node, options, ct).ConfigureAwait(false)
                     : await client.ObserveEventsAsync(node, options, ct).ConfigureAwait(false);

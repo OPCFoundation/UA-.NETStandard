@@ -200,7 +200,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 }
                 if (pending.Count > 0)
                 {
-                    Task allPending = Task.WhenAll(pending);
+                    var allPending = Task.WhenAll(pending);
                     try
                     {
                         await allPending.WaitAsync(TimeSpan.FromMilliseconds(timeoutMilliseconds))
@@ -501,7 +501,7 @@ namespace Opc.Ua.LADS.Tests.Server
             await unit.Functional.SetStateAsync(LadsFunctionalStateValue.Stopped).ConfigureAwait(false);
 
             var expectedStates = new[] { "Running", "Stopped" };
-            var expectedFunctionalStates = new[]
+            LadsFunctionalStateValue[] expectedFunctionalStates = new[]
             {
                 LadsFunctionalStateValue.Running,
                 LadsFunctionalStateValue.Stopped
@@ -514,12 +514,12 @@ namespace Opc.Ua.LADS.Tests.Server
             Assert.That(
                 typedAsyncStates,
                 Is.EqualTo(expectedFunctionalStates));
-            var expectedItemStates = new[]
+            MachineryItemStateValue[] expectedItemStates = new[]
             {
                 MachineryItemStateValue.Executing,
                 MachineryItemStateValue.NotExecuting
             };
-            var expectedAsyncItemStates = new[]
+            MachineryItemStateValue[] expectedAsyncItemStates = new[]
             {
                 MachineryItemStateValue.Executing,
                 MachineryItemStateValue.NotExecuting
@@ -569,7 +569,7 @@ namespace Opc.Ua.LADS.Tests.Server
 
             Assert.That(failure!.Message, Is.EqualTo("public async observer failed"));
             var expectedStates = new[] { "typed:Running", "raw:Running" };
-            var expectedItemStates = new[] { MachineryItemStateValue.Executing };
+            MachineryItemStateValue[] expectedItemStates = new[] { MachineryItemStateValue.Executing };
             Assert.That(states, Is.EqualTo(expectedStates));
             Assert.That(itemStates, Is.EqualTo(expectedItemStates));
             Assert.That(device.ItemState, Is.EqualTo(MachineryItemStateValue.Executing));
@@ -584,7 +584,7 @@ namespace Opc.Ua.LADS.Tests.Server
             ILadsFunctionalUnit unit = device.GetFunctionalUnit(LadsIncubator.UnitName);
             NodeId state = await server.ChildAsync(unit.NodeId, "FunctionalUnitState").ConfigureAwait(false);
 
-            Variant properties = Variant.From(default(ArrayOf<ExtensionObject>));
+            var properties = Variant.From(default(ArrayOf<ExtensionObject>));
             CallMethodResult start = await server.CallByNameAsync(state, "Start", properties).ConfigureAwait(false);
             Assert.That(StatusCode.IsGood(start.StatusCode), Is.True, start.StatusCode.ToString());
             CallMethodResult again = await server.CallByNameAsync(state, "Start", properties).ConfigureAwait(false);

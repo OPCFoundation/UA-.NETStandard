@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// that declares both terms) resolves to a variable whose
         /// <c>DataType</c> does not equal the declared target type.
         /// </exception>
-        public ValueTask<BaseVariableState> ResolveAsync(
+        ValueTask<BaseVariableState> ResolveAsync(
             INodeManagerBuilder builder,
             WotTargetMappingDescriptor mapping,
             CancellationToken cancellationToken = default);

@@ -19,6 +19,5 @@ using Ai = Opc.Ua.AI;
 
 namespace UaLens.Tests.Companions
 {
-
     internal sealed record AIWorkflowStateNodes(NodeId Current, NodeId Id);
 }

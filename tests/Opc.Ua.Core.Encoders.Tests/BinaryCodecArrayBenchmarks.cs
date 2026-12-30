@@ -42,7 +42,7 @@ namespace Opc.Ua.Core.Encoders.Tests
     {
         protected static ServiceMessageContext CreateContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.MaxArrayLength = 10_000_000;
             context.MaxMessageSize = 256 * 1024 * 1024;
             return context;

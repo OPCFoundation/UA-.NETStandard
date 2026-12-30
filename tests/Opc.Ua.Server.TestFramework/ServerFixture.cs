@@ -29,7 +29,10 @@ namespace Opc.Ua.Server.TestFramework
         public T Server { get; private set; } = null!;
         public bool AutoAccept { get; set; }
         public bool OperationLimits { get; set; }
-        // Keep room for the default 100 Sessions, one replacement channel and two protected startup floors.
+
+        /// <summary>
+        /// Keep room for the default 100 Sessions, one replacement channel and two protected startup floors.
+        /// </summary>
         public int MaxChannelCount { get; set; } = 103;
         public int ReverseConnectTimeout { get; set; }
         public bool AllNodeManagers { get; set; }

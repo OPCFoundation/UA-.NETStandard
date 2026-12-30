@@ -984,6 +984,9 @@ namespace Opc.Ua.Server.Fluent
         /// <param name="configure">
         /// The retryable callback. Direct initialization may provide no readiness context.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         protected void DeferConfigurationUntilReady(
             INodeManagerBuilder builder,
             Func<NodeManagerReadinessContext?, CancellationToken, ValueTask> configure)
@@ -1031,6 +1034,9 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <param name="builder">The original preparation builder.</param>
         /// <param name="configure">The retryable authoring callback.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> is <see langword="null"/>.
+        /// </exception>
         protected void DeferPublishedAuthoringUntilReady(
             INodeManagerBuilder builder,
             Func<INodeManagerBuilder, NodeManagerReadinessContext?, CancellationToken, ValueTask> configure)

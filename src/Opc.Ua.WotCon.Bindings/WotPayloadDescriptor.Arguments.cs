@@ -124,6 +124,9 @@ namespace Opc.Ua.WotCon.Bindings
         /// <param name="namespaceUris">The endpoint namespace table.</param>
         /// <param name="typeTable">The endpoint type table.</param>
         /// <param name="allowSingleValueNameMismatch">Whether single-value layouts may use native descriptive names.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> is <see langword="null"/>.
+        /// </exception>
         internal WotPayloadDescriptor WithNativeArgumentOrder(
             ArrayOf<Argument> inputArguments,
             ArrayOf<Argument> outputArguments,

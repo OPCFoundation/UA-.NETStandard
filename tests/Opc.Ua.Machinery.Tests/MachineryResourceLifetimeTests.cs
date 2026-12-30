@@ -115,8 +115,8 @@ namespace Opc.Ua.Machinery.Tests
         {
             DiNodeManager firstOwner = CreateDiManager();
             DiNodeManager secondOwner = CreateDiManager();
-            MachineryBuildCoordinator firstCoordinator = MachineryBuildCoordinator.Get(firstOwner);
-            MachineryBuildCoordinator secondCoordinator = MachineryBuildCoordinator.Get(secondOwner);
+            var firstCoordinator = MachineryBuildCoordinator.Get(firstOwner);
+            var secondCoordinator = MachineryBuildCoordinator.Get(secondOwner);
             var trace = new List<string>();
             var firstResource = new Probe("first", trace);
             var secondResource = new Probe("second", trace);
@@ -151,7 +151,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task MachineResourceAdoptionIsReleasedOnAutomaticManagerDisposalAsync(bool machineryOwner)
         {
             DiNodeManager manager = machineryOwner ? CreateMachineryManager() : CreateDiManager();
-            MachineryBuildCoordinator coordinator = MachineryBuildCoordinator.Get(manager);
+            var coordinator = MachineryBuildCoordinator.Get(manager);
             var trace = new List<string>();
             var first = new Probe("first", trace);
             var second = new Probe("second", trace);
@@ -177,7 +177,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task ExplicitCoordinatorDrainAndManagerDisposalRemainIdempotentAsync()
         {
             DiNodeManager manager = CreateDiManager();
-            MachineryBuildCoordinator coordinator = MachineryBuildCoordinator.Get(manager);
+            var coordinator = MachineryBuildCoordinator.Get(manager);
             var trace = new List<string>();
             var resource = new Probe("resource", trace);
             await AdoptResourceAsync(manager, coordinator, resource).ConfigureAwait(false);
@@ -198,7 +198,7 @@ namespace Opc.Ua.Machinery.Tests
         public async Task MachineAdoptionAfterExplicitDrainRearmsOwnerCleanupAsync()
         {
             DiNodeManager manager = CreateDiManager();
-            MachineryBuildCoordinator coordinator = MachineryBuildCoordinator.Get(manager);
+            var coordinator = MachineryBuildCoordinator.Get(manager);
             var trace = new List<string>();
             for (int batch = 0; batch < 3; batch++)
             {
@@ -218,7 +218,7 @@ namespace Opc.Ua.Machinery.Tests
             ArgumentNullException managerError = Assert.Throws<ArgumentNullException>(
                 () => MachineryBuildCoordinator.Get(null!))!;
             DiNodeManager owner = CreateDiManager();
-            MachineryBuildCoordinator coordinator = MachineryBuildCoordinator.Get(owner);
+            var coordinator = MachineryBuildCoordinator.Get(owner);
             var root = new BaseObjectState(null);
             await coordinator.AdoptMachineResourcesAsync(owner, root, default).ConfigureAwait(false);
             await owner.DisposeAsync().ConfigureAwait(false);
@@ -278,11 +278,14 @@ namespace Opc.Ua.Machinery.Tests
             return server;
         }
 
-        private static ApplicationConfiguration Configuration() => new()
+        private static ApplicationConfiguration Configuration()
         {
-            ApplicationUri = "urn:opcfoundation:machinery-lifetime-tests",
-            ServerConfiguration = new ServerConfiguration()
-        };
+            return new()
+            {
+                ApplicationUri = "urn:opcfoundation:machinery-lifetime-tests",
+                ServerConfiguration = new ServerConfiguration()
+            };
+        }
 
         /// <summary>
         /// Records resource cleanup order and optional failures.

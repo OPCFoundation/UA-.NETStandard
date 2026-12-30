@@ -57,6 +57,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Opens an instance method that optionally returns companion-specific outputs after the handle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> is <see langword="null"/>.
+        /// </exception>
         public static ValueTask<uint> OpenOwnedAsync(
             this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
             CancellationToken ct = default)
@@ -268,6 +271,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A received non-Bad terminal result is not a reason to issue a second Close.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="error"/> is <see langword="null"/>.
+        /// </exception>
         public static bool ShouldCloseAfterFailure(bool closing, Exception error)
         {
             if (error is null)
@@ -407,6 +413,9 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Releases the handle through a resolved instance method when the server rejected the declaration.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="file"/> is <see langword="null"/>.
+        /// </exception>
         internal static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle, NodeId closeId)
         {
             if (file is null)
@@ -546,8 +555,10 @@ namespace Opc.Ua.Client
             }
             CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
             uint handle = 0;
-            bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
-                result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out handle);
+            bool issued = result != null &&
+                StatusCode.IsNotBad(result.StatusCode) &&
+                result.OutputArguments.Count > 0 &&
+                result.OutputArguments[0].TryGetValue(out handle);
             try
             {
                 if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult))
@@ -573,7 +584,8 @@ namespace Opc.Ua.Client
                 }
                 return handle;
             }
-            catch (ServiceResultException ex) when (result != null && StatusCode.IsNotBad(result.StatusCode) &&
+            catch (ServiceResultException ex) when (result != null &&
+                StatusCode.IsNotBad(result.StatusCode) &&
                 ex is not MethodOutputException)
             {
                 throw new MethodOutputException(response, ex, ex.StatusCode);

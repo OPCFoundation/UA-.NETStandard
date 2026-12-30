@@ -164,7 +164,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 ISystemContext context,
                 DeviceRegistrarAdminState administration)
             {
-                NodeId roleId = ExpandedNodeId.ToNodeId(
+                var roleId = ExpandedNodeId.ToNodeId(
                     Opc.Ua.Onboarding.ObjectIds.WellKnownRole_RegistrarAdmin, context.NamespaceUris);
                 administration.RolePermissions =
                 [

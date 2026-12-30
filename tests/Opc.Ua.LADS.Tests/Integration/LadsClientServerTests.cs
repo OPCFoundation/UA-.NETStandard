@@ -212,10 +212,12 @@ namespace Opc.Ua.LADS.Tests.Integration
             Assert.That(rejected.ValueOf(parameterPath), Is.EqualTo(Variant.From(17.5)));
             foreach (LadsFunctionValue member in before.Values)
             {
-                if (member.Name != parameterPath && (member.Name.StartsWith("ControllerModeSet/",
-                    StringComparison.Ordinal) || member.Name.StartsWith("TargetValueSet/", StringComparison.Ordinal) ||
-                    member.Name.StartsWith("ControllerTuningParameter/", StringComparison.Ordinal) ||
-                    member.Name == LadsFunctionMembers.CurrentMode))
+                if (member.Name != parameterPath &&
+                    (member.Name.StartsWith("ControllerModeSet/",
+                        StringComparison.Ordinal) ||
+                    member.Name.StartsWith("TargetValueSet/", StringComparison.Ordinal) ||
+                        member.Name.StartsWith("ControllerTuningParameter/", StringComparison.Ordinal) ||
+                        member.Name == LadsFunctionMembers.CurrentMode))
                 {
                     Assert.That(rejected.ValueOf(member.Name), Is.EqualTo(member.Value.WrappedValue), member.Name);
                 }
@@ -623,7 +625,7 @@ namespace Opc.Ua.LADS.Tests.Integration
                 .ConfigureAwait(false);
             LadsFunctionalUnit aux = await device.GetFunctionalUnitAsync("Aux").ConfigureAwait(false);
             LadsFunctionalUnitSnapshot snapshot = await aux.ReadAsync().ConfigureAwait(false);
-            Dictionary<string, LadsFunctionSnapshot> functions = snapshot.Functions.ToList()
+            var functions = snapshot.Functions.ToList()
                 .ToDictionary(f => f.DisplayName, StringComparer.Ordinal);
 
             Assert.That(functions["Relative"].Kind, Is.EqualTo(LadsFunctionKind.AnalogControlWithRelativeTargetValue));
@@ -1264,6 +1266,7 @@ namespace Opc.Ua.LADS.Tests.Integration
         private static readonly string[] s_parameterTargets = ["Sample/Primary", "Reference", "Percent% Space"];
         private static readonly string[] s_pidMembers = ["CtrlP", "CtrlTi", "CtrlTd"];
         private static readonly string[] s_pidControlFunctions = ["Analog", "Mode", "Valve", "Level", "Timer"];
+
         private static readonly string[] s_invalidParameterPaths =
         [
             "TargetValueSet/",

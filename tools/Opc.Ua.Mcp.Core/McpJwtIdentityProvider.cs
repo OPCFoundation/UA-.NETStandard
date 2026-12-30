@@ -72,7 +72,8 @@ namespace Opc.Ua.Mcp
 
             if (endpoint.SecurityMode is not (MessageSecurityMode.None or
                 MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt) ||
-                endpoint.ServerCertificate.IsNull || endpoint.ServerCertificate.Length == 0)
+                endpoint.ServerCertificate.IsNull ||
+                endpoint.ServerCertificate.Length == 0)
             {
                 return ValueTask.FromResult(CanSatisfyResult.No("A server application certificate is required."));
             }

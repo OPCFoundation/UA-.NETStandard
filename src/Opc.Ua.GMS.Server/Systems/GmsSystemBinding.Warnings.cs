@@ -17,6 +17,9 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Resolves the persistent native condition for advanced standard condition workflows.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="key"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal bool TryGetSensorWarning(string key, [NotNullWhen(true)] out SensorWarningAlarmState? state)
         {
             if (key == null)
@@ -103,7 +106,9 @@ namespace Opc.Ua.GMS.Server
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (GmsSensorWarning value in snapshot.SensorWarnings)
             {
-                if (value == null || !keys.Add(value.Key) || value.Severity is < 1 or > 1000 ||
+                if (value == null ||
+                    !keys.Add(value.Key) ||
+                    value.Severity is < 1 or > 1000 ||
                     (value.AllowedOperations & ~MachineToolConditionOperations.All) != 0)
                 {
                     throw Invalid(
@@ -120,7 +125,8 @@ namespace Opc.Ua.GMS.Server
                 Raw(value.LowLimit, BuiltInType.Double);
                 Raw(value.HighLimit, BuiltInType.Double);
                 if (value.LowLimit.WrappedValue.TryGetValue(out double low) &&
-                    value.HighLimit.WrappedValue.TryGetValue(out double high) && low > high)
+                    value.HighLimit.WrappedValue.TryGetValue(out double high) &&
+                    low > high)
                 {
                     throw Invalid("A sensor warning's lower limit cannot exceed its upper limit.");
                 }
@@ -135,8 +141,10 @@ namespace Opc.Ua.GMS.Server
                 {
                     GmsSensorWarning old = previous.SensorWarnings[i];
                     GmsSensorWarning next = snapshot.SensorWarnings[i];
-                    if (old.Key != next.Key || old.SensorKey != next.SensorKey ||
-                        old.InputNodeId != next.InputNodeId || old.LowLimit.IsNull != next.LowLimit.IsNull ||
+                    if (old.Key != next.Key ||
+                        old.SensorKey != next.SensorKey ||
+                        old.InputNodeId != next.InputNodeId ||
+                        old.LowLimit.IsNull != next.LowLimit.IsNull ||
                         old.HighLimit.IsNull != next.HighLimit.IsNull)
                     {
                         throw Invalid("A persistent warning retains its source, input and configured limit shape.");
@@ -290,8 +298,10 @@ namespace Opc.Ua.GMS.Server
         /// <summary>
         /// Tests the last accepted provider policy without affecting physical equipment.
         /// </summary>
-        private static bool Allowed(WarningBinding binding, MachineToolConditionOperations operation) =>
-            binding.Observation != null && (binding.Observation.AllowedOperations & operation) != 0;
+        private static bool Allowed(WarningBinding binding, MachineToolConditionOperations operation)
+        {
+            return binding.Observation != null && (binding.Observation.AllowedOperations & operation) != 0;
+        }
 
         /// <summary>Persistent actual native conditions, owned by the root's shared fluent registration.</summary>
         private readonly Dictionary<string, WarningBinding> m_warnings = new(StringComparer.Ordinal);

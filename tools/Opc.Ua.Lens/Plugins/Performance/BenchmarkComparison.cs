@@ -133,6 +133,7 @@ internal sealed record BenchmarkDistributionRow(
     public string SelectedCountText => SelectedCount?.ToString("N0", CultureInfo.InvariantCulture) ?? "Missing";
     public string BaselinePercentText => FormatPercent(BaselinePercent);
     public string SelectedPercentText => FormatPercent(SelectedPercent);
+
     public string DeltaText => PercentagePointDelta?.ToString("+0.###;-0.###;0", CultureInfo.InvariantCulture)
         ?? "n/a";
 
@@ -207,7 +208,8 @@ internal sealed class BenchmarkComparison
     public BenchmarkEvidenceStatus Compatibility { get; }
 
     public bool IsComparable => Compatibility == BenchmarkEvidenceStatus.Match &&
-        Baseline.Completion == BenchmarkCompletion.Completed && Selected.Completion == BenchmarkCompletion.Completed;
+        Baseline.Completion == BenchmarkCompletion.Completed &&
+        Selected.Completion == BenchmarkCompletion.Completed;
 
     public string Summary => Compatibility switch
     {
@@ -227,7 +229,9 @@ internal sealed class BenchmarkComparison
         "Delta = selected - baseline; relative delta uses the baseline. Latency percentiles are bucket estimates. " +
         "Legacy CSV may use approximate means and requested-duration throughput.";
 
-    // Avalonia ItemsSource consumes IEnumerable; the comparison model retains ArrayOf values.
+    /// <summary>
+    /// Avalonia ItemsSource consumes IEnumerable; the comparison model retains ArrayOf values.
+    /// </summary>
     public IEnumerable<BenchmarkMetricRow> MetricRows => Metrics.Span.ToArray();
     public IEnumerable<BenchmarkEvidence> EvidenceRows => Evidence.Span.ToArray();
     public IEnumerable<BenchmarkDistributionRow> DistributionRows => Distribution.Span.ToArray();

@@ -5,7 +5,6 @@
 // UTF-8 "..."u8 literal would misrepresent their intent, so keep the explicit byte arrays.
 #pragma warning disable IDE0230 // Use UTF-8 string literal
 
-
 // CA2000: system-under-test disposables are created per test and released at teardown;
 //   there is no cross-test resource leak. Suppressed file-level for the suite.
 #pragma warning disable CA2000 // Dispose objects before losing scope

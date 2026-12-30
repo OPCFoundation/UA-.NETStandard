@@ -392,9 +392,10 @@ namespace Opc.Ua.PlasticsRubber.Server
         {
             if (member != null)
             {
-                member.Value = value ?? throw Error(
-                    StatusCodes.BadConfigurationError,
-                    "The provider omitted a selected tolerance.");
+                member.Value = value ??
+                    throw Error(
+                        StatusCodes.BadConfigurationError,
+                        "The provider omitted a selected tolerance.");
             }
         }
 

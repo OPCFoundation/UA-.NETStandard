@@ -26,8 +26,8 @@ namespace Opc.Ua.PADIM.Tests
             bool simulating = false;
             bool read = false;
             int writes = 0;
-            CancellationToken disableToken = new CancellationToken(canceled: true);
-            CancellationToken callerToken = new CancellationToken(canceled: cancelled);
+            var disableToken = new CancellationToken(canceled: true);
+            var callerToken = new CancellationToken(canceled: cancelled);
             Exception failure = cancelled
                 ? new OperationCanceledException(callerToken)
                 : new InvalidOperationException("The enable notification failed after commit.");
@@ -79,7 +79,7 @@ namespace Opc.Ua.PADIM.Tests
             bool simulating = false;
             bool read = false;
             int writes = 0;
-            CancellationToken disableToken = new CancellationToken(canceled: true);
+            var disableToken = new CancellationToken(canceled: true);
             ValueTask WriteStateAsync(bool enabled, CancellationToken token)
             {
                 writes++;

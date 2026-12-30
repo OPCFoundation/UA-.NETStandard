@@ -562,5 +562,4 @@ namespace Quickstarts.Servers
             Message = "Failed to clean stored queues")]
         public static partial void FailedToCleanStoredQueues(this ILogger logger, Exception exception);
     }
-
 }

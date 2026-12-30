@@ -74,7 +74,7 @@ namespace Opc.Ua.Robotics.Tests
         private static IntentControllerBuilder CreateBuilder()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(RiNamespaces.RobotIntent);
             var systemContext = new SystemContext(telemetry)
             {

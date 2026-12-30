@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.Historian
             {
                 int a = random.Next(3100);
                 int b = a + random.Next(300);
-                List<int> expected = reference.Where(s => s >= a && s < b).ToList();
+                var expected = reference.Where(s => s >= a && s < b).ToList();
                 HistorianPage<HistoricalDataValue> page = await provider.ReadRawAsync(
                     context,
                     new HistorianRawReadRequest
@@ -129,7 +129,7 @@ namespace Opc.Ua.Server.Tests.Historian
             }
             await AppendAsync(provider, context, nodeId, 128 * 64, 128 * 104);
 
-            List<int> expected = Enumerable.Range(128 * 40, 128 * 64).ToList();
+            var expected = Enumerable.Range(128 * 40, 128 * 64).ToList();
             Assert.That(await ReadAllAsync(provider, context, nodeId, forward: true, last: 128 * 104), Is.EqualTo(expected));
             expected.Reverse();
             Assert.That(await ReadAllAsync(provider, context, nodeId, forward: false, last: 128 * 104), Is.EqualTo(expected));
@@ -147,7 +147,7 @@ namespace Opc.Ua.Server.Tests.Historian
             var nodeId = new NodeId("max", 1);
             provider.Register(nodeId);
             HistorianOperationContext context = CreateContext();
-            DateTime max = DateTimeUtc.MaxValue.ToDateTime();
+            var max = DateTimeUtc.MaxValue.ToDateTime();
             await provider.InsertAsync(
                 context,
                 nodeId,

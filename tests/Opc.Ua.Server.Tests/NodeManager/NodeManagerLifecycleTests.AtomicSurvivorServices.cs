@@ -166,10 +166,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await session.CloseAsync(timeout.Token).ConfigureAwait(false);
             }
 
-            static MonitoredItemModifyRequest Modify(uint id, MonitoringParameters parameters)
-            {
-                return new MonitoredItemModifyRequest { MonitoredItemId = id, RequestedParameters = parameters };
-            }
+            static MonitoredItemModifyRequest Modify(uint id, MonitoringParameters parameters) => new()
+            { MonitoredItemId = id, RequestedParameters = parameters };
         }
 
         /// <summary>

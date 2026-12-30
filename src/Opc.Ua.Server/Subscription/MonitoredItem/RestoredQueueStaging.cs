@@ -50,8 +50,10 @@ namespace Opc.Ua.Server
             private int m_ended;
         }
 
-        // Ambient (keep): reaches queues of monitored items that node managers restore through the released restore
-        // callbacks.
+        /// <summary>
+        /// Ambient (keep): reaches queues of monitored items that node managers restore through the released restore
+        /// callbacks.
+        /// </summary>
         private static readonly AsyncLocal<Scope?> s_current = new();
     }
 }

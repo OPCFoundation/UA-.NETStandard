@@ -18,8 +18,10 @@ namespace Robotics
     {
         private long m_simulationTicks;
 
-        // 20 Hz. The twin can never move more smoothly than the source publishes, so the
-        // tick is chosen for animation rather than for a typical telemetry cadence.
+        /// <summary>
+        /// 20 Hz. The twin can never move more smoothly than the source publishes, so the
+        /// tick is chosen for animation rather than for a typical telemetry cadence.
+        /// </summary>
         private const double TickSeconds = 0.05;
         private const int TickMilliseconds = 50;
         private const int EstopPeriodTicks = 600;
@@ -82,7 +84,6 @@ namespace Robotics
             }
             return null;
         }
-
 
         private void UpdateDouble(BaseDataVariableState? v, double value)
         {

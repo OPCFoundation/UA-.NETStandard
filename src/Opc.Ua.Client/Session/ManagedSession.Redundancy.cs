@@ -60,8 +60,9 @@ namespace Opc.Ua.Client
         public async Task FailoverAsync(ConfiguredEndpoint? target = null, CancellationToken ct = default)
         {
             ct.ThrowIfCancellationRequested();
-            IServerRedundancyHandler handler = m_redundancyHandler ?? throw new ServiceResultException(
-                StatusCodes.BadNotSupported, "A failover requires a server redundancy handler.");
+            IServerRedundancyHandler handler = m_redundancyHandler ??
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported, "A failover requires a server redundancy handler.");
             if (!StateMachine.CanInterruptForFailover)
             {
                 throw CreateFailoverStateException();
@@ -290,7 +291,8 @@ namespace Opc.Ua.Client
 
             await RefreshRedundancyInfoBestEffortAsync(ct, resolveCachedEndpoints: true).ConfigureAwait(false);
             byte? latestLevel = await ReadActiveServiceLevelAsync(ct).ConfigureAwait(false);
-            if (StateMachine.State != ConnectionState.Connected || !ReferenceEquals(current, ConfiguredEndpoint) ||
+            if (StateMachine.State != ConnectionState.Connected ||
+                !ReferenceEquals(current, ConfiguredEndpoint) ||
                 (latestLevel == null && !ServiceLevels.IsMaintenance(level)))
             {
                 return;
@@ -482,11 +484,13 @@ namespace Opc.Ua.Client
             }
 
             bool requiresHealthyPeer = proactive &&
-                info.ServiceLevelAccessible && ServiceLevels.IsDegraded(info.ServiceLevel);
+                info.ServiceLevelAccessible &&
+                ServiceLevels.IsDegraded(info.ServiceLevel);
             ServerRedundancyInfo selection = ForPeerSelection(info, requiresHealthyPeer);
             ConfiguredEndpoint? target = handler.SelectFailoverTarget(selection, ConfiguredEndpoint);
-            return target != null && (!m_probeMemberServiceLevel ||
-                selection.RedundantServers.Contains(server => ReferenceEquals(server.Endpoint, target)))
+            return target != null &&
+                (!m_probeMemberServiceLevel ||
+                    selection.RedundantServers.Contains(server => ReferenceEquals(server.Endpoint, target)))
                 ? target
                 : null;
         }
@@ -501,7 +505,9 @@ namespace Opc.Ua.Client
                 info.ServiceLevel,
                 info.ServiceLevelAccessible,
                 info.RedundantServers.ToList().Where(server =>
-                    server.ServiceLevelProbed && server.ServiceLevelKnown && server.ResolutionError == null &&
+                    server.ServiceLevelProbed &&
+                    server.ServiceLevelKnown &&
+                    server.ResolutionError == null &&
                     server.ServerState == ServerState.Running &&
                     (!requireHigherLevel || !info.ServiceLevelAccessible || server.ServiceLevel > info.ServiceLevel) &&
                     (requiresHealthyPeer
@@ -534,7 +540,8 @@ namespace Opc.Ua.Client
             using (await RecoveryWriterLockAsync(ct).ConfigureAwait(false))
             {
                 if ((expectedEndpoint == null || ReferenceEquals(expectedEndpoint, ConfiguredEndpoint)) &&
-                    StateMachine.SuspendRecoveryUntil(retryAfter, failure) && m_session is { } session)
+                    StateMachine.SuspendRecoveryUntil(retryAfter, failure) &&
+                    m_session is { } session)
                 {
                     Volatile.Write(ref m_suspendedMaintenanceUri, session.RedundantPeerUri);
                     IManagedTransportChannel? channel = session.ManagedChannel;
@@ -562,8 +569,9 @@ namespace Opc.Ua.Client
 #if OPCUA_V1_CLIENT
             foreach (Subscription subscription in session.Subscriptions)
             {
-                if (subscription.Created && subscription.MonitoredItems.Any(item =>
-                    item.Created && item.AttributeId == Attributes.EventNotifier))
+                if (subscription.Created &&
+                    subscription.MonitoredItems.Any(item =>
+                        item.Created && item.AttributeId == Attributes.EventNotifier))
                 {
                     try
                     {
@@ -600,9 +608,11 @@ namespace Opc.Ua.Client
 
             async Task RefreshPhysicalSubscriptionAsync(Subscriptions.ISubscription subscription)
             {
-                if (subscription is not Subscriptions.Subscription physical || !physical.Created ||
+                if (subscription is not Subscriptions.Subscription physical ||
+                    !physical.Created ||
                     !physical.MonitoredItems.Items.Any(item =>
-                    item is Subscriptions.MonitoredItems.MonitoredItem monitored && monitored.Created &&
+                    item is Subscriptions.MonitoredItems.MonitoredItem monitored &&
+                    monitored.Created &&
                     monitored.Options.CurrentValue.AttributeId == Attributes.EventNotifier))
                 {
                     return;
@@ -682,7 +692,8 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             ConfiguredEndpoint? endpoint = server.Endpoint;
-            if (endpoint == null || server.ResolutionError != null ||
+            if (endpoint == null ||
+                server.ResolutionError != null ||
                 string.IsNullOrEmpty(server.ServerUri) ||
                 string.Equals(server.ServerUri, currentUri, StringComparison.Ordinal))
             {
@@ -820,7 +831,8 @@ namespace Opc.Ua.Client
                 IUserIdentity? activeIdentity = m_session?.Identity ?? m_identity;
                 if (configuredProbeIdentity is { TokenType: not UserTokenType.Anonymous } &&
                     (ReferenceEquals(configuredProbeIdentity, activeIdentity) ||
-                        (activeIdentity != null && configuredProbeIdentity.TokenType == activeIdentity.TokenType &&
+                        (activeIdentity != null &&
+                            configuredProbeIdentity.TokenType == activeIdentity.TokenType &&
                             string.Equals(configuredProbeIdentity.DisplayName, activeIdentity.DisplayName,
                                 StringComparison.Ordinal))))
                 {

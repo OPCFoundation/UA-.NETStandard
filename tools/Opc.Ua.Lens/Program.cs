@@ -98,9 +98,10 @@ namespace UaLens
             EnvironmentConnectionConfiguration? automaticConnection = null;
             try
             {
-                if (!offlineDesktopSmoke && !EnvironmentConnectionConfiguration.TryCreateFromEnvironment(
-                    out automaticConnection,
-                    out string? configurationError))
+                if (!offlineDesktopSmoke &&
+                    !EnvironmentConnectionConfiguration.TryCreateFromEnvironment(
+                        out automaticConnection,
+                        out string? configurationError))
                 {
                     Console.Error.WriteLine(configurationError);
                     return 2;

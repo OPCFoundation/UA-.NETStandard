@@ -95,7 +95,8 @@ namespace Opc.Ua.Client
                 using CancellationTokenSource cleanup = m_clock
                     .CreateCancellationTokenSource(coordinator.Options.ResolutionTimeout);
                 SessionClientBatched client = m_session.GetBatchClient(coordinator);
-                if (request is HistoryReadRequest history && !history.ReleaseContinuationPoints &&
+                if (request is HistoryReadRequest history &&
+                    !history.ReleaseContinuationPoints &&
                     response is HistoryReadResponse read)
                 {
                     var points = new List<HistoryReadValueId>();

@@ -577,7 +577,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(services.Count(
                 s => s.ServiceType == typeof(ProvisionableDeviceNodeManagerFactory)), Is.EqualTo(factories + 1));
 
-            var context = Context();
+            SessionSystemContext context = Context();
             ProvisionableDeviceState device =
                 ProvisionableDeviceNodeManagerFactory.CreateProvisionableDevice(context, runtime);
             Assert.That(device.BrowseName, Is.EqualTo(new QualifiedName("ProvisionableDevice", 0)));
@@ -893,7 +893,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             device.SetRegistrarEndpoints = new SetRegistrarEndpointsMethodState(device);
             device.BindToRuntime(Context(), runtime.Object);
             MethodState method = device.SetRegistrarEndpoints;
-            ArrayOf<Variant> inputs = Enumerable.Repeat(Variant.From(42), count).ToArrayOf();
+            var inputs = Enumerable.Repeat(Variant.From(42), count).ToArrayOf();
 
             ServiceResult result = await method.OnCall!(
                 new NodeCallbackContext(Context()),
@@ -968,6 +968,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static readonly string[] s_expectedSignedEnvelopeIds =
             ["signed-envelope-first", "signed-envelope-second"];
+
         /// <summary>
         /// The discovery URL expected on the copied registrar description.
         /// </summary>
@@ -975,6 +976,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
 
         /// <summary>The authorization sequence preceding legacy candidate publication.</summary>
         private static readonly string[] s_expectedLegacyPublicationCalls = ["authorize", "authorized", "replace"];
+
         /// <summary>
         /// The ticket identifier returned by the generated request-tickets method.
         /// </summary>

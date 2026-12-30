@@ -18,7 +18,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class GdsManagementWorkflowTests
 {
-
     [TestCase("  PRESS ALPHA ", 1)]
     [TestCase("URN:CELL:A", 1)]
     [TestCase("PRESS:SKU", 1)]
@@ -35,7 +34,7 @@ public sealed partial class GdsManagementWorkflowTests
             await using var context = new AdministrationWorkflowContext();
             await using var plugin = new GdsManagementPlugin(context.Host);
             RegisteredApp first = Press();
-            RegisteredApp second = RegisteredApp.FromRecord(new ApplicationRecordDataType
+            var second = RegisteredApp.FromRecord(new ApplicationRecordDataType
             {
                 ApplicationId = new NodeId(7602),
                 ApplicationNames = [new LocalizedText("Viewer Beta")],
@@ -162,6 +161,6 @@ public sealed partial class GdsManagementWorkflowTests
     private static readonly string[] s_filterMatchesTrimmedCaseInsensitiveDisplayFieldsButNotDiscoveExpected =
     [
         "Press Alpha",
-        "Viewer Beta",
+        "Viewer Beta"
     ];
 }

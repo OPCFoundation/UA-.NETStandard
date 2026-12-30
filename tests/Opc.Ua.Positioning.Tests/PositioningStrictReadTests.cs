@@ -148,7 +148,7 @@ namespace Opc.Ua.Positioning.Tests
         private static Mock<ISession> CreateSession(bool includeModels = true)
         {
             var session = new Mock<ISession>(MockBehavior.Strict);
-            ServiceMessageContext context = ServiceMessageContext.Create(null);
+            var context = ServiceMessageContext.Create(null);
             if (includeModels)
             {
                 context.NamespaceUris.GetIndexOrAppend(Rsl.Namespaces.RSL);

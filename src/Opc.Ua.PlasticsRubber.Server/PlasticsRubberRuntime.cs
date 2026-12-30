@@ -25,7 +25,7 @@ namespace Opc.Ua.PlasticsRubber.Server
         {
             Manager = manager ?? throw new ArgumentNullException(nameof(manager));
             AccessPolicy = accessPolicy ?? throw new ArgumentNullException(nameof(accessPolicy));
-            NodeId typeId = ExpandedNodeId.ToNodeId(ObjectTypeIds.StartDeviceType, manager.SystemContext.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(ObjectTypeIds.StartDeviceType, manager.SystemContext.NamespaceUris);
             if (manager.FindPredefinedNode(typeId) == null)
             {
                 throw ServiceResultException.Create(

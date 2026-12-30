@@ -316,12 +316,13 @@ public sealed class GdsSharedBehaviorTests
     private static readonly string[] s_cleanupAttemptsDisposeEvenWhenDetachOrDisconnectFailsExpected =
     [
         "detach",
-        "dispose",
+        "dispose"
     ];
+
     private static readonly string[] s_cleanupAttemptsDisposeEvenWhenDetachOrDisconnectFailsExpected2 =
     [
         "detach",
         "disconnect",
-        "dispose",
+        "dispose"
     ];
 }

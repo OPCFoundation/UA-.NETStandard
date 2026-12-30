@@ -54,9 +54,9 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
 
         this.RequiredControl<TextBlock>("NodeIdLabel").Text = node.NodeId.ToString() ?? string.Empty;
 
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-        var import = this.RequiredControl<Button>("ImportButton");
+        Button ok = this.RequiredControl<Button>("OkButton");
+        Button cancel = this.RequiredControl<Button>("CancelButton");
+        Button import = this.RequiredControl<Button>("ImportButton");
         ok.Click += async (_, _) =>
         {
             if (!m_writeTask.IsCompleted || !m_importTask.IsCompleted || m_closing || m_operation.WasDispatched)
@@ -171,7 +171,7 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
 
     private void ShowResult(string message, bool success = false)
     {
-        var result = this.RequiredControl<TextBlock>("ResultLabel");
+        TextBlock result = this.RequiredControl<TextBlock>("ResultLabel");
         result.Text = message;
         AutomationProperties.SetName(result, message);
         result.Classes.Set("write-success", success);
@@ -193,10 +193,10 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
 
     private async Task LoadCurrentAsync()
     {
-        var dataTypeLbl = this.RequiredControl<TextBlock>("DataTypeLabel");
-        var currentLbl = this.RequiredControl<TextBlock>("CurrentLabel");
-        var valueText = this.RequiredControl<TextBox>("ValueText");
-        var complexEditor = this.RequiredControl<ComplexValueEditor>("ComplexEditor");
+        TextBlock dataTypeLbl = this.RequiredControl<TextBlock>("DataTypeLabel");
+        TextBlock currentLbl = this.RequiredControl<TextBlock>("CurrentLabel");
+        TextBox valueText = this.RequiredControl<TextBox>("ValueText");
+        ComplexValueEditor complexEditor = this.RequiredControl<ComplexValueEditor>("ComplexEditor");
         dataTypeLbl.Text = "(loading…)";
         currentLbl.Text = "(loading…)";
         m_loaded = false;
@@ -261,7 +261,7 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
 
     private async Task OnImportAsync()
     {
-        var valueText = this.RequiredControl<TextBox>("ValueText");
+        TextBox valueText = this.RequiredControl<TextBox>("ValueText");
         try
         {
             (byte[] bytes, UaLens.Connection.EncodingFormat fmt, string name) =
@@ -313,8 +313,8 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
 
     private async Task OnWriteAsync()
     {
-        var valueText = this.RequiredControl<TextBox>("ValueText");
-        var complexEditor = this.RequiredControl<ComplexValueEditor>("ComplexEditor");
+        TextBox valueText = this.RequiredControl<TextBox>("ValueText");
+        ComplexValueEditor complexEditor = this.RequiredControl<ComplexValueEditor>("ComplexEditor");
         if (!m_loaded || m_dataType.IsNull)
         {
             ShowResult("Cannot write: the value and its DataType metadata have not loaded successfully.");
@@ -367,12 +367,12 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
     /// </summary>
     private bool TryBuildDataValue(Variant parsed, out DataValue dataValue, [NotNullWhen(false)] out string? error)
     {
-        var statusOverride = this.RequiredControl<CheckBox>("StatusOverride");
-        var sourceOverride = this.RequiredControl<CheckBox>("SourceOverride");
-        var serverOverride = this.RequiredControl<CheckBox>("ServerOverride");
-        var statusText = this.RequiredControl<TextBox>("StatusText");
-        var sourceTime = this.RequiredControl<UtcDateTimePicker>("SourceTimePicker");
-        var serverTime = this.RequiredControl<UtcDateTimePicker>("ServerTimePicker");
+        CheckBox statusOverride = this.RequiredControl<CheckBox>("StatusOverride");
+        CheckBox sourceOverride = this.RequiredControl<CheckBox>("SourceOverride");
+        CheckBox serverOverride = this.RequiredControl<CheckBox>("ServerOverride");
+        TextBox statusText = this.RequiredControl<TextBox>("StatusText");
+        UtcDateTimePicker sourceTime = this.RequiredControl<UtcDateTimePicker>("SourceTimePicker");
+        UtcDateTimePicker serverTime = this.RequiredControl<UtcDateTimePicker>("ServerTimePicker");
 
         dataValue = new DataValue(parsed);
         error = null;
@@ -401,12 +401,14 @@ internal sealed partial class WriteValueDialog : Window, IAsyncDisposable
     }
 
     private static DateTime ToUtc(DateTime value)
-        => value.Kind switch
+    {
+        return value.Kind switch
         {
             DateTimeKind.Utc => value,
             DateTimeKind.Local => value.ToUniversalTime(),
             _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
         };
+    }
 
     /// <summary>
     /// Parses a user-entered StatusCode: accepts an unsigned hex literal

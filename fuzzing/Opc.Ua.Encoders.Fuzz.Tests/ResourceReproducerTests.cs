@@ -78,7 +78,7 @@ namespace Opc.Ua.Fuzzing
         private static void DecodeVariantXml(byte[] input)
         {
             using var stream = new MemoryStream(input, writable: false);
-            using System.Xml.XmlReader reader = System.Xml.XmlReader.Create(
+            using var reader = System.Xml.XmlReader.Create(
                 stream, Utils.DefaultXmlReaderSettings());
             reader.MoveToContent();
             using var decoder = new XmlDecoder(reader, FuzzableCode.MessageContext);
@@ -160,8 +160,10 @@ namespace Opc.Ua.Fuzzing
     /// </summary>
     internal static class ResourceReproducerBuilders
     {
-        // Variant encoding (OPC 10000-6 5.2.2.16): the low six bits are the built-in type, bit
-        // 0x80 marks an array whose Int32 ArrayLength follows.
+        /// <summary>
+        /// Variant encoding (OPC 10000-6 5.2.2.16): the low six bits are the built-in type, bit
+        /// 0x80 marks an array whose Int32 ArrayLength follows.
+        /// </summary>
         private const byte kVariantArrayBit = 0x80;
         private const byte kDataValueType = 23;
         private const byte kDataValueHasValue = 0x01;

@@ -40,8 +40,10 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
             }
         }
 
-        // McGrew and Viega, "The Galois/Counter Mode of Operation", the test
-        // cases NIST publishes with SP 800-38D, and RFC 8439 section 2.8.2.
+        /// <summary>
+        /// McGrew and Viega, "The Galois/Counter Mode of Operation", the test
+        /// cases NIST publishes with SP 800-38D, and RFC 8439 section 2.8.2.
+        /// </summary>
         private const string kGcmPlaintext =
             "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72" +
             "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39";

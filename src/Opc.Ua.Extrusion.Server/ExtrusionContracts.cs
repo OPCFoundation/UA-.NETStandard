@@ -171,7 +171,8 @@ namespace Opc.Ua.Extrusion.Server
         {
             if (string.IsNullOrWhiteSpace(Identity.Manufacturer) ||
                 string.IsNullOrWhiteSpace(Identity.SerialNumber) ||
-                string.IsNullOrWhiteSpace(Identity.ControllerName) || Identity.Model.IsNull)
+                string.IsNullOrWhiteSpace(Identity.ControllerName) ||
+                Identity.Model.IsNull)
             {
                 throw new ArgumentException("Manufacturer, serial number, model and controller name are required.");
             }

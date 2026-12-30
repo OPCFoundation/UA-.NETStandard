@@ -24,6 +24,9 @@ namespace Opc.Ua.AutoID.Server
         /// <summary>
         /// Freezes the provider's declared capabilities for the reader lifetime.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="capabilities"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static AutoIdReaderParameterCapabilities SnapshotCapabilities(
             AutoIdReaderParameterCapabilities capabilities)
         {
@@ -51,14 +54,18 @@ namespace Opc.Ua.AutoID.Server
             bool rfid = kind == AutoIdReaderKind.Rfid;
             bool optical = kind is AutoIdReaderKind.Ocr or
                 AutoIdReaderKind.Optical or AutoIdReaderKind.OpticalVerifier;
-            if ((!rfid && (!supported.TagTypes.IsNull || !supported.CodeTypesRWData.IsNull ||
-                supported.SupportsRfPower || supported.SupportsMinRssi || supported.ConfiguredAntennas.HasValue)) ||
+            if ((!rfid &&
+                (!supported.TagTypes.IsNull ||
+                !supported.CodeTypesRWData.IsNull ||
+                    supported.SupportsRfPower ||
+                supported.SupportsMinRssi ||
+                supported.ConfiguredAntennas.HasValue)) ||
                 (!optical && (!supported.TemplateNames.IsNull || supported.SupportsMatchCode)) ||
                 parameters.RfPower.HasValue != supported.SupportsRfPower ||
                 parameters.MinRssi.HasValue != supported.SupportsMinRssi ||
                 parameters.EnableAntennas.HasValue != supported.ConfiguredAntennas.HasValue ||
-                (parameters.TemplateName != null) != !supported.TemplateNames.IsNull ||
-                (parameters.MatchCode != null) != supported.SupportsMatchCode)
+                parameters.TemplateName != null != !supported.TemplateNames.IsNull ||
+                parameters.MatchCode != null != supported.SupportsMatchCode)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError,
@@ -89,7 +96,8 @@ namespace Opc.Ua.AutoID.Server
                 }
             }
             if (parameters.EnableAntennas is uint selected &&
-                supported.ConfiguredAntennas is uint configured && (selected & ~configured) != 0)
+                supported.ConfiguredAntennas is uint configured &&
+                (selected & ~configured) != 0)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadOutOfRange, "The selection cannot enable unconfigured antennas.");
@@ -223,17 +231,18 @@ namespace Opc.Ua.AutoID.Server
         /// </summary>
         private bool SupportsReaderParameter(string? name)
         {
-            return m_parameterCapabilities != null && (name switch
-            {
-                "TagTypes" => !m_parameterCapabilities.TagTypes.IsNull,
-                "CodeTypesRWData" => !m_parameterCapabilities.CodeTypesRWData.IsNull,
-                "RfPower" => m_parameterCapabilities.SupportsRfPower,
-                "MinRssi" => m_parameterCapabilities.SupportsMinRssi,
-                "EnableAntennas" => m_parameterCapabilities.ConfiguredAntennas.HasValue,
-                "TemplateName" => !m_parameterCapabilities.TemplateNames.IsNull,
-                "MatchCode" => m_parameterCapabilities.SupportsMatchCode,
-                _ => false
-            });
+            return m_parameterCapabilities != null &&
+                (name switch
+                {
+                    "TagTypes" => !m_parameterCapabilities.TagTypes.IsNull,
+                    "CodeTypesRWData" => !m_parameterCapabilities.CodeTypesRWData.IsNull,
+                    "RfPower" => m_parameterCapabilities.SupportsRfPower,
+                    "MinRssi" => m_parameterCapabilities.SupportsMinRssi,
+                    "EnableAntennas" => m_parameterCapabilities.ConfiguredAntennas.HasValue,
+                    "TemplateName" => !m_parameterCapabilities.TemplateNames.IsNull,
+                    "MatchCode" => m_parameterCapabilities.SupportsMatchCode,
+                    _ => false
+                });
         }
 
         /// <summary>The frozen reader-specific capability declaration.</summary>

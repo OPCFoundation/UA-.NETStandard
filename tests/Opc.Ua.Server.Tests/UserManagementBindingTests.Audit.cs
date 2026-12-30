@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
                 DateTime before = DateTime.UtcNow;
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 SessionSystemContext context = BuildAuditContext("observer", ObjectIds.WellKnownRole_Observer);
 
@@ -108,7 +108,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 await state.RemoveUser!.OnCall!(
                     new NodeCallbackContext(BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin)),
@@ -128,7 +128,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
                 DateTime before = DateTime.UtcNow;
@@ -152,7 +152,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 SessionSystemContext context = BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin);
 
@@ -188,7 +188,7 @@ namespace Opc.Ua.Server.Tests
                 CreateNodeManagerWithCreatedUserManagementNode();
 
             using (manager)
-            using (UserManagementBinding? binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
+            using (var binding = UserManagementBinding.Bind(manager, m_userManagement.Object, null))
             {
                 await state.RemoveUser!.OnCall!(
                     new NodeCallbackContext(BuildAuditContext("admin", ObjectIds.WellKnownRole_SecurityAdmin)),

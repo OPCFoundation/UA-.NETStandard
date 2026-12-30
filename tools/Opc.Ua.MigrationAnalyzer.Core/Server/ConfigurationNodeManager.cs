@@ -22,7 +22,8 @@ namespace Opc.Ua.Server
     /// <see cref="ServerNodeManager.ServerConfiguration"/> and
     /// <see cref="ServerNodeManager.NamespaceMetadata"/>.
     /// </remarks>
-    [Obsolete(MigrationShim.Removed + "Derive from ServerNodeManager and pass PushConfigurationDependencies " +
+    [Obsolete(MigrationShim.Removed +
+        "Derive from ServerNodeManager and pass PushConfigurationDependencies " +
         "(Coordinator, PendingKeyStore, KeyGenerator, TrustListEffectHandler, Options)." +
         MigrationShim.ServerNodeManagerGuide)]
     public class ConfigurationNodeManager : DiagnosticsNodeManager

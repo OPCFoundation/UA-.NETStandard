@@ -43,7 +43,8 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 type = default;
             }
-            else if (type.BuiltInType == BuiltInType.Null && !identity.IsNull &&
+            else if (type.BuiltInType == BuiltInType.Null &&
+                !identity.IsNull &&
                 context.Factory.TryGetEncodeableType(identity, out _))
             {
                 type = TypeInfo.Create(BuiltInType.ExtensionObject, type.ValueRank);
@@ -82,13 +83,13 @@ namespace Opc.Ua.WotCon.Bindings
                 ? WotBindingValueMapper.Translate(value, context, context) : value;
             using var encoder = new JsonEncoder(context, JsonEncoderOptions.RawData);
             encoder.WriteVariantValue("Value", checkedValue);
-            using JsonDocument native = JsonDocument.Parse(encoder.CloseAndReturnText());
+            using var native = JsonDocument.Parse(encoder.CloseAndReturnText());
             using var buffer = new MemoryStream();
             using (var adapted = new Utf8JsonWriter(buffer))
             {
                 AdaptValue(adapted, native.RootElement.GetProperty("Value"), contract, context, toNative: false);
             }
-            using JsonDocument encoded = JsonDocument.Parse(buffer.ToArray());
+            using var encoded = JsonDocument.Parse(buffer.ToArray());
             _ = ReadTypedValue(encoded.RootElement, contract, context);
             encoded.RootElement.WriteTo(writer);
         }
@@ -96,7 +97,8 @@ namespace Opc.Ua.WotCon.Bindings
         private static void ValidateStructureIdentity(
             ExtensionObject value, ValueContract contract, IServiceMessageContext context)
         {
-            if (!value.IsNull && value.TryGetValue(out IEncodeable? body, context) &&
+            if (!value.IsNull &&
+                value.TryGetValue(out IEncodeable? body, context) &&
                 Portable(body.TypeId, context) != Portable(contract.DataTypeId, context))
             {
                 throw InvalidPayload("The structured input does not have the declared DataType.");
@@ -448,7 +450,8 @@ namespace Opc.Ua.WotCon.Bindings
                 "string" => value.ValueKind == JsonValueKind.String,
                 "number" => value.ValueKind == JsonValueKind.Number,
                 "integer" => value.ValueKind == JsonValueKind.Number &&
-                    value.TryGetDecimal(out decimal integer) && decimal.Truncate(integer) == integer,
+                    value.TryGetDecimal(out decimal integer) &&
+                    decimal.Truncate(integer) == integer,
                 "array" => value.ValueKind == JsonValueKind.Array,
                 "object" => value.ValueKind == JsonValueKind.Object,
                 _ => false
@@ -457,13 +460,14 @@ namespace Opc.Ua.WotCon.Bindings
 
         private static string? ReadSchemaString(JsonElement schema, string name)
         {
-            return schema.ValueKind == JsonValueKind.Object && schema.TryGetProperty(name, out JsonElement value) &&
+            return schema.ValueKind == JsonValueKind.Object &&
+                schema.TryGetProperty(name, out JsonElement value) &&
                 value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         }
 
         private static bool IsInteger(BuiltInType type)
         {
-            return type is >= BuiltInType.SByte and <= BuiltInType.UInt64 or BuiltInType.Enumeration;
+            return type is (>= BuiltInType.SByte and <= BuiltInType.UInt64) or BuiltInType.Enumeration;
         }
 
         private static bool IsAbstractNumeric(BuiltInType type)
@@ -523,8 +527,9 @@ namespace Opc.Ua.WotCon.Bindings
 
         private static bool IsArray(int rank, JsonElement value)
         {
-            return rank >= 0 || (rank is ValueRanks.Any or ValueRanks.ScalarOrOneDimension &&
-                value.ValueKind == JsonValueKind.Array);
+            return rank >= 0 ||
+                (rank is ValueRanks.Any or ValueRanks.ScalarOrOneDimension &&
+                    value.ValueKind == JsonValueKind.Array);
         }
 
         private static ExpandedNodeId Portable(ExpandedNodeId identity, IServiceMessageContext context)

@@ -42,12 +42,14 @@ namespace Opc.Ua.Mcp
         /// </summary>
         internal static JsonElement Normalize(JsonElement input)
         {
-            var root = JsonNode.Parse(input.GetRawText()) as JsonObject
+            JsonObject root = JsonNode.Parse(input.GetRawText()) as JsonObject
                 ?? throw new InvalidOperationException("Missing ISA-95 tool schema.");
-            var properties = root["properties"] as JsonObject
+            JsonObject properties = root["properties"] as JsonObject
                 ?? throw new InvalidOperationException("Missing ISA-95 tool properties.");
-            if (!properties.ContainsKey("jobOrder") && !properties.ContainsKey("response") &&
-                !properties.ContainsKey("comment") && !properties.ContainsKey("query"))
+            if (!properties.ContainsKey("jobOrder") &&
+                !properties.ContainsKey("response") &&
+                !properties.ContainsKey("comment") &&
+                !properties.ContainsKey("query"))
             {
                 return input;
             }
@@ -94,7 +96,7 @@ namespace Opc.Ua.Mcp
                 };
             }
             RemoveUnusedDefinitions(properties, definitions);
-            using JsonDocument document = JsonDocument.Parse(root.ToJsonString());
+            using var document = JsonDocument.Parse(root.ToJsonString());
             return document.RootElement.Clone();
         }
 

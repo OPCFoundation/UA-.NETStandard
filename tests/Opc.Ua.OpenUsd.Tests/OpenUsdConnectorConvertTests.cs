@@ -626,7 +626,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes("#usda 1.0\n");
             byte[] digest;
-            using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+            using (var sha = System.Security.Cryptography.SHA256.Create())
             {
 #pragma warning disable CA1850
                 digest = sha.ComputeHash(bytes);

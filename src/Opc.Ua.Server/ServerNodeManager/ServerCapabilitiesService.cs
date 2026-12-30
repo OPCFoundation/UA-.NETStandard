@@ -423,6 +423,7 @@ namespace Opc.Ua.Server
 
         private readonly ConditionalWeakTable<ConformanceUnitsManager.ConformanceReadImage, ConformanceRefresh>
             m_conformanceRefreshes = new();
+
         private ConformanceUnitsManager.ConformanceReadImage? m_initialConformanceRefresh;
 
         /// <summary>

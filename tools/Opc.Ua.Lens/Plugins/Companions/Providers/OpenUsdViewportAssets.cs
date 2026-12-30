@@ -105,7 +105,8 @@ namespace UaLens.Plugins.Companions.Providers
 
         private static void RequireLocalParents(string root)
         {
-            if (!Path.IsPathFullyQualified(root) || root.StartsWith(@"\\", StringComparison.Ordinal) ||
+            if (!Path.IsPathFullyQualified(root) ||
+                root.StartsWith(@"\\", StringComparison.Ordinal) ||
                 root.StartsWith("//", StringComparison.Ordinal))
             {
                 throw new ArgumentException("The preview cache must use an absolute local directory.", nameof(root));

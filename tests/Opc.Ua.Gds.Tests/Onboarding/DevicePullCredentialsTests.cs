@@ -33,8 +33,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var identity = new Mock<IPullDcaIdentityProvider>(MockBehavior.Strict);
             var signing = new Mock<IPullDcaCredentialProvider>(MockBehavior.Strict);
             var security = new Mock<IProvisionableDeviceSecurity>(MockBehavior.Strict);
-            ByteString selected = ByteString.From(new byte[] { 1, 2 });
-            ByteString request = ByteString.From(new byte[] { 3, 4 });
+            var selected = ByteString.From(new byte[] { 1, 2 });
+            var request = ByteString.From(new byte[] { 3, 4 });
             var applicationId = new NodeId("device", 1);
             var profile = new PullDcaCertificateProfile(new NodeId("group", 1),
                 Opc.Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType);

@@ -489,7 +489,10 @@ namespace Opc.Ua.Server.Alarms
                 Alarm.Message!.Value = transition.Message;
             }
 
-            bool initial = !m_evaluated && !stateChanged && !active && !m_options.ReportInitialState &&
+            bool initial = !m_evaluated &&
+                !stateChanged &&
+                !active &&
+                !m_options.ReportInitialState &&
                 StatusCode.IsGood(transition.Quality);
             bool report = !initial && Alarm.EnabledState!.Id!.Value;
             if (report)

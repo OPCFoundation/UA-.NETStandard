@@ -476,7 +476,8 @@ namespace Opc.Ua.Server.Tests
                     foreach (MonitoredItemNotification item in notification.MonitoredItems)
                     {
                         if (item.ClientHandle == clientHandle &&
-                            item.Value.WrappedValue.TryGetValue(out uint value) && !values.Contains(value))
+                            item.Value.WrappedValue.TryGetValue(out uint value) &&
+                            !values.Contains(value))
                         {
                             values.Add(value);
                         }

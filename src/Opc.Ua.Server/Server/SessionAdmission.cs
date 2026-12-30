@@ -186,18 +186,20 @@ namespace Opc.Ua.Server
             try
             {
                 IServerResourceIsolationProvider? isolation = m_server.ResourceIsolationProvider;
-                if (isolation != null && !isolation.TryAcquire(
-                    ResourceIsolationStage.SessionEstablishment,
-                    isolation.Classify(channelContext, authenticationToken, sessionEstablishment: true),
-                    1,
-                    out isolationLease,
-                    out ResourceIsolationFailure failure))
+                if (isolation != null &&
+                    !isolation.TryAcquire(
+                        ResourceIsolationStage.SessionEstablishment,
+                        isolation.Classify(channelContext, authenticationToken, sessionEstablishment: true),
+                        1,
+                        out isolationLease,
+                        out ResourceIsolationFailure failure))
                 {
                     throw CreateServerTooBusyException(failure.RetryAfter);
                 }
                 IServerRateLimiterProvider? provider = m_rateLimiterProvider;
-                if (provider != null && !provider.TryAcquireSessionEstablishment(
-                    out rateLimitLease, out TimeSpan? retryAfter))
+                if (provider != null &&
+                    !provider.TryAcquireSessionEstablishment(
+                        out rateLimitLease, out TimeSpan? retryAfter))
                 {
                     throw CreateServerTooBusyException(retryAfter);
                 }
@@ -249,12 +251,13 @@ namespace Opc.Ua.Server
             {
                 IServerResourceIsolationProvider? isolation = m_server.ResourceIsolationProvider;
 #pragma warning disable CA2000 // disposed in the catch below or owned by the returned lease
-                if (isolation != null && !isolation.TryAcquire(
-                    ResourceIsolationStage.SessionEstablishment,
-                    isolation.Classify(channelContext, authenticationToken, sessionEstablishment: true),
-                    1,
-                    out isolationLease,
-                    out ResourceIsolationFailure failure))
+                if (isolation != null &&
+                    !isolation.TryAcquire(
+                        ResourceIsolationStage.SessionEstablishment,
+                        isolation.Classify(channelContext, authenticationToken, sessionEstablishment: true),
+                        1,
+                        out isolationLease,
+                        out ResourceIsolationFailure failure))
 #pragma warning restore CA2000
                 {
                     throw CreateServerTooBusyException(failure.RetryAfter);

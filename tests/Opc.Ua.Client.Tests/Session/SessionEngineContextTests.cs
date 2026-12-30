@@ -217,7 +217,7 @@ namespace Opc.Ua.Client.Tests
             Assert.That(initial.DeferNotificationBodies, Is.True);
 
             // a managed channel keeps its identity and swaps the transport behind it.
-            ServiceMessageContext replaced = ServiceMessageContext.Create(scope.Telemetry);
+            var replaced = ServiceMessageContext.Create(scope.Telemetry);
             scope.Channel.SetupGet(c => c.MessageContext).Returns(replaced);
             Assert.That(replaced.DeferNotificationBodies, Is.False);
 

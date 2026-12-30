@@ -171,7 +171,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
                 BrowseName = new QualifiedName("Replaced", 1)
             };
             await manager.AddressSpace.AddNodeAsync(original).ConfigureAwait(false);
-            MonitoredReadInputs originalInputs = MonitoredReadInputs.Capture(null, original);
+            var originalInputs = MonitoredReadInputs.Capture(null, original);
             long version = NodeState.RolePermissionsVersion;
 
             var unrelated = new BaseDataVariableState(null)
@@ -193,7 +193,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
             Assert.That(originalInputs.IsCurrent(null, original), Is.False,
                 "registering another instance retires the displaced instance's verdicts");
 
-            MonitoredReadInputs restrictedInputs = MonitoredReadInputs.Capture(null, restricted);
+            var restrictedInputs = MonitoredReadInputs.Capture(null, restricted);
             version = NodeState.RolePermissionsVersion;
             BaseInstanceState replacement = CreateRestrictedNode(manager, nodeId);
             Assert.That(manager.ReplacePredefinedNode(nodeId, replacement), Is.True);

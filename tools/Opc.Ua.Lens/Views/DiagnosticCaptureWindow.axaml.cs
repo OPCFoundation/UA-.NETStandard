@@ -270,7 +270,7 @@ namespace UaLens.Views
             {
                 DiagnosticCaptureSnapshot snapshot = m_captures.Snapshot();
                 DiagnosticCaptureSource[] sources = m_captures.Sources.ToArray() ?? [];
-                var combo = this.RequiredControl<ComboBox>("SourceCombo");
+                ComboBox combo = this.RequiredControl<ComboBox>("SourceCombo");
                 if (!sources.SequenceEqual(m_sources))
                 {
                     string? selected = (combo.SelectedItem as DiagnosticCaptureSource)?.Id;

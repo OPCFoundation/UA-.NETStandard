@@ -47,7 +47,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     inputArgumentsJson: arguments).ConfigureAwait(false);
 
             Assert.That(fixture.Mutations, Is.Empty);
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("statusCode").GetString(), Is.EqualTo("BadDecodingError"));
         }
@@ -66,7 +66,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 inputArguments,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(json, Is.Not.EqualTo(string.Empty));
             Assert.That(

@@ -139,7 +139,7 @@ public sealed class HistorianViewWorkflowTests
             {
                 AvaPlot control = DesktopInteraction.Control<AvaPlot>(view, "HistoryPlot");
                 DesktopInteraction.Owner.UpdateLayout();
-                using SKSurface surface = SKSurface.Create(new SKImageInfo(800, 400));
+                using var surface = SKSurface.Create(new SKImageInfo(800, 400));
                 control.Plot.Render(surface.Canvas, 800, 400);
                 Pixel pixel = control.Plot.GetPixel(new Coordinates(s_time.AddSeconds(clickSeconds).ToOADate(), 5));
                 Point position = control.TranslatePoint(new Point(pixel.X, pixel.Y), DesktopInteraction.Owner)

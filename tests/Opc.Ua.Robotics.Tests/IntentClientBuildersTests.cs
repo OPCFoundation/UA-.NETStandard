@@ -116,7 +116,7 @@ namespace Opc.Ua.Robotics.Client.Tests
         {
             var tool = new NodeId(1);
             var other = new NodeId(2);
-            Variant outputValue = Variant.From(true);
+            var outputValue = Variant.From(true);
 
             Assert.That(RobotIntentBuilder.Grasp(tool, 2.5).Build().Force, Is.EqualTo(2.5));
             Assert.That(RobotIntentBuilder.Grasp(tool, 2.5).Build().Tool, Is.EqualTo(tool));

@@ -13,9 +13,9 @@ using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
 using PackObjects = Opc.Ua.PackML.Objects;
 using PackTypes = Opc.Ua.PackML.ObjectTypeIds;
-using UaTypes = Opc.Ua.ObjectTypeIds;
 using UaNames = Opc.Ua.BrowseNames;
 using UaRefs = Opc.Ua.ReferenceTypeIds;
+using UaTypes = Opc.Ua.ObjectTypeIds;
 
 namespace UaLens.Tests.Companions
 {
@@ -176,7 +176,7 @@ namespace UaLens.Tests.Companions
         public async Task DescriptorCountIsBoundedBeforePreparationAsync(int count, bool accepted)
         {
             var test = new PackContext();
-            ArrayOf<PackMLDescriptorDataType> descriptors = Enumerable.Range(0, count)
+            var descriptors = Enumerable.Range(0, count)
                 .Select(id => new PackMLDescriptorDataType
                 {
                     ID = id,
@@ -364,8 +364,10 @@ namespace UaLens.Tests.Companions
             public NodeId ExecuteStateId { get; }
             public NodeId StartMethod { get; }
 
-            public NodeId State(uint numeric) =>
-                new(numeric, (ushort)Services.NamespaceUris.GetIndex(Opc.Ua.PackML.Namespaces.PackML));
+            public NodeId State(uint numeric)
+            {
+                return new(numeric, (ushort)Services.NamespaceUris.GetIndex(Opc.Ua.PackML.Namespaces.PackML));
+            }
 
             public ValueTask<CompanionTaskInput> PrepareStartAsync()
             {
@@ -388,7 +390,10 @@ namespace UaLens.Tests.Companions
         private sealed class PackClock : TimeProvider
         {
             public DateTimeOffset Now { get; set; } = new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
-            public override DateTimeOffset GetUtcNow() => Now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return Now;
+            }
         }
     }
 }

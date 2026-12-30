@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Xml.Linq;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Di.Server.Builders;
 using Opc.Ua.PADIM.Server;
 
 namespace Opc.Ua.PADIM.Tests
@@ -228,7 +229,7 @@ namespace Opc.Ua.PADIM.Tests
             {
                 text = expanded;
             }
-            NodeId id = NodeId.Parse(text);
+            var id = NodeId.Parse(text);
             return id.WithNamespaceIndex(PublishedNamespace(device, id.NamespaceIndex));
         }
 
@@ -263,7 +264,7 @@ namespace Opc.Ua.PADIM.Tests
             {
                 text = expanded;
             }
-            NodeId id = NodeId.Parse(text);
+            var id = NodeId.Parse(text);
             if (id.NamespaceIndex == 0)
             {
                 return id;
@@ -315,7 +316,7 @@ namespace Opc.Ua.PADIM.Tests
         /// </summary>
         private static QualifiedName PublishedName(PadimDevice device, XElement node)
         {
-            QualifiedName name = QualifiedName.Parse(node.Attribute("BrowseName")!.Value);
+            var name = QualifiedName.Parse(node.Attribute("BrowseName")!.Value);
             return name.WithNamespaceIndex(PublishedNamespace(device, name.NamespaceIndex));
         }
 
@@ -342,7 +343,7 @@ namespace Opc.Ua.PADIM.Tests
         {
             return node.Element(s_xml + "References")!.Elements(s_xml + "Reference")
                 .Where(reference => reference.Attribute("ReferenceType")!.Value == type &&
-                    (reference.Attribute("IsForward")?.Value == "false") == inverse);
+                    reference.Attribute("IsForward")?.Value == "false" == inverse);
         }
 
         /// <summary>The published NodeSet namespace.</summary>

@@ -225,7 +225,6 @@ namespace Quickstarts.ReferenceServer
             return factories.ToArrayOf();
         }
 
-
         private void ConfigureAliasNameStore(IServerInternal server)
         {
             if (server is not Opc.Ua.Server.AliasNames.IAliasNameStoreRegistryProvider provider)
@@ -1035,5 +1034,4 @@ namespace Quickstarts.ReferenceServer
             Exception exception,
             string? path);
     }
-
 }

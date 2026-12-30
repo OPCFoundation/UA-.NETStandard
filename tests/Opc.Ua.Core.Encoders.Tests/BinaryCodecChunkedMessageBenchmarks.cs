@@ -18,22 +18,31 @@ namespace Opc.Ua.Core.Encoders.Tests
     {
         /// <summary>100 scalar Int32 values.</summary>
         Scalar100,
+
         /// <summary>One Int32 array of 1 000 elements.</summary>
         Int32Array1k,
+
         /// <summary>One Int32 array of 100 000 elements.</summary>
         Int32Array100k,
+
         /// <summary>One Double array of 100 000 elements.</summary>
         DoubleArray100k,
+
         /// <summary>100 Double arrays of 1 000 elements.</summary>
         DoubleArray100x1k,
+
         /// <summary>100 ByteStrings of 1 KB.</summary>
         ByteString1k,
+
         /// <summary>16 ByteStrings of 64 KB.</summary>
         ByteString64k,
+
         /// <summary>100 Strings of 100 characters.</summary>
         String100,
+
         /// <summary>10 Strings of 10 000 characters.</summary>
         String10k,
+
         /// <summary>100 ExtensionObjects.</summary>
         ExtensionObject100
     }

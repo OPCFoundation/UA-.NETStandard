@@ -82,7 +82,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
             await m_gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                if (offset == 0 && !CorruptNextWrite &&
+                if (offset == 0 &&
+                    !CorruptNextWrite &&
                     await m_inner.GetLengthAsync(resourceKey, ct).ConfigureAwait(false) == data.Length)
                 {
                     ByteString current = await ReadAsync(resourceKey, 0, data.Length, ct).ConfigureAwait(false);

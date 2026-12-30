@@ -63,7 +63,7 @@ namespace Opc.Ua.Machinery.Server.Results
                 throw new ArgumentOutOfRangeException(nameof(eventTypeIds),
                     "One through sixteen declared result-event bases are required.");
             }
-            NodeId resultReadyTypeId = NodeId.Create(
+            var resultReadyTypeId = NodeId.Create(
                 Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                 Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                 m_context.NamespaceUris);
@@ -394,7 +394,7 @@ namespace Opc.Ua.Machinery.Server.Results
             ushort instanceNamespaceIndex,
             CancellationToken cancellationToken)
         {
-            NodeId resultReadyTypeId = NodeId.Create(
+            var resultReadyTypeId = NodeId.Create(
                 Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                 Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
                 m_context.NamespaceUris);

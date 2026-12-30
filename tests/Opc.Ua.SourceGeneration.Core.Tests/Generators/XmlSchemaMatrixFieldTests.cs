@@ -81,7 +81,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         {
             XmlSchemaSet schemas = CreateSchemaSet();
             var grids = (XmlSchemaComplexType)schemas.GlobalTypes[new XmlQualifiedName("Grids", XmlUri)]!;
-            Dictionary<string, XmlSchemaElement> fields = ((XmlSchemaSequence)grids!.ContentTypeParticle)
+            var fields = ((XmlSchemaSequence)grids!.ContentTypeParticle)
                 .Items.OfType<XmlSchemaElement>()
                 .ToDictionary(e => e.QualifiedName.Name);
             foreach (string name in s_matrixFields)
@@ -153,7 +153,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Set(grids!, "Before", 7);
             if (populated)
             {
-                Array cells = Array.CreateInstance(cellType!, 1, 2);
+                var cells = Array.CreateInstance(cellType!, 1, 2);
                 cells.SetValue(Cell(cellType, 1), 0, 0);
                 cells.SetValue(Cell(cellType, 2), 0, 1);
                 Set(grids, "Cells", typeof(MatrixOf)
@@ -169,7 +169,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 Set(opt!, "B", 5);
             }
 
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.Append(ModelUri);
             context.Factory.Builder.AddEncodeableTypes(m_assembly).Commit();
             foreach ((string name, IEncodeable value) in new[] { ("Grids", grids), ("Opt", opt) }!)

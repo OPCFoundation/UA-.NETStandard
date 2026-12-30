@@ -125,6 +125,9 @@ namespace Opc.Ua
         /// <summary>
         /// Copies and validates a reference before the durable decision.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="reference"/> is <see langword="null"/>.
+        /// </exception>
         private static NodeStateReference CopyReference(IReference reference)
         {
             if (reference is null)

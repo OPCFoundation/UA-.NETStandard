@@ -5,6 +5,7 @@
 // making CA2000 noisy without a real leak risk. Disabled file-level for the suite.
 #pragma warning disable CA2000
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -163,7 +164,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             using CertificateCollection after = await store.EnumerateAsync()
                 .ConfigureAwait(false);
             Assert.That(after, Has.Count.EqualTo(expectedCount));
-            var expected = maxCertificates == 0 ? rejected.Concat(more) : rejected;
+            IEnumerable<Certificate> expected = maxCertificates == 0 ? rejected.Concat(more) : rejected;
             Assert.That(after.Select(certificate => certificate.Thumbprint),
                 Is.EquivalentTo(expected.Select(certificate => certificate.Thumbprint)));
         }

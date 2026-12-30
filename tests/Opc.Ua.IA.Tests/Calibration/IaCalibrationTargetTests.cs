@@ -37,7 +37,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             {
                 snapshot = snapshot with { LastValidationDate = DateSample() };
             }
-            var provider = Provider(configuration, snapshot);
+            Mock<IIaCalibrationTargetProvider> provider = Provider(configuration, snapshot);
             CalibrationTargetState node = fixture.Context.CreateInstanceOfCalibrationTargetType(
                 browseName: fixture.Name("Target"));
             NodeId categoryId = node.CalibrationTargetCategory!.NodeId;
@@ -49,7 +49,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             Assert.That(node.LastValidationDate != null, Is.EqualTo(reusable));
             Assert.That(node.OperationalConditions, Is.Null);
             Assert.That(node.Identification, Is.Not.Null);
-            var identityProperties = fixture.Children(node.Identification)
+            IEnumerable<string?> identityProperties = fixture.Children(node.Identification)
                 .Select(child => child.BrowseName.Name);
             Assert.That(identityProperties, Does.Contain("Manufacturer"));
             Assert.That(identityProperties, Does.Contain("Model"));
@@ -159,7 +159,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             IaCalibrationTargetConfiguration configuration =
                 Configuration(IaCalibrationTargetCategory.Reusable, feature)
                 with
-            { OptionalFields = IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri };
+                { OptionalFields = IaCalibrationTargetFields.Quality | IaCalibrationTargetFields.CertificateUri };
             var sourceRange = new Range { Low = 10, High = 40 };
             var reading = new DataValue(Variant.FromStructure(sourceRange),
                 StatusCodes.UncertainLastUsableValue, IaTestContext.Timestamp);
@@ -314,13 +314,13 @@ namespace Opc.Ua.IA.Tests.Calibration
             IaCalibrationTargetConfiguration configuration =
                 Configuration(IaCalibrationTargetCategory.Reusable, feature)
                 with
-            { OptionalFields = IaCalibrationTargetFields.Quality };
+                { OptionalFields = IaCalibrationTargetFields.Quality };
             IaCalibrationTargetSnapshot snapshot = Snapshot(feature, 10) with
             {
                 LastValidationDate = DateSample(),
                 Quality = new IaCalibrationSample<byte>(50, StatusCodes.Good, IaTestContext.Timestamp)
             };
-            var provider = Provider(configuration, snapshot);
+            Mock<IIaCalibrationTargetProvider> provider = Provider(configuration, snapshot);
             provider.Setup(source => source.GetSnapshotAsync(It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<IaCalibrationTargetSnapshot>(snapshot));
             CalibrationTargetState node = fixture.Context.CreateInstanceOfCalibrationTargetType(
@@ -369,7 +369,7 @@ namespace Opc.Ua.IA.Tests.Calibration
             IaCalibrationTargetConfiguration configuration =
                 Configuration(IaCalibrationTargetCategory.Dynamic, feature);
             IaCalibrationTargetSnapshot snapshot = Snapshot(feature, 12);
-            var provider = Provider(configuration, snapshot);
+            Mock<IIaCalibrationTargetProvider> provider = Provider(configuration, snapshot);
             provider.Setup(source => source.GetSnapshotAsync(It.IsAny<CancellationToken>()))
                 .Returns(() => new ValueTask<IaCalibrationTargetSnapshot>(snapshot));
             CalibrationTargetState node = fixture.Context.CreateInstanceOfCalibrationTargetType(
@@ -600,7 +600,7 @@ namespace Opc.Ua.IA.Tests.Calibration
                 await release.Task.ConfigureAwait(false);
                 completed = true;
             };
-            Task operation = Task.Run(async () =>
+            var operation = Task.Run(async () =>
             {
                 Task notification = binding.RefreshAsync(cancellation.Token).AsTask();
                 returned.TrySetResult(true);
@@ -823,7 +823,7 @@ namespace Opc.Ua.IA.Tests.Calibration
         {
             var fixture = new IaTestContext();
             IaCalibrationFeature feature = Feature(fixture);
-            var builder = new IaCalibrationTargetBuilder(IaCalibrationTargetCategory.Dynamic,
+            IaCalibrationTargetBuilder builder = new IaCalibrationTargetBuilder(IaCalibrationTargetCategory.Dynamic,
                 new IaCalibrationIdentification()).WithFeature(feature);
             Action<ISystemContext, BaseObjectState> configure = (context, folder) =>
             {

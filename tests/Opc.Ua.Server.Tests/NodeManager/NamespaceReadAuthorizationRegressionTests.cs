@@ -79,8 +79,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     break;
                 case "combined":
                     harness.Metadata.DefaultAccessRestrictions.Value = (ushort)(
-                        AccessRestrictionType.EncryptionRequired | AccessRestrictionType.SigningRequired |
-                        AccessRestrictionType.SessionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse);
+                        AccessRestrictionType.EncryptionRequired |
+                        AccessRestrictionType.SigningRequired |
+                        AccessRestrictionType.SessionRequired |
+                        AccessRestrictionType.ApplyRestrictionsToBrowse);
                     mode = MessageSecurityMode.SignAndEncrypt;
                     break;
             }
@@ -238,7 +240,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var endpoint = new EndpointDescription { SecurityMode = mode };
                 Session.SetupGet(value => value.EndpointDescription).Returns(endpoint);
                 var channel = new SecureChannelContext("namespace-read", endpoint, RequestEncoding.Binary);
-                using var context = sessionless
+                using OperationContext context = sessionless
                     ? new OperationContext(
                         new RequestHeader(), channel, RequestType.Read, RequestLifetime.None,
                         Session.Object.EffectiveIdentity)

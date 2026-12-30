@@ -130,8 +130,10 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(hash, Is.EqualTo(value.GetHashCode()));
         }
 
-        // Text without a time zone designator denotes UTC, so the result must not
-        // depend on the machine's local offset.
+        /// <summary>
+        /// Text without a time zone designator denotes UTC, so the result must not
+        /// depend on the machine's local offset.
+        /// </summary>
         [TestCase("2023-01-01", 2023, 1, 1, 0, 0, 0)]
         [TestCase("2023-01-01T12:30:45Z", 2023, 1, 1, 12, 30, 45)]
         public void ParseStringShouldReturnCorrectDateTimeUtc(
@@ -621,7 +623,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
         {
             // the constructor converts local times to UTC, Equals must too. A local zone
             // other than UTC is forced, otherwise raw and converted ticks are equal.
-            using LocalTimeZoneScope scope = LocalTimeZoneScope.Create();
+            using var scope = LocalTimeZoneScope.Create();
             var local = new DateTime(2023, 1, 1, 12, 0, 0, DateTimeKind.Local);
             DateTimeUtc dateTimeUtc = local;
 

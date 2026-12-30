@@ -5,8 +5,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Opc.Ua.Server;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.Di.Server.Hosting
 {

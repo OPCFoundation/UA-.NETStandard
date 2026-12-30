@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -23,6 +24,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Configuration;
 using Opc.Ua.Recycling.OperatorConsole;
 using Opc.Ua.Recycling.Samples.Tests;
@@ -52,28 +54,37 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
         [TestCase(RecyclingProcess.Pelletizing)]
         [TestCase(RecyclingProcess.Bagging)]
         public Task AuthenticatedWebHostReadsAndPausesTheRealEncryptedCoordinatorAsync(
-            RecyclingProcess? nativeProcess) => VerifyCoordinatorAsync(nativeProcess, outage: false);
+            RecyclingProcess? nativeProcess)
+        {
+            return VerifyCoordinatorAsync(nativeProcess, outage: false);
+        }
 
         /// <summary>
         /// Channel/keep-alive failure invalidates a retained image even when the session ID still exists.
         /// </summary>
         [Test]
-        public Task TransportOutageInvalidatesTheFeedBeforeTheSessionIdIsRemovedAsync() =>
-            VerifyCoordinatorAsync(null, outage: true);
+        public Task TransportOutageInvalidatesTheFeedBeforeTheSessionIdIsRemovedAsync()
+        {
+            return VerifyCoordinatorAsync(null, outage: true);
+        }
 
         /// <summary>
         /// A delayed subscription cannot label a new run's genealogy as belonging to a retained old run.
         /// </summary>
         [Test]
-        public Task HistoryRejectsResetWithDelayedSubscriptionCacheAsync() =>
-            VerifyCoordinatorAsync(null, outage: false, historyReset: true);
+        public Task HistoryRejectsResetWithDelayedSubscriptionCacheAsync()
+        {
+            return VerifyCoordinatorAsync(null, outage: false, historyReset: true);
+        }
 
         /// <summary>
         /// A healthy secure channel cannot conceal rejected Publish responses and leave controls enabled.
         /// </summary>
         [Test]
-        public Task OversizedPublishInvalidatesRetainedDataOnAHealthyChannelAsync() =>
-            VerifyCoordinatorAsync(null, outage: false, publishFailure: true);
+        public Task OversizedPublishInvalidatesRetainedDataOnAHealthyChannelAsync()
+        {
+            return VerifyCoordinatorAsync(null, outage: false, publishFailure: true);
+        }
 
         /// <summary>
         /// Composes the actual workstation, trusted server and optional native projection.
@@ -182,7 +193,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                     return retained.Object;
                 }));
             });
-            await using var appLifetime = app.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable appLifetime = app.ConfigureAwait(false);
             await TrustWorkstationAsync(app, environment, timeout.Token).ConfigureAwait(false);
             await app.StartAsync(timeout.Token).ConfigureAwait(false);
             using HttpClient http = app.GetTestClient();
@@ -200,10 +211,10 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
             http.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
             string sessionJson = await http.GetStringAsync(
                 new Uri("/api/session", UriKind.Relative), timeout.Token).ConfigureAwait(false);
-            using JsonDocument browserSession = JsonDocument.Parse(sessionJson);
+            using var browserSession = JsonDocument.Parse(sessionJson);
             string csrf = browserSession.RootElement.GetProperty("csrfToken").GetString()!;
             IOperatorPlantFeed feed = app.Services.GetRequiredService<IOperatorPlantFeed>();
-            var updates = feed.Subscribe()!;
+            Channel<ConsoleState> updates = feed.Subscribe()!;
             try
             {
                 while (!(await updates.Reader.ReadAsync(timeout.Token).ConfigureAwait(false)).Available)
@@ -225,7 +236,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
             Assert.That(feed.State.Quality, Is.EqualTo("Good"));
             if (publishFailure)
             {
-                var delivery = feed.Subscribe()!;
+                Channel<ConsoleState> delivery = feed.Subscribe()!;
                 try
                 {
                     for (int tick = 0; tick < 40; tick++)
@@ -291,7 +302,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
             command.Headers.Add("X-CSRF-Token", csrf);
             using HttpResponseMessage response = await http.SendAsync(command, timeout.Token).ConfigureAwait(false);
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            using JsonDocument outcome = JsonDocument.Parse(
+            using var outcome = JsonDocument.Parse(
                 await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
             Assert.That(outcome.RootElement.GetProperty("state").GetString(), Is.EqualTo("Accepted"));
             Assert.That(environment.Coordinator.Current.Lifecycle, Is.EqualTo(RunLifecycle.Paused));
@@ -379,7 +390,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                 using HttpResponseMessage inspected = await http.GetAsync(
                     new Uri("/api/processes/" + process, UriKind.Relative), cancellationToken).ConfigureAwait(false);
                 Assert.That(inspected.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                JsonDocument native = JsonDocument.Parse(
+                var native = JsonDocument.Parse(
                     await inspected.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
                 if (native.RootElement.GetProperty("nativeAvailable").GetBoolean())
                 {
@@ -400,7 +411,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
             WebApplication app, HttpClient http, RecyclingUaEnvironment environment, string csrf,
             CancellationToken cancellationToken)
         {
-            var feed = app.Services.GetRequiredService<ConsoleFeed>();
+            ConsoleFeed feed = app.Services.GetRequiredService<ConsoleFeed>();
             ManagedSession session = feed.Client!.Session;
             NodeId sessionId = session.SessionId;
             long tick = feed.Snapshot!.Tick;
@@ -423,7 +434,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
             }
             session.ChannelStateChanged += ChannelFailed;
             session.KeepAlive += KeepAliveFailed;
-            session.TryGetSubscriptionManager(out var subscriptions);
+            session.TryGetSubscriptionManager(out ISubscriptionManager? subscriptions);
             int publishFailures = subscriptions?.BadPublishRequestCount ?? 0;
             using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             async Task ObservePublishFailureAsync()
@@ -445,7 +456,7 @@ namespace Opc.Ua.Recycling.Operator.Tests.Backend
                 }
             }
             Task publishMonitor = ObservePublishFailureAsync();
-            var updates = feed.Subscribe()!;
+            Channel<ConsoleState> updates = feed.Subscribe()!;
             try
             {
                 await environment.ServerHost.StopAsync(cancellationToken).ConfigureAwait(false);

@@ -5,61 +5,62 @@ using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using UaLens.Connection;
 
-namespace UaLens.Views;
-
-/// <summary>
-/// Three-radio dialog returning the chosen <see cref="EncodingFormat"/>
-/// (or null on cancel).  Used by every encode / decode flow so the user
-/// can pick whether the file uses Binary, XML or JSON.
-/// </summary>
-internal sealed partial class EncodingPickerDialog : Window
+namespace UaLens.Views
 {
-    public EncodingFormat? Result { get; private set; }
-
-    public EncodingPickerDialog(EncodingFormat? initial = null)
+    /// <summary>
+    /// Three-radio dialog returning the chosen <see cref="EncodingFormat"/>
+    /// (or null on cancel).  Used by every encode / decode flow so the user
+    /// can pick whether the file uses Binary, XML or JSON.
+    /// </summary>
+    internal sealed partial class EncodingPickerDialog : Window
     {
-        InitializeComponent();
-        var binary = this.RequiredControl<RadioButton>("BinaryRadio");
-        var xml = this.RequiredControl<RadioButton>("XmlRadio");
-        var json = this.RequiredControl<RadioButton>("JsonRadio");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
+        public EncodingFormat? Result { get; private set; }
 
-        EncodingFormat fmt = initial ?? EncodingFormat.Json;
-        switch (fmt)
+        public EncodingPickerDialog(EncodingFormat? initial = null)
         {
-            case EncodingFormat.Binary:
-                binary.IsChecked = true;
-                break;
-            case EncodingFormat.Xml:
-                xml.IsChecked = true;
-                break;
-            default:
-                json.IsChecked = true;
-                break;
+            InitializeComponent();
+            RadioButton binary = this.RequiredControl<RadioButton>("BinaryRadio");
+            RadioButton xml = this.RequiredControl<RadioButton>("XmlRadio");
+            RadioButton json = this.RequiredControl<RadioButton>("JsonRadio");
+            Button ok = this.RequiredControl<Button>("OkButton");
+            Button cancel = this.RequiredControl<Button>("CancelButton");
+
+            EncodingFormat fmt = initial ?? EncodingFormat.Json;
+            switch (fmt)
+            {
+                case EncodingFormat.Binary:
+                    binary.IsChecked = true;
+                    break;
+                case EncodingFormat.Xml:
+                    xml.IsChecked = true;
+                    break;
+                default:
+                    json.IsChecked = true;
+                    break;
+            }
+
+            ok.Click += (_, _) =>
+            {
+                if (binary.IsChecked == true)
+                {
+                    Result = EncodingFormat.Binary;
+                }
+                else if (xml.IsChecked == true)
+                {
+                    Result = EncodingFormat.Xml;
+                }
+                else
+                {
+                    Result = EncodingFormat.Json;
+                }
+                Close(Result);
+            };
+            cancel.Click += (_, _) => Close(null);
         }
 
-        ok.Click += (_, _) =>
+        private void InitializeComponent()
         {
-            if (binary.IsChecked == true)
-            {
-                Result = EncodingFormat.Binary;
-            }
-            else if (xml.IsChecked == true)
-            {
-                Result = EncodingFormat.Xml;
-            }
-            else
-            {
-                Result = EncodingFormat.Json;
-            }
-            Close(Result);
-        };
-        cancel.Click += (_, _) => Close(null);
-    }
-
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

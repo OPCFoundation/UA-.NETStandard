@@ -18,7 +18,7 @@ namespace Opc.Ua.Mcp
         /// <inheritdoc/>
         protected override JsonTypeInfo<T> ElementType =>
             Isa95InputJsonContext.Default.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>
-                ?? throw new NotSupportedException("This type is not an ISA-95 input contract.");
+            ?? throw new NotSupportedException("This type is not an ISA-95 input contract.");
     }
 
     /// <summary>

@@ -188,7 +188,7 @@ namespace LadsSample.Client
             Console.WriteLine($"Door: {(await door.ReadAsync(ct).ConfigureAwait(false)).State}");
 
             using var watching = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            Task watch = Task.WhenAll(
+            var watch = Task.WhenAll(
                 WatchAsync(chamber, "Temperature", watching.Token),
                 WatchAsync(chamber, "ShakerSpeed", watching.Token),
                 WatchAsync(chamber, "CO2", watching.Token));

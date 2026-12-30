@@ -134,7 +134,8 @@ namespace Opc.Ua.Recycling
                     Number(density.SeparationPurityPct,
                         100 * Fraction(output.NaturalPolymer + output.ColoredPolymer, output.Dry), dryOutputExists);
                     Number(density.HdpeRecoveryPct,
-                        100 * Fraction(output.NaturalPolymer + output.ColoredPolymer,
+                        100 *
+                        Fraction(output.NaturalPolymer + output.ColoredPolymer,
                             processed.NaturalPolymer + processed.ColoredPolymer),
                         processed.NaturalPolymer + processed.ColoredPolymer > 0);
                     break;
@@ -209,18 +210,20 @@ namespace Opc.Ua.Recycling
 
         private double ThermalTemperature(StageSnapshot stage, double heated)
         {
-            return stage.ThermalDemandWatts > 0 && stage.State is not (
-                EquipmentState.ThermalConstraint or EquipmentState.ElectricalConstraint or
-                EquipmentState.Unavailable or EquipmentState.Stopped)
+            return stage.ThermalDemandWatts > 0 &&
+                stage.State is not (
+                    EquipmentState.ThermalConstraint or EquipmentState.ElectricalConstraint or
+                    EquipmentState.Unavailable or EquipmentState.Stopped)
                 ? heated
                 : m_defaults.AmbientTemperatureC;
         }
 
         private static bool IsPowered(StageSnapshot stage)
         {
-            return stage.ElectricalDemandWatts > 0 && stage.State is not (
-                EquipmentState.ElectricalConstraint or EquipmentState.ThermalConstraint or
-                EquipmentState.Unavailable or EquipmentState.Stopped);
+            return stage.ElectricalDemandWatts > 0 &&
+                stage.State is not (
+                    EquipmentState.ElectricalConstraint or EquipmentState.ThermalConstraint or
+                    EquipmentState.Unavailable or EquipmentState.Stopped);
         }
 
         private static double Rate(double amount, CommittedSnapshot snapshot)

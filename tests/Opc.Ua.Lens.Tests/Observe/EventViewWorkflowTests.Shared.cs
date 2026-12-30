@@ -16,8 +16,9 @@ using UaLens.Plugins.EventView;
 using UaLens.Tests.Desktop;
 using UaLens.ViewModels;
 
-namespace UaLens.Tests.Observe;
-
-public sealed partial class EventViewWorkflowTests
+namespace UaLens.Tests.Observe
 {
+    public sealed partial class EventViewWorkflowTests
+    {
+    }
 }

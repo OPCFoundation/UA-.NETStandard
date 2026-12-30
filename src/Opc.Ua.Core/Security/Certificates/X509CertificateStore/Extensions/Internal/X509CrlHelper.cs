@@ -278,5 +278,4 @@ namespace Opc.Ua.X509StoreExtensions.Internal
             Message = "Exception while deleting Crl from X509Store")]
         public static partial void X509CrlHelperLogMessage9(this ILogger logger, global::System.Exception? exception);
     }
-
 }

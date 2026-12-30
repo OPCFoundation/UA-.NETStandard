@@ -279,7 +279,7 @@ namespace Opc.Ua.Scales.Tests
                 .Where(id => id.NamespaceIndex == ns).ToArray();
             Assert.That(roots, Is.EquivalentTo(expected.ToList()));
             Assert.That(roots.Distinct().Count(), Is.EqualTo(roots.Length));
-            NodeId packMLObjects = ExpandedNodeId.ToNodeId(
+            var packMLObjects = ExpandedNodeId.ToNodeId(
                 Opc.Ua.PackML.ObjectIds.PackMLObjects, session.NamespaceUris);
             Assert.That(packMLObjects.IsNull, Is.False);
             ResultSet<ArrayOf<ReferenceDescription>> folderResult =

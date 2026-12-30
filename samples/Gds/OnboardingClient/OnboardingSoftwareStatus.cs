@@ -42,6 +42,9 @@ namespace OnboardingClientSample
         /// <summary>
         /// Selects the reporting mode only when an explicit status is supplied.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static OnboardingSoftwareStatus? FromConfiguration(IConfiguration configuration)
         {
             if (configuration == null)
@@ -95,6 +98,9 @@ namespace OnboardingClientSample
         /// <summary>
         /// Calls the registrar using the supplied authenticated session's generated client.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="registrar"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async Task ReportAsync(
             DeviceRegistrarTypeClient registrar,
             CancellationToken cancellationToken = default)

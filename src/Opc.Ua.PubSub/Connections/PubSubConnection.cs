@@ -238,6 +238,17 @@ namespace Opc.Ua.PubSub.Connections
         /// <summary>
         /// Creates a connection that can consume durable nonce reservations when secured.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="configuration"/> is <see langword="null"/>;
+        /// <paramref name="decoders"/> is <see langword="null"/>;
+        /// <paramref name="diagnostics"/> is <see langword="null"/>;
+        /// <paramref name="encoders"/> is <see langword="null"/>;
+        /// <paramref name="metaDataRegistry"/> is <see langword="null"/>;
+        /// <paramref name="telemetry"/> is <see langword="null"/>;
+        /// <paramref name="timeProvider"/> is <see langword="null"/>;
+        /// <paramref name="transportFactory"/> is <see langword="null"/>.
+        /// </exception>
         internal PubSubConnection(
             PubSubConnectionDataType configuration,
             IPubSubTransportFactory transportFactory,
@@ -1577,8 +1588,8 @@ namespace Opc.Ua.PubSub.Connections
                         expected.Equals(publisherId) ||
                         (expected.Type is PublisherIdType.Byte or PublisherIdType.UInt16 or
                             PublisherIdType.UInt32 or PublisherIdType.UInt64 &&
-                        !publisherId.IsNull &&
-                        string.Equals(expected.ToString(), publisherId.ToString(), StringComparison.Ordinal)))
+                            !publisherId.IsNull &&
+                            string.Equals(expected.ToString(), publisherId.ToString(), StringComparison.Ordinal)))
                     {
                         return true;
                     }
@@ -3330,8 +3341,8 @@ namespace Opc.Ua.PubSub.Connections
                     count < byte.MaxValue &&
                     sizes[start] <= ushort.MaxValue &&
                     sizes[start + count] <= ushort.MaxValue &&
-                    headerSize + (2 * count) + (2 * (count + 1)) + payloadSize + sizes[start + count]
-                        <= maxNetworkMessageSize)
+                    headerSize + (2 * count) + (2 * (count + 1)) + payloadSize + sizes[start + count] <=
+                        maxNetworkMessageSize)
                 {
                     payloadSize += sizes[start + count];
                     count++;
@@ -3599,8 +3610,9 @@ namespace Opc.Ua.PubSub.Connections
             try
             {
                 int payloadOffset = preEncoded?.PayloadOffset ?? 0;
-                ReadOnlyMemory<byte> encoded = preEncoded?.Frame ?? UadpEncoder.EncodeWithSecurityBoundary(
-                    message, context, out payloadOffset);
+                ReadOnlyMemory<byte> encoded = preEncoded?.Frame ??
+                    UadpEncoder.EncodeWithSecurityBoundary(
+                        message, context, out payloadOffset);
                 ReadOnlyMemory<byte> prefix = encoded[..payloadOffset];
                 ReadOnlyMemory<byte> inner = encoded[payloadOffset..];
                 wrapped = await WrapOutboundUadpAsync(m_securityWrapper!, prefix, inner, permit, cancellationToken)
@@ -4328,5 +4340,4 @@ namespace Opc.Ua.PubSub.Connections
             string connection,
             long dropped);
     }
-
 }

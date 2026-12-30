@@ -2310,7 +2310,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public async Task RejectsMissingRootRoleBeforeResolvingSourcesAsync()
         {
-            JsonObject root = (JsonObject)JsonNode.Parse(SelfProjectionJson)!;
+            var root = (JsonObject)JsonNode.Parse(SelfProjectionJson)!;
             root["@type"] = new JsonArray("uav:projection");
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var source = new Moq.Mock<IWotThingResolver>(Moq.MockBehavior.Strict);

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -13,6 +14,7 @@ using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Schema;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.RuntimeNodeSet;
 using Opc.Ua.Tests;
 using static Opc.Ua.Server.Tests.NodeManager.LifecycleInspection;
@@ -208,7 +210,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerSlot slot = registration.Slot;
             var inconsistent = new ConcurrentQueue<(long Generation, long Expected)>();
 
-            Task reloads = Task.Run(async () =>
+            var reloads = Task.Run(async () =>
             {
                 for (int index = 0; index < 6; index++)
                 {

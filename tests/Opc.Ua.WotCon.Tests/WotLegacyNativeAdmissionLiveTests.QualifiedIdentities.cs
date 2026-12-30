@@ -22,7 +22,7 @@ namespace Opc.Ua.WotCon.Tests
         public async Task MandatoryQualifiedNamesKeepDistinctLegacyIdentities()
         {
             const string OtherUri = "urn:test:r42-second";
-            XDocument model = XDocument.Parse(s_model);
+            var model = XDocument.Parse(s_model);
             model.Root!.Element(s_nodes + "NamespaceUris")!.Add(new XElement(s_nodes + "Uri", OtherUri));
             model.Root.Element(s_nodes + "Models")!.Add(new XElement(s_nodes + "Model",
                 new XAttribute("ModelUri", OtherUri)));
@@ -117,7 +117,7 @@ namespace Opc.Ua.WotCon.Tests
 
         private static XDocument CreateQualifiedIdentityModel(bool reverseOrder)
         {
-            XDocument model = XDocument.Parse(s_model);
+            var model = XDocument.Parse(s_model);
             model.Root!.Element(s_nodes + "NamespaceUris")!.Add(new XElement(s_nodes + "Uri", "urn:test:r42-second"));
             model.Root.Element(s_nodes + "Models")!.Add(new XElement(s_nodes + "Model",
                 new XAttribute("ModelUri", "urn:test:r42-second")));

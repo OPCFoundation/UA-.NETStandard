@@ -27,7 +27,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task LoadTypeHierarchyFollowsAChainWithinTheLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session, ReferenceTypeIds.HierarchicalReferences, NodeClass.ReferenceType, 100);
 
@@ -40,7 +40,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task LoadTypeHierarchyDeeperThanTheLimitFailsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session,
                 ReferenceTypeIds.HierarchicalReferences,
@@ -58,7 +58,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task SubtypeQueryOverAHierarchyDeeperThanTheLimitFailsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session,
                 ReferenceTypeIds.HierarchicalReferences,
@@ -80,7 +80,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FetchTypeTreeFollowsAChainWithinTheLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session, ObjectTypeIds.FileType, NodeClass.ObjectType, 100);
 
@@ -92,7 +92,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FetchTypeTreeDeeperThanTheLimitFailsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session,
                 ObjectTypeIds.FileType,
@@ -109,7 +109,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task LoadTypeHierarchyAtTheLimitSucceedsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session,
                 ReferenceTypeIds.HierarchicalReferences,
@@ -125,7 +125,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task LoadTypeHierarchyOneLevelBeyondTheLimitFailsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             _ = new SubtypeChainServer(
                 session,
                 ReferenceTypeIds.HierarchicalReferences,
@@ -142,7 +142,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FetchTypeTreeAtTheLimitSucceedsAsync([Values] bool arrayOverload)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session, ObjectTypeIds.FileType, NodeClass.ObjectType, NodeCache.MaxTypeHierarchyDepth);
 
@@ -154,7 +154,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FetchTypeTreeOneLevelBeyondTheLimitFailsAsync([Values] bool arrayOverload)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             _ = new SubtypeChainServer(
                 session, ObjectTypeIds.FileType, NodeClass.ObjectType, NodeCache.MaxTypeHierarchyDepth + 1);
 
@@ -169,7 +169,7 @@ namespace Opc.Ua.Client.Tests
             [Values] bool arrayOverload,
             [Values] bool rootWithNamespaceUri)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session, ObjectTypeIds.FileType, NodeClass.ObjectType, NodeCache.MaxTypeHierarchyDepth, cycleToRoot: true);
             ExpandedNodeId root = rootWithNamespaceUri
@@ -186,7 +186,7 @@ namespace Opc.Ua.Client.Tests
         {
             // Every level is in the cache before the subtype-inclusive bulk
             // query, which skips loading a hierarchy that is fully cached.
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             int depth = NodeCache.MaxTypeHierarchyDepth + 1;
             _ = new SubtypeChainServer(
                 session, ReferenceTypeIds.HierarchicalReferences, NodeClass.ReferenceType, depth);
@@ -199,7 +199,7 @@ namespace Opc.Ua.Client.Tests
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await session.NodeCache.GetReferencesAsync(
-                    new NodeId[] { new NodeId("T1", 2) }.ToArrayOf(),
+                    new NodeId[] { new("T1", 2) }.ToArrayOf(),
                     new NodeId[] { ReferenceTypeIds.HierarchicalReferences }.ToArrayOf(),
                     false,
                     true,
@@ -223,7 +223,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FindReferenceTypeFindsANameInTheChainAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             _ = new SubtypeChainServer(
                 session, ReferenceTypeIds.References, NodeClass.ReferenceType, 50);
 
@@ -236,7 +236,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task FindReferenceTypeDoesNotSearchBelowTheLimitAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var server = new SubtypeChainServer(
                 session,
                 ReferenceTypeIds.References,
@@ -255,7 +255,7 @@ namespace Opc.Ua.Client.Tests
         {
             // Both branches below References hold a node named Twin: the one in
             // the first branch is found, as before the walk became iterative.
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             var tree = new Dictionary<NodeId, NodeId[]>
             {
                 [ReferenceTypeIds.References] = [new NodeId("A", 2), new NodeId("B", 2)],

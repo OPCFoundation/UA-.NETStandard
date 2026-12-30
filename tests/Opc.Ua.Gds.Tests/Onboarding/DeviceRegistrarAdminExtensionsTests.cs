@@ -509,7 +509,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             CreateRegistrar()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.GetIndexOrAppend(
                 Opc.Ua.Gds.Namespaces.OpcUaGds);
             messageContext.NamespaceUris.GetIndexOrAppend(

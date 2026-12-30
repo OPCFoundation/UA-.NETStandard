@@ -65,6 +65,9 @@ namespace Opc.Ua
         /// <returns>
         /// A certificate collection that owns the certificates created by the factory.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="createCertificate"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal static CertificateCollection BuildValidationCertificateCollection(
             X509Certificate? certificate,
             X509Chain? chain,
@@ -187,8 +190,8 @@ namespace Opc.Ua
         private static bool HasPositiveIntegers(byte[] signature)
         {
             AsnReader reader = new AsnReader(signature, AsnEncodingRules.DER).ReadSequence();
-            return (reader.ReadIntegerBytes().Span[0] & 0x80) == 0 &&
-                (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
+            int firstSignBit = reader.ReadIntegerBytes().Span[0] & 0x80;
+            return firstSignBit == 0 && (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
         }
 
         /// <summary>

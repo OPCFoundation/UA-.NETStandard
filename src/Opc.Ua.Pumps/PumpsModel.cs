@@ -58,6 +58,9 @@ namespace Opc.Ua.Pumps
         /// The resolved NodeId, or <see cref="NodeId.Null"/> when the table
         /// does not contain the Pumps namespace.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> is <see langword="null"/>.
+        /// </exception>
         public static NodeId TypeNodeId(uint identifier, NamespaceTable namespaceUris)
         {
             if (namespaceUris is null)
@@ -81,6 +84,9 @@ namespace Opc.Ua.Pumps
         /// is none of the three - a vendor subtype of <c>PortType</c>, for
         /// instance.
         /// </returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> is <see langword="null"/>.
+        /// </exception>
         public static PumpPortKind ClassifyPort(
             NodeId typeDefinitionId,
             NamespaceTable namespaceUris)

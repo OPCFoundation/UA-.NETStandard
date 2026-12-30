@@ -126,7 +126,8 @@ namespace Opc.Ua.PubSub.Tests.Compliance
                 Assert.That(message.GroupHeaderSize, Is.EqualTo(11), "GroupHeader length");
                 Assert.That(dataSetMessages.Select(d => d.HeaderSize), Is.All.EqualTo(5), "DataSetMessageHeader length");
                 Assert.That(frame, Has.Length.EqualTo(
-                    message.NetworkMessageHeaderSize + message.GroupHeaderSize +
+                    message.NetworkMessageHeaderSize +
+                    message.GroupHeaderSize +
                     harness.DataSets.Sum(d => 5 + d.RawSize)), "Frame length");
             });
         }

@@ -675,7 +675,7 @@ namespace Opc.Ua.AutoID.Tests
             second.Timestamp = new DateTimeUtc(2026, 1, 1, 0, 0, 1);
             second.Sighting = [];
             await provider.Sink!.ReportScanAsync([first]).ConfigureAwait(false);
-            Task publish = Task.Run(async () =>
+            var publish = Task.Run(async () =>
             {
                 for (int i = 0; i < 128; i++)
                 {

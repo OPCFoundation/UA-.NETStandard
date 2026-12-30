@@ -156,6 +156,9 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// Binds one host's namespace table without permitting a later host to reinterpret receipt identifiers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="namespaceUris"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void BindNamespaceTable(NamespaceTable namespaceUris)
         {
             if (namespaceUris == null)
@@ -294,7 +297,7 @@ namespace Opc.Ua.Gds.Server
             byte[] encoded = secret.Bytes.ToArray();
             try
             {
-                using JsonDocument document = JsonDocument.Parse(encoded);
+                using var document = JsonDocument.Parse(encoded);
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || root.GetProperty("version").GetInt32() != 1)
                 {
@@ -353,9 +356,15 @@ namespace Opc.Ua.Gds.Server
         {
             string application = EncodeId(applicationId);
             string request = EncodeId(requestId);
-            string key = m_scope.Length.ToString(CultureInfo.InvariantCulture) + ":" + m_scope +
-                application.Length.ToString(CultureInfo.InvariantCulture) + ":" + application +
-                request.Length.ToString(CultureInfo.InvariantCulture) + ":" + request;
+            string key = m_scope.Length.ToString(CultureInfo.InvariantCulture) +
+                ":" +
+                m_scope +
+                application.Length.ToString(CultureInfo.InvariantCulture) +
+                ":" +
+                application +
+                request.Length.ToString(CultureInfo.InvariantCulture) +
+                ":" +
+                request;
             byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
             return new SecretIdentifier("GdsIssuance-" + Convert.ToBase64String(hash), m_secretStore.StoreType);
         }
@@ -365,8 +374,9 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         private string EncodeId(NodeId id)
         {
-            NamespaceTable namespaces = m_namespaceUris ?? throw new ServiceResultException(
-                StatusCodes.BadServerHalted, "The GDS host has not bound the issuance namespace table.");
+            NamespaceTable namespaces = m_namespaceUris ??
+                throw new ServiceResultException(
+                    StatusCodes.BadServerHalted, "The GDS host has not bound the issuance namespace table.");
             if (id.IsNull || string.IsNullOrEmpty(namespaces.GetString(id.NamespaceIndex)))
             {
                 throw new ArgumentException(

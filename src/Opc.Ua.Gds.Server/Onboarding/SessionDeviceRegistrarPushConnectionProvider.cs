@@ -36,6 +36,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// The supplied factory must create a fresh, exclusively owned session for every call, never a cached
         /// or borrowed session. Each returned session is permanently retired when its lease is disposed.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public SessionDeviceRegistrarPushConnectionProvider(
             ApplicationConfiguration configuration,
             ISessionFactory sessionFactory,
@@ -73,9 +76,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
             cancellationToken.ThrowIfCancellationRequested();
             ApplicationDescription snapshot = CoreUtils.Clone(application)!;
             string? applicationUri = snapshot.ApplicationUri;
-            ByteString expected = ByteString.From(expectedCertificate.Span);
+            var expected = ByteString.From(expectedCertificate.Span);
             DeviceRegistrarPushTarget target = await m_selectTarget(snapshot, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadConfigurationError);
             if (m_configuration.SecurityConfiguration.AutoAcceptUntrustedCertificates)
             {
                 throw new ServiceResultException(
@@ -89,7 +93,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 null, CoreUtils.Clone(target.Endpoint.Description)!, CoreUtils.Clone(target.Endpoint.Configuration)!);
             EndpointDescription offered = endpoint.Description;
             if (offered.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
-                string.IsNullOrEmpty(offered.SecurityPolicyUri) || offered.SecurityPolicyUri == SecurityPolicies.None ||
+                string.IsNullOrEmpty(offered.SecurityPolicyUri) ||
+                offered.SecurityPolicyUri == SecurityPolicies.None ||
                 string.IsNullOrEmpty(applicationUri) ||
                 !string.Equals(offered.Server?.ApplicationUri, applicationUri, StringComparison.Ordinal))
             {
@@ -160,13 +165,14 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// </summary>
         private static NodeId Resolve(ExpandedNodeId address, NamespaceTable namespaces)
         {
-            if (address.IsNull || address.ServerIndex != 0 ||
+            if (address.IsNull ||
+                address.ServerIndex != 0 ||
                 (address.NamespaceIndex != 0 && string.IsNullOrEmpty(address.NamespaceUri)))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdInvalid, "Push model addresses require stable local namespace identifiers.");
             }
-            NodeId resolved = ExpandedNodeId.ToNodeId(address, namespaces);
+            var resolved = ExpandedNodeId.ToNodeId(address, namespaces);
             if (resolved.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);

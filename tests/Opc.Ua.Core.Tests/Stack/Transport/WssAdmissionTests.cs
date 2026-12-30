@@ -482,7 +482,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             // Hosts abort on a pool thread. It has no synchronization context,
             // so continuations of the cancelled token may run inline.
-            Task abort = Task.Run(request.Context.Abort);
+            var abort = Task.Run(request.Context.Abort);
             try
             {
                 await abort.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -776,7 +776,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
             using var request = new UpgradeRequest(stream.ToArray());
             request.Context.Request.Protocol = "HTTP/1.1";
-            request.Context.Request.Headers["Sec-WebSocket-Protocol"] = subProtocol;
+            request.Context.Request.Headers.SecWebSocketProtocol = subProtocol;
             await using var connection = new KestrelAdmissionTests.TestConnectionContext();
 
             await HttpsTransportListener.RunHttpsConnectionAsync(
@@ -867,7 +867,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var registry = new Mock<ICertificateRegistry>();
             registry.Setup(value => value.AcquireApplicationCertificateBySecurityPolicy(It.IsAny<string>()))
                 .Returns(() => new CertificateEntry(
-                    current, new CertificateCollection(), ObjectTypeIds.RsaSha256ApplicationCertificateType));
+                    current, [], ObjectTypeIds.RsaSha256ApplicationCertificateType));
             SetField(listener, "m_serverCertProvider", registry.Object);
             var key = new SharedHostKey($"wss-rotated-{Guid.NewGuid():N}", 4843);
             typeof(HttpsTransportListener).GetProperty(nameof(HttpsTransportListener.EndpointUrl))!
@@ -1164,12 +1164,16 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             public DefaultHttpContext Context { get; }
             public Mock<WebSocket> Socket { get; } = new() { CallBase = true };
+
             public TaskCompletionSource<bool> UpgradeEntered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> ReleaseUpgrade { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public TaskCompletionSource<bool> ReceiveEntered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public int UpgradeCalls { get; private set; }
             public bool HoldUpgrade { get; set; }
             public Exception? UpgradeError { get; set; }
@@ -1177,7 +1181,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// <summary>
             /// Releases a test frame after the receive operation has begun.
             /// </summary>
-            public void ReleaseFrame() => m_releaseFrame.TrySetResult(true);
+            public void ReleaseFrame()
+            {
+                m_releaseFrame.TrySetResult(true);
+            }
 
             public void Dispose()
             {
@@ -1228,6 +1235,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private byte[]? m_frame;
             private readonly bool m_deferFrame;
             private readonly bool m_cancelRequestOnAbort;
+
             private readonly TaskCompletionSource<bool> m_releaseFrame =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1265,7 +1273,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             private sealed class CheckTimer(InactivityCheckClock clock, ITimer timer) : ITimer
             {
-                public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(dueTime, period);
+                public bool Change(TimeSpan dueTime, TimeSpan period)
+                {
+                    return timer.Change(dueTime, period);
+                }
 
                 public void Dispose()
                 {

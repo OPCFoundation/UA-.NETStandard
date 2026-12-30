@@ -49,7 +49,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 }
                 try
                 {
-                    using Certificate identity = Certificate.FromRawData(identities[i].ToArray());
+                    using var identity = Certificate.FromRawData(identities[i].ToArray());
                     if (!identity.RawData.AsSpan().SequenceEqual(identities[i].Span))
                     {
                         continue;
@@ -88,7 +88,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 }
                 try
                 {
-                    using Certificate issuer = Certificate.FromRawData(issuers[i].ToArray());
+                    using var issuer = Certificate.FromRawData(issuers[i].ToArray());
                     if (issuer.RawData.AsSpan().SequenceEqual(issuers[i].Span))
                     {
                         issuerCertificates.Add(issuer);
@@ -119,7 +119,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         continue;
                     }
                     matchingProduct = true;
-                    if (!memberships.TryGetValue(productUri, out var membership))
+                    if (!memberships.TryGetValue(productUri, out (HashSet<string> Roots, bool IsMember) membership))
                     {
                         HashSet<string> roots = FindOutermostComposites(
                             productUri, accepted, cancellationToken, out bool belongsToComposite);

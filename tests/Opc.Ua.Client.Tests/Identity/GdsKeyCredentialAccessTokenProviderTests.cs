@@ -143,7 +143,9 @@ namespace Opc.Ua.Client.Tests.Identity
             using AccessToken token = await provider.AcquireAsync(
                 new AuthorizationServerMetadata
                 {
-                    AuthorityUri = "urn:authority", Audience = audience, ResourceUri = resource
+                    AuthorityUri = "urn:authority",
+                    Audience = audience,
+                    ResourceUri = resource
                 },
                 new EndpointDescription { Server = new ApplicationDescription { ApplicationUri = "urn:server:A" } })
                 .ConfigureAwait(false);
@@ -201,10 +203,13 @@ namespace Opc.Ua.Client.Tests.Identity
 
         private static bool VerifyProof(JsonElement token, byte[] secret, string audience)
         {
-            string input = token.GetProperty("credentialId").GetString() + "\n" +
-                token.GetProperty("nonce").GetString() + "\n" +
+            string input = token.GetProperty("credentialId").GetString() +
+                "\n" +
+                token.GetProperty("nonce").GetString() +
+                "\n" +
                 token.GetProperty("issuedAt").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture) +
-                "\n" + audience;
+                "\n" +
+                audience;
             using var hmac = new HMACSHA256(secret);
             return Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes(input)))
                 .TrimEnd('=').Replace('+', '-').Replace('/', '_') ==

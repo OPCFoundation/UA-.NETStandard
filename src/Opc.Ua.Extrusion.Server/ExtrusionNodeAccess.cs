@@ -127,23 +127,27 @@ namespace Opc.Ua.Extrusion.Server
                     StatusCodes.BadOutOfRange, "The committed enumeration is not declared by '{0}'.",
                         variable.BrowseName);
             }
-            if (value.WrappedValue.TryGetValue(out double number) && (double.IsNaN(number)
-                || double.IsInfinity(number)))
+            if (value.WrappedValue.TryGetValue(out double number) &&
+                (double.IsNaN(number) ||
+                    double.IsInfinity(number)))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadOutOfRange, "Extrusion measurements must be finite.");
             }
             if (variable.BrowseName.Name == "ControllerOutput" &&
                 context.NamespaceUris.GetString(variable.BrowseName.NamespaceIndex) == Namespaces.Extrusion &&
-                value.WrappedValue.TryGetValue(out double output) && (output < -100 || output > 100))
+                value.WrappedValue.TryGetValue(out double output) &&
+                (output < -100 || output > 100))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadOutOfRange,
                         "The extrusion heating/cooling output must be between -100 and 100 percent.");
             }
-            if (variable.Parent is Extruder.FeederState feeder && variable.BrowseName.Name == "Mode" &&
+            if (variable.Parent is Extruder.FeederState feeder &&
+                variable.BrowseName.Name == "Mode" &&
                 value.WrappedValue.TryGetValue(out Extruder.FeedingModeEnumeration mode) &&
-                mode != Extruder.FeedingModeEnumeration.ONLY_CONVEYING && feeder.Throughput == null)
+                mode != Extruder.FeedingModeEnumeration.ONLY_CONVEYING &&
+                feeder.Throughput == null)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadConfigurationError, "OPC 40084-3 requires Throughput for a dosing feeder.");

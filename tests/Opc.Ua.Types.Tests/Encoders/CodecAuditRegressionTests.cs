@@ -183,7 +183,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             context.MaxByteStringLength = 1024;
 
             const string xml =
-                "<ListOfByteString xmlns=\"" + kNs + "\">" +
+                "<ListOfByteString xmlns=\"" +
+                kNs +
+                "\">" +
                 "<ByteString>AQ==</ByteString>" +
                 "<ByteString>Ag==</ByteString>" +
                 "</ListOfByteString>";
@@ -294,7 +296,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
 
             string xml =
-                "<ByteString xmlns=\"" + kNs + "\">" +
+                "<ByteString xmlns=\"" +
+                kNs +
+                "\">" +
                 Convert.ToBase64String(payload) +
                 "</ByteString>";
 
@@ -541,7 +545,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             // whitespace inside the tag and an XML declaration, while
             // GetHashCode hashed the raw text - so two equal elements landed in
             // different buckets of every hash container.
-            var pairs = new[]
+            (XmlElement, XmlElement)[] pairs = new[]
             {
                 (XmlElement.From("<a x='1'/>"), XmlElement.From("<a x=\"1\"/>")),
                 (XmlElement.From("<a>&#65;</a>"), XmlElement.From("<a>A</a>")),

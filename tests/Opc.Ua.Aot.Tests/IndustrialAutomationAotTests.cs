@@ -24,7 +24,7 @@ namespace Opc.Ua.Aot.Tests
         {
             ITelemetryContext telemetry = DefaultTelemetry.Create(
                 builder => builder.SetMinimumLevel(LogLevel.Warning));
-            ServiceMessageContext messages = ServiceMessageContext.Create(telemetry);
+            var messages = ServiceMessageContext.Create(telemetry);
             messages.NamespaceUris.GetIndexOrAppend(DiNodeManager.DiNamespaceUri);
             messages.NamespaceUris.GetIndexOrAppend(IA.Namespaces.IA);
             var context = new SystemContext(telemetry)
@@ -96,7 +96,7 @@ namespace Opc.Ua.Aot.Tests
         {
             ITelemetryContext telemetry = DefaultTelemetry.Create(
                 builder => builder.SetMinimumLevel(LogLevel.Warning));
-            ServiceMessageContext messages = ServiceMessageContext.Create(telemetry);
+            var messages = ServiceMessageContext.Create(telemetry);
             var namespaces = new NamespaceTable();
             var ids = new InstanceIds(namespaces.GetIndexOrAppend("urn:tests:ia:aot:instances"));
             namespaces.GetIndexOrAppend(DiNodeManager.DiNamespaceUri);
@@ -216,7 +216,7 @@ namespace Opc.Ua.Aot.Tests
                 CompanionValues = [new DataValue(Variant.FromStructure(acPp),
                     StatusCodes.UncertainLastUsableValue, timestamp)]
             });
-            using var binding = new IaStatisticsBuilder().AddComponent(statistic)
+            using IaStatistics binding = new IaStatisticsBuilder().AddComponent(statistic)
                 .WithCombinedPublication([companion]).Build(context, owner, provider);
             await binding.RefreshAsync().ConfigureAwait(false);
             acPe.L1 = 99;

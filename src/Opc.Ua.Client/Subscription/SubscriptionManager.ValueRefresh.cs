@@ -77,7 +77,7 @@ namespace Opc.Ua.Client.Subscriptions
                         continue;
                     }
                     if ((m_transferredValueRefresh == null ||
-                            !m_transferredValueRefresh.TryGetValue(partition, out ValueRefreshBinding binding)) &&
+                        !m_transferredValueRefresh.TryGetValue(partition, out ValueRefreshBinding binding)) &&
                         (!m_refreshReactivatedValues ||
                             m_reactivationValueRefresh == null ||
                             !m_reactivationValueRefresh.TryGetValue(partition, out binding)))

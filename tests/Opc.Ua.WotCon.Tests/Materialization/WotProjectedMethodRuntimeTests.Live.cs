@@ -56,8 +56,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Verifies that complete operation details survive final call assembly.
         /// </summary>
-        /// <param name="innerDepth">The inner depth used by this test case.</param>
         /// <param name="successful">The successful flag for this test case.</param>
+        /// <param name="innerDepth">The inner depth used by this test case.</param>
         [TestCase(true, 0)]
         [TestCase(false, 0)]
         [TestCase(false, 4)]

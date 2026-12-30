@@ -197,7 +197,7 @@ namespace Opc.Ua.Server
         /// empty string table, null additional header) and the lengths of the results and
         /// diagnostic infos arrays.
         /// </summary>
-        public const int HistoryReadResponseFramingSize = 4 + (8 + 4 + 4 + 1 + 4 + 3) + 4 + 4;
+        public const int HistoryReadResponseFramingSize = 4 + 8 + 4 + 4 + 1 + 4 + 3 + 4 + 4;
 
         /// <summary>
         /// The bytes a history continuation point (a Guid) adds to a result over the null
@@ -213,7 +213,7 @@ namespace Opc.Ua.Server
         /// values.
         /// </summary>
         public const int HistoryReadResultFramingSize =
-            4 + (4 + HistoryContinuationPointSize) + (4 + 1 + 4) + 4;
+            4 + 4 + HistoryContinuationPointSize + 4 + 1 + 4 + 4;
 
         /// <summary>
         /// The bytes a modified history page adds to the framing of its result: the length
@@ -245,7 +245,8 @@ namespace Opc.Ua.Server
             int resultFraming = HistoryReadResultFramingSize +
                 (returnsOperationDiagnostics ? 1 : 0) +
                 (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
-            long budget = maxMessageSize - HistoryReadResponseFramingSize -
+            long budget = maxMessageSize -
+                HistoryReadResponseFramingSize -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete
             // results return to the budget would otherwise cover it.

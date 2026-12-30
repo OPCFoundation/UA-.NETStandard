@@ -23,7 +23,6 @@ namespace UaLens.Tests.Workspace;
 [NonParallelizable]
 public sealed partial class PluginDocumentLifecycleTests
 {
-
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(3)]
@@ -58,7 +57,7 @@ public sealed partial class PluginDocumentLifecycleTests
                 ShowItemStatusGrid: false, ShowLegend: true, ShowXAxis: true, ShowYAxis: false, DisplayModeIndex: 5);
 
             await state.ApplyToAsync(document).ConfigureAwait(true);
-            SubscriptionDocumentState captured = SubscriptionDocumentState.Capture(document);
+            var captured = SubscriptionDocumentState.Capture(document);
             UaLens.Connection.SessionFile.TabSnapshot exported = captured.Export();
 
             Assert.That(document.Title, Is.EqualTo("Restored monitor"));
@@ -102,6 +101,6 @@ public sealed partial class PluginDocumentLifecycleTests
     [
         "ns=2;s=Temperature",
         "ns=2;s=Pressure",
-        "ns=2;s=Events",
+        "ns=2;s=Events"
     ];
 }

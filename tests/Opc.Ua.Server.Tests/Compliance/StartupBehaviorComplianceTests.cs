@@ -40,7 +40,6 @@ namespace Opc.Ua.Server.Tests.Compliance
     [SetUICulture("en-us")]
     public class StartupBehaviorComplianceTests
     {
-
         private ITelemetryContext m_telemetry = null!;
         private string m_root = null!;
         private readonly List<Func<Task>> m_cleanup = [];
@@ -287,7 +286,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 .ConfigureAwait(false);
             EndpointDescription secure = endpoints.ToArray()!.First(e =>
                 e.SecurityPolicyUri == SecurityPolicies.Basic256Sha256);
-            using (Certificate advertised = Certificate.FromRawData(secure.ServerCertificate.ToArray()))
+            using (var advertised = Certificate.FromRawData(secure.ServerCertificate.ToArray()))
             {
                 Assert.That(advertised.Thumbprint, Is.EqualTo(thumbprint),
                     "the server keeps and advertises its configured (expired) certificate");
@@ -321,7 +320,7 @@ namespace Opc.Ua.Server.Tests.Compliance
 
             Client.ISession session = await ConnectSecureAsync(await CreateClientAsync().ConfigureAwait(false), second)
                 .ConfigureAwait(false);
-            using Certificate advertised = Certificate.FromRawData(
+            using var advertised = Certificate.FromRawData(
                 session.ConfiguredEndpoint.Description.ServerCertificate.ToArray());
             Assert.That(advertised.NotAfter, Is.GreaterThan(DateTime.UtcNow));
         }

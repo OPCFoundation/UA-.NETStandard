@@ -272,7 +272,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private static ServiceMessageContext CreateContext(out DynamicUnion type, int count = kFields)
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.NamespaceUris.GetIndexOrAppend(kNs);
             var fields = new List<StructureField>(count);
             var fieldTypes = new Dictionary<string, BuiltInType>(count);

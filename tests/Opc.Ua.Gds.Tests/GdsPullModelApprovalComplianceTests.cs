@@ -86,7 +86,7 @@ namespace Opc.Ua.Gds.Tests
             CallMethodResult issued = await FinishAsync(requestId).ConfigureAwait(false);
             Assert.That(StatusCode.IsGood(issued.StatusCode), Is.True, issued.StatusCode.ToString());
             Assert.That(issued.OutputArguments[0].TryGetValue(out ByteString certificate), Is.True);
-            using Certificate parsed = Certificate.FromRawData(certificate.ToArray());
+            using var parsed = Certificate.FromRawData(certificate.ToArray());
             Assert.That(X509Utils.GetApplicationUrisFromCertificate(parsed), Does.Contain(m_applicationUri));
         }
 
