@@ -468,6 +468,10 @@ only the two columns with each other. Both are the same source, built with
   instead of 20 µs for an `ExclusiveLimitAlarmType` with 38 nodes, with 8 % more allocation. An
   application that creates very many instances of the types of its own model can build this model
   with `ModelSourceGeneratorNodeStateFormat` set to `Code`.
+- A hosted server (`AddOpcUa().AddServer(...)`) creates the nodes of namespace 0 on another thread
+  while it reads its configuration, if it has at least two processors. With four processors the first
+  session is ready about 0.2 s earlier under the JIT and 0.1 s earlier with ReadyToRun. The server
+  uses slightly more CPU time during the start and 1 to 4 MB more memory.
 
 ## On .NET 11
 
