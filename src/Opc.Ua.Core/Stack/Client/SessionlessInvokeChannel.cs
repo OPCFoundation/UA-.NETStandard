@@ -298,11 +298,10 @@ namespace Opc.Ua
                 return true;
             }
 
-            // Without TLS only a secure conversation encrypts the messages. These transports have
-            // none, whatever the SecurityMode of the endpoint is.
-            return !Utils.IsUriHttpRelatedScheme(scheme) &&
-                scheme != TransportProfileIdentity.UriSchemeOpcWssJson &&
-                scheme != Utils.UriSchemeOpcWssOpenApi &&
+            // Without TLS only a secure conversation encrypts the messages. Only these transports
+            // have one, whatever the SecurityMode of the endpoint is. A ws URL needs the profile:
+            // it does not tell whether the messages on the WebSocket are UA binary or plain JSON.
+            return scheme is Utils.UriSchemeOpcTcp or Utils.UriSchemeOpcWss &&
                 endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
                 !string.IsNullOrEmpty(endpoint.SecurityPolicyUri) &&
                 endpoint.SecurityPolicyUri != SecurityPolicies.None;

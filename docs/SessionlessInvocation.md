@@ -457,7 +457,8 @@ if nothing of it was sent before.
 any time, for example before it expires. The client never sends it over a channel
 that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`. The
 transport profile of the endpoint decides that together with its URL: an `https` URL
-does not encrypt the UA TCP transport.
+does not encrypt the UA TCP transport, and a `ws` URL needs the profile
+`Profiles.UaWssTransport` and the mode SignAndEncrypt.
 Leave it `null` if the certificate of the client application is sufficient
 (`AllowAnonymous`).
 
