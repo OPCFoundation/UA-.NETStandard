@@ -54,6 +54,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             m_operationContext.Dispose();
         }
 
+        private static Mock<IServerInternal> CreateServer()
+        {
+            var server = new Mock<IServerInternal>();
+            server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
+            server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
+            server.Setup(s => s.ServerUris).Returns(new StringTable());
+            server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
+            server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+            return server;
+        }
+
         private IAsyncNodeManager Host(INodeProvider provider)
         {
             return NodeProviders.Host(m_context, provider, new ApplicationConfiguration());
@@ -126,12 +137,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public async Task HostAuditsTheWritesAsync(bool auditing)
         {
             var events = new List<AuditWriteUpdateEventState>();
-            var systemContext = new ServerSystemContext(Mock.Of<IServerInternal>(
-                server => server.NamespaceUris == new NamespaceTable() && server.ServerUris == new StringTable()));
-            m_server.SetupGet(c => c.Auditing).Returns(auditing);
-            m_server.SetupGet(c => c.DefaultSystemContext).Returns(systemContext);
-            m_server.SetupGet(c => c.DefaultAuditContext).Returns(systemContext);
-            m_server.Setup(c => c.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
+            Mock<IServerInternal> server = CreateServer();
+            server.SetupGet(s => s.Auditing).Returns(auditing);
+            server.SetupGet(s => s.DefaultAuditContext).Returns(server.Object.DefaultSystemContext);
+            server.Setup(s => s.ReportAuditEvent(It.IsAny<ISystemContext>(), It.IsAny<AuditEventState>()))
                 .Callback((ISystemContext _, AuditEventState e) => events.Add((AuditWriteUpdateEventState)e));
             var session = new Mock<ISession>();
             session.SetupGet(s => s.EffectiveIdentity).Returns(new UserIdentity());
@@ -157,7 +166,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     operations.Span[1].SetError(StatusCodes.BadNoCommunication);
                     return default;
                 });
-            IAsyncNodeManager host = Host(provider.Object);
+            IAsyncNodeManager host = NodeProviders.Host(
+                server.Object.AsNodeProviderContext(), provider.Object, new ApplicationConfiguration());
             WriteOperation[] writes = NodeManagerOperations.CreateWrite(
                 Array.ConvertAll(nodeIds, nodeId => new WriteValue
                 {
@@ -270,13 +280,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             master.Setup(m => m.GetManagerHandleAsync(s_foreignId, It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(
                     (new NodeHandle { NodeId = s_foreignId }, owner.Object)));
-            var server = new Mock<IServerInternal>();
-            server.Setup(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
-            server.Setup(s => s.NamespaceUris).Returns(new NamespaceTable());
-            server.Setup(s => s.ServerUris).Returns(new StringTable());
-            server.Setup(s => s.TypeTree).Returns(new TypeTable(new NamespaceTable()));
+            Mock<IServerInternal> server = CreateServer();
             server.Setup(s => s.NodeManager).Returns(master.Object);
-            server.Setup(s => s.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var provider = new Mock<ICallableNodeProvider>();
             provider.Setup(p => p.GetMetadataAsync(
                 It.IsAny<OperationContext?>(), It.IsAny<NodeHandle>(), It.IsAny<CancellationToken>()))

@@ -633,10 +633,10 @@ the methods of the condition find the branch by the EventId.
   what the user may do. The host requires both, and answers `Bad_UserAccessDenied`
   when only the user is denied. A `User` attribute that is not set does not limit the
   user any further, so leave them out when the provider does not distinguish users. The
-  context is null when the server asks for itself. The host checks `AccessLevel`,
-  `WriteMask` and `Executable` right before it calls the provider. A `User` attribute that
-  `ReadAsync` answers itself is limited in the same way: a user is not told about an access
-  that the host refuses.
+  context is null when the server asks for itself. The host asks once more right
+  before it calls the provider: that answer counts for the access, the permissions
+  and the access restrictions. A `User` attribute that `ReadAsync` answers itself is
+  limited in the same way: a user is not told about an access that the host refuses.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -748,8 +748,8 @@ the methods of the condition find the branch by the EventId.
   time, until the last type that needs them is deleted. Browse and path translations still ask
   the provider for the supertype, which a replacement can have changed. As with all types, they stay
   when the node manager is removed at runtime. The registration asks the provider, so
-  register the provider before that node manager, and add such a type at runtime with
-  an asynchronous method.
+  register the provider before that node manager, in an earlier change or earlier in
+  the same one, and add such a type at runtime with an asynchronous method.
 - `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
   which `ResolveAsync` returns a handle, and no others. Ignore one the node has already.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference

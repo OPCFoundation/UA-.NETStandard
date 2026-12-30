@@ -49,9 +49,10 @@ namespace Opc.Ua.Server.Fluent
             }
             // A callback that returns a plain value reports the stored status. Nothing was stored
             // yet, but the value now comes from the callback, so clients must not see it as missing.
-            if (read != null && variable.StatusCode == StatusCodes.BadWaitingForInitialData)
+            // A status the application has assigned stays.
+            if (read != null)
             {
-                variable.StatusCode = StatusCodes.Good;
+                variable.ReplaceInitialStatusCode();
             }
         }
 

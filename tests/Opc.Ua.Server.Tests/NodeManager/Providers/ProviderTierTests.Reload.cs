@@ -677,6 +677,46 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// After a reload the deadband applies to a type of a provider that the same change adds, when that one
+        /// comes first.
+        /// </summary>
+        [Test]
+        public async Task DeadbandAppliesToATypeOfAProviderOfTheSameChangeAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var source = new DictionaryNodeProvider(SourceNamespaceUri)
+            {
+                OwnDataType = "Pressure",
+                OwnSuperType = DataTypeIds.Double
+            };
+            var provider = new DictionaryNodeProvider(ReloadNamespaceUri);
+            var next = new DictionaryNodeProvider(ReloadNamespaceUri);
+            next.Overlays[LevelPath] = metadata => metadata.DataType = source.Id("Pressure");
+            NodeManagerSlot slot = await AddProviderAsync(() => provider, timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult created = await client
+                .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Absolute, 20)).ConfigureAwait(false);
+            Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+
+            LifecycleResult changed = await m_server.NodeManagerLifecycle
+                .ApplyAsync(
+                    [
+                        LifecycleChange.Add(NodeProviders.CreateFactory((_, _) => source, SourceNamespaceUri)),
+                        LifecycleChange.Replace(slot, NodeProviders.CreateFactory((_, _) => next, ReloadNamespaceUri))
+                    ],
+                    timeout.Token)
+                .ConfigureAwait(false);
+            await changed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+            foreach (NodeManagerRegistrationSnapshot registration in changed.Registrations.ToList())
+            {
+                await RemoveStepsAsync(registration.Slot, timeout.Token).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// The deadband of a new item applies to the type as the replacement describes it, although a type in
         /// memory that derives from it keeps the one of the replaced provider in the type tree.
         /// </summary>

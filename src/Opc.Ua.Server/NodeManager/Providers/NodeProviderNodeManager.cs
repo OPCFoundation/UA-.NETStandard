@@ -2423,8 +2423,10 @@ namespace Opc.Ua.Server
         /// the Value of a Variable, the WriteMask for a write of any other attribute.
         /// </summary>
         /// <remarks>
-        /// The access needs what the node allows and what its user may do; the status tells whether the
-        /// node denies it for everybody or for this user only.
+        /// The access needs both what the node allows and what the user may do. The status tells
+        /// whether the node denies it for everybody or for this user only. The dispatcher has checked the
+        /// permissions and the access restrictions of the user before, but the provider can have changed them
+        /// since then, so its last answer counts for them too.
         /// </remarks>
         /// <param name="context">The context of the request.</param>
         /// <param name="handle">The handle of the node.</param>
@@ -2445,8 +2447,18 @@ namespace Opc.Ua.Server
             byte writeDetails,
             CancellationToken cancellationToken)
         {
-            (ServiceResult result, NodeMetadata? node) = await GetMonitoredNodeAsync(
-                context, handle, attributeId, cancellationToken).ConfigureAwait(false);
+            (ServiceResult result, NodeMetadata? node) =
+                handle != null && NodeManagerServiceDispatcher.IsClientRequest(context)
+                    ? await GetPermittedMetadataAsync(
+                        context,
+                        handle,
+                        attributeId,
+                        access == AccessLevels.CurrentRead
+                            ? NodeManagerServiceDispatcher.GetReadPermission(attributeId)
+                            : NodeManagerServiceDispatcher.GetWritePermission(attributeId),
+                        cancellationToken).ConfigureAwait(false)
+                    : await GetMonitoredNodeAsync(
+                        context, handle, attributeId, cancellationToken).ConfigureAwait(false);
             if (node == null)
             {
                 return result;
@@ -2677,9 +2689,10 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Asks the owner of a method that has no <see cref="MethodState"/> whether it can be run now. The
-        /// owner can revoke that after the method was found, while the rest of the request is routed.
+        /// owner can revoke that or the permission of the user after the method was found, while the rest of
+        /// the request is routed.
         /// </summary>
-        private static async ValueTask<ServiceResult> UpdateAsync(
+        private async ValueTask<ServiceResult> UpdateAsync(
             MethodProxy method,
             OperationContext context,
             CancellationToken cancellationToken)
@@ -2700,7 +2713,9 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadMethodInvalid;
             }
             method.Update(metadata);
-            return ServiceResult.Good;
+            return NodeManagerServiceDispatcher.IsClientRequest(context)
+                ? ValidatePermissions(context, metadata, PermissionType.Call)
+                : ServiceResult.Good;
         }
 
         /// <summary>
@@ -2849,19 +2864,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The supertype of a type of the provider, or a null NodeId when it has none. It is the same
-        /// for every user.
+        /// What the type hierarchy needs to know about a type of the provider. It is the same for every user.
         /// </summary>
         /// <returns>
-        /// The supertype, or <c>null</c> when the provider does not have the type: a handle only claims the
-        /// node, and another node manager with the same namespace can own it.
+        /// The type, or null when the provider does not have it: a handle only claims the node, and another
+        /// node manager with the same namespace can own it.
         /// </returns>
-        internal async ValueTask<NodeId?> FindSuperTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
+        internal async ValueTask<ProviderType?> FindTypeAsync(NodeHandle handle, CancellationToken cancellationToken)
         {
-            if (await GetOwnMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false) == null)
+            NodeMetadata? metadata = await GetOwnMetadataAsync(null, handle, cancellationToken).ConfigureAwait(false);
+            if (metadata == null)
             {
                 return null;
             }
+            QualifiedName name = metadata.NodeClass == NodeClass.ReferenceType ? metadata.BrowseName : default;
             ArrayOf<ProviderReference> references = await GetOwnReferencesAsync(null, handle, cancellationToken)
                 .ConfigureAwait(false);
             for (int ii = 0; ii < references.Count; ii++)
@@ -2871,34 +2887,19 @@ namespace Opc.Ua.Server
                     reference.ReferenceTypeId == ReferenceTypeIds.HasSubtype &&
                     !reference.TargetId.IsAbsolute)
                 {
-                    return (NodeId)reference.TargetId;
+                    return new ProviderType((NodeId)reference.TargetId, name);
                 }
             }
-            return NodeId.Null;
+            return new ProviderType(NodeId.Null, name);
         }
 
         /// <summary>
-        /// The supertype of a type when the provider has the type, or else null.
+        /// What the type hierarchy needs to know about a type when the provider has the type, or else null.
         /// </summary>
-        internal async ValueTask<NodeId?> FindOwnSuperTypeAsync(NodeId typeId, CancellationToken cancellationToken)
+        internal async ValueTask<ProviderType?> FindTypeAsync(NodeId typeId, CancellationToken cancellationToken)
         {
             NodeHandle? handle = await ResolveOwnAsync(typeId, cancellationToken).ConfigureAwait(false);
-            return handle == null
-                ? null
-                : await FindSuperTypeAsync(handle, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// The BrowseName of a ReferenceType of the provider, or a null name for another node.
-        /// </summary>
-        internal async ValueTask<QualifiedName> FindReferenceTypeNameAsync(
-            NodeHandle handle,
-            CancellationToken cancellationToken)
-        {
-            NodeMetadata? metadata = await m_provider
-                .GetMetadataAsync(null, handle, cancellationToken)
-                .ConfigureAwait(false);
-            return metadata?.NodeClass == NodeClass.ReferenceType ? metadata.BrowseName : default;
+            return handle == null ? null : await FindTypeAsync(handle, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

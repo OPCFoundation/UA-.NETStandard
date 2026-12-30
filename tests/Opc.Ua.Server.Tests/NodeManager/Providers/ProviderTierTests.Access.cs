@@ -226,25 +226,43 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// What ends while a request is processed.
+        /// </summary>
+        public enum EndingAccess
+        {
+            /// <summary>What the node allows.</summary>
+            OfTheNode,
+
+            /// <summary>What the node allows the user.</summary>
+            OfTheUser,
+
+            /// <summary>The permission of the user.</summary>
+            Permission,
+
+            /// <summary>The permission to use a channel without encryption.</summary>
+            OpenChannel
+        }
+
+        /// <summary>
         /// The node or the user can lose the access between the lookups of a request. The last answer of the
         /// provider counts.
         /// </summary>
         [Test]
         public async Task AccessThatEndsDuringARequestIsDeniedAsync(
             [Values(RequestType.Read, RequestType.Write, RequestType.Call)] RequestType request,
-            [Values] bool isUser)
+            [Values] EndingAccess ending)
         {
             const string speed = "Plant.Line.Station.Speed";
             const string echo = "Tools.Echo";
             DictionaryNodeProvider raw = m_server.RawProvider;
-            StatusCode expected = isUser
-                ? StatusCodes.BadUserAccessDenied
-                : request switch
-                {
-                    RequestType.Read => StatusCodes.BadNotReadable,
-                    RequestType.Write => StatusCodes.BadNotWritable,
-                    _ => StatusCodes.BadNotExecutable
-                };
+            StatusCode expected = (ending, request) switch
+            {
+                (EndingAccess.OfTheNode, RequestType.Read) => StatusCodes.BadNotReadable,
+                (EndingAccess.OfTheNode, RequestType.Write) => StatusCodes.BadNotWritable,
+                (EndingAccess.OfTheNode, _) => StatusCodes.BadNotExecutable,
+                (EndingAccess.OpenChannel, _) => StatusCodes.BadSecurityModeInsufficient,
+                _ => StatusCodes.BadUserAccessDenied
+            };
             int lookups = 0;
             int first = int.MaxValue;
             raw.Overlays[request == RequestType.Call ? echo : speed] = metadata =>
@@ -253,15 +271,22 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     return;
                 }
-                if (isUser)
+                switch (ending)
                 {
-                    metadata.UserAccessLevel = AccessLevels.None;
-                    metadata.UserExecutable = false;
-                }
-                else
-                {
-                    metadata.AccessLevel = AccessLevels.None;
-                    metadata.Executable = false;
+                    case EndingAccess.OfTheNode:
+                        metadata.AccessLevel = AccessLevels.None;
+                        metadata.Executable = false;
+                        break;
+                    case EndingAccess.OfTheUser:
+                        metadata.UserAccessLevel = AccessLevels.None;
+                        metadata.UserExecutable = false;
+                        break;
+                    case EndingAccess.Permission:
+                        metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
+                        break;
+                    default:
+                        metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                        break;
                 }
             };
             try

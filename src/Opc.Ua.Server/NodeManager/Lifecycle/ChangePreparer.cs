@@ -100,6 +100,12 @@ namespace Opc.Ua.Server
         internal long FactoryRevision { get; }
 
         /// <summary>
+        /// The raw providers the batch has prepared so far. They have no routes before the publication, but the
+        /// types of a later candidate can derive from theirs.
+        /// </summary>
+        internal PreparedNodeProviders PreparedProviders { get; } = new();
+
+        /// <summary>
         /// Creates independently rebindable handles for a candidate, including contexts copied by its constructor.
         /// </summary>
         internal StagingServer CreateServer()
@@ -346,6 +352,7 @@ namespace Opc.Ua.Server
                 m_servingServerUris = m_server.ServerUris;
                 m_servingTypes = preparation.OriginalTypes;
                 m_servingFactory = preparation.OriginalFactory;
+                m_preparedProviders = preparation.PreparedProviders;
                 NamespaceUris = new NamespaceTable();
                 NamespaceUris.BindTo(preparation.NamespaceUris);
                 ServerUris = new StringTable();
@@ -383,6 +390,12 @@ namespace Opc.Ua.Server
             /// Gets the canonical server for reservations that must survive staging and publication.
             /// </summary>
             internal IServerInternal ServingServer => m_server;
+
+            /// <summary>
+            /// The raw providers the batch of this candidate has prepared so far; none once it is published.
+            /// </summary>
+            internal NodeProviderNodeManager[] PreparedProviders =>
+                Volatile.Read(ref m_preparedProviders)?.Hosts ?? [];
 
             /// <inheritdoc/>
             public NamespaceTable NamespaceUris { get; }
@@ -1213,6 +1226,7 @@ namespace Opc.Ua.Server
                 ServerUris.BindTo(m_servingServerUris);
                 TypeTree.BindTo(m_servingTypes);
                 ((EncodeableFactory)Factory).BindTo(m_servingFactory);
+                Volatile.Write(ref m_preparedProviders, null);
                 lock (m_externalReferencesLock)
                 {
                     Volatile.Write(ref m_isStaging, false);
@@ -1477,6 +1491,7 @@ namespace Opc.Ua.Server
                     }
                     Volatile.Write(ref m_isDetached, true);
                     Volatile.Write(ref m_registeredFacade, null);
+                    Volatile.Write(ref m_preparedProviders, null);
                 }
                 RetireHistorianRegistrations();
                 RevokeServiceLevelControl();
@@ -1520,6 +1535,7 @@ namespace Opc.Ua.Server
             private readonly StringTable m_servingServerUris;
             private readonly TypeTable m_servingTypes;
             private readonly EncodeableFactory m_servingFactory;
+            private PreparedNodeProviders? m_preparedProviders;
             private readonly StagedHistorianProviderRegistry? m_historianRegistry;
             private readonly Lock m_historianBuildersLock = new();
             private readonly List<HistorianBuilder> m_historianBuilders = [];
