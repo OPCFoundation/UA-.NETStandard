@@ -257,13 +257,17 @@ namespace Opc.Ua.Server
         /// </param>
         /// <param name="admissions">Receives the owners to hold; the caller disposes it.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <param name="onlyMoved">
+        /// Whether the items are subscribed already, so that only those that moved since are passed on.
+        /// </param>
         private async ValueTask SubscribeNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
             OwnerAdmissions admissions,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool onlyMoved = false)
         {
-            List<EventSubscriptionChange> dispatched = changes;
+            List<EventSubscriptionChange> dispatched = onlyMoved ? [] : changes;
             for (int attempt = 1; ; attempt++)
             {
                 await ChangeEventSubscriptionsAsync(
@@ -510,7 +514,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Subscribes new monitored items to the notifiers of their owners. The items an owner
         /// refuses are released again, including what the owner subscribed before it failed; the
-        /// other items are handed over to the subscription.
+        /// other items are handed over to the subscription. The callback of such a release can move
+        /// one of them, which then follows its source and can be refused as well.
         /// </summary>
         private async ValueTask SubscribeCreatedNotifierItemsAsync(
             OperationContext context,
@@ -532,10 +537,46 @@ namespace Opc.Ua.Server
             OwnerAdmissions admissions,
             CancellationToken cancellationToken)
         {
-            await SubscribeNotifierItemsAsync(context, created, admissions, cancellationToken).ConfigureAwait(false);
+            bool cancelled = false;
+            List<EventSubscriptionChange> remaining = created;
+            for (bool onlyMoved = false; ; onlyMoved = true)
+            {
+                await SubscribeNotifierItemsAsync(context, remaining, admissions, cancellationToken, onlyMoved)
+                    .ConfigureAwait(false);
 
-            List<EventSubscriptionChange>? releases = null;
-            foreach (EventSubscriptionChange change in created)
+                // every round but the last one refuses an item, so this ends.
+                List<EventSubscriptionChange> refused = RemoveRefusedItems(remaining, errors);
+                if (refused.Count == 0)
+                {
+                    break;
+                }
+                cancelled |= await ReleaseRefusedItemsAsync(context, refused, errors, admissions)
+                    .ConfigureAwait(false);
+            }
+
+            foreach (EventSubscriptionChange change in remaining)
+            {
+                monitoredItems[change.Index] = change.MonitoredItem;
+                errors[change.Index] = StatusCodes.Good;
+            }
+            if (cancelled)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+        }
+
+        /// <summary>
+        /// Withdraws the new items their owners refused, and records the errors.
+        /// </summary>
+        /// <param name="created">The changes of the new items; the refused ones are removed.</param>
+        /// <param name="errors">Receives the errors.</param>
+        /// <returns>The changes that release the refused items.</returns>
+        private List<EventSubscriptionChange> RemoveRefusedItems(
+            List<EventSubscriptionChange> created,
+            IList<ServiceResult> errors)
+        {
+            var releases = new List<EventSubscriptionChange>();
+            created.RemoveAll(change =>
             {
                 ServiceResult error = change.Result;
                 if (change.Exception is { } exception)
@@ -543,27 +584,34 @@ namespace Opc.Ua.Server
                     m_logger.NodeManagerThrewAnExceptionSubscribingToAll(exception, change.Owner.GetType().Name);
                     error = CreateEventStartupFailure(exception);
                 }
-                if (ServiceResult.IsBad(error))
+                if (!ServiceResult.IsBad(error))
                 {
-                    errors[change.Index] = error;
-                    Server.EventManager.DeleteMonitoredItem(change.MonitoredItem.Id);
-                    (releases ??= []).Add(new EventSubscriptionChange(
-                        change.Index,
-                        change.Owner,
-                        change.Handle,
-                        change.SubscriptionId,
-                        change.MonitoredItem,
-                        unsubscribe: true));
-                    continue;
+                    return false;
                 }
-                monitoredItems[change.Index] = change.MonitoredItem;
-                errors[change.Index] = StatusCodes.Good;
-            }
-            if (releases == null)
-            {
-                return;
-            }
+                errors[change.Index] = error;
+                Server.EventManager.DeleteMonitoredItem(change.MonitoredItem.Id);
+                releases.Add(new EventSubscriptionChange(
+                    change.Index,
+                    change.Owner,
+                    change.Handle,
+                    change.SubscriptionId,
+                    change.MonitoredItem,
+                    unsubscribe: true));
+                return true;
+            });
+            return releases;
+        }
 
+        /// <summary>
+        /// Releases refused new items from their owners and disposes them.
+        /// </summary>
+        /// <returns>Whether an item was refused because the request was cancelled.</returns>
+        private async ValueTask<bool> ReleaseRefusedItemsAsync(
+            OperationContext context,
+            List<EventSubscriptionChange> releases,
+            IList<ServiceResult> errors,
+            OwnerAdmissions admissions)
+        {
             bool cancelled = false;
 
             // an owner that is retired and not held never got the item.
@@ -589,10 +637,7 @@ namespace Opc.Ua.Server
                 }
                 release.MonitoredItem.Dispose();
             }
-            if (cancelled)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
+            return cancelled;
         }
 
         private static ServiceResult CreateEventStartupFailure(Exception exception)

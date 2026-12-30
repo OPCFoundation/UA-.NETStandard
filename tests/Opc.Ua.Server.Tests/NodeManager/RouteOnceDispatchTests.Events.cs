@@ -713,6 +713,51 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The release of a refused new item can move an item that was subscribed before. That one
+        /// follows its source, and is released as well when its new owner refuses it.
+        /// </summary>
+        /// <param name="refusedAgain">Whether the new owner refuses the moved item.</param>
+        [Test]
+        public async Task CreatedEventItemFollowsItsSourceWhenTheReleaseOfARefusedItemMovesItAsync(
+            [Values] bool refusedAgain)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.B.FailAt = "object-bad";
+            harness.C.FailAt = refusedAgain ? "object-1" : string.Empty;
+            harness.B.BeforeService = () =>
+            {
+                harness.B.BeforeService = () =>
+                {
+                    harness.B.BeforeService = null;
+                    harness.MoveToC(harness.Events!.GetMonitoredItems().Single());
+                    return Task.CompletedTask;
+                };
+                return Task.CompletedTask;
+            };
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-bad")).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    errors[0].StatusCode,
+                    Is.EqualTo(refusedAgain ? StatusCodes.BadServerNotConnected : StatusCodes.Good));
+                Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.BadServerNotConnected));
+                Assert.That(items[0], refusedAgain ? Is.Null : Is.Not.Null);
+                Assert.That(items[1], Is.Null);
+                Assert.That(harness.A.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.B.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.C.Calls("Unsubscribe"), Has.Length.EqualTo(refusedAgain ? 1 : 0));
+                Assert.That(harness.Events!.GetMonitoredItems(), Has.Count.EqualTo(refusedAgain ? 0 : 1));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
         /// An item that keeps its source keeps the result of its release while another one moves.
         /// </summary>
         [Test]
