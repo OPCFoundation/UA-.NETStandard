@@ -40,7 +40,9 @@ namespace Opc.Ua
         {
             long order = Volatile.Read(ref m_valueObservers)?.GetNextOrder() ?? 0;
             DataValue read = await ReadForItemsAsync(context, cancellationToken).ConfigureAwait(false);
-            return (await RemoveAccessCheckAsync(context, read, cancellationToken).ConfigureAwait(false), order);
+            (DataValue observed, _) = await RemoveAccessCheckAsync(context, read, cancellationToken)
+                .ConfigureAwait(false);
+            return (observed, order);
         }
 
         /// <inheritdoc/>
@@ -56,9 +58,10 @@ namespace Opc.Ua
             }
             long order = state.GetNextOrder();
             DataValue read = await ReadForItemsAsync(context, cancellationToken).ConfigureAwait(false);
-            DataValue observed = await RemoveAccessCheckAsync(context, read, cancellationToken).ConfigureAwait(false);
+            (DataValue observed, DataValue? source) = await RemoveAccessCheckAsync(context, read, cancellationToken)
+                .ConfigureAwait(false);
             return new ValuePublication(
-                this, context, read, observed, observers, Capture(observers, observed, order));
+                this, context, read, source, observers, Capture(observers, observed, order));
         }
 
         /// <summary>
@@ -73,10 +76,10 @@ namespace Opc.Ua
             ValuePublication? publication = null;
             if (observers.Length > 0)
             {
-                // The middleware runs once for the observers and the monitored items.
+                // The middleware runs once for the observers and what the server reports to the monitored items.
                 ApplyReadMiddleware(observers[0].Context, Attributes.Value, ref value);
                 publication = new ValuePublication(
-                    this, null, value, value, observers, Capture(observers, value, order));
+                    this, null, value, null, observers, Capture(observers, value, order));
 
                 // Is restored when this method returns.
                 ValuePublication.Current = publication;
@@ -115,12 +118,15 @@ namespace Opc.Ua
         /// <summary>
         /// Reads the value again without the access check if that rejected the read.
         /// </summary>
-        private async ValueTask<DataValue> RemoveAccessCheckAsync(
+        /// <returns>
+        /// The value and, if it was read again, what the source returned before the middleware ran.
+        /// </returns>
+        private async ValueTask<(DataValue Value, DataValue? Source)> RemoveAccessCheckAsync(
             ISystemContext context, DataValue read, CancellationToken cancellationToken)
         {
             if (read.StatusCode != StatusCodes.BadNotReadable && read.StatusCode != StatusCodes.BadUserAccessDenied)
             {
-                return read;
+                return (read, null);
             }
             ValueReadRequest request = CreateValueReadRequest(default, default);
             var result = new ValueReadResult(request.CachedValue);
@@ -134,11 +140,13 @@ namespace Opc.Ua
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                return FailRead(ReadError(ex), CreateSeed()).Value;
+                DataValue failure = FailRead(ReadError(ex), CreateSeed()).Value;
+                return (failure, failure);
             }
             (_, DataValue value) = CompleteValueRead(context, request, result, CreateSeed());
+            DataValue unprocessed = value;
             ApplyReadMiddleware(context, Attributes.Value, ref value);
-            return value;
+            return (value, unprocessed);
         }
 
         private static DataValue CreateSeed()
@@ -191,14 +199,17 @@ namespace Opc.Ua
     /// <param name="variable">The variable.</param>
     /// <param name="context">The context the value was read with, or null if its source reported it.</param>
     /// <param name="value">The value for the monitored items.</param>
-    /// <param name="observed">The value the observers got, without the access check of a client.</param>
+    /// <param name="source">
+    /// What the source returned for the observers, before the middleware ran, if the publishing context may not read
+    /// the variable; otherwise null.
+    /// </param>
     /// <param name="observers">The observers.</param>
     /// <param name="publications">What each observer captured.</param>
     internal sealed class ValuePublication(
         BaseVariableState variable,
         ISystemContext? context,
         DataValue value,
-        DataValue observed,
+        DataValue? source,
         IPublishedValueObserver[] observers,
         object?[] publications)
     {
@@ -229,23 +240,24 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Gets the value the observers got, for a client that may read the variable although the publishing context
-        /// may not. The caller checks the access of the client.
+        /// Gets what the source returned for the observers, for a client that may read the variable although the
+        /// publishing context may not. The caller checks the access of the client and runs the middleware for it:
+        /// the middleware can deny the value to one client and not to another.
         /// </summary>
         /// <param name="node">The variable.</param>
         /// <param name="context">The context of the publication.</param>
         /// <param name="value">The value.</param>
         /// <returns>
-        /// <c>false</c> without a publication, or if the source or the middleware itself denied the value: then each
-        /// client has to read it.
+        /// <c>false</c> without a publication, or if the source itself denied the value: then each client has to
+        /// read it.
         /// </returns>
-        public static bool TryGetObservedValue(NodeState node, ISystemContext context, out DataValue value)
+        public static bool TryGetSourceValue(NodeState node, ISystemContext context, out DataValue value)
         {
-            if (Current is { } current &&
+            if (Current is { m_source: { } read } current &&
                 current.IsFor(node, context) &&
-                current.m_observed.StatusCode != StatusCodes.BadUserAccessDenied)
+                read.StatusCode != StatusCodes.BadUserAccessDenied)
             {
-                value = current.m_observed;
+                value = read;
                 return true;
             }
             value = default;
@@ -325,7 +337,7 @@ namespace Opc.Ua
 
         private static readonly AsyncLocal<ValuePublication?> s_current = new();
         private readonly DataValue m_value = value;
-        private readonly DataValue m_observed = observed;
+        private readonly DataValue? m_source = source;
         private bool m_ended;
         private bool m_failed;
 

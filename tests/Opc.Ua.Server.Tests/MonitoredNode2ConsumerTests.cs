@@ -341,6 +341,95 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The middleware decides for the subscriber itself if the publishing context may not read the variable, not
+        /// the result it returned for the alarm.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task MiddlewareDecidesForTheSubscriberAsync(bool reported, bool denies)
+        {
+            BaseDataVariableState node = CreateNode();
+            int reads = 0;
+            node.ValueSource = VariableValueSource.Callback(
+                (ValueReadHandler)((NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    reads++;
+                    value = new Variant(7);
+                    return ServiceResult.Good;
+                }),
+                null);
+            var observer = new Observer();
+            node.OnReadUserAccessLevel = (ISystemContext context, NodeState _, ref byte value) =>
+            {
+                value = ReferenceEquals(context, observer.Context) ? AccessLevels.None : AccessLevels.CurrentRead;
+                return ServiceResult.Good;
+            };
+            node.UseMiddleware(new SubscriberMiddleware(observer.Context, denies));
+            node.AddValueObserver(observer);
+            Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1);
+            item.Setup(m => m.Session).Returns(RuntimeSessions.Create(item.Object.EffectiveIdentity));
+            var monitoredNode = new MonitoredNode2(CreateNodeManager().Object, new Mock<IServerInternal>().Object, node);
+            try
+            {
+                monitoredNode.Add(item.Object);
+                if (reported)
+                {
+                    await ReportAsync(monitoredNode, node, new Variant(7), observer.Context).ConfigureAwait(false);
+                }
+                else
+                {
+                    node.Value = 7;
+                    await node.ClearChangeMasksAsync(observer.Context, false).ConfigureAwait(false);
+                }
+                await monitoredNode.WaitForPendingNotificationsAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                await monitoredNode.DisposeAsync().ConfigureAwait(false);
+            }
+
+            var queued = (DataValue)item.Invocations
+                .Single(i => i.Method.Name == nameof(ISampledDataChangeMonitoredItem.QueueValue)).Arguments[0]!;
+            Assert.That(reads, Is.EqualTo(reported ? 0 : 1), "the source is read once for both");
+            Assert.That(observer.Values, Is.EqualTo(new[] { new Variant(7) }));
+            if (denies)
+            {
+                Assert.That(queued.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
+                Assert.That(queued.WrappedValue.IsNull, Is.True, "the value is not disclosed");
+            }
+            else
+            {
+                Assert.That(queued.WrappedValue, Is.EqualTo(new Variant(-7)), "the value for this subscriber");
+            }
+        }
+
+        /// <summary>
+        /// Denies the value to every context but the one of the server, or negates it.
+        /// </summary>
+        private sealed class SubscriberMiddleware(ISystemContext server, bool denies) : AttributeMiddleware
+        {
+            public override ServiceResult? OnReading(in AttributeAccess access)
+            {
+                return denies && !IsServer(access) ? new ServiceResult(StatusCodes.BadUserAccessDenied) : null;
+            }
+
+            public override void OnRead(in AttributeAccess access, ref DataValue value, ref ServiceResult result)
+            {
+                if (!IsServer(access) && value.WrappedValue.TryGetValue(out int stored))
+                {
+                    value = new DataValue(new Variant(-stored), value.StatusCode, value.SourceTimestamp);
+                }
+            }
+
+            private bool IsServer(in AttributeAccess access)
+            {
+                return ReferenceEquals(access.Context.SystemContext, server);
+            }
+        }
+
+        /// <summary>
         /// Adds the number of its calls to the value.
         /// </summary>
         private sealed class CountingMiddleware : AttributeMiddleware

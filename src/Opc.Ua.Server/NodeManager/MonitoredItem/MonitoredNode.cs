@@ -810,21 +810,24 @@ namespace Opc.Ua.Server
                                 subscriberContext.OperationContext?.Session, subscriberContext.UserIdentity);
                             continue;
                         }
-                        DataValue subscriberValue;
-                        if (hasReportedValue)
+                        DataValue subscriberValue = reported;
+                        if (hasReportedValue ||
+                            ValuePublication.TryGetSourceValue(variable, context, out subscriberValue))
                         {
-                            ServiceResult? subscriberDenied = variable.CheckValueReadable(subscriberContext);
-                            subscriberValue = subscriberDenied == null
-                                ? ApplyReportMiddleware(subscriberContext, variable, reported)
-                                : DataValue.FromStatusCode(subscriberDenied.StatusCode);
-                        }
-                        else if (ValuePublication.TryGetObservedValue(variable, context, out DataValue observed))
-                        {
-                            // An alarm evaluates this value: another read could return a different one.
-                            ServiceResult? subscriberDenied = variable.CheckValueReadable(subscriberContext);
-                            subscriberValue = subscriberDenied == null
-                                ? SetServerTimestamp(observed)
-                                : DataValue.FromStatusCode(subscriberDenied.StatusCode);
+                            // An alarm evaluates this value: another read of the source could return a different
+                            // one. The access check and the middleware decide for each subscriber.
+                            if (variable.CheckValueReadable(subscriberContext) is { } subscriberDenied)
+                            {
+                                subscriberValue = DataValue.FromStatusCode(subscriberDenied.StatusCode);
+                            }
+                            else
+                            {
+                                if (!hasReportedValue)
+                                {
+                                    subscriberValue = SetServerTimestamp(subscriberValue);
+                                }
+                                variable.ApplyReadMiddleware(subscriberContext, Attributes.Value, ref subscriberValue);
+                            }
                         }
                         else
                         {
@@ -873,8 +876,9 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Runs the read middleware of the node around a reported value, as around a read. An alarm evaluates
-        /// the same result: the middleware does not run again, unless it denied the value to the server itself.
+        /// Runs the read middleware of the node around a reported value, as around a read by the server. An alarm
+        /// evaluates the same result: the middleware does not run again, unless it denied the value. Do not use it
+        /// for a subscriber, which the middleware can deny the value the server got.
         /// </summary>
         private static DataValue ApplyReportMiddleware(ISystemContext context, NodeState node, DataValue reported)
         {
