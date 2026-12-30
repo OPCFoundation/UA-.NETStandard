@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Threading.Tasks;
@@ -141,6 +142,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
             if (Utils.IsRunningOnMono())
             {
                 Assert.Ignore("The chain engine of Mono does not download certificates.");
+            }
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                Assert.Ignore("The chain engine of macOS does not connect to the listener of this test.");
             }
             using Certificate ca = CreateCa("Unknown CA");
             using Certificate leaf = CreateLeaf(ca);

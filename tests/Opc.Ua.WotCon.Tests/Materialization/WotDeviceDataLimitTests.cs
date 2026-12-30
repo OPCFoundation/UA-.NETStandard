@@ -437,25 +437,34 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         public async Task RetainedEventsKeepOnlyTheNamespacesTheyUseAsync()
         {
             const int count = 200;
-            await using var h = new EventHarness(
-                new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: count);
+            const long limit = 8_000_000;
             string[] namespaces = CreateNamespaces();
-            long before = GC.GetTotalMemory(forceFullCollection: true);
-            for (int i = 0; i < count; i++)
+            // The heap is shared with the rest of the process, which can allocate during a round.
+            // With a copy of the tables for each event every round is above 16 MB.
+            long retained = long.MaxValue;
+            for (int round = 0; round < 3 && retained >= limit; round++)
             {
-                string[] changed = [.. namespaces];
-                changed[^1] = "urn:device:changed:" + i;
-                await h.Bindings[0].ProjectAsync(
-                    h.CreateNotification(i, new Variant(new NodeId("Source", 1)), changed),
-                    CancellationToken.None).ConfigureAwait(false);
+                retained = await MeasureAsync().ConfigureAwait(false);
+                TestContext.Out.WriteLine("Retained {0} bytes.", retained);
             }
 
-            long retained = GC.GetTotalMemory(forceFullCollection: true) - before;
+            Assert.That(retained, Is.LessThan(limit));
 
-            TestContext.Out.WriteLine("Retained {0} bytes.", retained);
-            // with a copy of the tables for each event this is above 16 MB.
-            Assert.That(retained, Is.LessThan(8_000_000));
-            GC.KeepAlive(namespaces);
+            async Task<long> MeasureAsync()
+            {
+                await using var h = new EventHarness(
+                    new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: count);
+                long before = GC.GetTotalMemory(forceFullCollection: true);
+                for (int i = 0; i < count; i++)
+                {
+                    string[] changed = [.. namespaces];
+                    changed[^1] = "urn:device:changed:" + i;
+                    await h.Bindings[0].ProjectAsync(
+                        h.CreateNotification(i, new Variant(new NodeId("Source", 1)), changed),
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+                return GC.GetTotalMemory(forceFullCollection: true) - before;
+            }
         }
 
         /// <summary>

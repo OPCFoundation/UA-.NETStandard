@@ -2131,6 +2131,108 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             }
         }
 
+        /// <summary>
+        /// After a shared channel faulted, each lease moves to the replacement on its own. A lease
+        /// that arrives while the recovery of the others runs must not be reported as recovered
+        /// before its own participant is reactivated.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LeaseThatJoinsRunningRecoveryIsReactivatedBeforeItsReconnectSucceedsAsync(
+            bool joinsAfterReady)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var policy = new ExponentialBackoffChannelReconnectPolicy
+            {
+                MinDelay = TimeSpan.Zero,
+                MaxDelay = TimeSpan.Zero,
+                MaxAttempts = 3,
+                ParticipantTimeout = Timeout.InfiniteTimeSpan
+            };
+            (ClientChannelManager manager, Certificate server, _) = CreateMockedSut(reconnectPolicy: policy);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool faulting = true;
+            int lateReactivations = 0;
+            Mock<IChannelRecoveryParticipant> early = CreateParticipant(
+                "early",
+                async () =>
+                {
+                    if (Volatile.Read(ref faulting))
+                    {
+                        return ParticipantReconnectResult.FatalForChannel;
+                    }
+                    if (!joinsAfterReady)
+                    {
+                        await BlockAsync().ConfigureAwait(false);
+                    }
+                    return ParticipantReconnectResult.Reactivated;
+                });
+            early.Setup(value => value.CompleteRecoveryAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => joinsAfterReady ? new ValueTask(BlockAsync()) : default);
+            Mock<IChannelRecoveryParticipant> late = CreateParticipant(
+                "late",
+                () =>
+                {
+                    if (!Volatile.Read(ref faulting))
+                    {
+                        Interlocked.Increment(ref lateReactivations);
+                    }
+                    return Task.FromResult(ParticipantReconnectResult.Reactivated);
+                });
+            try
+            {
+                using IManagedTransportChannel first = await manager.GetAsync(early.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                using IManagedTransportChannel second = await manager.GetAsync(late.Object, timeout.Token)
+                    .ConfigureAwait(false);
+                await manager.ReconnectAsync(first, timeout.Token).ConfigureAwait(false);
+                Assert.That(second.State, Is.EqualTo(ChannelState.Faulted));
+                Volatile.Write(ref faulting, false);
+
+                Task firstReconnect = manager.ReconnectAsync(first, timeout.Token).AsTask();
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Task secondReconnect = manager.ReconnectAsync(second, timeout.Token).AsTask();
+                Assert.That(GetLeaseEntry(second), Is.SameAs(GetLeaseEntry(first)));
+                Assert.That(Volatile.Read(ref lateReactivations), Is.Zero);
+                Assert.That(secondReconnect.IsCompleted, Is.False);
+
+                release.TrySetResult(true);
+                await secondReconnect.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(Volatile.Read(ref lateReactivations), Is.EqualTo(1));
+                await firstReconnect.WaitAsync(timeout.Token).ConfigureAwait(false);
+
+                Assert.That(first.State, Is.EqualTo(ChannelState.Ready));
+                Assert.That(second.State, Is.EqualTo(ChannelState.Ready));
+            }
+            finally
+            {
+                release.TrySetResult(true);
+                await manager.DisposeAsync().ConfigureAwait(false);
+                server.Dispose();
+            }
+
+            async Task BlockAsync()
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+            }
+
+            Mock<IChannelRecoveryParticipant> CreateParticipant(
+                string id,
+                Func<Task<ParticipantReconnectResult>> onReconnect)
+            {
+                var participant = new Mock<IChannelRecoveryParticipant>();
+                participant.SetupGet(value => value.Id).Returns(id);
+                participant.SetupGet(value => value.Endpoint).Returns(GetTestEndpoint(server));
+                participant.Setup(value => value.OnReconnectAsync(
+                        It.IsAny<IManagedTransportChannel>(), It.IsAny<ITransportChannel>(),
+                        It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                    .Returns(() => new ValueTask<ParticipantReconnectResult>(onReconnect()));
+                return participant;
+            }
+        }
+
         [Test]
         public async Task RecoverySendViewExpiresWithoutReleasingLeaseOrAdmittingOrdinaryCallsAsync()
         {

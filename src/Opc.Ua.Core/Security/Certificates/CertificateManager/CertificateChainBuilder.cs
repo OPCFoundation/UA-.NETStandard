@@ -204,7 +204,10 @@ namespace Opc.Ua
             {
                 return certificate.RawData;
             }
-            catch (Exception ex) when (ex is CryptographicException or ObjectDisposedException)
+            // RawData of .NET Framework dereferences a cached array that Dispose clears, so a
+            // certificate that is disposed meanwhile can also end in a NullReferenceException.
+            catch (Exception ex) when (ex is CryptographicException or ObjectDisposedException
+                or NullReferenceException)
             {
                 throw new ArgumentException("A certificate context is invalid.", parameterName, ex);
             }

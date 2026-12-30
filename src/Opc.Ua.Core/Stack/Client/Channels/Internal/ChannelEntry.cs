@@ -380,6 +380,7 @@ namespace Opc.Ua
                 {
                     m_leases.Add(lease);
                     m_refcount++;
+                    lease.ReactivationPending = true;
                     attached = true;
                 }
                 lease.SwapParticipantForEntry(participant);
@@ -1560,22 +1561,59 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reactivates a snapshot of active lease participants and aggregates their timeout and failure outcomes.
+        /// Reactivates all active lease participants, including those whose lease moves here from a
+        /// faulted entry meanwhile, and aggregates their timeout and failure outcomes.
         /// </summary>
         private async Task<AggregatedReactivationOutcome> NotifyParticipantsAsync(
             int attempt, CancellationToken ct)
         {
-            ManagedTransportChannelLease[] snapshot;
+            AggregatedReactivationOutcome outcome = default;
+            ManagedTransportChannelLease[] snapshot = TakeLeasesToReactivate(pendingOnly: false);
+            while (snapshot.Length != 0)
+            {
+                outcome = await NotifyParticipantsAsync(snapshot, attempt, ct).ConfigureAwait(false);
+                if (outcome.FatalForChannel || outcome.AnyTransient)
+                {
+                    break;
+                }
+                // The caller that moved such a lease joins this cycle and relies on its result.
+                snapshot = TakeLeasesToReactivate(pendingOnly: true);
+            }
+            return outcome;
+        }
+
+        private ManagedTransportChannelLease[] TakeLeasesToReactivate(bool pendingOnly)
+        {
             lock (m_lock)
             {
-                snapshot = [.. m_leases.Where(l => l.IsActive)];
+                ManagedTransportChannelLease[] leases =
+                [
+                    .. m_leases.Where(l => l.IsActive && (!pendingOnly || l.ReactivationPending))
+                ];
+                foreach (ManagedTransportChannelLease lease in leases)
+                {
+                    lease.ReactivationPending = false;
+                }
+                return leases;
             }
+        }
 
-            if (snapshot.Length == 0)
+        /// <summary>
+        /// Whether <paramref name="lease"/> moved here too late for the cycle that completed.
+        /// </summary>
+        internal bool IsReactivationPending(ManagedTransportChannelLease lease)
+        {
+            lock (m_lock)
             {
-                return new AggregatedReactivationOutcome();
+                return lease.IsActive && lease.ReactivationPending && m_leases.Contains(lease);
             }
+        }
 
+        private async Task<AggregatedReactivationOutcome> NotifyParticipantsAsync(
+            ManagedTransportChannelLease[] snapshot,
+            int attempt,
+            CancellationToken ct)
+        {
             TimeSpan participantTimeout = ResolveParticipantTimeout(OwnerManager.ReconnectPolicy);
             Task<ParticipantReconnectResult>[] tasks = [.. snapshot.Select(lease => Task.Run(
                 async () =>

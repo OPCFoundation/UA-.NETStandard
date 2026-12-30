@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using Org.BouncyCastle.Crypto;
@@ -8,6 +9,7 @@ using Org.BouncyCastle.Security;
 using Org.BouncyCastle.Tls;
 using Org.BouncyCastle.Tls.Crypto;
 using Org.BouncyCastle.Tls.Crypto.Impl.BC;
+using TlsHashAlgorithm = Org.BouncyCastle.Tls.HashAlgorithm;
 using UaCertificate = Opc.Ua.Security.Certificates.Certificate;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests
@@ -42,8 +44,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private static BcDefaultTlsCredentialedSigner CreateSigner(
             BcTlsCrypto crypto,
             TlsContext context,
-            UaCertificate certificate)
+            UaCertificate certificate,
+            IList<SignatureAndHashAlgorithm> peerAlgorithms)
         {
+            // The TLS stack of macOS does not offer RSASSA-PSS for TLS 1.2.
+            SignatureAndHashAlgorithm algorithm =
+                peerAlgorithms.Contains(SignatureAndHashAlgorithm.rsa_pss_rsae_sha256)
+                    ? SignatureAndHashAlgorithm.rsa_pss_rsae_sha256
+                    : SignatureAndHashAlgorithm.GetInstance(TlsHashAlgorithm.sha256, SignatureAlgorithm.rsa);
             using RSA rsa = certificate.GetRSAPrivateKey()!;
             AsymmetricKeyParameter key = PrivateKeyFactory.CreateKey(rsa.ExportPkcs8PrivateKey());
             return new BcDefaultTlsCredentialedSigner(
@@ -51,7 +59,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 crypto,
                 key,
                 new Certificate([crypto.CreateCertificate(certificate.RawData)]),
-                SignatureAndHashAlgorithm.rsa_pss_rsae_sha256);
+                algorithm);
         }
 
         private sealed class Client : DefaultTlsClient
@@ -86,7 +94,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
                 public TlsCredentials GetClientCredentials(CertificateRequest certificateRequest)
                 {
-                    return CreateSigner(m_client.m_crypto, m_client.m_context, m_client.m_certificate);
+                    return CreateSigner(
+                        m_client.m_crypto,
+                        m_client.m_context,
+                        m_client.m_certificate,
+                        certificateRequest.SupportedSignatureAlgorithms);
                 }
 
                 private readonly Client m_client;
@@ -112,7 +124,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             protected override TlsCredentialedSigner GetRsaSignerCredentials()
             {
-                return CreateSigner(m_crypto, m_context, m_certificate);
+                return CreateSigner(
+                    m_crypto, m_context, m_certificate, m_context.SecurityParameters.ClientSigAlgs);
             }
 
             private readonly BcTlsCrypto m_crypto;

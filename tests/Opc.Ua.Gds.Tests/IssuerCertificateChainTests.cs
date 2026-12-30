@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading;
@@ -98,7 +99,7 @@ namespace Opc.Ua.Gds.Tests
                 await AddAsync("authorities", renewed).ConfigureAwait(false);
             }
             using RSA publicKey = root.GetRSAPublicKey()!;
-            using RSA privateKey = root.GetRSAPrivateKey()!;
+            using RSA privateKey = CopyPrivateKey(root);
             using Certificate publicCa = CertificateBuilder
                 .Create($"CN=Subordinate, O={Guid.NewGuid():N}")
                 .SetCAConstraint()
@@ -126,7 +127,7 @@ namespace Opc.Ua.Gds.Tests
             await AddAsync("authorities", expired).ConfigureAwait(false);
             await AddAsync("issuers", root).ConfigureAwait(false);
             using RSA publicKey = root.GetRSAPublicKey()!;
-            using RSA privateKey = root.GetRSAPrivateKey()!;
+            using RSA privateKey = CopyPrivateKey(root);
             using Certificate publicCa = CertificateBuilder
                 .Create($"CN=Subordinate, O={Guid.NewGuid():N}")
                 // without a serial number both roots match.
@@ -154,7 +155,7 @@ namespace Opc.Ua.Gds.Tests
             using Certificate root = RenewWithSameKey(
                 template, DateTimeOffset.UtcNow.AddYears(1), RSASignaturePadding.Pss);
             await AddAsync("issuers", root).ConfigureAwait(false);
-            using RSA key = template.GetRSAPrivateKey()!;
+            using RSA key = CopyPrivateKey(template);
             var request = new CertificateRequest(
                 $"CN=Subordinate, O={Guid.NewGuid():N}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
             foreach (X509Extension extension in root.Extensions)
@@ -286,12 +287,31 @@ namespace Opc.Ua.Gds.Tests
                 .AsSpan(2).ToArray();
         }
 
+        /// <summary>
+        /// Returns the private key for use with further certificates. macOS cannot combine the key
+        /// of a certificate with another one, so it gets a copy that no certificate uses yet.
+        /// </summary>
+        private static RSA CopyPrivateKey(Certificate certificate)
+        {
+            RSA key = certificate.GetRSAPrivateKey()!;
+            if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                return key;
+            }
+            using (key)
+            {
+                var copy = RSA.Create();
+                copy.ImportParameters(key.ExportParameters(true));
+                return copy;
+            }
+        }
+
         private static Certificate RenewWithSameKey(
             Certificate certificate,
             DateTimeOffset notAfter,
             RSASignaturePadding? padding = null)
         {
-            using RSA key = certificate.GetRSAPrivateKey()!;
+            using RSA key = CopyPrivateKey(certificate);
             var request = new CertificateRequest(
                 certificate.SubjectName, key, HashAlgorithmName.SHA256, padding ?? RSASignaturePadding.Pkcs1);
             foreach (X509Extension extension in certificate.Extensions)
