@@ -489,11 +489,23 @@ namespace Opc.Ua
                     MessageContext.NamespaceUris.CreateIndexMapping(response.NamespaceUris, append: true),
                     MessageContext.ServerUris.CreateIndexMapping(response.ServerUris, append: true));
             }
-            return response.DecodeBody(
-                MessageContext,
-                mappings.Namespaces,
-                mappings.Servers,
-                appendUris: true);
+            try
+            {
+                return response.DecodeBody(
+                    MessageContext,
+                    mappings.Namespaces,
+                    mappings.Servers,
+                    appendUris: true);
+            }
+            catch (Exception e) when (e is not ServiceResultException)
+            {
+                // The JSON decoder reports an invalid string like this. The inner channel handles
+                // that for the messages it decodes.
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    e,
+                    "The response in the envelope cannot be decoded.");
+            }
         }
 
         /// <summary>

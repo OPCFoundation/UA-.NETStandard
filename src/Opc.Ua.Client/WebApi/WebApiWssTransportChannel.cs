@@ -554,7 +554,7 @@ namespace Opc.Ua.Client.WebApi
                     reader.Skip();
                 }
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
                 // malformed before the response
             }

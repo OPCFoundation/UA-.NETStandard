@@ -49,8 +49,8 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// The token is sent with every request that has no authentication token in its header.
-        /// The client refuses to send one over a channel that is not encrypted. Set the property
-        /// again before the token expires.
+        /// It is not stored in a header the caller passes. The client refuses to send one over a
+        /// channel that is not encrypted. Set the property again before the token expires.
         /// </remarks>
         public string? AccessToken
         {
@@ -69,6 +69,18 @@ namespace Opc.Ua
         /// </summary>
         public StringTable ServerUris => MessageContext.ServerUris;
 
+        /// <inheritdoc/>
+        protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults)
+        {
+            // The caller can use its header again, at the same time or for another Server. The
+            // access token must not stay in it: a replaced one would still be sent.
+            if (!useDefaults)
+            {
+                request.RequestHeader = (RequestHeader)request.RequestHeader.Clone();
+            }
+            base.UpdateRequestHeader(request, useDefaults);
+        }
+
         /// <summary>
         /// Releases the channel without waiting for the Server. Use
         /// <see cref="ClientBase.CloseAsync(System.Threading.CancellationToken)"/> to wait until
@@ -80,6 +92,7 @@ namespace Opc.Ua
             if (disposing && !Disposed)
             {
                 DisposeChannel();
+                AccessToken = null;
                 DisposeClientResources();
             }
         }

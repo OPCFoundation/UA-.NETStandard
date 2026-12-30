@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -1462,6 +1463,68 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// A header the caller uses again, or for another client, does not have the access token of
+        /// the client. One the caller has put there is kept.
+        /// </summary>
+        [Test]
+        public async Task TheHeaderOfTheCallerIsLeftAloneAsync([Values] bool useVersion)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            var otherServer = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient otherClient = CreateClient(otherServer, useVersion);
+            var header = new RequestHeader { AuditEntryId = "audit" };
+            var expected = (RequestHeader)header.Clone();
+
+            foreach (string? token in new[] { "first", "second", null })
+            {
+                client.AccessToken = token;
+                server.Requests.Clear();
+                await ReadAsync(client, ObjectIds.Server, header: header).ConfigureAwait(false);
+
+                Assert.That(header.IsEqual(expected), Is.True, "the header of the caller has changed");
+                Assert.That(
+                    server.Requests.Select(r => r.RequestHeader.AuthenticationToken),
+                    Is.All.EqualTo(token == null ? NodeId.Null : new NodeId(token, 0)));
+                Assert.That(server.Requests[^1].RequestHeader.AuditEntryId, Is.EqualTo("audit"));
+
+                await ReadAsync(otherClient, ObjectIds.Server, header: header).ConfigureAwait(false);
+                Assert.That(
+                    otherServer.Requests.Select(r => r.RequestHeader.AuthenticationToken.IsNull),
+                    Is.All.True,
+                    "another server gets the token");
+            }
+
+            client.AccessToken = "token";
+            header.AuthenticationToken = new NodeId("own", 0);
+            await ReadAsync(client, ObjectIds.Server, header: header).ConfigureAwait(false);
+            Assert.That(
+                server.Requests[^1].RequestHeader.AuthenticationToken,
+                Is.EqualTo(header.AuthenticationToken));
+        }
+
+        /// <summary>
+        /// A client that is disposed or closed does not keep the access token.
+        /// </summary>
+        [Test]
+        public async Task AClosedClientHasNoAccessTokenAsync([Values] bool isDisposed)
+        {
+            using SessionlessClient client = CreateClient(new FakeServer(m_encoding, m_telemetry), useVersion: false);
+            client.AccessToken = "token";
+
+            if (isDisposed)
+            {
+                client.Dispose();
+            }
+            else
+            {
+                await client.CloseAsync().ConfigureAwait(false);
+            }
+
+            Assert.That(client.AccessToken, Is.Null);
+        }
+
+        /// <summary>
         /// The access token never leaves the client over a channel others can read. The profile
         /// selects the transport, so an https URL does not make UA TCP use TLS, and only a secure
         /// conversation has the SecurityMode of the endpoint.
@@ -1556,6 +1619,71 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             using SessionlessClient client = CreateClient(server, useVersion: false);
 
             await AssertFailsAsync(client, StatusCodes.BadServerTooBusy).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A response that cannot be decoded fails the call it belongs to. Calls at the same time and
+        /// later ones succeed, also if it is the response with the tables they need.
+        /// </summary>
+        [Test]
+        public async Task AMalformedResponseFailsOnlyItsCallAsync(
+            [Values] bool useVersion,
+            [Values(1, 2, 3)] int malformed,
+            [Values] bool isTruncated)
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            int responses = 0;
+            server.Handler = _ => FakeServer.Response(new Variant(new NodeId("node", server.NamespaceIndex(UriA))));
+            server.Tamper = message => ++responses != malformed
+                ? message
+                : isTruncated ? message.AsSpan(0, message.Length - 1).ToArray() : [.. message, (byte)'x'];
+
+            Task<ReadResponse>[] calls =
+            [
+                .. Enumerable.Range(0, 4).Select(_ => ReadAsync(client, ObjectIds.Server))
+            ];
+            foreach (Task<ReadResponse> call in calls)
+            {
+                await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(30))).ConfigureAwait(false);
+            }
+
+            Assert.That(calls.Count(call => call.IsFaulted), Is.EqualTo(1));
+            Assert.That(
+                calls.Single(call => call.IsFaulted).Exception!.InnerException,
+                Is.TypeOf<ServiceResultException>());
+            var expected = new NodeId("node", client.NamespaceUris.GetIndexOrAppend(UriA));
+            foreach (Task<ReadResponse> call in calls
+                .Where(call => !call.IsFaulted)
+                .Append(ReadAsync(client, ObjectIds.Server)))
+            {
+                ReadResponse response = await call.ConfigureAwait(false);
+                Assert.That(response.Results[0].WrappedValue.TryGetValue(out NodeId node), Is.True);
+                Assert.That(node, Is.EqualTo(expected));
+            }
+        }
+
+        /// <summary>
+        /// A string that is no valid UTF-16 in the body of a response is reported like every other
+        /// response that cannot be decoded.
+        /// </summary>
+        [Test]
+        public async Task AnInvalidStringInAResponseIsADecodingErrorAsync([Values] bool useVersion)
+        {
+            if (m_encoding != RequestEncoding.Json)
+            {
+                Assert.Ignore("Only a JSON string has escaped surrogates.");
+            }
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion);
+            server.Handler = _ => FakeServer.Response(new Variant("text"));
+            server.Tamper = message => Encoding.UTF8.GetBytes(
+                Encoding.UTF8.GetString(message).Replace("\"text\"", "\"\\uD800\"", StringComparison.Ordinal));
+
+            await AssertFailsAsync(client, StatusCodes.BadDecodingError).ConfigureAwait(false);
+
+            server.Tamper = null;
+            await ReadAsync(client, ObjectIds.Server).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -2447,10 +2575,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         private static async Task<ReadResponse> ReadAsync(
             SessionlessClient client,
             NodeId nodeId,
-            QualifiedName dataEncoding = default)
+            QualifiedName dataEncoding = default,
+            RequestHeader? header = null)
         {
             return await client.ReadAsync(
-                null,
+                header,
                 0,
                 TimestampsToReturn.Neither,
                 [
@@ -2697,6 +2826,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             public Func<CancellationToken, Task>? Hold { get; set; }
 
             /// <summary>
+            /// Changes an encoded response.
+            /// </summary>
+            public Func<byte[], byte[]>? Tamper { get; set; }
+
+            /// <summary>
             /// Runs between the version and the tables when both are read.
             /// </summary>
             public Action? AfterVersionRead { get; set; }
@@ -2767,6 +2901,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                         response = new SessionlessInvokeResponse(response, envelope.UrisVersion != Version);
                     }
                     message = Encode(response, m_context);
+                    message = Tamper?.Invoke(message) ?? message;
                 }
 
                 if (m_encoding == RequestEncoding.Json)

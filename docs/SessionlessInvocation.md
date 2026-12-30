@@ -454,7 +454,9 @@ fails then, because the server can have run it, and is only sent over the new co
 if nothing of it was sent before.
 
 **Access token.** `AccessToken` is sent with every request and can be replaced at
-any time, for example before it expires. The client never sends it over a channel
+any time, for example before it expires. It is not stored in a `RequestHeader` that you
+pass, so you can use the header again, also with another client. A token that you put
+into the header is sent instead. The client never sends a token over a channel
 that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`. The
 transport profile of the endpoint decides that together with its URL: an `https` URL
 does not encrypt the UA TCP transport, and a `ws` URL needs the profile
