@@ -1126,7 +1126,7 @@
     "WoT-Connectivity": {
       "document": "OPC 10100-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Connectivity/ctt-tests.md",
       "blob": "d836b582cb4d49525964014015ee1bcdd2756953",
       "sha256": "d0be5a33c99c3242d747f82be68997d211152756de585608d2d1fd83d7add0c0",
@@ -1313,10 +1313,10 @@
     "WoT-PubSub": {
       "document": "OPC 10100-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-PubSub/ctt-tests.md",
-      "blob": "00ed262fc8d54159e85f638ef864590f00dbf755",
-      "sha256": "29070fc65233effdee7f39c8cc1b4ff56f5f20ae6ffab94947c133f637bab943",
+      "blob": "5879c47eaf7062ab7e6716f1dde197057a76d3d1",
+      "sha256": "88d18ba7694d5e8dde9b4640bd32701bcf7d742cac4f623805a1eb50c82900d5",
       "count": 35,
       "controls": [
         {
@@ -1356,22 +1356,22 @@
           ]
         }
       ],
-      "indexSha256": "dc43e1a3ee7bec2511e8bcca0a223d944298acfef0e12d8ef2af976ad906fe7f"
+      "indexSha256": "ef58f7f7fdaa9c009b31ae2958316e4afba250a33eb5bbcd360dc2df82e48b5f"
     },
     "WoT-Observability": {
       "document": "OPC 10100-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Observability/ctt-tests.md",
-      "blob": "fb02cc41aaf18f68e97295f0f9afbc331a68b0d4",
-      "sha256": "01029a6bc61438a70dc165c00db5baa093f09e6d0503a55854b14911f55913a2",
+      "blob": "7762be8a04645fac912223025a6675ffa69e5010",
+      "sha256": "ed9d5cbb21d929d1feff2aecf0d58ca4bb4ed987eeecaee5b8b7ada6aa02b156",
       "count": 19,
-      "indexSha256": "539ba35c11f70ae6d7c7433018c82ea7330fee50ab9b751bf72fbe92b1f03186"
+      "indexSha256": "74f4cd92202d68c34d40847181f0e080732516004d68b6666c484ecd2004098f"
     },
     "WoT-Binding": {
       "document": "OPC 10101-1",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-Binding/ctt-tests.md",
       "blob": "c0c48d3bfbd559c895e0b65f47a6bddf1964fa08",
       "sha256": "81e5f22fba9eb2282854a85d713d89aaf75ca242046011f5620738dbcde245ac",
@@ -1446,11 +1446,11 @@
     "WoT-ModelMapping": {
       "document": "OPC 10101-2",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ModelMapping/ctt-tests.md",
-      "blob": "3da96170a95765586e8dd37330695818f557aae5",
-      "sha256": "2996330f603c0b8e4f18947220a3268bfab5ec65d678195aced2d5c2836b0bd9",
-      "count": 169,
+      "blob": "ea7eb2e1485ebcfc148dae46ab516edaf51d8d97",
+      "sha256": "6279432ea9eb54b446f038373e3a9efadb9257bfb475c22348446b0f197e9900",
+      "count": 170,
       "controls": [
         {
           "lines": [
@@ -1517,20 +1517,20 @@
         },
         {
           "lines": [
-            4110,
-            4110
+            4112,
+            4112
           ],
           "cases": [
             "CTT-WOTP-ROUTING-003"
           ]
         }
       ],
-      "indexSha256": "6f919e58b6fa0675a45361752e3cf3ec6a4d3a66966b555e8aa4f30e9f09f4e5"
+      "indexSha256": "cb94e5da91d286625bcc1a8bb26e0cb5b7480b1a7a94d57a753315b17c719a6e"
     },
     "WoT-ModelExchange": {
       "document": "OPC 10101-3",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ModelExchange/ctt-tests.md",
       "blob": "e28892c94d6239a568016937a37982789fadf4ec",
       "sha256": "508855bcb7edb102cd90c379dd0e3038c65e40ec8acfc5d581b60d682a9d6179",
@@ -1569,43 +1569,43 @@
     "WoT-PubSubBinding": {
       "document": "OPC 10101-4",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-PubSubBinding/ctt-tests.md",
-      "blob": "738f946cde66ddb3b51a000b62c3129cbedaa63a",
-      "sha256": "d3654864a06d5d3cbe57d689999023bc837d3e075a45861c9bfdb8b554963d96",
+      "blob": "7538ef7f695ade668ef37483b70270792ff95ecf",
+      "sha256": "25d6950b69ef59bf5883e8eb0586b23965afb677a3f772289d2e38a81022a3b4",
       "count": 43,
       "controls": [
         {
           "lines": [
-            300,
-            300
+            302,
+            302
           ],
           "cases": [
             "CTT-WOTB-PUBSUB-003"
           ]
         }
       ],
-      "indexSha256": "7a415594959d3c67c18f926c817e9226879b28d8cb19b431915214b4b1456083"
+      "indexSha256": "1c056e8b6552fce14a3ba8a7c13e8d14e1dc159789b34effc36e33ee63f9df70"
     },
     "WoT-ObservabilityBinding": {
       "document": "OPC 10101-5",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ObservabilityBinding/ctt-tests.md",
-      "blob": "961a419d01bfdffaa7752ee8a0e8c360e7043084",
-      "sha256": "38fefe9f9b5f8acf75695e3bd37e76a56aadb749c1533ddafab85de12500ec57",
-      "count": 19,
-      "indexSha256": "fb8014d2de7cf6d1161f065569323ef033470c264ba3de6d379e1d28ddb05099"
+      "blob": "0a9606449a1b0f01f7e7cba50a2ef66c4dc6df07",
+      "sha256": "0c474f6d26a015f1dc00cdc8a6bfa130d5076fa0cd1e2dc2ed2c0a220673fdd4",
+      "count": 20,
+      "indexSha256": "2c7129149fab5d7c605e1072c55ec77456eb10db541fb03c4e3d271922ba1cc9"
     },
     "WoT-ISA95": {
       "document": "OPC 10101-6",
       "repository": "OPCF-Members/OPC10100-WoT",
-      "commit": "ebaf1d0ec2e99c70357c54108de7b1a6d451363b",
+      "commit": "ad380e690d5c839afefa46c7f9181cc8036d1772",
       "path": "source/WoT-ISA95/ctt-tests.md",
-      "blob": "6e5d795f53ef3498a3809444a9b09aee6a3d15ac",
-      "sha256": "db362ed798f5e85dc25ba30d75650486899572209a862ae0460f4e3051c35808",
-      "count": 17,
-      "indexSha256": "b5884116f2ff9d4220fb4384aed20e98dfe1e8fddb71ae402b573ffe78488851"
+      "blob": "25334664618cb483e8cc6155315928af06898fe1",
+      "sha256": "8e56f0a00d1a6a495c66da5d291e9ee2369182f2eeeaf33c6bcf802668b0d336",
+      "count": 18,
+      "indexSha256": "f1dc64a967b503c0d28dc34372f7a926c5cd759c045022be039101c40427c762"
     }
   }
 }

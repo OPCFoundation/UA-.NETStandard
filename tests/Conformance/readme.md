@@ -8,7 +8,7 @@ SPDX-License-Identifier: MIT
 Generated from the [procedure inventory](inventory/) and [test ledger](evidence.json).
 These are SDK regression tests, not certification results. Source links require member access.
 An implementation mapping is not a run result. CI separately checks the exact passing test variants.
-The 1,679 procedures include 1,677 CTT cases and 2 Vision interoperability cases.
+The 1,682 procedures include 1,680 CTT cases and 2 Vision interoperability cases.
 Test origins are relative to the initial coverage audit (`59a80cb1`). Enabled tests were
 previously outside the ordinary test suite. The CI execution artifact records outcomes by case.
 
@@ -60,12 +60,12 @@ Strict acceptance requires the reviewed target bytes.
 | [OPC 10100-2 (WoT-PubSub)](inventory/WoT-PubSub.md) | 35 | 0 | 4 | 1 | 30 | 0 |
 | [OPC 10100-3 (WoT-Observability)](inventory/WoT-Observability.md) | 19 | 0 | 4 | 0 | 15 | 0 |
 | [OPC 10101-1 (WoT-Binding)](inventory/WoT-Binding.md) | 57 | 3 | 37 | 2 | 15 | 0 |
-| [OPC 10101-2 (WoT-ModelMapping)](inventory/WoT-ModelMapping.md) | 169 | 0 | 110 | 1 | 58 | 0 |
+| [OPC 10101-2 (WoT-ModelMapping)](inventory/WoT-ModelMapping.md) | 170 | 0 | 110 | 1 | 59 | 0 |
 | [OPC 10101-3 (WoT-ModelExchange)](inventory/WoT-ModelExchange.md) | 25 | 0 | 6 | 0 | 19 | 0 |
 | [OPC 10101-4 (WoT-PubSubBinding)](inventory/WoT-PubSubBinding.md) | 43 | 0 | 2 | 9 | 32 | 0 |
-| [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 19 | 0 | 3 | 0 | 16 | 0 |
-| [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 17 | 1 | 14 | 2 | 0 | 0 |
-| **All** | **1679** | **41** | **913** | **227** | **498** | **0** |
+| [OPC 10101-5 (WoT-ObservabilityBinding)](inventory/WoT-ObservabilityBinding.md) | 20 | 0 | 3 | 0 | 17 | 0 |
+| [OPC 10101-6 (WoT-ISA95)](inventory/WoT-ISA95.md) | 18 | 1 | 14 | 2 | 1 | 0 |
+| **All** | **1682** | **41** | **913** | **227** | **501** | **0** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been
