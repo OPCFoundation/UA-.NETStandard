@@ -573,21 +573,22 @@ namespace Opc.Ua
                     m_nodes.Add(node.NodeId, typeInfo);
                     TrackCandidateType(node.NodeId);
                 }
-                else if (typeInfo.SuperType != null &&
-                    !ReferenceEquals(typeInfo.SuperType, superTypeInfo))
-                {
-                    // re-parented: detach from the previous supertype (as AddSubtype does).
-                    typeInfo.SuperType.RemoveSubType(node.NodeId);
-                }
+                TypeInfo? previousSuperType = typeInfo.SuperType;
 
                 // update the info.
                 typeInfo.NodeId = node.NodeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.IsBorrowed = false;
                 typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
+                if (!ReferenceEquals(previousSuperType, superTypeInfo))
+                {
+                    // re-parented: detach from the previous supertype (as AddSubtype does).
+                    DetachFrom(previousSuperType, node.NodeId);
+                }
 
                 // remove the encodings.
                 if (typeInfo.Encodings != null)
@@ -615,11 +616,7 @@ namespace Opc.Ua
                 // add reference type.
                 if (((int)node.NodeClass & (int)NodeClass.ReferenceType) != 0)
                 {
-                    if (!typeInfo.BrowseName.IsNull)
-                    {
-                        m_referenceTypes.Remove(typeInfo.BrowseName);
-                    }
-
+                    RemoveReferenceName(typeInfo);
                     typeInfo.BrowseName = node.BrowseName;
 
                     m_referenceTypes[node.BrowseName] = typeInfo;
@@ -762,20 +759,21 @@ namespace Opc.Ua
                     m_nodes.Add(subTypeId, typeInfo);
                     TrackCandidateType(subTypeId);
                 }
-                else if (typeInfo.SuperType != null &&
-                    !ReferenceEquals(typeInfo.SuperType, superTypeInfo))
-                {
-                    typeInfo.SuperType.RemoveSubType(subTypeId);
-                }
+                TypeInfo? previousSuperType = typeInfo.SuperType;
 
                 // update the info.
                 typeInfo.NodeId = subTypeId;
                 typeInfo.SuperType = superTypeInfo;
                 typeInfo.Deleted = false;
+                typeInfo.IsBorrowed = false;
                 typeInfo.RegistrationVersion = Interlocked.Increment(ref s_nextRegistrationVersion);
 
                 // add to supertype.
                 superTypeInfo?.AddSubType(typeInfo);
+                if (!ReferenceEquals(previousSuperType, superTypeInfo))
+                {
+                    DetachFrom(previousSuperType, subTypeId);
+                }
 
                 // remove the encodings.
                 if (typeInfo.Encodings != null)
@@ -884,7 +882,12 @@ namespace Opc.Ua
             m_revision++;
             m_nodes.Remove(typeId);
             typeInfo.Deleted = true;
-            typeInfo.SuperType?.RemoveSubType(typeId);
+            if (typeInfo is { HasSubTypes: true, SuperType: { } superType })
+            {
+                // it still links its subtypes to its supertypes.
+                superType.RemovedSubTypes++;
+            }
+            DetachFrom(typeInfo.SuperType, typeId);
             if (typeInfo.Encodings != null)
             {
                 for (int ii = 0; ii < typeInfo.Encodings.Length; ii++)
@@ -892,10 +895,144 @@ namespace Opc.Ua
                     m_encodings.Remove(typeInfo.Encodings[ii]);
                 }
             }
-            if (!typeInfo.BrowseName.IsNull)
+            RemoveReferenceName(typeInfo);
+        }
+
+        /// <summary>
+        /// Removes the name of a ReferenceType, unless another type has taken it over.
+        /// </summary>
+        private void RemoveReferenceName(TypeInfo typeInfo)
+        {
+            if (!typeInfo.BrowseName.IsNull &&
+                m_referenceTypes.TryGetValue(typeInfo.BrowseName, out TypeInfo? named) &&
+                ReferenceEquals(named, typeInfo))
             {
                 m_referenceTypes.Remove(typeInfo.BrowseName);
             }
+        }
+
+        /// <summary>
+        /// Finds the supertype of a type that is about to be registered, and first adds the types its
+        /// owner does not register: such a type leaves the table with the last one that derives from it.
+        /// The table keeps the supertype until the registration has taken effect, so other changes in
+        /// the meantime do not remove it.
+        /// </summary>
+        /// <param name="knownTypeId">The first supertype the table should know.</param>
+        /// <param name="types">
+        /// The types that lead from there to the supertype, each with the name of a ReferenceType, or
+        /// null. Those the table knows stay as they are.
+        /// </param>
+        /// <param name="borrowed">
+        /// Lets the table remove the supertype once it is disposed. Null for a type whose owner
+        /// registers it.
+        /// </param>
+        /// <returns><c>false</c> when the table does not know <paramref name="knownTypeId"/>.</returns>
+        internal bool TryBorrow(
+            NodeId knownTypeId,
+            IEnumerable<(NodeId TypeId, QualifiedName ReferenceTypeName)> types,
+            out IDisposable? borrowed)
+        {
+            borrowed = null;
+            lock (m_lock)
+            {
+                if (knownTypeId.IsNull || !m_nodes.ContainsKey(knownTypeId))
+                {
+                    return false;
+                }
+                NodeId superTypeId = knownTypeId;
+                foreach ((NodeId typeId, QualifiedName browseName) in types)
+                {
+                    if (!m_nodes.ContainsKey(typeId))
+                    {
+                        AddSubtype(
+                            typeId,
+                            superTypeId,
+                            browseName.IsNull || m_referenceTypes.ContainsKey(browseName) ? default : browseName);
+                        m_nodes[typeId].IsBorrowed = true;
+                    }
+                    superTypeId = typeId;
+                }
+                if (m_nodes[superTypeId].IsBorrowed)
+                {
+                    borrowed = new BorrowedType(this, m_storage, superTypeId);
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Removes a type from the subtypes of a supertype while the storage lock is held.
+        /// </summary>
+        private void DetachFrom(TypeInfo? superType, NodeId typeId)
+        {
+            if (superType?.Unlink(typeId) is { } remaining)
+            {
+                RemoveUnusedBorrowed(remaining);
+            }
+        }
+
+        private void RemoveUnusedBorrowed(TypeInfo typeInfo)
+        {
+            if (typeInfo is { IsBorrowed: true, Deleted: false, HasSubTypes: false } &&
+                !m_storage.IsKept(typeInfo.NodeId))
+            {
+                RemoveRegistration(typeInfo.NodeId);
+            }
+        }
+
+        /// <summary>
+        /// Removes a type nothing keeps any more once no type derives from it. The table does not change
+        /// while a publication reserves it, so the type is removed when the reservation ends.
+        /// </summary>
+        private void RemoveReleased(NodeId typeId)
+        {
+            if (m_publicationPending)
+            {
+                m_storage.Released.Add(typeId);
+            }
+            else if (m_nodes.TryGetValue(typeId, out TypeInfo? typeInfo))
+            {
+                RemoveUnusedBorrowed(typeInfo);
+            }
+        }
+
+        /// <summary>
+        /// Keeps a type of <see cref="TryBorrow"/> in the table until it is disposed.
+        /// </summary>
+        private sealed class BorrowedType : IDisposable
+        {
+            /// <summary>
+            /// Keeps the type; the caller holds the storage lock.
+            /// </summary>
+            public BorrowedType(TypeTable table, Storage storage, NodeId typeId)
+            {
+                m_table = table;
+                m_storage = storage;
+                m_typeId = typeId;
+                storage.Keep(typeId);
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref m_storage, null) is not { } storage)
+                {
+                    return;
+                }
+                lock (storage.Gate)
+                {
+                    storage.Release(m_typeId);
+                }
+                // a staging table can share the storage of the serving one by now.
+                lock (m_table.m_lock)
+                {
+                    m_table.RemoveReleased(m_typeId);
+                }
+            }
+
+            private readonly TypeTable m_table;
+            private readonly NodeId m_typeId;
+            private Storage? m_storage;
         }
 
         /// <summary>
@@ -905,6 +1042,11 @@ namespace Opc.Ua
         {
             public bool Deleted;
 
+            /// <summary>
+            /// Whether the type is in the table for its subtypes only; see <see cref="TryBorrow"/>.
+            /// </summary>
+            public bool IsBorrowed;
+
             /// <summary>The identity of the most recent registration of this type.</summary>
             public long RegistrationVersion;
             public NodeId NodeId = NodeId.Null;
@@ -912,6 +1054,17 @@ namespace Opc.Ua
             public TypeInfo? SuperType;
             public NodeId[]? Encodings;
             public NodeIdDictionary<TypeInfo>? SubTypes;
+
+            /// <summary>
+            /// The number of its subtypes that were removed while other types derived from them. Those
+            /// types still derive from this one.
+            /// </summary>
+            public int RemovedSubTypes;
+
+            /// <summary>
+            /// Whether any type derives from this one, also through types that were removed.
+            /// </summary>
+            public bool HasSubTypes => SubTypes != null || RemovedSubTypes != 0;
 
             /// <summary>
             /// Checks if the type is a subtype of the specified node.
@@ -966,6 +1119,29 @@ namespace Opc.Ua
                         SubTypes = null;
                     }
                 }
+            }
+
+            /// <summary>
+            /// Removes a subtype. A removed type without any subtypes left links nothing to its own
+            /// supertype any more.
+            /// </summary>
+            /// <returns>
+            /// The next supertype that is still registered; or a removed one that other types still derive
+            /// from, or null.
+            /// </returns>
+            public TypeInfo? Unlink(NodeId subtypeId)
+            {
+                RemoveSubType(subtypeId);
+                TypeInfo? typeInfo = this;
+                while (typeInfo is { Deleted: true, HasSubTypes: false })
+                {
+                    typeInfo = typeInfo.SuperType;
+                    if (typeInfo != null)
+                    {
+                        typeInfo.RemovedSubTypes--;
+                    }
+                }
+                return typeInfo;
             }
 
             /// <summary>

@@ -64,6 +64,7 @@ namespace Opc.Ua
                 // m_valueTouched without it left the copy reporting
                 // BadWaitingForInitialData forever.
                 m_statusCode = instance.m_statusCode;
+                m_statusAssigned = instance.m_statusAssigned;
                 m_dataType = instance.m_dataType;
                 m_valueRank = instance.m_valueRank;
                 m_arrayDimensions = instance.m_arrayDimensions;
@@ -75,7 +76,7 @@ namespace Opc.Ua
                 m_valueTouched = instance.m_valueTouched;
                 // after the copy, which takes no lock: a decode that read a version taken
                 // before or during it no longer matches.
-                Interlocked.Increment(ref m_valueVersion);
+                Interlocked.Add(ref m_valueVersion, kValueAssigned);
             }
 
             base.Initialize(context, source);
@@ -261,6 +262,7 @@ namespace Opc.Ua
                 state.Value = Value.Copy();
                 state.Timestamp = Timestamp;
                 state.StatusCode = StatusCode;
+                state.m_statusAssigned = m_statusAssigned;
                 state.m_valueTouched = m_valueTouched;
                 state.DataType = DataType;
                 state.ValueRank = ValueRank;
@@ -304,10 +306,33 @@ namespace Opc.Ua
                     }
 
                     m_value = value;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
 
                     m_valueTouched = true;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Assigns the value unless it was assigned since the caller read it.
+        /// </summary>
+        /// <param name="value">The new value.</param>
+        /// <param name="assignment">
+        /// The <see cref="ValueAssignment"/> before the caller read the value. Set to that of the new
+        /// value.
+        /// </param>
+        /// <returns><c>false</c> when another assignment came first; the value is unchanged.</returns>
+        internal bool TryReplaceValue(in Variant value, ref int assignment)
+        {
+            lock (m_attributeLock)
+            {
+                if (ValueAssignment != assignment)
+                {
+                    return false;
+                }
+                Value = value;
+                assignment = ValueAssignment;
+                return true;
             }
         }
 
@@ -321,6 +346,12 @@ namespace Opc.Ua
         internal long ValueVersion => IntPtr.Size == 8
             ? Volatile.Read(ref m_valueVersion)
             : Interlocked.Read(ref m_valueVersion);
+
+        /// <summary>
+        /// The part of <see cref="ValueVersion"/> that every assignment of the value moves, and one of
+        /// the status code alone does not.
+        /// </summary>
+        internal int ValueAssignment => (int)(ValueVersion >> 32);
 
         /// <summary>
         /// The value of the variable as a Variant.
@@ -382,8 +413,53 @@ namespace Opc.Ua
                     }
 
                     m_statusCode = value;
+                    m_statusAssigned = true;
                     Interlocked.Increment(ref m_valueVersion);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Sets the status code to Good when nothing has assigned one yet, for a variable whose value comes from
+        /// elsewhere from now on. A status code that was assigned stays, also
+        /// <see cref="StatusCodes.BadWaitingForInitialData"/>, which a new variable has by itself.
+        /// </summary>
+        internal void ReplaceInitialStatusCode()
+        {
+            lock (m_attributeLock)
+            {
+                if (!m_statusAssigned && m_statusCode == StatusCodes.BadWaitingForInitialData)
+                {
+                    StatusCode = StatusCodes.Good;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether the status code was assigned although it is the one a new variable has by itself, so a
+        /// saved variable has to say it.
+        /// </summary>
+        private bool IsInitialStatusCodeAssigned
+        {
+            get
+            {
+                lock (m_attributeLock)
+                {
+                    return m_statusAssigned && m_statusCode == StatusCodes.BadWaitingForInitialData;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Takes over the status code of a saved variable. One that a new variable has by itself counts as
+        /// assigned only when the saved variable says so.
+        /// </summary>
+        private void LoadStatusCode(StatusCode statusCode, bool isAssigned)
+        {
+            lock (m_attributeLock)
+            {
+                StatusCode = statusCode;
+                m_statusAssigned = isAssigned || statusCode != StatusCodes.BadWaitingForInitialData;
             }
         }
 
@@ -728,6 +804,10 @@ namespace Opc.Ua
             if (!StatusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
             {
                 encoder.WriteStatusCode("StatusCode", StatusCode);
+                if (IsInitialStatusCodeAssigned)
+                {
+                    encoder.WriteBoolean("StatusCodeAssigned", true);
+                }
             }
 
             if (!DataType.IsNull)
@@ -791,7 +871,10 @@ namespace Opc.Ua
 
             if (decoder.Peek("StatusCode"))
             {
-                StatusCode = decoder.ReadStatusCode("StatusCode");
+                StatusCode statusCode = decoder.ReadStatusCode("StatusCode");
+                LoadStatusCode(
+                    statusCode,
+                    decoder.Peek("StatusCodeAssigned") && decoder.ReadBoolean("StatusCodeAssigned"));
             }
             else
             {
@@ -855,6 +938,10 @@ namespace Opc.Ua
             if (!m_statusCode.Equals(StatusCodes.Good, StatusCodeComparison.AllBits))
             {
                 attributesToSave |= AttributesToSave.StatusCode;
+                if (IsInitialStatusCodeAssigned)
+                {
+                    attributesToSave |= AttributesToSave.StatusCodeAssigned;
+                }
             }
 
             if (!m_dataType.IsNull)
@@ -974,8 +1061,9 @@ namespace Opc.Ua
 
             if ((attributesToLoad & AttributesToSave.StatusCode) != 0)
             {
-                m_statusCode = decoder.ReadStatusCode(null);
-                Interlocked.Increment(ref m_valueVersion);
+                LoadStatusCode(
+                    decoder.ReadStatusCode(null),
+                    (attributesToLoad & AttributesToSave.StatusCodeAssigned) != 0);
             }
 
             if ((attributesToLoad & AttributesToSave.DataType) != 0)
@@ -2679,11 +2767,12 @@ namespace Opc.Ua
             {
                 m_value = stored;
                 m_committedTicket = Interlocked.Increment(ref m_sourceTickets);
-                m_cachedVersion = Interlocked.Increment(ref m_valueVersion);
+                m_cachedVersion = Interlocked.Add(ref m_valueVersion, kValueAssigned);
                 m_cachedAt = cachedAt;
                 // a late report of a replaced source does not make the cache of the new one fresh.
                 m_cachedSource = ReferenceEquals(reportingSource, m_valueSource) ? reportingSource : null;
                 m_statusCode = value.StatusCode;
+                m_statusAssigned = true;
                 m_timestamp = timestamp;
                 order = Volatile.Read(ref m_valueObservers)?.GetNextOrder() ?? 0;
             }
@@ -2764,7 +2853,7 @@ namespace Opc.Ua
                         }
                     }
                     m_value = valueToWrite;
-                    long version = Interlocked.Increment(ref m_valueVersion);
+                    long version = Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     if (effectiveTimestamp != DateTimeUtc.MinValue && indexRange.IsNull)
                     {
                         // the source accepted the whole value: the cache holds what the source
@@ -2775,6 +2864,7 @@ namespace Opc.Ua
                         m_cachedSource = Volatile.Read(ref m_valueSource);
                     }
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = effectiveTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2837,8 +2927,9 @@ namespace Opc.Ua
                     }
 
                     m_value = target;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2850,8 +2941,9 @@ namespace Opc.Ua
                 lock (m_attributeLock)
                 {
                     m_value = value;
-                    Interlocked.Increment(ref m_valueVersion);
+                    Interlocked.Add(ref m_valueVersion, kValueAssigned);
                     m_statusCode = statusCode;
+                    m_statusAssigned = true;
                     m_timestamp = sourceTimestamp;
                     ChangeMasks |= NodeStateChangeMasks.Value;
                 }
@@ -2911,6 +3003,12 @@ namespace Opc.Ua
         /// </summary>
         private VariableValueSource? m_valueSource;
         private Variant m_value;
+
+        /// <summary>
+        /// What an assignment of the value adds to <see cref="m_valueVersion"/>. One of the status code
+        /// alone adds 1, so the upper half counts the assignments of the value.
+        /// </summary>
+        private const long kValueAssigned = 1L << 32;
         private long m_valueVersion;
         private DateTimeUtc m_timestamp;
 
@@ -2927,6 +3025,7 @@ namespace Opc.Ua
         private long m_committedTicket;
         private bool m_valueTouched;
         private StatusCode m_statusCode;
+        private bool m_statusAssigned;
         private NodeId m_dataType;
         private int m_valueRank;
         private ArrayOf<uint> m_arrayDimensions;

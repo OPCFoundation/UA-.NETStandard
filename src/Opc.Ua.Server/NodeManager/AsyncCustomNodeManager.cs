@@ -810,6 +810,8 @@ namespace Opc.Ua.Server
                     throw new ArgumentException(
                         "The source node must be owned by another node manager.", nameof(sourceId));
                 }
+                // before the target gets its half, which would otherwise remain alone.
+                NodeProviderNodeManager.EnsureKeepsExternalReferences(sourceManager, sourceId);
             }
             var reference = new LocalReference(sourceId, referenceTypeId, isInverse, target.NodeId);
             if (stagingServer?.IsStaging == true)
@@ -3931,9 +3933,40 @@ namespace Opc.Ua.Server
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
-            IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            using (await BorrowSuperTypeAsync(activeNode, cancellationToken).ConfigureAwait(false))
+            {
+                addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
+                IndexPredefinedNode(activeNode, registration.ReservedNodeId);
+            }
             return activeNode;
+        }
+
+        /// <summary>
+        /// Adds the supertype of a type to the type tree when a raw provider has it: the type tree
+        /// accepts only a type whose supertype it knows.
+        /// </summary>
+        /// <returns>
+        /// Keeps the supertype in the type tree until it is disposed: do that once the type is
+        /// registered. Null when there is nothing to keep.
+        /// </returns>
+        private async ValueTask<IDisposable?> BorrowSuperTypeAsync(NodeState node, CancellationToken cancellationToken)
+        {
+            if (node is not BaseTypeState type)
+            {
+                return null;
+            }
+            // the supertypes of this node manager are registered with the type.
+            for (int depth = 0;
+                depth < ProviderTypeHierarchy.MaxDepth && FindUnknownSuperType(type) is { } superType;
+                depth++)
+            {
+                type = superType;
+            }
+            return type.SuperTypeId.IsNull
+                ? null
+                : await ProviderTypeHierarchy
+                    .AddToTypeTreeAsync(Server, type.SuperTypeId, cancellationToken)
+                    .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -5455,8 +5488,10 @@ namespace Opc.Ua.Server
             if (continuationPoint.Data is not BrowserContext browserContext)
             {
                 // create a new browser. The node guards the browser build itself.
+                ServerSystemContext? providerTypes = ReferenceTypeFilter.CreateBrowserContext(
+                    systemContext, context, continuationPoint.ReferenceTypeId, continuationPoint.IncludeSubtypes);
                 INodeBrowser browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
-                    systemContext,
+                    providerTypes ?? systemContext,
                     continuationPoint.View,
                     continuationPoint.ReferenceTypeId,
                     continuationPoint.IncludeSubtypes,
@@ -5465,7 +5500,8 @@ namespace Opc.Ua.Server
                     null,
                     false), context.Execution.RoutingSnapshot);
 
-                continuationPoint.Data = browserContext = new BrowserContext(browser, membership);
+                continuationPoint.Data = browserContext = new BrowserContext(
+                    browser, membership, hasProviderTypes: providerTypes != null);
             }
 
             // prevent multiple access the browser object.
@@ -5476,6 +5512,15 @@ namespace Opc.Ua.Server
                 membership = browserContext.ViewMembership;
                 ReserveReferences(references, browser, continuationPoint.MaxResultsToReturn);
                 bool defaultPermissionCheck = HasDefaultMember(DefaultMembers.RolePermissionCheck);
+                ReferenceTypeFilter? referenceTypes = browserContext.HasProviderTypes
+                    ? new ReferenceTypeFilter(
+                        Server.TypeTree,
+                        () => Server,
+                        context,
+                        continuationPoint.ReferenceTypeId,
+                        continuationPoint.IncludeSubtypes,
+                        m_logger)
+                    : null;
 
                 // apply filters to references.
                 // Iterate through the async seam so a browser that fetches its references
@@ -5484,6 +5529,12 @@ namespace Opc.Ua.Server
                     reference != null;
                     reference = await browser.NextAsync(cancellationToken).ConfigureAwait(false))
                 {
+                    if (referenceTypes != null &&
+                        !await referenceTypes.MatchesAsync(reference.ReferenceTypeId, cancellationToken)
+                            .ConfigureAwait(false))
+                    {
+                        continue;
+                    }
                     if (context.Execution.RoutingSnapshot is { } snapshot && continuationPoint.OverrideOwners is not null)
                     {
                         continuationPoint.ValidateOverrideTarget(snapshot, reference.TargetId);
@@ -5813,8 +5864,19 @@ namespace Opc.Ua.Server
             using IDisposable? activity = BeginBrowseActivity(systemContext, source);
 
             // get list of references that relative path. The node guards the browser build itself.
+            ServerSystemContext? providerTypes = ReferenceTypeFilter.CreateBrowserContext(
+                systemContext, context, relativePath.ReferenceTypeId, relativePath.IncludeSubtypes);
+            ReferenceTypeFilter? referenceTypes = providerTypes == null
+                ? null
+                : new ReferenceTypeFilter(
+                    Server.TypeTree,
+                    () => Server,
+                    context,
+                    relativePath.ReferenceTypeId,
+                    relativePath.IncludeSubtypes,
+                    m_logger);
             INodeBrowser browser = OverrideNodeBrowser.Wrap(source.CreateBrowser(
-                systemContext,
+                providerTypes ?? systemContext,
                 null,
                 relativePath.ReferenceTypeId,
                 relativePath.IncludeSubtypes,
@@ -5832,6 +5894,13 @@ namespace Opc.Ua.Server
                 {
                     // ignore unknown external references.
                     if (reference.TargetId.IsAbsolute)
+                    {
+                        continue;
+                    }
+
+                    if (referenceTypes != null &&
+                        !await referenceTypes.MatchesAsync(reference.ReferenceTypeId, cancellationToken)
+                            .ConfigureAwait(false))
                     {
                         continue;
                     }
@@ -7771,8 +7840,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the historian provider for a node. The default
-        /// implementation returns <c>null</c>, which causes the dispatcher
-        /// to fall back to the server-wide
+        /// implementation returns the historian of the <see cref="Definition"/>,
+        /// or <c>null</c> when it has none, which causes the dispatcher to fall back to the server-wide
         /// <see cref="IHistorianProviderRegistry"/>.
         /// </summary>
         /// <remarks>
@@ -7786,7 +7855,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         protected virtual IHistorianProvider? GetHistorianProvider(NodeState node)
         {
-            return null;
+            return Definition.Historian;
         }
 
         /// <summary>
@@ -7822,9 +7891,28 @@ namespace Opc.Ua.Server
             return false;
         }
 
-        private IHistorianProvider? ResolveHistorianProvider(NodeState node)
+        /// <summary>
+        /// The historian of the <see cref="Definition"/>, or <c>null</c> when it has none or the
+        /// manager is not defined yet.
+        /// </summary>
+        internal IHistorianProvider? DefinedHistorian => Volatile.Read(ref m_definition)?.Historian;
+
+        /// <summary>
+        /// The historian of a node of this manager: the one the manager selects, or else the one
+        /// of the historian registry of the server.
+        /// </summary>
+        internal IHistorianProvider? ResolveHistorianProvider(NodeState node)
         {
-            return HistorianDispatcher.ResolveProvider(Server, node, GetHistorianProvider(node));
+            return HistorianDispatcher.ResolveProvider(Server, node, SelectHistorianProvider(node));
+        }
+
+        /// <summary>
+        /// The historian the manager itself selects for one of its nodes; null leaves the choice to
+        /// the historian registry of the server.
+        /// </summary>
+        internal IHistorianProvider? SelectHistorianProvider(NodeState node)
+        {
+            return GetHistorianProvider(node);
         }
 
         /// <summary>
@@ -11474,7 +11562,18 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
-            // overridden by the sub-class.
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                try
+                {
+                    observers[ii].OnMonitoredItemCreated(context, handle, monitoredItem);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    m_logger.ObserverFailed(exception, observers[ii].GetType().Name);
+                }
+            }
         }
 
         /// <summary>
@@ -11502,11 +11601,41 @@ namespace Opc.Ua.Server
         /// Same as <see cref="ValidateRolePermissionsAsync"/>. Without <paramref name="describeDenial"/>
         /// a denial may carry the status code only.
         /// </summary>
-        private async ValueTask<ServiceResult> ValidateRolePermissionsCoreAsync(
+        private ValueTask<ServiceResult> ValidateRolePermissionsCoreAsync(
             OperationContext operationContext,
             NodeId nodeId,
             PermissionType requestedPermission,
             bool describeDenial,
+            CancellationToken cancellationToken)
+        {
+            return ValidateTargetPermissionsAsync(
+                Server,
+                operationContext,
+                nodeId,
+                requestedPermission,
+                describeDenial,
+                validateAccessRestrictions: false,
+                requireNode: false,
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Checks the role permissions, and with <paramref name="validateAccessRestrictions"/> the
+        /// AccessRestrictions, of a node of any node manager. A Browse hides the reference targets
+        /// this check denies, so every node manager applies it to the references it returns.
+        /// </summary>
+        /// <remarks>
+        /// An unknown node passes unless <paramref name="requireNode"/> is set: a Browse returns
+        /// references whose target is gone, and an event may name a source that is no node.
+        /// </remarks>
+        internal static async ValueTask<ServiceResult> ValidateTargetPermissionsAsync(
+            IServerInternal server,
+            OperationContext operationContext,
+            NodeId nodeId,
+            PermissionType requestedPermission,
+            bool describeDenial,
+            bool validateAccessRestrictions,
+            bool requireNode,
             CancellationToken cancellationToken)
         {
             if (requestedPermission == PermissionType.None)
@@ -11515,7 +11644,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) = await Server.NodeManager
+            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) = await server.NodeManager
                 .ResolveNodeAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
 
             if (node != null)
@@ -11530,7 +11659,7 @@ namespace Opc.Ua.Server
                     null,
                     permissionsOnly: true,
                     logger: null,
-                    validateAccessRestrictions: false,
+                    validateAccessRestrictions,
                     validateRolePermissions: true,
                     cancellationToken,
                     describeDenial).ConfigureAwait(false);
@@ -11539,7 +11668,7 @@ namespace Opc.Ua.Server
             if (nodeHandle == null || nodeManager == null)
             {
                 // ignore unknown nodes.
-                return StatusCodes.Good;
+                return requireNode ? StatusCodes.BadNodeIdUnknown : StatusCodes.Good;
             }
 
             // Browse validates every reference target: read only the permission
@@ -11553,7 +11682,7 @@ namespace Opc.Ua.Server
                     null,
                     permissionsOnly: true,
                     logger: null,
-                    validateAccessRestrictions: false,
+                    validateAccessRestrictions,
                     cancellationToken).ConfigureAwait(false);
                 if (handled)
                 {
@@ -11566,12 +11695,20 @@ namespace Opc.Ua.Server
                 nodeHandle,
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
+            if (nodeMetadata == null && requireNode)
+            {
+                return StatusCodes.BadNodeIdUnknown;
+            }
 
-            return NodeManagerRequestValidation.ValidateRolePermissions(
-                Server,
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
+                server,
                 operationContext,
                 nodeMetadata,
                 requestedPermission);
+            return validateAccessRestrictions && nodeMetadata != null && ServiceResult.IsGood(result)
+                ? NodeManagerRequestValidation.ValidateAccessRestrictions(
+                    operationContext, nodeMetadata, requestedPermission)
+                : result;
         }
 
         /// <summary>
@@ -12172,8 +12309,11 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemModifiedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12279,8 +12419,11 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem),
+                static (observer, item, ct) => observer.OnMonitoredItemDeletedAsync(
+                    item.context, item.handle, item.monitoredItem, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12479,8 +12622,11 @@ namespace Opc.Ua.Server
             MonitoringMode monitoringMode,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            return NotifyObserversAsync(
+                (context, handle, monitoredItem, previousMode, monitoringMode),
+                static (observer, item, ct) => observer.OnMonitoringModeChangedAsync(
+                    item.context, item.handle, item.monitoredItem, item.previousMode, item.monitoringMode, ct),
+                cancellationToken);
         }
 
         /// <summary>
@@ -12495,7 +12641,84 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
-            return InvokeSessionClosingHandlersAsync(sessionId, cancellationToken);
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
+            if (observers.Count == 0)
+            {
+                return InvokeSessionClosingHandlersAsync(sessionId, cancellationToken);
+            }
+            return NotifySessionClosingAsync(observers, context, sessionId, deleteSubscriptions, cancellationToken);
+        }
+
+        private async ValueTask NotifySessionClosingAsync(
+            ArrayOf<NodeManagerObserver> observers,
+            OperationContext context,
+            NodeId sessionId,
+            bool deleteSubscriptions,
+            CancellationToken cancellationToken)
+        {
+            // each of them releases resources of the session, so one that fails does not stop the others.
+            List<Exception>? errors = null;
+            try
+            {
+                await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AggregateException exception)
+            {
+                errors = [.. exception.InnerExceptions];
+            }
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                try
+                {
+                    await observers[ii]
+                        .OnSessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    (errors ??= []).Add(exception);
+                }
+            }
+            if (errors != null)
+            {
+                throw new AggregateException("Session-resource cleanup failed.", errors);
+            }
+        }
+
+        /// <summary>
+        /// Calls the observers of the definition in registration order. What they are told about has
+        /// happened already, so one that fails stops neither the others nor the request.
+        /// </summary>
+        /// <typeparam name="TEvent">What happened; passed on, so the callback needs no closure.</typeparam>
+        private ValueTask NotifyObserversAsync<TEvent>(
+            TEvent reported,
+            Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
+            CancellationToken cancellationToken)
+        {
+            ArrayOf<NodeManagerObserver> observers = Definition.Observers;
+            return observers.Count == 0
+                ? default
+                : NotifyAllAsync(m_logger, observers, reported, notify, cancellationToken);
+
+            static async ValueTask NotifyAllAsync(
+                ILogger logger,
+                ArrayOf<NodeManagerObserver> observers,
+                TEvent reported,
+                Func<NodeManagerObserver, TEvent, CancellationToken, ValueTask> notify,
+                CancellationToken cancellationToken)
+            {
+                for (int ii = 0; ii < observers.Count; ii++)
+                {
+                    try
+                    {
+                        await notify(observers[ii], reported, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        logger.ObserverFailed(exception, observers[ii].GetType().Name);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -13929,6 +14152,12 @@ namespace Opc.Ua.Server
             public ViewMembership? ViewMembership { get; }
 
             /// <summary>
+            /// Gets whether the browser also returns references whose type the type tree does not know,
+            /// so a <see cref="ReferenceTypeFilter"/> has to check them.
+            /// </summary>
+            public bool HasProviderTypes { get; }
+
+            /// <summary>
             /// Gets the semaphore that serializes access to this browser's continuation state.
             /// </summary>
             public SemaphoreSlim Semaphore { get; } = new(1, 1);
@@ -13936,10 +14165,11 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Takes ownership of a browser and its continuation-state synchronization lifetime.
             /// </summary>
-            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership)
+            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership, bool hasProviderTypes)
             {
                 Browser = browser;
                 ViewMembership = viewMembership;
+                HasProviderTypes = hasProviderTypes;
             }
 
             /// <summary>
@@ -14108,6 +14338,13 @@ namespace Opc.Ua.Server
             Message = "Rolling back the failed add of node {NodeId} failed; the add failed with: {Error}")]
         public static partial void AddRollbackFailed(
             this ILogger logger, Exception exception, NodeId nodeId, string error);
+
+        /// <summary>
+        /// Reports an observer that failed without aborting the request or the other observers.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 7, Level = LogLevel.Error,
+            Message = "The observer {Observer} of the node manager failed.")]
+        public static partial void ObserverFailed(this ILogger logger, Exception exception, string observer);
 
         /// <summary>
         /// Reports an item-level restoration failure without aborting the remaining stored items.

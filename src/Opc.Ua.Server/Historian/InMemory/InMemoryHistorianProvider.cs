@@ -138,10 +138,48 @@ namespace Opc.Ua.Server.Historian.InMemory
             {
                 // Capabilities first: a lock-free reader that already sees the archive
                 // then also sees the registered capabilities.
-                m_capabilities[nodeId] = capabilities ?? m_options.DefaultCapabilities;
+                AssignCapabilities(nodeId, capabilities ?? m_options.DefaultCapabilities);
                 _ = GetOrCreateArchive(nodeId);
             }
         }
+
+        /// <summary>
+        /// Prepares what <see cref="Register"/> does for the time the returned function runs. It
+        /// keeps the capabilities that were set in the meantime, also to the ones the node had,
+        /// because those are newer, and returns the capabilities the node then has.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="nodeId"/> is null.</exception>
+        internal Func<HistorianNodeCapabilities> PrepareRegistration(
+            NodeId nodeId, HistorianNodeCapabilities? capabilities)
+        {
+            if (nodeId.IsNull)
+            {
+                throw new ArgumentException("NodeId must not be null.", nameof(nodeId));
+            }
+            _ = m_capabilities.TryGetValue(nodeId, out CapabilityAssignment before);
+            return () =>
+            {
+                lock (m_lock)
+                {
+                    if (!m_capabilities.TryGetValue(nodeId, out CapabilityAssignment current) ||
+                        current.Revision == before.Revision)
+                    {
+                        Register(nodeId, capabilities);
+                        current = m_capabilities[nodeId];
+                    }
+                    else
+                    {
+                        _ = GetOrCreateArchive(nodeId);
+                    }
+                    return current.Capabilities;
+                }
+            };
+        }
+
+        /// <summary>
+        /// The capabilities of a node that is registered without any of its own.
+        /// </summary>
+        internal HistorianNodeCapabilities DefaultCapabilities => m_options.DefaultCapabilities;
 
         /// <summary>
         /// Provisions an unregistered node without replacing existing capabilities or archives.
@@ -163,7 +201,7 @@ namespace Opc.Ua.Server.Historian.InMemory
                 {
                     return false;
                 }
-                m_capabilities[nodeId] = capabilities ?? m_options.DefaultCapabilities;
+                AssignCapabilities(nodeId, capabilities ?? m_options.DefaultCapabilities);
                 _ = GetOrCreateArchive(nodeId);
                 return true;
             }
@@ -206,9 +244,7 @@ namespace Opc.Ua.Server.Historian.InMemory
             lock (m_lock)
             {
                 m_keySelectors[nodeId] = keySelector;
-                m_capabilities[nodeId] =
-                    capabilities ??
-                    HistorianNodeCapabilities.StructuredReadWrite;
+                AssignCapabilities(nodeId, capabilities ?? HistorianNodeCapabilities.StructuredReadWrite);
                 NodeArchive archive = GetOrCreateArchive(nodeId);
                 lock (archive.Sync)
                 {
@@ -236,7 +272,7 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             lock (m_lock)
             {
-                m_capabilities[nodeId] = capabilities;
+                AssignCapabilities(nodeId, capabilities);
             }
         }
 
@@ -277,11 +313,25 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             // Lock-free lookup: a per-node capability set is replaced as a whole.
             HistorianNodeCapabilities caps = m_capabilities.TryGetValue(
-                nodeId, out HistorianNodeCapabilities? value)
-                ? value
+                nodeId, out CapabilityAssignment assignment)
+                ? assignment.Capabilities
                 : m_options.DefaultCapabilities;
             return new ValueTask<HistorianNodeCapabilities>(caps);
         }
+
+        /// <summary>
+        /// Sets the capabilities of a node. Must be called while holding <see cref="m_lock"/>.
+        /// </summary>
+        private void AssignCapabilities(NodeId nodeId, HistorianNodeCapabilities capabilities)
+        {
+            m_capabilities[nodeId] = new CapabilityAssignment(capabilities, ++m_capabilityRevision);
+        }
+
+        /// <summary>
+        /// The capabilities of a node and which assignment set them: the same capabilities can be set
+        /// again.
+        /// </summary>
+        private readonly record struct CapabilityAssignment(HistorianNodeCapabilities Capabilities, long Revision);
 
         /// <summary>
         /// Builds the provider-wide capability rollup returned for
@@ -331,8 +381,9 @@ namespace Opc.Ua.Server.Historian.InMemory
             bool serverTimestampSupported = false;
             bool portableResumeTokens = false;
 
-            foreach (HistorianNodeCapabilities caps in m_capabilities.Values)
+            foreach (CapabilityAssignment assignment in m_capabilities.Values)
             {
+                HistorianNodeCapabilities caps = assignment.Capabilities;
                 readRawData |= caps.ReadRawData;
                 readModifiedData |= caps.ReadModifiedData;
                 readAtTime |= caps.ReadAtTime;
@@ -2867,10 +2918,11 @@ namespace Opc.Ua.Server.Historian.InMemory
         private readonly InMemoryHistorianOptions m_options;
         private readonly TimeProvider m_timeProvider;
         private readonly NodeIdDictionary<NodeArchive> m_archives = [];
-        private readonly NodeIdDictionary<HistorianNodeCapabilities> m_capabilities = [];
+        private readonly NodeIdDictionary<CapabilityAssignment> m_capabilities = [];
         private readonly NodeIdDictionary<List<EventEntry>> m_events = [];
         private readonly NodeIdDictionary<IHistorianStructuredDataKeySelector> m_keySelectors = [];
         private long m_eventSequence;
+        private long m_capabilityRevision;
 
         /// <summary>
         /// The raw values of one node in key order, kept in sorted chunks: a timestamp is found by

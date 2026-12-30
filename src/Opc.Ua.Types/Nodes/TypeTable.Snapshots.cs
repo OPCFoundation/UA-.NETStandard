@@ -120,6 +120,8 @@ namespace Opc.Ua
                     NodeId = original.NodeId,
                     BrowseName = original.BrowseName,
                     Deleted = original.Deleted,
+                    IsBorrowed = original.IsBorrowed,
+                    RemovedSubTypes = original.RemovedSubTypes,
                     RegistrationVersion = original.RegistrationVersion,
                     Encodings = original.Encodings is null ? null : [.. original.Encodings]
                 };
@@ -237,6 +239,7 @@ namespace Opc.Ua
                             $"Type '{entry.Key}' cannot redefine a serving supertype or reference name.");
                     }
                     existing.RegistrationVersion = candidate.RegistrationVersion;
+                    existing.IsBorrowed &= candidate.IsBorrowed;
                 }
                 else
                 {
@@ -244,6 +247,7 @@ namespace Opc.Ua
                     {
                         NodeId = candidate.NodeId,
                         BrowseName = candidate.BrowseName,
+                        IsBorrowed = candidate.IsBorrowed,
                         RegistrationVersion = candidate.RegistrationVersion
                     });
                 }
@@ -272,8 +276,15 @@ namespace Opc.Ua
                             ? new OptimisticPublicationConflictException(missing)
                             : new InvalidOperationException(missing);
                     }
+                    TypeInfo? previousSuperType = target.SuperType;
                     target.SuperType = superType;
                     superType.AddSubType(target);
+                    if (!ReferenceEquals(previousSuperType, superType) &&
+                        previousSuperType?.Unlink(target.NodeId) is { } remaining)
+                    {
+                        // the supertype was removed and registered again; what it derived from can be unused now.
+                        merged.m_storage.Released.Add(remaining.NodeId);
+                    }
                 }
                 if (!candidate.BrowseName.IsNull)
                 {
@@ -537,6 +548,37 @@ namespace Opc.Ua
             /// <summary>Indicates that another live storage handle shares the registration graph.</summary>
             internal bool IsShared => m_graph.HasOtherOwner(this);
 
+            /// <summary>
+            /// Keeps a borrowed type that has no subtypes yet. The caller holds the gate.
+            /// </summary>
+            internal void Keep(NodeId typeId)
+            {
+                m_kept ??= [];
+                m_kept[typeId] = m_kept.TryGetValue(typeId, out int count) ? count + 1 : 1;
+            }
+
+            /// <summary>Ends one <see cref="Keep"/>. The caller holds the gate.</summary>
+            internal void Release(NodeId typeId)
+            {
+                if (m_kept!.TryGetValue(typeId, out int count) && count > 1)
+                {
+                    m_kept[typeId] = count - 1;
+                }
+                else
+                {
+                    m_kept.Remove(typeId);
+                }
+            }
+
+            /// <summary>Whether a borrowed type is kept without subtypes. The caller holds the gate.</summary>
+            internal bool IsKept(NodeId typeId) => m_kept?.ContainsKey(typeId) == true;
+
+            /// <summary>
+            /// The borrowed types a publication, or a change while it reserved the table, can leave
+            /// without subtypes.
+            /// </summary>
+            internal readonly HashSet<NodeId> Released = [];
+
             /// <summary>Checks whether this storage still uses the specified graph.</summary>
             /// <param name="graph">The graph to check.</param>
             internal bool UsesGraph(RegistrationGraph graph) => ReferenceEquals(m_graph, graph);
@@ -566,6 +608,12 @@ namespace Opc.Ua
             }
 
             private RegistrationGraph m_graph;
+
+            /// <summary>
+            /// The borrowed types something is about to derive from. They are not part of the graph, which a
+            /// publication replaces.
+            /// </summary>
+            private NodeIdDictionary<int>? m_kept;
 
             /// <summary>Identifies the current canonical graph revision.</summary>
             internal long Revision;
@@ -654,6 +702,7 @@ namespace Opc.Ua
                 lock (current.m_lock)
                 {
                     current.m_storage.ShareGraphFrom(merged.m_storage);
+                    current.m_storage.Released.UnionWith(merged.m_storage.Released);
                     current.m_revision++;
                 }
             }
@@ -667,6 +716,12 @@ namespace Opc.Ua
                     lock (current.m_lock)
                     {
                         current.m_publicationPending = false;
+                        NodeId[] released = [.. current.m_storage.Released];
+                        current.m_storage.Released.Clear();
+                        foreach (NodeId typeId in released)
+                        {
+                            current.RemoveReleased(typeId);
+                        }
                     }
                 }
             }

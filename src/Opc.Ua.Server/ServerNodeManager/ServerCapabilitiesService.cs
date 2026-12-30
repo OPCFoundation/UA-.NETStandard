@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -41,6 +42,65 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public async ValueTask<HistoryServerCapabilitiesState> GetDefaultHistoryCapabilitiesAsync(CancellationToken cancellationToken = default)
+        {
+            using ServerNodeManager.HostOperation operation = m_host.BeginOperation();
+            HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
+                .ConfigureAwait(false);
+            await ReportChangesAsync(capabilities, null, cancellationToken).ConfigureAwait(false);
+            return capabilities;
+        }
+
+        /// <summary>
+        /// Reports what a refresh changed to the monitored items and the other observers of the nodes.
+        /// They can use the address space, so the caller must not hold the access to it. An observer that
+        /// fails does not keep the change of another node from its observers.
+        /// </summary>
+        private async ValueTask ReportChangesAsync(
+            HistoryServerCapabilitiesState capabilities,
+            ServerObjectState? serverObject,
+            CancellationToken cancellationToken)
+        {
+            var children = new List<BaseInstanceState>();
+            capabilities.GetChildren(m_host.SystemContext, children);
+            List<Exception>? failures = null;
+            foreach (BaseInstanceState child in children)
+            {
+                await ReportAsync(child, includeChildren: true).ConfigureAwait(false);
+            }
+            await ReportAsync(capabilities, includeChildren: false).ConfigureAwait(false);
+            if (serverObject != null)
+            {
+                await ReportAsync(serverObject, includeChildren: false).ConfigureAwait(false);
+            }
+            if (failures != null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (failures.Count == 1)
+                {
+                    ExceptionDispatchInfo.Capture(failures[0]).Throw();
+                }
+                throw new AggregateException("Changes of the history capabilities were not reported.", failures);
+            }
+
+            async ValueTask ReportAsync(NodeState node, bool includeChildren)
+            {
+                try
+                {
+                    await node.ClearChangeMasksAsync(m_host.SystemContext, includeChildren, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    (failures ??= []).Add(exception);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Updates the capabilities without reporting the changes.
+        /// </summary>
+        private async ValueTask<HistoryServerCapabilitiesState> RefreshHistoryCapabilitiesAsync(
+            CancellationToken cancellationToken)
         {
             using ServerNodeManager.HostOperation nodeOperation = await m_host.EnterAddressSpaceAsync(cancellationToken)
                 .ConfigureAwait(false);
@@ -86,40 +146,14 @@ namespace Opc.Ua.Server
                     await m_host.AddPredefinedNodeAsync(historyServerCapabilitiesNode, cancellationToken).ConfigureAwait(false);
                 }
 
-                // Overlay the registered-historian rollup onto the
-                // capabilities node so the values reflect what the
-                // installed providers actually advertise. Runs whether
-                // the node was found in the predefined nodeset or
-                // freshly created above.
+                // Add the rollup of the historians to the values the server
+                // configured itself. Runs whether the node was found in the
+                // predefined nodeset or freshly created above.
                 Historian.HistorianNodeCapabilities? rolled = await RollUpHistorianCapabilitiesAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (rolled != null)
                 {
-                    historyServerCapabilitiesNode.AccessHistoryDataCapability!.Value =
-                        rolled.ReadRawData ||
-                        rolled.ReadModifiedData ||
-                        rolled.ReadAtTime ||
-                        rolled.ReadProcessedData ||
-                        rolled.ReadStructuredData ||
-                        rolled.ReadModifiedStructuredData ||
-                        rolled.ReadAtTimeStructuredData;
-                    historyServerCapabilitiesNode.AccessHistoryEventsCapability!.Value =
-                        rolled.ReadEventHistory;
-                    historyServerCapabilitiesNode.MaxReturnDataValues!.Value =
-                        rolled.MaxReturnDataValues;
-                    historyServerCapabilitiesNode.MaxReturnEventValues!.Value =
-                        rolled.MaxReturnEventValues;
-                    historyServerCapabilitiesNode.ReplaceDataCapability!.Value = rolled.ReplaceData;
-                    historyServerCapabilitiesNode.UpdateDataCapability!.Value = rolled.UpdateData;
-                    historyServerCapabilitiesNode.InsertAnnotationCapability!.Value = rolled.InsertAnnotation;
-                    historyServerCapabilitiesNode.InsertDataCapability!.Value = rolled.InsertData;
-                    historyServerCapabilitiesNode.DeleteRawCapability!.Value = rolled.DeleteRaw;
-                    historyServerCapabilitiesNode.DeleteAtTimeCapability!.Value = rolled.DeleteAtTime;
-                    historyServerCapabilitiesNode.InsertEventCapability!.Value = rolled.InsertEvent;
-                    historyServerCapabilitiesNode.ReplaceEventCapability!.Value = rolled.ReplaceEvent;
-                    historyServerCapabilitiesNode.UpdateEventCapability!.Value = rolled.UpdateEvent;
-                    historyServerCapabilitiesNode.DeleteEventCapability!.Value = rolled.DeleteEvent;
-                    historyServerCapabilitiesNode.ServerTimestampSupported!.Value = rolled.ServerTimestampSupported;
+                    PublishHistoryCapabilities(historyServerCapabilitiesNode, rolled);
                 }
 
                 m_historyCapabilities = historyServerCapabilitiesNode;
@@ -134,9 +168,44 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public async ValueTask UpdateServerEventNotifierAsync(CancellationToken cancellationToken = default)
         {
-            // Refresh the server-wide capability object first.
-            _ = await GetDefaultHistoryCapabilitiesAsync(cancellationToken)
+            // the observers can use the address space, so it stays until the changes are reported.
+            using ServerNodeManager.HostOperation operation = m_host.BeginOperation();
+            // Refresh the server-wide capability object first. The changes are reported at the end, so
+            // an observer that fails does not leave the Server object outdated.
+            HistoryServerCapabilitiesState capabilities = await RefreshHistoryCapabilitiesAsync(cancellationToken)
                 .ConfigureAwait(false);
+            ServerObjectState? serverObject = null;
+            ExceptionDispatchInfo? failure = null;
+            try
+            {
+                serverObject = await RefreshServerEventNotifierAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+            try
+            {
+                // also when the historian of the Server object fails: the capabilities have changed.
+                await ReportChangesAsync(capabilities, serverObject, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (failure != null && exception is not OutOfMemoryException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw new AggregateException(
+                    "The EventNotifier of the Server object was not updated, and changes were not reported.",
+                    failure.SourceException,
+                    exception);
+            }
+            failure?.Throw();
+        }
+
+        /// <summary>
+        /// Updates the EventNotifier of the Server object without reporting the change.
+        /// </summary>
+        /// <returns>The Server object, or null when the server has none.</returns>
+        private async ValueTask<ServerObjectState?> RefreshServerEventNotifierAsync(CancellationToken cancellationToken)
+        {
             Historian.HistorianNodeCapabilities? serverHistory = null;
             if (m_host.Server is Historian.IHistorianRegistryProvider registry)
             {
@@ -158,7 +227,7 @@ namespace Opc.Ua.Server
             try
             {
                 // Find the Server object
-                ServerObjectState serverObject = m_host.FindPredefinedNode<ServerObjectState>(
+                ServerObjectState? serverObject = m_host.FindPredefinedNode<ServerObjectState>(
                     ObjectIds.Server);
 
                 if (serverObject != null)
@@ -189,6 +258,7 @@ namespace Opc.Ua.Server
 
                     serverObject.EventNotifier = eventNotifier;
                 }
+                return serverObject;
             }
             finally
             {
@@ -426,25 +496,99 @@ namespace Opc.Ua.Server
         private ConformanceUnitsManager.ConformanceReadImage? m_initialConformanceRefresh;
 
         /// <summary>
+        /// Adds the capabilities of the historians to those the server configures itself, for
+        /// example for a node manager whose historian the server does not know.
+        /// </summary>
+        private void PublishHistoryCapabilities(
+            HistoryServerCapabilitiesState node,
+            Historian.HistorianNodeCapabilities historians)
+        {
+            Publish(
+                node.AccessHistoryDataCapability!,
+                historians.ReadRawData ||
+                historians.ReadModifiedData ||
+                historians.ReadAtTime ||
+                historians.ReadProcessedData ||
+                historians.ReadStructuredData ||
+                historians.ReadModifiedStructuredData ||
+                historians.ReadAtTimeStructuredData);
+            Publish(node.AccessHistoryEventsCapability!, historians.ReadEventHistory);
+            PublishLimit(node.MaxReturnDataValues!, historians.MaxReturnDataValues);
+            PublishLimit(node.MaxReturnEventValues!, historians.MaxReturnEventValues);
+            Publish(node.ReplaceDataCapability!, historians.ReplaceData);
+            Publish(node.UpdateDataCapability!, historians.UpdateData);
+            Publish(node.InsertAnnotationCapability!, historians.InsertAnnotation);
+            Publish(node.InsertDataCapability!, historians.InsertData);
+            Publish(node.DeleteRawCapability!, historians.DeleteRaw);
+            Publish(node.DeleteAtTimeCapability!, historians.DeleteAtTime);
+            Publish(node.InsertEventCapability!, historians.InsertEvent);
+            Publish(node.ReplaceEventCapability!, historians.ReplaceEvent);
+            Publish(node.UpdateEventCapability!, historians.UpdateEvent);
+            Publish(node.DeleteEventCapability!, historians.DeleteEvent);
+            Publish(node.ServerTimestampSupported!, historians.ServerTimestampSupported);
+
+            void Publish(PropertyState<bool> property, bool contribution)
+            {
+                m_historyFlags.Publish(property, configured => configured || contribution);
+            }
+
+            void PublishLimit(PropertyState<uint> property, uint contribution)
+            {
+                m_historyLimits.Publish(property, configured => MergeHistorianLimit(configured, contribution));
+            }
+        }
+
+        /// <summary>
+        /// Tells the values the server configures itself from those the historians add to them.
+        /// Both are set on the node, so every assignment since the last publication is one of the
+        /// server, also one of the value that is published already.
+        /// </summary>
+        /// <typeparam name="T">The type of the values.</typeparam>
+        /// <param name="toVariant">Wraps a value.</param>
+        private sealed class ConfiguredValues<T>(Func<T, Variant> toVariant)
+            where T : struct
+        {
+            /// <summary>
+            /// Publishes the configured value together with what the historians add. The server can
+            /// assign the property at the same time, which starts the publication over.
+            /// </summary>
+            public void Publish(PropertyState<T> property, Func<T, T> addHistorians)
+            {
+                bool isPublished = m_values.TryGetValue(
+                    property.BrowseName, out (T Configured, int Assignment) last);
+                T configured;
+                int assignment;
+                do
+                {
+                    assignment = property.ValueAssignment;
+                    configured = isPublished && last.Assignment == assignment
+                        ? last.Configured
+                        : property.Value;
+                }
+                while (!property.TryReplaceValue(toVariant(addHistorians(configured)), ref assignment));
+                m_values[property.BrowseName] = (configured, assignment);
+            }
+
+            private readonly Dictionary<QualifiedName, (T Configured, int Assignment)> m_values = [];
+        }
+
+        /// <summary>
         /// Aggregates the per-node capabilities advertised by every
-        /// registered historian provider into a single union view used
-        /// to populate the server-wide <c>HistoryServerCapabilities</c>
-        /// flags.
+        /// historian provider of the server, those of the node managers
+        /// included, into a single union view used to populate the
+        /// server-wide <c>HistoryServerCapabilities</c> flags.
         /// </summary>
         private async ValueTask<Historian.HistorianNodeCapabilities?> RollUpHistorianCapabilitiesAsync(
             CancellationToken cancellationToken)
         {
-            if (m_host.Server is not Historian.IHistorianRegistryProvider registry)
-            {
-                return null;
-            }
-
             ArrayOf<Historian.IHistorianProvider> providers =
-                registry.HistorianRegistry.Providers;
-            if (providers.Count == 0)
+                Historian.ServerHistorians.GetAll(m_host.Server);
+            if (providers.Count == 0 && !m_historiansRolledUp)
             {
                 return null;
             }
+            // from now on what the historians add is withdrawn with them, also with the last one.
+            m_historiansRolledUp = true;
 
             var rolled = new Historian.HistorianNodeCapabilities
             {
@@ -623,6 +767,9 @@ namespace Opc.Ua.Server
         private readonly IServerNodeManagerHost m_host;
         private readonly ILogger m_logger;
         private HistoryServerCapabilitiesState? m_historyCapabilities;
+        private bool m_historiansRolledUp;
+        private readonly ConfiguredValues<bool> m_historyFlags = new(static value => Variant.From(value));
+        private readonly ConfiguredValues<uint> m_historyLimits = new(static value => Variant.From(value));
         private List<string>? m_declaredServerProfiles;
     }
 }

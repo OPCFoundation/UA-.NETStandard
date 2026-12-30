@@ -1121,7 +1121,13 @@ namespace Opc.Ua
             /// <summary>
             /// The DataTypeDefinition attribute of a DataType Node.
             /// </summary>
-            DataTypeDefinition = 0x40000000
+            DataTypeDefinition = 0x40000000,
+
+            /// <summary>
+            /// The saved StatusCode is BadWaitingForInitialData because it was assigned, and not because
+            /// the Variable is new. The stream has no other data for this flag.
+            /// </summary>
+            StatusCodeAssigned = 0x80000000
         }
 
         /// <summary>

@@ -3,12 +3,14 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.Fluent
 {
@@ -286,6 +288,148 @@ namespace Opc.Ua.Server.Tests.Fluent
                 Assert.That(value.TryGetValue(out int read), Is.True);
                 Assert.That(read, Is.EqualTo(42));
             });
+        }
+
+        [Test]
+        public async Task AuthoredVariablesReportGoodOnceTheyHaveAValueOrAReadHandlerAsync()
+        {
+            BaseVariableState typed = null!;
+            BaseVariableState raw = null!;
+            BaseVariableState assigned = null!;
+            BaseVariableState writeOnly = null!;
+            BaseVariableState empty = null!;
+
+            using var manager = new AuthoringTestManager(builder =>
+            {
+                typed = builder.AddVariable<int>("Typed").OnRead(() => 42).Node;
+                IVariableBuilder<int> callback = builder.AddVariable<int>("Raw");
+                callback.OnRead((_, _, _) =>
+                    new ValueTask<ValueReadResult>(new ValueReadResult(Variant.From(42))));
+                raw = callback.Node;
+                IVariableBuilder<int> stored = builder.AddVariable<int>("Assigned");
+                stored.Node.Value = 42;
+                assigned = stored.Node;
+                writeOnly = builder.AddVariable<int>("WriteOnly").OnWrite((int _) => { }).Node;
+                empty = builder.AddVariable<int>("Empty").Node;
+            });
+            await manager.BuildAsync().ConfigureAwait(false);
+
+            foreach (BaseVariableState variable in new[] { typed, raw, assigned })
+            {
+                DataValue value = await ReadAsync(variable).ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good), variable.BrowseName.Name);
+                Assert.That(value.WrappedValue.TryGetValue(out int read), Is.True, variable.BrowseName.Name);
+                Assert.That(read, Is.EqualTo(42), variable.BrowseName.Name);
+            }
+            foreach (BaseVariableState variable in new[] { writeOnly, empty })
+            {
+                DataValue value = await ReadAsync(variable).ConfigureAwait(false);
+                Assert.That(
+                    value.StatusCode,
+                    Is.EqualTo(StatusCodes.BadWaitingForInitialData),
+                    variable.BrowseName.Name);
+            }
+
+            async Task<DataValue> ReadAsync(BaseVariableState variable)
+            {
+                (_, DataValue value) = await variable.ReadAttributeAsync(
+                    manager.TestSystemContext,
+                    Attributes.Value,
+                    NumericRange.Null,
+                    QualifiedName.Null,
+                    new DataValue(Variant.Null),
+                    CancellationToken.None).ConfigureAwait(false);
+                return value;
+            }
+        }
+
+        /// <summary>
+        /// How a variable was saved before a test uses it.
+        /// </summary>
+        public enum SavedAs
+        {
+            /// <summary>It was not saved.</summary>
+            Nothing,
+
+            /// <summary>In the binary format.</summary>
+            Binary,
+
+            /// <summary>In the XML format.</summary>
+            Xml
+        }
+
+        /// <summary>
+        /// A status the application has assigned stays when a read handler is added, also when it is the one a
+        /// new variable has by itself. That also holds for a variable that was saved and loaded.
+        /// </summary>
+        [Test]
+        public void ReadHandlerKeepsAnAssignedStatus(
+            [Values] bool isWaiting, [Values] bool isProperty, [Values] SavedAs format, [Values] bool hasValue)
+        {
+            StatusCode assigned = isWaiting ? StatusCodes.BadWaitingForInitialData : StatusCodes.UncertainInitialValue;
+            BaseVariableState variable = Create();
+            BaseVariableState untouched = Create();
+            if (hasValue)
+            {
+                variable.Value = Variant.From(7);
+            }
+            variable.StatusCode = assigned;
+            variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
+            variable = Reload(variable);
+            untouched = Reload(untouched);
+            Assert.That(variable.StatusCode, Is.EqualTo(assigned));
+            Assert.That(variable.AccessLevel, Is.EqualTo(AccessLevels.CurrentReadOrWrite));
+            Assert.That(variable.Value.IsNull, Is.Not.EqualTo(hasValue));
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
+
+            FluentValueSlots.AddCallback(variable, ReadAsync, null);
+            FluentValueSlots.AddCallback(untouched, ReadAsync, null);
+
+            Assert.That(variable.StatusCode, Is.EqualTo(assigned));
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.Good));
+
+            BaseVariableState Create()
+            {
+                var parent = new BaseObjectState(null);
+                return isProperty ? new PropertyState(parent) : new BaseDataVariableState(parent);
+            }
+
+            BaseVariableState Reload(BaseVariableState saved)
+            {
+                if (format == SavedAs.Nothing)
+                {
+                    return saved;
+                }
+                saved.NodeId = new NodeId("Variable", 1);
+                saved.BrowseName = new QualifiedName("Variable", 1);
+                saved.SymbolicName = "Variable";
+                var context = new SystemContext(NUnitTelemetryContext.Create())
+                {
+                    NamespaceUris = new NamespaceTable(["http://opcfoundation.org/UA/", "urn:test"]),
+                    ServerUris = new StringTable()
+                };
+                BaseVariableState loaded = Create();
+                using var stream = new MemoryStream();
+                if (format == SavedAs.Binary)
+                {
+                    saved.SaveAsBinary(context, stream);
+                    stream.Position = 0;
+                    loaded.LoadAsBinary(context, stream);
+                }
+                else
+                {
+                    saved.SaveAsXml(context, stream);
+                    using var written = new MemoryStream(stream.ToArray());
+                    loaded.LoadFromXml(context, written);
+                }
+                return loaded;
+            }
+
+            static ValueTask<ValueReadResult> ReadAsync(
+                NodeCallbackContext context, BaseVariableState node, ValueReadRequest request)
+            {
+                return new ValueTask<ValueReadResult>(new ValueReadResult(Variant.From(42)));
+            }
         }
 
         [Test]

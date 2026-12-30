@@ -6,6 +6,8 @@ using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Opc.Ua.Server.Historian.InMemory;
 
 namespace Opc.Ua.Server.Historian
 {
@@ -311,6 +313,185 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
+        /// Registers a node with an in-memory historian when the candidate becomes part of the address
+        /// space. Another generation can use the historian until then, and keeps it unchanged if the
+        /// activation of the candidate fails.
+        /// </summary>
+        /// <param name="provider">The historian, which can be the one that is serving.</param>
+        /// <param name="nodeId">The node to register.</param>
+        /// <param name="capabilities">The capabilities, or null for the default of the historian.</param>
+        internal void RegisterWhenPublished(
+            InMemoryHistorianProvider provider,
+            NodeId nodeId,
+            HistorianNodeCapabilities? capabilities)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                Func<HistorianNodeCapabilities> register = provider.PrepareRegistration(nodeId, capabilities);
+                if (m_nodesPublished)
+                {
+                    _ = register();
+                }
+                else
+                {
+                    m_nodeRegistrations[(provider, nodeId)] = register;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adjusts what the candidate derived from the capabilities it registers for a node. The
+        /// serving application can set newer ones until the candidate is published, and those stay.
+        /// </summary>
+        /// <param name="provider">The historian the node is registered with.</param>
+        /// <param name="nodeId">The registered node.</param>
+        /// <param name="capabilities">The capabilities the candidate used.</param>
+        /// <param name="adjust">
+        /// Runs in <see cref="AdjustNodesAsync"/> when the node is published with other capabilities,
+        /// which it gets together with the address space of the candidate.
+        /// </param>
+        internal void AdjustWhenPublished(
+            InMemoryHistorianProvider provider,
+            NodeId nodeId,
+            HistorianNodeCapabilities capabilities,
+            Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                if (!m_nodesPublished)
+                {
+                    m_nodeAdjustments.Add((provider, nodeId, capabilities, adjust));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Applies the capabilities a node is published with to the capture of its events, before the
+        /// capture writes what it kept until the publication.
+        /// </summary>
+        /// <param name="provider">The historian the node is registered with.</param>
+        /// <param name="nodeId">The registered node.</param>
+        /// <param name="capabilities">The capabilities the capture uses.</param>
+        /// <param name="apply">
+        /// Runs in <see cref="PublishNodes"/> when the node is published with other capabilities. It may
+        /// not wait for anything.
+        /// </param>
+        internal void ApplyWhenPublished(
+            InMemoryHistorianProvider provider,
+            NodeId nodeId,
+            HistorianNodeCapabilities capabilities,
+            Action<HistorianNodeCapabilities> apply)
+        {
+            lock (m_lock)
+            {
+                EnsureMutable();
+                if (!m_nodesPublished)
+                {
+                    m_captureAdjustments.Add((provider, nodeId, capabilities, apply));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Completes when the candidate enters the address space, or with <c>false</c> when it is given
+        /// up. What is captured for its nodes waits for it.
+        /// </summary>
+        internal Task<bool> Published => m_publication.Task;
+
+        /// <summary>
+        /// Registers the nodes with their historians when the candidate enters the address space, so
+        /// its readiness callback finds them there.
+        /// </summary>
+        internal void PublishNodes()
+        {
+            lock (m_lock)
+            {
+                m_nodesPublished = true;
+                var published = new Dictionary<(InMemoryHistorianProvider, NodeId), HistorianNodeCapabilities>();
+                foreach (KeyValuePair<(InMemoryHistorianProvider, NodeId), Func<HistorianNodeCapabilities>> node in
+                    m_nodeRegistrations)
+                {
+                    published[node.Key] = node.Value();
+                }
+                m_nodeRegistrations.Clear();
+                foreach ((InMemoryHistorianProvider provider, NodeId nodeId, HistorianNodeCapabilities used,
+                    Action<HistorianNodeCapabilities> apply) in m_captureAdjustments)
+                {
+                    if (!published.TryGetValue((provider, nodeId), out HistorianNodeCapabilities? current) ||
+                        ReferenceEquals(current, used))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        apply(current);
+                    }
+                    catch (Exception exception) when (exception is not OutOfMemoryException)
+                    {
+                        // the publication does not fail; the node is reported with the others.
+                        var failure = ExceptionDispatchInfo.Capture(exception);
+                        m_publishedAdjustments.Enqueue((nodeId, _ =>
+                        {
+                            failure.Throw();
+                            return default;
+                        }));
+                    }
+                }
+                m_captureAdjustments.Clear();
+                foreach ((InMemoryHistorianProvider provider, NodeId nodeId, HistorianNodeCapabilities used,
+                    Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> adjust) in m_nodeAdjustments)
+                {
+                    if (published.TryGetValue((provider, nodeId), out HistorianNodeCapabilities? current) &&
+                        !ReferenceEquals(current, used))
+                    {
+                        m_publishedAdjustments.Enqueue((nodeId, addressSpace => adjust(current, addressSpace)));
+                    }
+                }
+                m_nodeAdjustments.Clear();
+                m_publication.TrySetResult(true);
+            }
+        }
+
+        /// <summary>
+        /// Adjusts the nodes that were published with other capabilities than the candidate used. It
+        /// runs outside the publication, which other changes of the address space wait for.
+        /// </summary>
+        /// <param name="addressSpace">
+        /// The address space of the candidate, or null when it holds no nodes in memory.
+        /// </param>
+        /// <param name="onFailure">
+        /// Reports a node that does not show its capabilities. The candidate is published already, so
+        /// this does not fail it.
+        /// </param>
+        internal async ValueTask AdjustNodesAsync(
+            IAddressSpaceEditor? addressSpace,
+            Action<NodeId, Exception> onFailure)
+        {
+            while (true)
+            {
+                (NodeId NodeId, Func<IAddressSpaceEditor?, ValueTask> Run) adjustment;
+                lock (m_lock)
+                {
+                    if (m_publishedAdjustments.Count == 0)
+                    {
+                        return;
+                    }
+                    adjustment = m_publishedAdjustments.Dequeue();
+                }
+                try
+                {
+                    await adjustment.Run(addressSpace).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    onFailure(adjustment.NodeId, exception);
+                }
+            }
+        }
+
+        /// <summary>
         /// Publishes the complete candidate registration set after readiness succeeds.
         /// </summary>
         internal void Publish()
@@ -385,6 +566,11 @@ namespace Opc.Ua.Server.Historian
                 }
                 m_published = false;
                 m_retired = true;
+                m_nodeRegistrations.Clear();
+                m_captureAdjustments.Clear();
+                m_nodeAdjustments.Clear();
+                m_publishedAdjustments.Clear();
+                m_publication.TrySetResult(false);
                 m_candidateRegistry.ExcludeSharedProviderOwnership(m_servingRegistry, m_owner);
                 m_candidateRegistry.Dispose();
                 m_disposed = true;
@@ -924,6 +1110,48 @@ namespace Opc.Ua.Server.Historian
         private readonly HashSet<NodeId> m_retainedNodeIds = [];
 
         /// <summary>
+        /// The nodes to register with their historian when the candidate enters the address space.
+        /// </summary>
+        private readonly Dictionary<
+            (InMemoryHistorianProvider Provider, NodeId NodeId), Func<HistorianNodeCapabilities>> m_nodeRegistrations = [];
+
+        /// <summary>
+        /// The captures of the events of those nodes.
+        /// </summary>
+        private readonly List<(
+            InMemoryHistorianProvider Provider,
+            NodeId NodeId,
+            HistorianNodeCapabilities Capabilities,
+            Action<HistorianNodeCapabilities> Apply)> m_captureAdjustments = [];
+
+        /// <summary>
+        /// What the candidate derived from the capabilities of those nodes.
+        /// </summary>
+        private readonly List<(
+            InMemoryHistorianProvider Provider,
+            NodeId NodeId,
+            HistorianNodeCapabilities Capabilities,
+            Func<HistorianNodeCapabilities, IAddressSpaceEditor?, ValueTask> Adjust)> m_nodeAdjustments = [];
+
+        /// <summary>
+        /// The adjustments of the nodes that were published with other capabilities.
+        /// </summary>
+        private readonly Queue<(NodeId NodeId, Func<IAddressSpaceEditor?, ValueTask> Run)>
+            m_publishedAdjustments = new();
+
+        /// <summary>
+        /// Completes when the candidate enters the address space or is given up. It completes under
+        /// the lock, so what waits for it continues elsewhere.
+        /// </summary>
+        private readonly TaskCompletionSource<bool> m_publication =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// Whether the candidate entered the address space, so its nodes are registered at once.
+        /// </summary>
+        private bool m_nodesPublished;
+
+        /// <summary>
         /// Namespace scopes retained from the serving registry during candidate configuration.
         /// </summary>
         private readonly HashSet<string> m_retainedNamespaceUris = new(StringComparer.Ordinal);
@@ -952,5 +1180,23 @@ namespace Opc.Ua.Server.Historian
         /// Whether this candidate registry has been disposed.
         /// </summary>
         private bool m_disposed;
+    }
+
+    /// <summary>
+    /// Log messages of <see cref="StagedHistorianProviderRegistry"/>.
+    /// </summary>
+    internal static partial class StagedHistorianProviderRegistryLog
+    {
+        /// <summary>
+        /// Logs a node that shows other capabilities than its historian has.
+        /// </summary>
+        [LoggerMessage(
+            EventId = ServerEventIds.StagedHistorianProviderRegistry + 0,
+            Level = LogLevel.Error,
+            Message = "The history configuration of {NodeId} does not show the capabilities of its historian.")]
+        public static partial void StagedHistorianNodeNotAdjusted(
+            this ILogger logger,
+            Exception exception,
+            NodeId nodeId);
     }
 }

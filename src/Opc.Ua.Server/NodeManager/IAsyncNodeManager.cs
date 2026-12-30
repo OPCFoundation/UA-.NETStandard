@@ -900,6 +900,13 @@ namespace Opc.Ua.Server
         public AttributeWriteMask WriteMask { get; set; }
 
         /// <summary>
+        /// Which of the attributes in <see cref="WriteMask"/> the user of the request may write. Null
+        /// when the node manager does not distinguish the user from the others, or has limited
+        /// <see cref="WriteMask"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public AttributeWriteMask? UserWriteMask { get; set; }
+
+        /// <summary>
         /// Whether the Node can be used with event subscriptions or for historial event queries.
         /// </summary>
         public byte EventNotifier { get; set; }
@@ -910,9 +917,23 @@ namespace Opc.Ua.Server
         public byte AccessLevel { get; set; }
 
         /// <summary>
+        /// What the user of the request may do of the <see cref="AccessLevel"/>. Null when the node
+        /// manager does not distinguish the user from the others, or has limited
+        /// <see cref="AccessLevel"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public byte? UserAccessLevel { get; set; }
+
+        /// <summary>
         /// Whether the Node is a Method that can be executed.
         /// </summary>
         public bool Executable { get; set; }
+
+        /// <summary>
+        /// Whether the user of the request may execute a Method that is <see cref="Executable"/>. Null
+        /// when the node manager does not distinguish the user from the others, or has limited
+        /// <see cref="Executable"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public bool? UserExecutable { get; set; }
 
         /// <summary>
         /// The DataType of the Value attribute for Variable or VariableType nodes.
@@ -932,7 +953,21 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Specifies the AccessRestrictions that apply to a Node.
         /// </summary>
-        public AccessRestrictionType AccessRestrictions { get; set; }
+        /// <remarks>
+        /// For the nodes of an <see cref="INodeProvider"/> a value that is set, also
+        /// <see cref="AccessRestrictionType.None"/>, replaces the default of the namespace. The default
+        /// applies to a node whose metadata does not set the property.
+        /// </remarks>
+        public AccessRestrictionType AccessRestrictions
+        {
+            get => m_accessRestrictions ?? AccessRestrictionType.None;
+            set => m_accessRestrictions = value;
+        }
+
+        /// <summary>
+        /// Whether the node has AccessRestrictions of its own.
+        /// </summary>
+        internal bool HasAccessRestrictions => m_accessRestrictions.HasValue;
 
         /// <summary>
         /// The value reflects the DefaultAccessRestrictions Property of the NamespaceMetadata Object for the Namespace
@@ -970,5 +1005,38 @@ namespace Opc.Ua.Server
         /// role permission validation.
         /// </summary>
         public bool IsPartOfTypeHierarchy { get; set; }
+
+        /// <summary>
+        /// Returns the metadata with the defaults the namespace of the node configures; this
+        /// object, which its node manager may share between requests, is not changed. Default
+        /// AccessRestrictions are left out when the node has its own, also those its metadata came with.
+        /// </summary>
+        internal NodeMetadata WithNamespaceDefaults(in NamespaceDefaultPermissions defaults)
+        {
+            AccessRestrictionType restrictions = HasAccessRestrictions
+                ? AccessRestrictionType.None
+                : defaults.HasDefaultAccessRestrictions
+                    ? defaults.DefaultAccessRestrictions
+                    : DefaultAccessRestrictions;
+            if (restrictions == DefaultAccessRestrictions &&
+                !defaults.HasDefaultRolePermissions &&
+                !defaults.HasDefaultUserRolePermissions)
+            {
+                return this;
+            }
+            var copy = (NodeMetadata)MemberwiseClone();
+            copy.DefaultAccessRestrictions = restrictions;
+            if (defaults.HasDefaultRolePermissions)
+            {
+                copy.DefaultRolePermissions = defaults.DefaultRolePermissions;
+            }
+            if (defaults.HasDefaultUserRolePermissions)
+            {
+                copy.DefaultUserRolePermissions = defaults.DefaultUserRolePermissions;
+            }
+            return copy;
+        }
+
+        private AccessRestrictionType? m_accessRestrictions;
     }
 }

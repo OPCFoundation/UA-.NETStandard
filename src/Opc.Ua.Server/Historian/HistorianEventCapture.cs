@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -26,31 +27,35 @@ namespace Opc.Ua.Server.Historian
         /// <param name="cleanupStarted">
         /// Invoked when the provider consumer exceeds the shutdown deadline and remains active.
         /// </param>
+        /// <param name="published">
+        /// Completes when the node manager of the notifier is published, or with <c>false</c> when it is
+        /// given up. The events wait for it, and are filtered with the capabilities the notifier then has.
+        /// Null for a node manager that is part of the server.
+        /// </param>
         public HistorianEventCapture(
             IServerInternal server,
             IHistorianProvider provider,
             HistorianNodeCapabilities capabilities,
             HistorianCaptureOptions? options = null,
             TimeProvider? timeProvider = null,
-            Action<Task>? cleanupStarted = null)
+            Action<Task>? cleanupStarted = null,
+            Task<bool>? published = null)
         {
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_provider = provider as IHistorianEventProvider ??
                 throw new ArgumentException(
                     "The historian provider does not support event history.",
                     nameof(provider));
-            m_capabilities = capabilities ??
-                throw new ArgumentNullException(nameof(capabilities));
+            m_captured = new CapturedEvents(capabilities ??
+                throw new ArgumentNullException(nameof(capabilities)));
             m_options = options ?? new HistorianCaptureOptions();
             BoundedChannelOptions channelOptions = HistorianCaptureSink.CreateChannelOptions(m_options);
             m_timeProvider = timeProvider ??
                 (server as ITimeProviderProvider)?.TimeProvider ??
                 TimeProvider.System;
             m_cleanupStarted = cleanupStarted;
+            m_published = published;
             m_logger = server.Telemetry.CreateLogger<HistorianEventCapture>();
-            m_fields = BuildCaptureFields(
-                capabilities.EventFields,
-                capabilities.MandatoryEventFields);
             m_channel = Channel.CreateBounded<CaptureEvent>(
                 channelOptions,
                 OnEventDropped);
@@ -59,13 +64,22 @@ namespace Opc.Ua.Server.Historian
             {
                 CancellationToken shutdownToken = m_shutdownCts.Token;
                 m_consumer = Task.Run(
-                    () => ConsumeAsync(shutdownToken));
+                    () => ConsumeAsync(published, shutdownToken));
             }
             catch
             {
                 m_shutdownCts.Dispose();
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Replaces the capabilities that select the captured events and their fields.
+        /// </summary>
+        /// <param name="capabilities">The capabilities of the notifier.</param>
+        internal void ReplaceCapabilities(HistorianNodeCapabilities capabilities)
+        {
+            m_captured = new CapturedEvents(capabilities);
         }
 
         /// <summary>
@@ -83,6 +97,15 @@ namespace Opc.Ua.Server.Historian
         /// <summary>
         /// Snapshots a reported event and attempts to queue it for historical capture.
         /// </summary>
+        /// <remarks>
+        /// The event is copied, because its source can change it once it is reported. Before the
+        /// publication of the notifier the copy keeps every field, so the capabilities the notifier is
+        /// published with select them. The fields of the capabilities the notifier has when the event is
+        /// reported are read from the event itself. They are all that is known later of an event that is no
+        /// <see cref="NodeState"/>, no <see cref="InstanceStateSnapshot"/> and not
+        /// <see cref="ICloneable"/>, or that fails to copy itself.
+        /// An event that cannot be captured is dropped, which does not fail its source.
+        /// </remarks>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
         public void Enqueue(
             ISystemContext context,
@@ -115,27 +138,28 @@ namespace Opc.Ua.Server.Historian
                 return;
             }
 
-            HistorianEventRecord record;
-            try
+            HistorianEventRecord? record = null;
+            ReportedEvent? reported = null;
+            if (m_published is { IsCompleted: false })
             {
-                record = CreateRecord(
-                    context,
-                    notifier,
-                    eventInstance);
+                if (!TryCopyEvent(context, notifier, eventInstance, out IFilterTarget? copy))
+                {
+                    return;
+                }
+                reported = new ReportedEvent(copy, m_timeProvider.GetUtcNow().UtcDateTime);
             }
-            catch (Exception exception) when (
-                exception is ServiceResultException or
-                ArgumentException or
-                InvalidOperationException)
+            else if (!TryCreateRecord(
+                m_captured,
+                (context as ServerSystemContext)?.OperationContext,
+                notifier,
+                eventInstance,
+                reportedAt: null,
+                out record))
             {
-                Interlocked.Increment(ref m_droppedEvents);
-                m_logger.HistorianEventCaptureSnapshotRejected(
-                    exception,
-                    notifier.NodeId);
                 return;
             }
             if (!m_channel.Writer.TryWrite(
-                new CaptureEvent(notifier, record)))
+                new CaptureEvent(notifier, record, reported)))
             {
                 Interlocked.Increment(ref m_droppedEvents);
                 m_logger.HistorianEventCaptureQueueClosed(
@@ -178,46 +202,113 @@ namespace Opc.Ua.Server.Historian
         /// </summary>
         private ValueTask DisposeCoreAsync(TaskCompletionSource<bool> completion)
         {
+            m_closing.TrySetResult(true);
             return HistorianCaptureSink.CompleteDisposalAsync(
                 m_channel.Writer, m_consumer, m_shutdownCts, m_timeProvider, completion,
                 m_logger.HistorianEventCaptureConsumerDidNotDrain,
                 m_cleanupStarted);
         }
 
-        private HistorianEventRecord CreateRecord(
+        /// <summary>
+        /// Copies an event the source can change before the capabilities that select its fields are known.
+        /// </summary>
+        private bool TryCopyEvent(
             ISystemContext context,
             NodeState notifier,
-            IFilterTarget eventInstance)
+            IFilterTarget eventInstance,
+            [NotNullWhen(true)] out IFilterTarget? copy)
         {
-            var filterContext = new FilterContext(
-                m_server.NamespaceUris,
-                m_server.TypeTree,
-                (context as ServerSystemContext)?.OperationContext,
-                m_server.Telemetry);
+            try
+            {
+                if (eventInstance is InstanceStateSnapshot snapshot)
+                {
+                    copy = snapshot.Copy();
+                    return true;
+                }
+                CapturedEvents captured = m_captured.ForAnyPublication();
+                OperationContext? operationContext = (context as ServerSystemContext)?.OperationContext;
+                copy = CloneEvent(notifier, eventInstance) is { } clone
+                    ? new EventCopy(clone, ReadFields(captured, CreateFilterContext(operationContext), eventInstance))
+                    : new HistorianEventFilterTarget(
+                        CreateRecord(captured, operationContext, notifier, eventInstance, reportedAt: null));
+                return true;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                RejectEvent(notifier, exception);
+                copy = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Clones an event, or returns null when it cannot be cloned.
+        /// </summary>
+        private IFilterTarget? CloneEvent(NodeState notifier, IFilterTarget eventInstance)
+        {
+            try
+            {
+                return (eventInstance as ICloneable)?.Clone() as IFilterTarget;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                m_logger.HistorianEventCaptureCopyFailed(exception, notifier.NodeId);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Counts and logs an event that is dropped because the capture cannot read it, or because it is not
+        /// valid for the history of the notifier.
+        /// </summary>
+        private void RejectEvent(NodeState notifier, Exception exception)
+        {
+            Interlocked.Increment(ref m_droppedEvents);
+            m_logger.HistorianEventCaptureSnapshotRejected(exception, notifier.NodeId);
+        }
+
+        /// <summary>
+        /// Creates the record of an event, or reports that the event is dropped. An event can fail with any
+        /// exception, which must neither reach its source nor end the capture.
+        /// </summary>
+        private bool TryCreateRecord(
+            CapturedEvents captured,
+            OperationContext? operationContext,
+            NodeState notifier,
+            IFilterTarget eventInstance,
+            DateTimeUtc? reportedAt,
+            [NotNullWhen(true)] out HistorianEventRecord? record)
+        {
+            try
+            {
+                record = CreateRecord(captured, operationContext, notifier, eventInstance, reportedAt);
+                return true;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                RejectEvent(notifier, exception);
+                record = null;
+                return false;
+            }
+        }
+
+        private HistorianEventRecord CreateRecord(
+            CapturedEvents captured,
+            OperationContext? operationContext,
+            NodeState notifier,
+            IFilterTarget eventInstance,
+            DateTimeUtc? reportedAt)
+        {
+            FilterContext filterContext = CreateFilterContext(operationContext);
+            Dictionary<HistorianEventFieldKey, Variant> qualifiedFields = ReadFields(
+                captured, filterContext, eventInstance);
             var fields = new Dictionary<string, Variant>(
                 StringComparer.Ordinal);
-            var qualifiedFields =
-                new Dictionary<HistorianEventFieldKey, Variant>();
-            for (int i = 0; i < m_fields.Count; i++)
+            for (int i = 0; i < captured.Fields.Count; i++)
             {
-                SimpleAttributeOperand operand = m_fields[i];
-                ServiceResult validation = NumericRange.Validate(
-                    operand.IndexRange ?? string.Empty,
-                    out NumericRange indexRange);
-                if (ServiceResult.IsBad(validation))
-                {
-                    throw new ServiceResultException(validation);
-                }
-                Variant value = eventInstance.GetAttributeValue(
-                    filterContext,
-                    operand.TypeDefinitionId,
-                    operand.BrowsePath,
-                    operand.AttributeId,
-                    indexRange).Copy();
-                fields[HistorianEventFieldKey.BuildPath(
-                    operand.BrowsePath)] = value;
-                qualifiedFields[
-                    HistorianEventFieldKey.FromOperand(operand)] = value;
+                SimpleAttributeOperand operand = captured.Fields[i];
+                fields[HistorianEventFieldKey.BuildPath(operand.BrowsePath)] =
+                    qualifiedFields[HistorianEventFieldKey.FromOperand(operand)];
             }
 
             ByteString eventId = TryGetCanonicalField(
@@ -229,6 +320,7 @@ namespace Opc.Ua.Server.Historian
                 ? id
                 : ByteString.From(Guid.NewGuid().ToByteArray());
             NodeId eventType = ResolveEventType(
+                captured.EventTypes,
                 filterContext,
                 eventInstance,
                 qualifiedFields);
@@ -239,7 +331,7 @@ namespace Opc.Ua.Server.Historian
                 timeValue.TryGetValue(out DateTimeUtc timestamp) &&
                 timestamp != DateTimeUtc.MinValue
                 ? timestamp
-                : m_timeProvider.GetUtcNow().UtcDateTime;
+                : reportedAt ?? m_timeProvider.GetUtcNow().UtcDateTime;
             NodeId sourceNode = TryGetCanonicalField(
                 qualifiedFields,
                 BrowseNames.SourceNode,
@@ -280,10 +372,56 @@ namespace Opc.Ua.Server.Historian
             };
         }
 
-        private async Task ConsumeAsync(CancellationToken cancellationToken)
+        private FilterContext CreateFilterContext(OperationContext? operationContext)
+        {
+            return new FilterContext(
+                m_server.NamespaceUris,
+                m_server.TypeTree,
+                operationContext,
+                m_server.Telemetry);
+        }
+
+        /// <summary>
+        /// Reads the fields to capture from an event. The source can change what it returned, so the values
+        /// are copies.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The index range of a field is not valid.</exception>
+        private static Dictionary<HistorianEventFieldKey, Variant> ReadFields(
+            CapturedEvents captured,
+            FilterContext filterContext,
+            IFilterTarget eventInstance)
+        {
+            var fields = new Dictionary<HistorianEventFieldKey, Variant>();
+            for (int i = 0; i < captured.Fields.Count; i++)
+            {
+                SimpleAttributeOperand operand = captured.Fields[i];
+                ServiceResult validation = NumericRange.Validate(
+                    operand.IndexRange ?? string.Empty,
+                    out NumericRange indexRange);
+                if (ServiceResult.IsBad(validation))
+                {
+                    throw new ServiceResultException(validation);
+                }
+                fields[HistorianEventFieldKey.FromOperand(operand)] = eventInstance.GetAttributeValue(
+                    filterContext,
+                    operand.TypeDefinitionId,
+                    operand.BrowsePath,
+                    operand.AttributeId,
+                    indexRange).Copy();
+            }
+            return fields;
+        }
+
+        private async Task ConsumeAsync(Task<bool>? published, CancellationToken cancellationToken)
         {
             try
             {
+                if (!await HistorianCaptureSink.WaitForPublicationAsync(published, m_closing.Task)
+                    .ConfigureAwait(false))
+                {
+                    m_channel.Writer.TryComplete();
+                    return;
+                }
                 while (await m_channel.Reader.WaitToReadAsync(
                     cancellationToken).ConfigureAwait(false))
                 {
@@ -424,6 +562,7 @@ namespace Opc.Ua.Server.Historian
         }
 
         private NodeId ResolveEventType(
+            ArrayOf<NodeId> eventTypes,
             IFilterContext context,
             IFilterTarget eventInstance,
             IReadOnlyDictionary<HistorianEventFieldKey, Variant> fields)
@@ -438,9 +577,9 @@ namespace Opc.Ua.Server.Historian
             }
             if (eventType.IsNull)
             {
-                for (int i = 0; i < m_capabilities.EventTypes.Count; i++)
+                for (int i = 0; i < eventTypes.Count; i++)
                 {
-                    NodeId candidate = m_capabilities.EventTypes[i];
+                    NodeId candidate = eventTypes[i];
                     if (!candidate.IsNull &&
                         eventInstance.IsTypeOf(context, candidate))
                     {
@@ -457,7 +596,7 @@ namespace Opc.Ua.Server.Historian
                 eventType = ObjectTypeIds.BaseEventType;
             }
             if (eventType.IsNull ||
-                !IsSupportedEventType(eventType))
+                !IsSupportedEventType(eventTypes, eventType))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadTypeDefinitionInvalid,
@@ -466,15 +605,15 @@ namespace Opc.Ua.Server.Historian
             return eventType;
         }
 
-        private bool IsSupportedEventType(NodeId eventType)
+        private bool IsSupportedEventType(ArrayOf<NodeId> eventTypes, NodeId eventType)
         {
-            if (m_capabilities.EventTypes.IsEmpty)
+            if (eventTypes.IsEmpty)
             {
                 return true;
             }
-            for (int i = 0; i < m_capabilities.EventTypes.Count; i++)
+            for (int i = 0; i < eventTypes.Count; i++)
             {
-                NodeId supported = m_capabilities.EventTypes[i];
+                NodeId supported = eventTypes[i];
                 if (eventType == supported ||
                     m_server.TypeTree.IsTypeOf(eventType, supported))
                 {
@@ -492,10 +631,17 @@ namespace Opc.Ua.Server.Historian
                 m_options.FullMode);
         }
 
-        private static void AppendToBatch(
+        private void AppendToBatch(
             Dictionary<NodeId, EventBatch> batch,
             CaptureEvent captured)
         {
+            HistorianEventRecord? record = captured.Record;
+            if (captured.Reported is { } reported &&
+                !TryCreateRecord(
+                    m_captured, null, captured.Notifier, reported.Event, reported.ReportedAt, out record))
+            {
+                return;
+            }
             if (!batch.TryGetValue(
                 captured.Notifier.NodeId,
                 out EventBatch? events))
@@ -503,7 +649,7 @@ namespace Opc.Ua.Server.Historian
                 events = new EventBatch(captured.Notifier);
                 batch[captured.Notifier.NodeId] = events;
             }
-            events.Events.Add(captured.Record);
+            events.Events.Add(record!);
         }
 
         private static ArrayOf<SimpleAttributeOperand> BuildCaptureFields(
@@ -640,24 +786,110 @@ namespace Opc.Ua.Server.Historian
 
         private readonly IServerInternal m_server;
         private readonly IHistorianEventProvider m_provider;
-        private readonly HistorianNodeCapabilities m_capabilities;
         private readonly HistorianCaptureOptions m_options;
         private readonly TimeProvider m_timeProvider;
         private readonly ILogger m_logger;
-        private readonly ArrayOf<SimpleAttributeOperand> m_fields;
+        private volatile CapturedEvents m_captured;
         private readonly Channel<CaptureEvent> m_channel;
         private readonly CancellationTokenSource m_shutdownCts;
         private readonly Task m_consumer;
         private readonly Action<Task>? m_cleanupStarted;
+        private readonly Task<bool>? m_published;
+        private readonly TaskCompletionSource<bool> m_closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock m_disposalLock = new();
         private TaskCompletionSource<bool>? m_disposalFinished;
         private long m_droppedEvents;
         private long m_rejectedEvents;
         private int m_disposed;
 
+        /// <summary>
+        /// The types and the fields of the events to capture.
+        /// </summary>
+        private sealed class CapturedEvents
+        {
+            public CapturedEvents(HistorianNodeCapabilities capabilities)
+                : this(
+                    capabilities.EventTypes,
+                    BuildCaptureFields(capabilities.EventFields, capabilities.MandatoryEventFields))
+            {
+            }
+
+            private CapturedEvents(ArrayOf<NodeId> eventTypes, ArrayOf<SimpleAttributeOperand> fields)
+            {
+                EventTypes = eventTypes;
+                Fields = fields;
+            }
+
+            public ArrayOf<NodeId> EventTypes { get; }
+
+            public ArrayOf<SimpleAttributeOperand> Fields { get; }
+
+            /// <summary>
+            /// The whole values of the same fields, of the events of every type. The capabilities of the
+            /// publication select the types and the index ranges.
+            /// </summary>
+            public CapturedEvents ForAnyPublication()
+            {
+                return new CapturedEvents([], Fields.ConvertAll(static field => new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = field.TypeDefinitionId,
+                    BrowsePath = field.BrowsePath,
+                    AttributeId = field.AttributeId
+                }));
+            }
+        }
+
+        /// <summary>
+        /// A queued event: its record, or the event itself when it was reported before the publication.
+        /// </summary>
         private readonly record struct CaptureEvent(
             NodeState Notifier,
-            HistorianEventRecord Record);
+            HistorianEventRecord? Record,
+            ReportedEvent? Reported);
+
+        /// <summary>
+        /// An event whose types and fields to record are not known before the publication.
+        /// </summary>
+        private sealed record ReportedEvent(IFilterTarget Event, DateTimeUtc ReportedAt);
+
+        /// <summary>
+        /// The clone of an event with the fields that were known when it was reported. A clone does not keep
+        /// every value: the class of the event can have members it does not copy.
+        /// </summary>
+        /// <param name="clone">
+        /// Returns the fields that only later capabilities select, and those the event had no value for: the
+        /// type tree can have been without the types of the node manager that is not published yet.
+        /// </param>
+        /// <param name="fields">The whole values of the fields that were read from the event.</param>
+        private sealed class EventCopy(
+            IFilterTarget clone,
+            Dictionary<HistorianEventFieldKey, Variant> fields) : IFilterTarget
+        {
+            /// <inheritdoc/>
+            public bool IsTypeOf(IFilterContext context, NodeId typeDefinitionId)
+            {
+                return clone.IsTypeOf(context, typeDefinitionId);
+            }
+
+            /// <inheritdoc/>
+            public Variant GetAttributeValue(
+                IFilterContext context,
+                NodeId typeDefinitionId,
+                ArrayOf<QualifiedName> relativePath,
+                uint attributeId,
+                NumericRange indexRange)
+            {
+                if (!fields.TryGetValue(
+                        new HistorianEventFieldKey(typeDefinitionId, relativePath, attributeId, null),
+                        out Variant value) ||
+                    value.IsNull)
+                {
+                    return clone.GetAttributeValue(
+                        context, typeDefinitionId, relativePath, attributeId, indexRange);
+                }
+                return indexRange.IsNull || !StatusCode.IsBad(indexRange.ApplyRange(ref value)) ? value : default;
+            }
+        }
 
         private sealed class EventBatch
         {
@@ -755,6 +987,18 @@ namespace Opc.Ua.Server.Historian
             Level = LogLevel.Warning,
             Message = "The reported event for {NodeId} is not valid for historical capture and was dropped.")]
         public static partial void HistorianEventCaptureSnapshotRejected(
+            this ILogger logger,
+            Exception exception,
+            NodeId nodeId);
+
+        /// <summary>
+        /// Logs a reported event that failed to copy itself before the publication of its notifier.
+        /// </summary>
+        [LoggerMessage(
+            EventId = ServerEventIds.HistorianEventCapture + 8,
+            Level = LogLevel.Warning,
+            Message = "The reported event for {NodeId} cannot be copied; only the fields that are known already are captured.")]
+        public static partial void HistorianEventCaptureCopyFailed(
             this ILogger logger,
             Exception exception,
             NodeId nodeId);

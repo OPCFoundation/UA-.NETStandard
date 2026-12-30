@@ -42,6 +42,18 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities = await provider
                 .GetCapabilitiesAsync(notifier.NodeId, cancellationToken)
                 .ConfigureAwait(false);
+            return EnsureInstalled(context, notifier, capabilities);
+        }
+
+        /// <summary>
+        /// Ensures that <paramref name="notifier"/> has a configuration populated from the
+        /// capabilities.
+        /// </summary>
+        internal static HistoricalEventConfigurationState EnsureInstalled(
+            ISystemContext context,
+            BaseObjectState notifier,
+            HistorianNodeCapabilities capabilities)
+        {
             HistoricalEventConfigurationState? configuration =
                 FindExistingConfiguration(context, notifier);
             if (configuration == null)
@@ -79,32 +91,116 @@ namespace Opc.Ua.Server.Historian
             }
 
             PopulateProperties(context, configuration, capabilities);
+            ListEventTypes(context, configuration, capabilities);
             return configuration;
+        }
+
+        /// <summary>
+        /// Replaces the capabilities a published configuration was populated from. A property that only
+        /// the replaced ones set gets its default value. The event types refer back to the
+        /// configuration, so their references change in the address space.
+        /// </summary>
+        internal static async ValueTask ReplaceAsync(
+            ISystemContext context,
+            HistoricalEventConfigurationState configuration,
+            HistorianNodeCapabilities replaced,
+            HistorianNodeCapabilities capabilities,
+            IAddressSpaceEditor? addressSpace)
+        {
+            PopulateProperties(context, configuration, capabilities, replaced);
+            if (addressSpace == null)
+            {
+                ListEventTypes(context, configuration, capabilities);
+                return;
+            }
+            FolderState eventTypes = GetEventTypes(configuration);
+            (List<NodeId> added, List<ExpandedNodeId> removed) = CompareEventTypes(context, eventTypes, capabilities);
+            foreach (ExpandedNodeId eventType in removed)
+            {
+                _ = await addressSpace.RemoveReferenceAsync(
+                    eventTypes.NodeId,
+                    ReferenceTypeIds.Organizes,
+                    false,
+                    ExpandedNodeId.ToNodeId(eventType, context.NamespaceUris)).ConfigureAwait(false);
+            }
+            foreach (NodeId eventType in added)
+            {
+                try
+                {
+                    await addressSpace.AddReferenceAsync(
+                        eventTypes.NodeId, ReferenceTypeIds.Organizes, false, eventType).ConfigureAwait(false);
+                }
+                catch (ServiceResultException exception) when (exception.StatusCode == StatusCodes.BadNodeIdUnknown)
+                {
+                    // listed like a type the server does not have when the configuration is created.
+                    eventTypes.AddReference(ReferenceTypeIds.Organizes, false, eventType);
+                }
+            }
         }
 
         private static void PopulateProperties(
             ISystemContext context,
             HistoricalEventConfigurationState configuration,
-            HistorianNodeCapabilities capabilities)
+            HistorianNodeCapabilities capabilities,
+            HistorianNodeCapabilities? replaced = null)
         {
             configuration
                 .AddStartOfArchive(
                     context,
-                    capabilities.StartOfArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfArchive != DateTimeUtc.MinValue),
                     property => property.Value = capabilities.StartOfArchive)
                 .AddStartOfOnlineArchive(
                     context,
-                    capabilities.StartOfOnlineArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfOnlineArchive != DateTimeUtc.MinValue),
                     property => property.Value = capabilities.StartOfOnlineArchive)
                 .AddSortByEventFields(
                     context,
-                    !capabilities.SortByEventFields.IsEmpty,
+                    IsSet(values => !values.SortByEventFields.IsEmpty),
                     property => property.Value = capabilities.SortByEventFields);
 
-            FolderState? eventTypes = configuration.EventTypes ??
+            bool IsSet(Predicate<HistorianNodeCapabilities> isSet)
+            {
+                return isSet(capabilities) || (replaced != null && isSet(replaced));
+            }
+        }
+
+        /// <summary>
+        /// Lists the event types in a configuration that is not published: the event types get their
+        /// references when it is.
+        /// </summary>
+        private static void ListEventTypes(
+            ISystemContext context,
+            HistoricalEventConfigurationState configuration,
+            HistorianNodeCapabilities capabilities)
+        {
+            FolderState eventTypes = GetEventTypes(configuration);
+            (List<NodeId> added, List<ExpandedNodeId> removed) = CompareEventTypes(context, eventTypes, capabilities);
+            foreach (ExpandedNodeId eventType in removed)
+            {
+                eventTypes.RemoveReference(ReferenceTypeIds.Organizes, false, eventType);
+            }
+            foreach (NodeId eventType in added)
+            {
+                eventTypes.AddReference(ReferenceTypeIds.Organizes, false, eventType);
+            }
+        }
+
+        private static FolderState GetEventTypes(HistoricalEventConfigurationState configuration)
+        {
+            return configuration.EventTypes ??
                 throw new ServiceResultException(
                     StatusCodes.BadConfigurationError,
                     "HistoricalEventConfigurationType is missing its mandatory EventTypes folder.");
+        }
+
+        /// <summary>
+        /// The event types the folder does not list yet, and those it still lists.
+        /// </summary>
+        private static (List<NodeId> Added, List<ExpandedNodeId> Removed) CompareEventTypes(
+            ISystemContext context,
+            FolderState eventTypes,
+            HistorianNodeCapabilities capabilities)
+        {
             var configuredTypes = new HashSet<NodeId>();
             for (int i = 0; i < capabilities.EventTypes.Count; i++)
             {
@@ -114,6 +210,7 @@ namespace Opc.Ua.Server.Historian
                     configuredTypes.Add(eventType);
                 }
             }
+            var removed = new List<ExpandedNodeId>();
             var references = new List<IReference>();
             eventTypes.GetReferences(context, references);
             for (int i = 0; i < references.Count; i++)
@@ -127,28 +224,19 @@ namespace Opc.Ua.Server.Historian
                         context.NamespaceUris);
                     if (!target.IsNull && !configuredTypes.Contains(target))
                     {
-                        eventTypes.RemoveReference(
-                            ReferenceTypeIds.Organizes,
-                            false,
-                            reference.TargetId);
+                        removed.Add(reference.TargetId);
                     }
                 }
             }
-            for (int i = 0; i < capabilities.EventTypes.Count; i++)
+            var added = new List<NodeId>();
+            foreach (NodeId eventType in configuredTypes)
             {
-                NodeId eventType = capabilities.EventTypes[i];
-                if (!eventType.IsNull &&
-                    !eventTypes.ReferenceExists(
-                        ReferenceTypeIds.Organizes,
-                        false,
-                        eventType))
+                if (!eventTypes.ReferenceExists(ReferenceTypeIds.Organizes, false, eventType))
                 {
-                    eventTypes.AddReference(
-                        ReferenceTypeIds.Organizes,
-                        false,
-                        eventType);
+                    added.Add(eventType);
                 }
             }
+            return (added, removed);
         }
 
         private static HistoricalEventConfigurationState? FindExistingConfiguration(

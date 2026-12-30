@@ -298,6 +298,14 @@ The fluent surface ships three entry points (extension methods on the standard b
 | `variable.Historize(...)` | Opts the variable in to historization during published configuration. Without a selected provider or a per-call `provider` argument, it creates an in-memory provider and registers it as the server-wide default. Returns the same variable builder. |
 | `variable.WithHistorian(provider)` | Binds a specific `IHistorianProvider` to the variable's `NodeId`. Per-node bindings take precedence over the default, so this is the right knob for per-signal storage routing. |
 
+When the node manager has its own historian, from `definition.UseHistorian(provider)`
+or a `GetHistorianProvider` override, `Historize()` registers and captures the
+variable with that historian, because the History services read from it. Another
+provider for the variable, with the `provider` argument or `WithHistorian`, throws an
+`InvalidOperationException`. An override can also select a historian for some variables
+only and return `null` for the others: these use the registry or the default provider
+as in the table above.
+
 Apply per-call overrides inside the published callback as well:
 
 ```csharp
@@ -481,7 +489,7 @@ does not dispose the provider; the application still owns it.
 
 For every `HistoryRead` / `HistoryUpdate` operation the dispatcher resolves the provider in this order:
 
-1. **Per-NodeManager override** — `GetHistorianProvider(node)` is called first. Non-null wins.
+1. **Per-NodeManager override** — `GetHistorianProvider(node)` is called first. Non-null wins. By default it returns the historian of `definition.UseHistorian(provider)`. `Historize()` captures into the same provider.
 2. **Server-wide registry** — searched in `RegisterForNode → RegisterForNamespace → RegisterDefault` order.
 3. **Fallback** — if all of the above return `null`, the dispatcher returns `BadHistoryOperationUnsupported`.
 
@@ -1540,6 +1548,12 @@ failed node does not prevent the remaining nodes from being flushed. Provider ba
 `RejectedSampleCount`. Failure warnings are limited to one per 30 seconds per sink; counters are never rate-limited.
 Unexpected consumer termination remains an explicit error, and later discarded samples are still counted.
 
+Values and events captured while a node manager is activated wait in the queue until it becomes part of the address
+space. When the activation fails, they are dropped, so a failed reload leaves nothing in the historian. Such an event
+is copied when it is reported. An event class that keeps values in members of its own has to override `CreateCopy` and
+`CopyTo`; otherwise only the fields known when the event is reported have those values. An event whose fields cannot be
+read is dropped and counted in `DroppedEventCount`; the code that reports it does not see the exception.
+
 Each capture pump owns one consumer task and a bounded channel; it does not spawn work per sample. Disposal closes
 the writer and drains the consumer for up to five seconds. A timeout cancels the pump and surfaces an error without
 starting further provider calls. An already-running provider must cooperate with cancellation; the framework cannot
@@ -1621,6 +1635,8 @@ The bundled `InMemoryHistorianProvider` implements the interface and acquires it
 ## Capability discovery
 
 When at least one provider is registered, `Server.ServerCapabilities.HistoryServerCapabilities` is populated as the union of every provider's `GetCapabilitiesAsync(NodeId.Null, …)`. Clients can read this through normal `Read` requests or via `session.Historian().Session.ReadValueAsync(...)`.
+
+The rollup is added to the values the server sets on the node itself: a flag is set when either has it, and the lower of two limits applies. When a historian is removed, only what it added goes away. Every value the server assigns counts as its own, also when it is the one that is published already. Clients that monitor the capabilities, or the `EventNotifier` of the Server object, are notified of what changed.
 
 The rollup runs both when the capabilities node is freshly created by the server's capabilities service (`IServerCapabilitiesRegistry.GetDefaultHistoryCapabilitiesAsync`, hosted by `ServerNodeManager`) and when it was loaded from the predefined nodeset XML — so the default server picks up the registered providers' capability set on every startup, without further wiring.
 

@@ -61,6 +61,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Returns a snapshot that later changes of this one do not affect.
+        /// </summary>
+        internal InstanceStateSnapshot Copy()
+        {
+            var copy = (InstanceStateSnapshot)MemberwiseClone();
+            copy.m_snapshot = m_snapshot?.Copy()!;
+            return copy;
+        }
+
+        /// <summary>
         /// Returns true if the snapshort is an instance of the specified type.
         /// </summary>
         /// <param name="context">The context to use when checking the type definition.</param>
@@ -123,6 +133,18 @@ namespace Opc.Ua
             public QualifiedName BrowseName { get; set; }
             public Variant Value { get; set; }
             public List<ChildNode>? Children { get; set; }
+
+            public ChildNode Copy()
+            {
+                return new ChildNode
+                {
+                    NodeClass = NodeClass,
+                    NodeId = NodeId,
+                    BrowseName = BrowseName,
+                    Value = Value.Copy(),
+                    Children = Children?.ConvertAll(static child => child.Copy())
+                };
+            }
         }
 
         /// <summary>

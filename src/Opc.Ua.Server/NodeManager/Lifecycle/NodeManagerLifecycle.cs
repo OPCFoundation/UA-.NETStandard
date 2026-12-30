@@ -671,6 +671,7 @@ namespace Opc.Ua.Server
 
             try
             {
+                await ChangePreparer.AdjustHistorianNodesAsync(state.Prepared.NodeManager).ConfigureAwait(false);
                 if (state.ReadinessPending)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -2128,6 +2129,7 @@ namespace Opc.Ua.Server
                                 entry.Prepared.PreparationFailure = null;
                                 ExceptionDispatchInfo.Capture(preparationFailure).Throw();
                             }
+                            preparation.PreparedProviders.Add(entry.Manager);
                             await ValidateDataTypeCompatibilityAsync(stagingServer, entry.Manager, cancellationToken)
                                 .ConfigureAwait(false);
                             if (current is not null && entry.Handoff is null)
@@ -2952,7 +2954,10 @@ namespace Opc.Ua.Server
                             GetCurrentState(registration, allowPendingReadiness: true), false))
                         .Concat(readinessStates);
                 }
-                bool historianRegistrationsChanged = lifecycleCommit.HistorianRegistrationsChanged;
+                // at startup the server publishes the capabilities after every manager is activated.
+                bool historianRegistrationsChanged = lifecycleCommit.HistorianRegistrationsChanged ||
+                    (batch.Initial is null && batch.Entries.Any(entry =>
+                        HasDefinedHistorian(entry.Current) || HasDefinedHistorian(entry.Next)));
                 foreach ((RegistrationState state, bool recoverSources) in readinessStates)
                 {
                     NodeManagerGeneration generation = state.Registration.Identity;
@@ -3066,6 +3071,14 @@ namespace Opc.Ua.Server
                     ScheduleRetiredGenerationDrainCleanup();
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether the manager of a registration brings a historian with its definition.
+        /// </summary>
+        private static bool HasDefinedHistorian(RegistrationState? state)
+        {
+            return state?.Registration.Identity.NodeManager is AsyncCustomNodeManager { DefinedHistorian: not null };
         }
 
         /// <summary>

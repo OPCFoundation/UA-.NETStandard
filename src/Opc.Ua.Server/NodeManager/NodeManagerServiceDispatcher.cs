@@ -40,7 +40,8 @@ namespace Opc.Ua.Server
         internal const int MaxValidationCacheDefaultComparerCount = 256;
 
         /// <summary>
-        /// The work one browse path may cost: node expansions plus the targets they yield.
+        /// The work one browse path may cost: node expansions, the targets they yield and the
+        /// references a node manager charges because it looks them up in a backend.
         /// </summary>
         internal const int MaxTranslateBrowsePathWork = 100_000;
 
@@ -48,19 +49,6 @@ namespace Opc.Ua.Server
         /// The work one TranslateBrowsePathsToNodeIds request may cost over all of its paths.
         /// </summary>
         internal const int MaxTranslateBrowsePathsRequestWork = 1_000_000;
-
-        /// <summary>
-        /// The remaining work of one TranslateBrowsePathsToNodeIds request.
-        /// </summary>
-        private sealed class TranslateBrowsePathBudget
-        {
-            public TranslateBrowsePathBudget(int remaining)
-            {
-                Remaining = remaining;
-            }
-
-            public int Remaining { get; set; }
-        }
 
         /// <summary>
         /// Initializes the dispatcher over a routing table.
@@ -366,7 +354,8 @@ namespace Opc.Ua.Server
             bool diagnosticsExist = false;
             var results = new List<BrowsePathResult>(browsePaths.Count);
             var diagnosticInfos = new List<DiagnosticInfo>(browsePaths.Count);
-            var budget = new TranslateBrowsePathBudget(MaxTranslateBrowsePathsRequestWork);
+            var budget = new TranslateBrowsePathBudget(
+                MaxTranslateBrowsePathsRequestWork, MaxTranslateBrowsePathWork);
 
             for (int ii = 0; ii < browsePaths.Count; ii++)
             {
@@ -530,7 +519,7 @@ namespace Opc.Ua.Server
                 context,
                 browsePath,
                 result,
-                new TranslateBrowsePathBudget(MaxTranslateBrowsePathWork),
+                new TranslateBrowsePathBudget(MaxTranslateBrowsePathWork, MaxTranslateBrowsePathWork),
                 cancellationToken);
         }
 
@@ -548,15 +537,36 @@ namespace Opc.Ua.Server
             Debug.Assert(browsePath != null);
             Debug.Assert(result != null);
 
-            if (budget.Remaining <= 0)
+            if (!budget.TryStartPath())
             {
                 return StatusCodes.BadQueryTooComplex;
             }
 
+            // the caller can go on with the context.
+            TranslateBrowsePathBudget? previous = context.Execution.TranslateBudget;
+            context.Execution.TranslateBudget = budget;
+            try
+            {
+                return await ValidateAndTranslateBrowsePathAsync(
+                    context, browsePath!, result!, budget, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                context.Execution.TranslateBudget = previous;
+            }
+        }
+
+        private async ValueTask<ServiceResult> ValidateAndTranslateBrowsePathAsync(
+            OperationContext context,
+            BrowsePath browsePath,
+            BrowsePathResult result,
+            TranslateBrowsePathBudget budget,
+            CancellationToken cancellationToken)
+        {
             // check for valid start node.
             (NodeHandle? sourceHandle, IAsyncNodeManager? nodeManager) = await GetManagerHandleAsync(
                 context,
-                browsePath!.StartingNode,
+                browsePath.StartingNode,
                 cancellationToken)
                 .ConfigureAwait(false);
 
@@ -622,7 +632,7 @@ namespace Opc.Ua.Server
                 {
                     return walkResult;
                 }
-                result!.Targets = targets;
+                result.Targets = targets;
             }
 
             return serviceResult;
@@ -659,7 +669,6 @@ namespace Opc.Ua.Server
             Debug.Assert(targets != null);
 
             int lastIndex = relativePath.Elements.Count - 1;
-            int pathWork = 0;
             HashSet<(ExpandedNodeId Target, int Index)>? visited = null;
             var pending = new Stack<(IAsyncNodeManager? Manager, NodeHandle? Handle, ExpandedNodeId Target, int Index)>();
             pending.Push((nodeManager, sourceHandle, default, index));
@@ -744,6 +753,10 @@ namespace Opc.Ua.Server
                         context, handle, element, targetIds, externalTargetIds, cancellationToken)
                         .ConfigureAwait(false);
                 }
+                catch (ServiceResultException) when (budget.IsExceeded)
+                {
+                    return StatusCodes.BadQueryTooComplex;
+                }
                 catch (ServiceResultException exception) when (nextIndex != index)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -761,6 +774,13 @@ namespace Opc.Ua.Server
                     m_logger.UnexpectedErrorTranslatingBrowsePath(e);
                     continue;
                 }
+
+                // charge the expansion and every target it produced, before the targets are looked up.
+                if (!budget.TryCharge(1 + targetIds.Count + externalTargetIds.Count))
+                {
+                    return StatusCodes.BadQueryTooComplex;
+                }
+                HashSet<ExpandedNodeId>? found = null;
                 foreach (NodeId externalTarget in externalTargetIds)
                 {
                     var description = new ReferenceDescription();
@@ -768,19 +788,15 @@ namespace Opc.Ua.Server
                             context, externalTarget, NodeClass.Unspecified, BrowseResultMask.BrowseName,
                             description, cancellationToken)
                         .ConfigureAwait(false);
-                    if (description.BrowseName == element.TargetName && !targetIds.Contains(externalTarget))
+                    if (description.BrowseName == element.TargetName &&
+                        (found ??= new HashSet<ExpandedNodeId>(targetIds)).Add(externalTarget))
                     {
                         targetIds.Add(externalTarget);
+                        if (!budget.TryCharge(1))
+                        {
+                            return StatusCodes.BadQueryTooComplex;
+                        }
                     }
-                }
-
-                // charge the expansion and every target it produced.
-                int work = 1 + targetIds.Count + externalTargetIds.Count;
-                pathWork += work;
-                budget.Remaining -= work;
-                if (pathWork > MaxTranslateBrowsePathWork || budget.Remaining < 0)
-                {
-                    return StatusCodes.BadQueryTooComplex;
                 }
 
                 if (visited == null && targetIds.Count > 1)
@@ -1178,10 +1194,10 @@ namespace Opc.Ua.Server
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
                         // the ReferenceType can be deleted between the Browse and the BrowseNext.
-                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
-                            !IsValidReferenceType(cp.ReferenceTypeId))
+                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
-                            error = StatusCodes.BadReferenceTypeIdInvalid;
+                            error = await ValidateReferenceTypeAsync(
+                                context, cp.ReferenceTypeId, cancellationToken).ConfigureAwait(false);
                         }
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
@@ -1277,15 +1293,49 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
-        /// null or the base type to browse all References.
+        /// Validates that a Browse can use the ReferenceType: it exists in the address space, or it
+        /// is null or the base type to browse all References.
         /// </summary>
-        private bool IsValidReferenceType(NodeId referenceTypeId)
+        private ValueTask<ServiceResult> ValidateReferenceTypeAsync(
+            OperationContext? context, NodeId referenceTypeId, CancellationToken cancellationToken)
         {
-            return referenceTypeId.IsNull ||
-                referenceTypeId == ReferenceTypeIds.References ||
-                (Server.TypeTree.IsKnown(referenceTypeId) &&
-                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+            if (referenceTypeId.IsNull || referenceTypeId == ReferenceTypeIds.References)
+            {
+                return new ValueTask<ServiceResult>(ServiceResult.Good);
+            }
+            if (!Server.TypeTree.IsKnown(referenceTypeId))
+            {
+                return ValidateProviderReferenceTypeAsync(context, referenceTypeId, cancellationToken);
+            }
+            return new ValueTask<ServiceResult>(
+                Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References)
+                    ? ServiceResult.Good
+                    : new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid));
+        }
+
+        /// <summary>
+        /// Validates a ReferenceType the type tree does not know, because a raw provider can own it.
+        /// </summary>
+        private async ValueTask<ServiceResult> ValidateProviderReferenceTypeAsync(
+            OperationContext? context, NodeId referenceTypeId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                return await ProviderTypeHierarchy
+                    .IsTypeOfAsync(
+                        Server, context, referenceTypeId, ReferenceTypeIds.References, cancellationToken)
+                    .ConfigureAwait(false)
+                        ? ServiceResult.Good
+                        : new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+            }
+            catch (ServiceResultException exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // the provider does not have the type; other failures do not tell that it is invalid.
+                return exception.StatusCode == StatusCodes.BadNodeIdUnknown
+                    ? new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid)
+                    : new ServiceResult(exception);
+            }
         }
 
         /// <summary>
@@ -1314,9 +1364,11 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNodeIdUnknown;
             }
 
-            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
+            ServiceResult referenceTypeResult = await ValidateReferenceTypeAsync(
+                context, nodeToBrowse.ReferenceTypeId, cancellationToken).ConfigureAwait(false);
+            if (ServiceResult.IsBad(referenceTypeResult))
             {
-                return StatusCodes.BadReferenceTypeIdInvalid;
+                return referenceTypeResult;
             }
 
             if (nodeToBrowse.BrowseDirection is < BrowseDirection.Forward or > BrowseDirection.Both)
@@ -5500,7 +5552,7 @@ namespace Opc.Ua.Server
         /// The permission a read of the attribute requires: Read for the Value,
         /// ReadRolePermissions for the RolePermissions and Browse for any other attribute.
         /// </summary>
-        private static PermissionType GetReadPermission(uint attributeId)
+        internal static PermissionType GetReadPermission(uint attributeId)
         {
             return attributeId switch
             {
@@ -5513,7 +5565,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The permission a write of the attribute requires.
         /// </summary>
-        private static PermissionType GetWritePermission(uint attributeId)
+        internal static PermissionType GetWritePermission(uint attributeId)
         {
             return attributeId switch
             {
@@ -5528,7 +5580,7 @@ namespace Opc.Ua.Server
         /// Whether the context is a client request, whose permissions are checked; an
         /// internal call without session, identity and secure channel is not checked.
         /// </summary>
-        private static bool IsClientRequest(OperationContext context)
+        internal static bool IsClientRequest(OperationContext context)
         {
             return context.Session != null || context.UserIdentity != null || context.ChannelContext != null;
         }

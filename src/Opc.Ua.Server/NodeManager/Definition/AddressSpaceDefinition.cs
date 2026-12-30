@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server.Historian;
 
 namespace Opc.Ua.Server
 {
@@ -89,8 +90,12 @@ namespace Opc.Ua.Server
             InstanceHookRegistration[] instanceHooks,
             NodeHookRegistration[] nodeHooks,
             AddressSpaceActivationStep[] configureSteps,
-            AddressSpaceActivationStep[] activatedSteps)
+            AddressSpaceActivationStep[] activatedSteps,
+            ArrayOf<NodeManagerObserver> observers,
+            IHistorianProvider? historian)
         {
+            Observers = observers;
+            Historian = historian;
             NamespaceUris = namespaceUris;
             NodeSources = nodeSources;
             InstanceHooks = instanceHooks;
@@ -103,7 +108,7 @@ namespace Opc.Ua.Server
         /// An empty definition.
         /// </summary>
         public static AddressSpaceDefinition Empty { get; } =
-            new([], [], [], [], [], []);
+            new([], [], [], [], [], [], [], null);
 
         /// <summary>
         /// The namespaces the manager owns, in order. The first is the manager's
@@ -136,6 +141,16 @@ namespace Opc.Ua.Server
         /// The steps that run after the manager is sealed.
         /// </summary>
         public IReadOnlyList<AddressSpaceActivationStep> ActivatedSteps { get; }
+
+        /// <summary>
+        /// The observers of the manager's monitoring and session events, in registration order.
+        /// </summary>
+        public ArrayOf<NodeManagerObserver> Observers { get; }
+
+        /// <summary>
+        /// The historian of the manager's historizing nodes, or null to use the server's historian registry.
+        /// </summary>
+        public IHistorianProvider? Historian { get; }
 
         /// <summary>
         /// Whether any instance hook is registered.
@@ -415,6 +430,34 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Adds an observer of the manager's monitoring and session events.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="observer"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder Observe(NodeManagerObserver observer)
+        {
+            ThrowIfBuilt();
+            m_observers.Add(observer ?? throw new ArgumentNullException(nameof(observer)));
+            return this;
+        }
+
+        /// <summary>
+        /// Uses <paramref name="historian"/> for the manager's historizing nodes, instead of the
+        /// server's historian registry and of overriding <c>GetHistorianProvider</c>.
+        /// </summary>
+        /// <remarks>
+        /// The historian counts for the HistoryServerCapabilities of the server while the manager
+        /// is part of it. It is not added to the historian registry. <c>Historize()</c> of the
+        /// fluent builder registers and captures the variables of the manager with it.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"><paramref name="historian"/> is <c>null</c>.</exception>
+        public AddressSpaceDefinitionBuilder UseHistorian(IHistorianProvider historian)
+        {
+            ThrowIfBuilt();
+            m_historian = historian ?? throw new ArgumentNullException(nameof(historian));
+            return this;
+        }
+
+        /// <summary>
         /// Freezes the builder into an <see cref="AddressSpaceDefinition"/>.
         /// </summary>
         public AddressSpaceDefinition Build()
@@ -427,7 +470,9 @@ namespace Opc.Ua.Server
                 [.. m_instanceHooks],
                 [.. m_nodeHooks],
                 [.. m_configureSteps],
-                [.. m_activatedSteps]);
+                [.. m_activatedSteps],
+                [.. m_observers],
+                m_historian);
         }
 
         private void ThrowIfBuilt()
@@ -444,6 +489,8 @@ namespace Opc.Ua.Server
         private readonly List<NodeHookRegistration> m_nodeHooks = [];
         private readonly List<AddressSpaceActivationStep> m_configureSteps = [];
         private readonly List<AddressSpaceActivationStep> m_activatedSteps = [];
+        private readonly List<NodeManagerObserver> m_observers = [];
+        private IHistorianProvider? m_historian;
         private bool m_built;
     }
 }

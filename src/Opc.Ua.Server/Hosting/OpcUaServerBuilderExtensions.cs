@@ -1326,6 +1326,29 @@ namespace Microsoft.Extensions.DependencyInjection
         }
 
         /// <summary>
+        /// Registers a fluent node manager built from an address space definition: NodeSets and
+        /// generated nodes, instance and node hooks, observers, a historian and, through
+        /// <c>ConfigureFluent</c>, the fluent builder.
+        /// </summary>
+        /// <param name="builder">The server builder.</param>
+        /// <param name="define">Describes the address space.</param>
+        /// <param name="namespaceUris">The namespaces the manager owns; the first is its default.</param>
+        /// <returns>The same <see cref="IOpcUaServerBuilder"/> for chaining.</returns>
+        /// <exception cref="ArgumentNullException"></exception>
+        public static IOpcUaServerBuilder AddNodeManager(
+            this IOpcUaServerBuilder builder,
+            Action<AddressSpaceDefinitionBuilder> define,
+            params string[] namespaceUris)
+        {
+            if (builder is null)
+            {
+                throw new ArgumentNullException(nameof(builder));
+            }
+
+            return RegisterFluentNodeManager(builder, new FluentNodeManagerFactory(define, namespaceUris));
+        }
+
+        /// <summary>
         /// Registers the server secret store used by server features that persist secrets.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
@@ -1612,10 +1635,15 @@ namespace Microsoft.Extensions.DependencyInjection
             Action<INodeManagerBuilder> build,
             string? rootBrowseName = null)
         {
-            var factory = new FluentNodeManagerFactory(
-                namespaceUri,
-                build,
-                rootBrowseName);
+            return RegisterFluentNodeManager(
+                builder,
+                new FluentNodeManagerFactory(namespaceUri, build, rootBrowseName));
+        }
+
+        private static IOpcUaServerBuilder RegisterFluentNodeManager(
+            IOpcUaServerBuilder builder,
+            FluentNodeManagerFactory factory)
+        {
             builder.Services.AddSingleton<IAsyncNodeManagerFactory>(factory);
             builder.Services.AddSingleton(new OpcUaServerNodeManagerRegistration(factory));
             return builder;

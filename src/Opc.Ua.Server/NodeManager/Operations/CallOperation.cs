@@ -38,6 +38,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Creates a view whose results are charged to the response byte budget of a request, for
+        /// node managers that do not build their results with <see cref="MethodCallResultBuilder"/>.
+        /// </summary>
+        /// <param name="operation">The operation.</param>
+        /// <param name="chargedRequest">The request the outputs are charged to.</param>
+        internal CallOperation(CallOperation operation, OperationContext chargedRequest)
+            : this(operation.m_batch, operation.m_index)
+        {
+            m_chargedRequest = chargedRequest;
+        }
+
+        /// <summary>
         /// The index of the operation in the request.
         /// </summary>
         public int Index => m_index;
@@ -91,6 +103,12 @@ namespace Opc.Ua.Server
         /// <param name="error">The operation result; <c>null</c> for Good.</param>
         public void SetResult(CallMethodResult result, ServiceResult? error = null)
         {
+            // a response over the budget is not sent, so its outputs are not kept.
+            if (!TryCharge(result))
+            {
+                result = new CallMethodResult();
+                error = StatusCodes.BadResponseTooLarge;
+            }
             m_batch.Results![m_index] = result;
             m_batch.Errors[m_index] = error ?? ServiceResult.Good;
         }
@@ -118,7 +136,23 @@ namespace Opc.Ua.Server
             m_batch.Errors[m_index] = error ?? ServiceResult.Good;
         }
 
+        /// <summary>
+        /// Charges the outputs of a result to the response byte budget of the charged request, which already
+        /// holds the framing of every result.
+        /// </summary>
+        /// <returns><c>false</c> when the outputs exceed the budget.</returns>
+        private bool TryCharge(CallMethodResult? result)
+        {
+            return m_chargedRequest == null ||
+                result == null ||
+                m_chargedRequest.Execution.ResponseBytesRemaining < 0 ||
+                m_chargedRequest.Execution.TryChargeResponse(
+                    ResponseSizeEstimator.Estimate(result.OutputArguments) -
+                    ResponseSizeEstimator.MinCallMethodResultSize);
+        }
+
         private readonly OperationBatch<CallMethodRequest, CallMethodResult> m_batch;
         private readonly int m_index;
+        private readonly OperationContext? m_chargedRequest;
     }
 }

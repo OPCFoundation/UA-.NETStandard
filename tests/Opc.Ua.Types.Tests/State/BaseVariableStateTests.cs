@@ -45,6 +45,27 @@ namespace Opc.Ua.Types.Tests.State
             };
         }
 
+        /// <summary>
+        /// A replacement of the value does not take effect when the value was assigned after the caller
+        /// read it, also when it is the same one. The status code alone does not count.
+        /// </summary>
+        [Test]
+        public void ValueIsReplacedUnlessItWasAssignedSince()
+        {
+            var variable = new BaseDataVariableState(null) { Value = Variant.From(1) };
+            int assignment = variable.ValueAssignment;
+            variable.StatusCode = StatusCodes.BadUnexpectedError;
+            Assert.That(variable.ValueAssignment, Is.EqualTo(assignment));
+
+            Assert.That(variable.TryReplaceValue(Variant.From(2), ref assignment), Is.True);
+            Assert.That(variable.Value, Is.EqualTo(Variant.From(2)));
+            Assert.That(variable.ValueAssignment, Is.EqualTo(assignment));
+
+            variable.Value = Variant.From(2);
+            Assert.That(variable.TryReplaceValue(Variant.From(3), ref assignment), Is.False);
+            Assert.That(variable.Value, Is.EqualTo(Variant.From(2)));
+        }
+
         [Test]
         public void ConstructorWithNullParentSetsDefaults()
         {

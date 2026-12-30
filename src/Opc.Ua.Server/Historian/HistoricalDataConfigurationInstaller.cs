@@ -60,7 +60,18 @@ namespace Opc.Ua.Server.Historian
             HistorianNodeCapabilities capabilities = await provider
                 .GetCapabilitiesAsync(variable.NodeId, cancellationToken)
                 .ConfigureAwait(false);
+            return EnsureInstalled(context, variable, capabilities);
+        }
 
+        /// <summary>
+        /// Ensures that <paramref name="variable"/> has a configuration populated from the
+        /// capabilities.
+        /// </summary>
+        internal static HistoricalDataConfigurationState EnsureInstalled(
+            ISystemContext context,
+            BaseVariableState variable,
+            HistorianNodeCapabilities capabilities)
+        {
             HistoricalDataConfigurationState? config = FindExistingConfiguration(context, variable);
             if (config == null)
             {
@@ -96,10 +107,24 @@ namespace Opc.Ua.Server.Historian
             return config;
         }
 
+        /// <summary>
+        /// Replaces the capabilities a configuration was populated from. A property that only the
+        /// replaced ones set gets its default value.
+        /// </summary>
+        internal static void Replace(
+            ISystemContext context,
+            HistoricalDataConfigurationState config,
+            HistorianNodeCapabilities replaced,
+            HistorianNodeCapabilities capabilities)
+        {
+            PopulateProperties(context, config, capabilities, replaced);
+        }
+
         private static void PopulateProperties(
             ISystemContext context,
             HistoricalDataConfigurationState config,
-            HistorianNodeCapabilities capabilities)
+            HistorianNodeCapabilities capabilities,
+            HistorianNodeCapabilities? replaced = null)
         {
             if (config.Stepped == null || config.AggregateConfiguration == null)
             {
@@ -108,18 +133,17 @@ namespace Opc.Ua.Server.Historian
                     "HistoricalDataConfigurationType is missing mandatory children.");
             }
             config.Stepped.Value = capabilities.Stepped;
-            bool hasExceptionConfiguration =
-                capabilities.ExceptionDeviation.HasValue ||
-                capabilities.ExceptionDeviationFormat.HasValue;
+            bool hasExceptionConfiguration = IsSet(
+                values => values.ExceptionDeviation.HasValue || values.ExceptionDeviationFormat.HasValue);
             config
                 .AddDefinition(context,
-                    !string.IsNullOrEmpty(capabilities.Definition),
-                    c => c.Value = capabilities.Definition!)
+                    IsSet(values => !string.IsNullOrEmpty(values.Definition)),
+                    c => c.Value = capabilities.Definition ?? string.Empty)
                 .AddMaxTimeInterval(context,
-                    capabilities.MaxTimeInterval > 0,
+                    IsSet(values => values.MaxTimeInterval > 0),
                     c => c.Value = capabilities.MaxTimeInterval)
                 .AddMinTimeInterval(context,
-                    capabilities.MinTimeInterval > 0,
+                    IsSet(values => values.MinTimeInterval > 0),
                     c => c.Value = capabilities.MinTimeInterval)
                 .AddExceptionDeviation(context,
                     hasExceptionConfiguration,
@@ -128,16 +152,16 @@ namespace Opc.Ua.Server.Historian
                     hasExceptionConfiguration,
                     c => c.Value = capabilities.ExceptionDeviationFormat.GetValueOrDefault())
                 .AddMaxTimeStoredValues(context,
-                    capabilities.MaxTimeStoredValues > 0,
+                    IsSet(values => values.MaxTimeStoredValues > 0),
                     c => c.Value = capabilities.MaxTimeStoredValues)
                 .AddMaxCountStoredValues(context,
-                    capabilities.MaxCountStoredValues > 0,
+                    IsSet(values => values.MaxCountStoredValues > 0),
                     c => c.Value = capabilities.MaxCountStoredValues)
                 .AddStartOfArchive(context,
-                    capabilities.StartOfArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfArchive != DateTimeUtc.MinValue),
                     c => c.Value = capabilities.StartOfArchive)
                 .AddStartOfOnlineArchive(context,
-                    capabilities.StartOfOnlineArchive != DateTimeUtc.MinValue,
+                    IsSet(values => values.StartOfOnlineArchive != DateTimeUtc.MinValue),
                     c => c.Value = capabilities.StartOfOnlineArchive)
                 .AddServerTimestampSupported(context,
                     true,
@@ -159,6 +183,11 @@ namespace Opc.Ua.Server.Historian
                 = aggregateDefaults.TreatUncertainAsBad;
             config.AggregateConfiguration.UseSlopedExtrapolation?.Value
                 = aggregateDefaults.UseSlopedExtrapolation;
+
+            bool IsSet(Predicate<HistorianNodeCapabilities> isSet)
+            {
+                return isSet(capabilities) || (replaced != null && isSet(replaced));
+            }
         }
 
         private static HistoricalDataConfigurationState? FindExistingConfiguration(

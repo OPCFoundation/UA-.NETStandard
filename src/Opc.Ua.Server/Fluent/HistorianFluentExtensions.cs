@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -41,6 +42,15 @@ namespace Opc.Ua.Server.Fluent
     /// no <c>GetHistorianProvider</c> override is required on the node
     /// manager because <c>HistorianDispatcher.ResolveProvider</c> falls
     /// through from the per-manager override to the registry.
+    /// </para>
+    /// <para>
+    /// <strong>Historian of the node manager.</strong> A node manager that
+    /// brings its own historian, with
+    /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian"/> or a
+    /// <c>GetHistorianProvider</c> override, serves the history of its nodes
+    /// from it. <c>Historize()</c> uses the same historian, so values are
+    /// captured where they are read. Another provider for one of its variables
+    /// is refused, because the History services would never read it.
     /// </para>
     /// </remarks>
     public static class HistorianFluentExtensions
@@ -184,6 +194,9 @@ namespace Opc.Ua.Server.Fluent
         /// </remarks>
         /// <typeparam name="TValue">The CLR value type of the historized variable.</typeparam>
         /// <exception cref="ArgumentNullException"><paramref name="variable"/> is <c>null</c>.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The node manager of the variable has another historian.
+        /// </exception>
         public static IVariableBuilder<TValue> WithHistorian<TValue>(
             this IVariableBuilder<TValue> variable,
             IHistorianProvider provider)
@@ -198,8 +211,34 @@ namespace Opc.Ua.Server.Fluent
             }
             IServerInternal server = GetServer(variable.Builder);
             IHistorianRegistryProvider registryHost = RequireRegistryHost(server);
-            registryHost.HistorianRegistry.RegisterForNode(variable.Node.NodeId, provider);
+            if (SelectManagerHistorian(variable.Builder, variable.Node, provider) == null)
+            {
+                registryHost.HistorianRegistry.RegisterForNode(variable.Node.NodeId, provider);
+            }
             return variable;
+        }
+
+        /// <summary>
+        /// The historian the node manager selects for a variable, which the History services prefer
+        /// to the registry; null when it leaves the choice to the registry.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">
+        /// The caller asks for another provider, from which the history would never be read.
+        /// </exception>
+        private static IHistorianProvider? SelectManagerHistorian(
+            INodeManagerBuilder builder,
+            BaseVariableState variable,
+            IHistorianProvider? requested)
+        {
+            IHistorianProvider? historian =
+                (builder.NodeManager as AsyncCustomNodeManager)?.SelectHistorianProvider(variable);
+            if (historian != null && requested != null && !ReferenceEquals(historian, requested))
+            {
+                throw new InvalidOperationException(
+                    $"The node manager of variable '{variable.NodeId}' has its own historian, " +
+                    "so the variable cannot use another one.");
+            }
+            return historian;
         }
 
         /// <summary>
@@ -215,7 +254,9 @@ namespace Opc.Ua.Server.Fluent
             HistorianCaptureOptions? captureOptions,
             bool? historizing)
         {
-            if (perCallProvider != null)
+            IHistorianProvider? managerHistorian = SelectManagerHistorian(
+                nodeManagerBuilder, variable, perCallProvider);
+            if (perCallProvider != null && managerHistorian == null)
             {
                 IServerInternal serverForBinding = GetServer(nodeManagerBuilder);
                 IHistorianRegistryProvider registryHost = RequireRegistryHost(serverForBinding);
@@ -292,17 +333,17 @@ namespace Opc.Ua.Server.Fluent
             IServerInternal server = GetServer(nodeManagerBuilder);
             IHistorianRegistryProvider registry = RequireRegistryHost(server);
             HistorianBuilder managerBuilder = GetOrCreateBuilder(nodeManagerBuilder);
-            IHistorianProvider? resolved =
-                registry.HistorianRegistry is StagedHistorianProviderRegistry candidateRegistry
+            IHistorianProvider? resolved = managerHistorian ??
+                (registry.HistorianRegistry is StagedHistorianProviderRegistry candidateRegistry
                     ? candidateRegistry.ResolveForHistorization(variable.NodeId)
-                    : registry.HistorianRegistry.Resolve(variable.NodeId);
+                    : registry.HistorianRegistry.Resolve(variable.NodeId));
             if (resolved != null &&
                 !ReferenceEquals(resolved, managerBuilder.Provider))
             {
 #pragma warning disable CA2000
-                HistorianBuilder scope =
-                    new HistorianBuilder(server)
-                        .UseProvider(resolved);
+                HistorianBuilder scope = managerHistorian != null
+                    ? GetOrCreateBuilder(nodeManagerBuilder, managerHistorian)
+                    : new HistorianBuilder(server).UseProvider(resolved);
 #pragma warning restore CA2000
                 scope.Historize(
                     variable,
@@ -372,6 +413,22 @@ namespace Opc.Ua.Server.Fluent
                 });
         }
 
+        /// <summary>
+        /// The builder that captures variables into a historian the node manager selected for them. The
+        /// variables share it, so their samples are written together. It is not the builder of
+        /// <see cref="UseHistorian"/>, whose provider is the default for the variables the node manager
+        /// selects no historian for. Historians that are equal are still different ones.
+        /// </summary>
+        private static HistorianBuilder GetOrCreateBuilder(INodeManagerBuilder builder, IHistorianProvider historian)
+        {
+            return s_managerHistorianBuilders
+                .GetValue(
+                    builder,
+                    static _ => new ConcurrentDictionary<IHistorianProvider, HistorianBuilder>(
+                        RefEqualityComparer.Default))
+                .GetOrAdd(historian, selected => new HistorianBuilder(GetServer(builder)).UseProvider(selected));
+        }
+
         private static IServerInternal GetServer(INodeManagerBuilder builder)
         {
             if (builder.Context is ServerSystemContext serverContext && serverContext.Server != null)
@@ -428,6 +485,10 @@ namespace Opc.Ua.Server.Fluent
 #pragma warning disable IDE0028
         private static readonly ConditionalWeakTable<INodeManagerBuilder, HistorianBuilder> s_builders
             = new();
+
+        private static readonly ConditionalWeakTable<
+            INodeManagerBuilder,
+            ConcurrentDictionary<IHistorianProvider, HistorianBuilder>> s_managerHistorianBuilders = new();
 #pragma warning restore IDE0028
     }
 

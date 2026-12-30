@@ -51,7 +51,26 @@ namespace Opc.Ua.Server.Historian
         /// <exception cref="ArgumentNullException"><paramref name="registry"/> is <c>null</c>.</exception>
         public HistorianConformanceContributor(IHistorianProviderRegistry registry)
         {
-            m_registry = registry ?? throw new ArgumentNullException(nameof(registry));
+            if (registry == null)
+            {
+                throw new ArgumentNullException(nameof(registry));
+            }
+            m_getProviders = () => registry.Providers;
+        }
+
+        /// <summary>
+        /// Creates a contributor over every historian of the server: those
+        /// of its historian registry and those its node managers use with
+        /// <see cref="AddressSpaceDefinitionBuilder.UseHistorian"/>.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="server"/> is <c>null</c>.</exception>
+        public HistorianConformanceContributor(IServerInternal server)
+        {
+            if (server == null)
+            {
+                throw new ArgumentNullException(nameof(server));
+            }
+            m_getProviders = () => ServerHistorians.GetAll(server);
         }
 
         /// <inheritdoc/>
@@ -93,7 +112,7 @@ namespace Opc.Ua.Server.Historian
             var units = new HashSet<string>(StringComparer.Ordinal);
             var profileUris = new HashSet<string>(StringComparer.Ordinal);
 
-            ArrayOf<IHistorianProvider> providers = m_registry.Providers;
+            ArrayOf<IHistorianProvider> providers = m_getProviders();
             for (int i = 0; i < providers.Count; i++)
             {
                 IHistorianProvider provider = providers[i];
@@ -144,7 +163,7 @@ namespace Opc.Ua.Server.Historian
         }
 
         private readonly Lock m_lock = new();
-        private readonly IHistorianProviderRegistry m_registry;
+        private readonly Func<ArrayOf<IHistorianProvider>> m_getProviders;
         private ArrayOf<QualifiedName> m_conformanceUnits = [];
         private ArrayOf<string> m_serverProfiles = [];
     }

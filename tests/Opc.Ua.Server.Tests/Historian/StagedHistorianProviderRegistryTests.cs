@@ -4,10 +4,13 @@
 #pragma warning disable CA2000
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.Historian.InMemory;
 
 namespace Opc.Ua.Server.Tests.Historian
 {
@@ -411,6 +414,173 @@ namespace Opc.Ua.Server.Tests.Historian
 
             candidate.Dispose();
             Assert.That(provider.DisposeCount, Is.Zero);
+        }
+
+        /// <summary>
+        /// A candidate that uses a historian which is serving registers its nodes when it is published,
+        /// and never when it fails. What the application sets meanwhile is newer.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task NodesOfTheHistorianAreRegisteredWhenTheCandidateIsPublishedAsync(bool publish)
+        {
+            var known = new NodeId("known", 1);
+            var added = new NodeId("added", 1);
+            var changed = new NodeId("changed", 1);
+            var confirmed = new NodeId("confirmed", 1);
+            var before = new HistorianNodeCapabilities { Definition = "before" };
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            historian.Register(known, before);
+            historian.Register(confirmed, before);
+
+            candidate.RegisterWhenPublished(historian, known, newest);
+            candidate.RegisterWhenPublished(historian, known, staged);
+            candidate.RegisterWhenPublished(historian, added, null);
+            candidate.RegisterWhenPublished(historian, changed, staged);
+            candidate.RegisterWhenPublished(historian, confirmed, staged);
+            historian.SetCapabilities(changed, newest);
+            // the application decides for the capabilities the node has already.
+            historian.SetCapabilities(confirmed, before);
+
+            Assert.That(
+                () => candidate.RegisterWhenPublished(historian, NodeId.Null, staged), Throws.ArgumentException);
+            await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
+            Assert.That(candidate.Published.IsCompleted, Is.False);
+            if (publish)
+            {
+                candidate.PublishNodes();
+                await AssertStateAsync(staged, isAdded: true).ConfigureAwait(false);
+
+                // a node that is historized later is registered at once.
+                candidate.RegisterWhenPublished(historian, known, newest);
+                await AssertStateAsync(newest, isAdded: true).ConfigureAwait(false);
+            }
+            else
+            {
+                candidate.Retire();
+                candidate.Dispose();
+                await AssertStateAsync(before, isAdded: false).ConfigureAwait(false);
+            }
+            Assert.That(await candidate.Published.ConfigureAwait(false), Is.EqualTo(publish));
+            // also a node that keeps newer capabilities has an archive then.
+            Assert.That(historian.Forget(changed), Is.EqualTo(publish));
+
+            async Task AssertStateAsync(HistorianNodeCapabilities expected, bool isAdded)
+            {
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(known, default).ConfigureAwait(false), Is.SameAs(expected));
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(changed, default).ConfigureAwait(false), Is.SameAs(newest));
+                Assert.That(
+                    await historian.GetCapabilitiesAsync(confirmed, default).ConfigureAwait(false), Is.SameAs(before));
+                Assert.That(
+                    await historian.IsHistorizingAsync(added, default).ConfigureAwait(false), Is.EqualTo(isAdded));
+            }
+        }
+
+        /// <summary>
+        /// What a candidate derived from its capabilities follows the ones the application set until the
+        /// publication. A node that fails does not keep the others from it.
+        /// </summary>
+        [Test]
+        public async Task NodesFollowTheCapabilitiesTheyArePublishedWithAsync()
+        {
+            var kept = new NodeId("kept", 1);
+            var failing = new NodeId("failing", 1);
+            var changed = new NodeId("changed", 1);
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            var adjusted = new List<string>();
+            var addressSpaces = new List<IAddressSpaceEditor?>();
+            IAddressSpaceEditor editor = Mock.Of<IAddressSpaceEditor>();
+            var failed = new List<NodeId>();
+            foreach (NodeId nodeId in new[] { kept, failing, changed })
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, staged);
+                candidate.AdjustWhenPublished(historian, nodeId, staged, (current, addressSpace) =>
+                {
+                    adjusted.Add(nodeId.IdentifierAsString + " " + current.Definition);
+                    if (nodeId == failing)
+                    {
+                        throw new InvalidOperationException("The node cannot change.");
+                    }
+                    addressSpaces.Add(addressSpace);
+                    return default;
+                });
+            }
+            historian.SetCapabilities(failing, newest);
+            historian.SetCapabilities(changed, newest);
+
+            await AdjustAsync().ConfigureAwait(false);
+            Assert.That(adjusted, Is.Empty);
+            candidate.PublishNodes();
+            await AdjustAsync().ConfigureAwait(false);
+            await AdjustAsync().ConfigureAwait(false);
+
+            Assert.That(adjusted, Is.EqualTo(s_adjusted));
+            Assert.That(failed, Is.EqualTo(new[] { failing }));
+            Assert.That(addressSpaces, Is.EqualTo(new[] { editor }));
+
+            ValueTask AdjustAsync()
+            {
+                return candidate.AdjustNodesAsync(editor, (nodeId, _) => failed.Add(nodeId));
+            }
+        }
+
+        private static readonly string[] s_adjusted = ["failing newest", "changed newest"];
+
+        /// <summary>
+        /// The capture of the events of a node gets the capabilities the node is published with before it
+        /// writes what it kept. One that fails neither fails the publication nor keeps the others from it.
+        /// </summary>
+        [Test]
+        public async Task CapturesGetTheirCapabilitiesBeforeTheyAreReleasedAsync()
+        {
+            var kept = new NodeId("kept", 1);
+            var failing = new NodeId("failing", 1);
+            var changed = new NodeId("changed", 1);
+            var staged = new HistorianNodeCapabilities { Definition = "staged" };
+            var newest = new HistorianNodeCapabilities { Definition = "newest" };
+            var namespaceTable = new NamespaceTable();
+            using var historian = new InMemoryHistorianProvider();
+            using var serving = new HistorianProviderRegistry(namespaceTable);
+            using var candidate = new StagedHistorianProviderRegistry(namespaceTable, serving, new object());
+            var applied = new List<string>();
+            var failed = new List<NodeId>();
+            foreach (NodeId nodeId in new[] { kept, failing, changed })
+            {
+                candidate.RegisterWhenPublished(historian, nodeId, staged);
+                candidate.ApplyWhenPublished(historian, nodeId, staged, current =>
+                {
+                    Assert.That(candidate.Published.IsCompleted, Is.False);
+                    applied.Add(nodeId.IdentifierAsString + " " + current.Definition);
+                    if (nodeId == failing)
+                    {
+                        throw new InvalidOperationException("The capabilities are not valid.");
+                    }
+                });
+            }
+            historian.SetCapabilities(failing, newest);
+            historian.SetCapabilities(changed, newest);
+
+            candidate.PublishNodes();
+            Assert.That(applied, Is.EqualTo(s_adjusted));
+            Assert.That(candidate.Published.IsCompleted, Is.True);
+            await candidate.AdjustNodesAsync(null, (nodeId, _) => failed.Add(nodeId)).ConfigureAwait(false);
+            Assert.That(failed, Is.EqualTo(new[] { failing }));
+
+            candidate.ApplyWhenPublished(historian, kept, newest, _ => applied.Add("late"));
+            candidate.PublishNodes();
+            Assert.That(applied, Is.EqualTo(s_adjusted));
         }
 
         [Test]

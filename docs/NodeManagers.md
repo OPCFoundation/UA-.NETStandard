@@ -25,6 +25,9 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Managers supplied by server features](#managers-supplied-by-server-features)
   - [Runtime lifecycle provider](#runtime-lifecycle-provider)
     - [Why the lifecycle provider exists](#why-the-lifecycle-provider-exists)
+- [Provider tiers](#provider-tiers)
+  - [Observers and the historian](#observers-and-the-historian)
+  - [Raw provider contract](#raw-provider-contract)
 - [Provider context](#provider-context)
 - [Server vs custom node managers](#server-vs-custom-node-managers)
   - [Storage and data structures](#storage-and-data-structures)
@@ -490,6 +493,175 @@ invalidated. A saved Browse continuation cannot resume after its recorded genera
 closes; the client must start a new Browse to continue. See [Reload modes](#reload-modes) and
 [Continuation points](#continuation-points). If you do not need runtime changes, register the
 manager as a normal startup factory and ignore the provider.
+
+## Provider tiers
+
+Every namespace of a server is served by a node provider. All providers end up
+as an `IAsyncNodeManager` in the routing table, so routing, the permission
+stage, paging, the node manager lifecycle and reloads work the same for all of
+them. Which one to use depends on one question: are your nodes in memory?
+
+| Nodes | Use | You write |
+| :--- | :--- | :--- |
+| In memory (`NodeState` objects: variables, NodeSets, companion models) | a fluent node manager | a delegate, a `[NodeManager]` class or a `FluentNodeManagerBase` subclass |
+| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call and reference capabilities |
+
+The forms of a fluent node manager differ only in where the code lives. They all
+have the same `AddressSpaceDefinition` and the same fluent builder:
+
+- **Delegate:** no class at all. `AddNodeManager` on the server builder, or
+  `FluentNodeManagerFactory` for a server without dependency injection.
+- **`[NodeManager]`:** a partial class the source generator completes from a
+  NodeSet or model.
+- **`FluentNodeManagerBase`:** a subclass, for managers with their own state.
+
+Derive from `AsyncCustomNodeManager` directly only to replace behaviour the
+definition and the fluent builder do not cover.
+
+```csharp
+// a few nodes in one namespace
+server.AddNodeManager("urn:example:machine", nodes =>
+{
+    NodeId machine = nodes.AddFolder("Machine").Node.NodeId;
+    nodes.AddVariable<double>("Temperature", machine).OnRead(() => sensor.Temperature);
+    nodes.AddVariable<int>("Speed", machine).Node.Value = 1200;
+    nodes.AddMethod("Reset", machine).OnCall((context, call) => ResetAsync(call));
+});
+
+// a definition: NodeSets, hooks, observers, a historian and the fluent builder
+server.AddNodeManager(
+    definition => definition
+        .AddNodeSetResource(typeof(Program).Assembly, "Model.NodeSet2.xml")
+        .OnInstanceOf<BoilerState>(BoilerTypeId, (context, boiler) => Bind(boiler))
+        .Observe(new AuditingObserver())
+        .UseHistorian(historian)
+        .ConfigureFluent(nodes => nodes.AddFolder("Reports")),
+    "urn:example:boiler");
+
+// nodes in another system: a provider that answers from its own store
+server.AddNodeManager(NodeProviders.CreateFactory(
+    (context, configuration) => new DatabaseNodeProvider(connectionString),
+    "urn:example:database"));
+```
+
+Without a server builder, pass the same delegates to a factory:
+`standardServer.AddNodeManager(new FluentNodeManagerFactory("urn:example:machine", nodes => ...))`.
+
+### Observers and the historian
+
+`definition.Observe(observer)` adds a `NodeManagerObserver`: override the members
+you need to follow the data change items of the manager and closing sessions.
+They run on the request path, so keep them short. A subclass that overrides one
+of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
+implementation, which calls the observers. An observer that throws changes neither
+the result of the request nor what the other observers see: the manager logs the
+error and continues.
+
+`definition.UseHistorian(provider)` sets the historian for all historizing nodes
+of the manager. It takes precedence over the historian registry of the server.
+It is not added to the registry, but the server adds its capabilities to those the
+server configures itself in `HistoryServerCapabilities` while the manager is part of
+the address space, and `new HistorianConformanceContributor(server)` claims its
+profiles. `Historize()` of the fluent builder captures values into it; another provider
+for a variable of the manager throws an `InvalidOperationException`. An
+`InMemoryHistorianProvider` gets the historized nodes and their capabilities when the
+manager is published, so a reload that fails leaves the historian unchanged. The events
+reported until then are recorded with the event types and fields the notifier has at that
+time.
+
+### Raw provider contract
+
+- `ResolveAsync` must not block on I/O for ids it cannot answer cheaply; return an
+  unvalidated handle and let `GetMetadataAsync` return null for unknown nodes.
+  A handle claims the node: when several node managers share a namespace, the
+  server asks no other one. Return null for every id outside the provider's part
+  of the namespace.
+- `GetMetadataAsync` feeds routing, access checks and the target attributes
+  of Browse results (`NodeClass`, `BrowseName`, `DisplayName`,
+  `TypeDefinition`, `RolePermissions`, `AccessLevel`, `Executable`). The host asks
+  for it more than once per operation, twice for a Read or a Write, so cache the
+  metadata of a remote backend.
+- The host enforces the metadata, so an attribute that is not set denies the
+  access. It answers `Bad_NotReadable` and `Bad_NotWritable` from the
+  `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
+  `WriteMask` bit is not set, and `Bad_NotExecutable` from `Executable`. A write
+  that sets a StatusCode or SourceTimestamp without the `StatusWrite` or
+  `TimestampWrite` bit answers `Bad_WriteNotSupported`. So does a write of any
+  attribute other than the Value whose StatusCode is not exactly `Good` or that has a
+  timestamp.
+- One answer describes both the node and the user of the context. `AccessLevel`,
+  `WriteMask`, `Executable` and `RolePermissions` say what the node allows;
+  `UserAccessLevel`, `UserWriteMask`, `UserExecutable` and `UserRolePermissions` say
+  what the user may do. The host requires both, and answers `Bad_UserAccessDenied`
+  when only the user is denied. A `User` attribute that is not set does not limit the
+  user any further, so leave them out when the provider does not distinguish users. The
+  context is null when the server asks for itself. The host asks once more right
+  before it calls the provider to read, to write or to run a method, or gets the
+  references for a Browse or a path translation, and for a call about the object and
+  the method: that answer counts for the access, the permissions and the access
+  restrictions.
+- `DefaultRolePermissions`, `DefaultUserRolePermissions` and
+  `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
+  node that sets none of its own, as they do to in-memory nodes. Setting
+  `AccessRestrictions` to `None` is a setting of its own: the default does not apply.
+- `GetReferencesAsync` returns every reference of a node, forward and inverse
+  (`HasTypeDefinition` included). The host filters by direction, reference type
+  and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
+  from the same array, so Browse and path translation always agree. The host does
+  not copy the array. A continuation point keeps it, so do not change it after you
+  returned it. Browse leaves out targets the user may not browse, so set
+  `RolePermissions` and `AccessRestrictions` in the metadata of nodes that are not
+  visible to everybody.
+- To translate a path, the host goes through all references of each node on it, reads
+  the metadata of the targets of the matching reference type, and looks up the supertypes
+  of the reference types a provider owns. A path that needs more than 100,000 of these
+  references and supertypes, or a request that needs more than 1,000,000, answers
+  `Bad_QueryTooComplex`.
+- A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
+- `ReadAsync` (and `WriteAsync`, `CallAsync` of the capabilities) receive the
+  routed operation slices of the request; set a result or an error on every
+  operation. Permissions are checked before the provider is called, and a call
+  whose method is unknown or no method answers `Bad_MethodInvalid`.
+- The host reports an `AuditWriteUpdateEventType` event for every write, refused
+  or not, when auditing is on. The event has no old value, because only the
+  provider could read it.
+- The host reports an `AuditUpdateMethodEventType` event for a call it refuses,
+  without the input arguments. The provider reports the calls it runs, because it
+  knows which arguments are secret.
+- The outputs of a call count towards the size limit of the response. When a
+  result exceeds it, `CallOperation.Error` is `Bad_ResponseTooLarge` and the whole
+  Call fails, so stop running the remaining methods.
+- A method that can be called is a `HasComponent` target of the object in
+  `GetReferencesAsync`, or of its type or a supertype. The host answers
+  `Bad_MethodInvalid` for any other method. A client may call the method of an object
+  by the declaration on the type, also when another node manager owns the type.
+  `CallOperation.Method` is then the component of the object with the name of the
+  declaration, and its permissions count.
+- A provider can own types. Return their supertype as an inverse `HasSubtype`
+  reference: the type tree of the server does not have them, so the host asks the
+  provider when a Browse, a path translation or a call depends on a subtype. This
+  also holds for the nodes of in-memory node managers with references of such a type.
+- A type of an in-memory node manager can derive from a type of a provider. The type
+  tree then takes over the type of the provider and its supertypes, as they are at that
+  time, until the last type that needs them is deleted. As with all types, they stay
+  when the node manager is removed at runtime. The registration asks the provider, so
+  register the provider before that node manager, in an earlier change or earlier in
+  the same one, and add such a type at runtime with an asynchronous method.
+- `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
+  which `ResolveAsync` returns a handle, and no others.
+- `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
+  existed. The host treats a reference that is already gone as removed; throw when
+  it exists and cannot be removed.
+- A provider that is no `IExternalReferenceTarget` cannot keep references other node
+  managers add to its nodes. The server logs a warning for those declared at startup.
+  Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
+  its half either.
+- Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
+  `ICallableNodeProvider` calls fail before they reach the provider; history
+  answers `Bad_HistoryOperationUnsupported`; the node management services answer
+  `Bad_UserAccessDenied`.
+- The nodes of a raw provider cannot be monitored yet: data change monitored items
+  answer `Bad_NotSupported`.
 
 ## Provider context
 
@@ -3713,6 +3885,9 @@ partial void Configure(INodeManagerBuilder builder)
         .OnCall(ResetAsync);
 }
 ```
+
+A variable reads as `Bad_WaitingForInitialData` until it has a value: assign
+`builder.AddVariable<int>("Speed").Node.Value`, write to it, or wire `OnRead`.
 
 Three properties make this usable straight from `Configure`:
 

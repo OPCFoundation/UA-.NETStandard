@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Fluent
                     {
                         SupportsIndexRangeWrites = rangeWrites
                     };
-                    return;
+                    break;
                 case CallbackValueSource callback when
                     (read == null || callback.Read == null) &&
                     (write == null || callback.Write == null):
@@ -43,9 +43,16 @@ namespace Opc.Ua.Server.Fluent
                     {
                         SupportsIndexRangeWrites = rangeWrites || callback.SupportsIndexRangeWrites
                     };
-                    return;
+                    break;
                 default:
                     throw Occupied(node, read != null ? "OnRead" : "OnWrite");
+            }
+            // A callback that returns a plain value reports the stored status. Nothing was stored
+            // yet, but the value now comes from the callback, so clients must not see it as missing.
+            // A status the application has assigned stays.
+            if (read != null)
+            {
+                variable.ReplaceInitialStatusCode();
             }
         }
 

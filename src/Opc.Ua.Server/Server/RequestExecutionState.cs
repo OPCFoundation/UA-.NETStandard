@@ -187,6 +187,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The work the TranslateBrowsePathsToNodeIds request may still cost, or null for any other
+        /// operation. The dispatcher sets it before it calls a node manager.
+        /// </summary>
+        internal TranslateBrowsePathBudget? TranslateBudget
+        {
+            get => Volatile.Read(ref m_cold)?.TranslateBudget;
+            set => Cold.TranslateBudget = value;
+        }
+
+        /// <summary>
         /// Returns the diagnostic strings of the response, creating them on first use: most
         /// requests write none. A callback context shares the request's table.
         /// </summary>
@@ -1314,6 +1324,7 @@ namespace Opc.Ua.Server
             public ConcurrentDictionary<ushort, StrongBox<NamespaceDefaultPermissions>>? DefaultPermissionOverflow;
             public bool DefaultPermissionCacheDisabled;
             public bool ClientCertificateErrorAccepted;
+            public TranslateBrowsePathBudget? TranslateBudget;
         }
 
         /// <summary>The request context a node-management callback context runs for.</summary>

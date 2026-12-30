@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -8,6 +9,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Historian;
+using Opc.Ua.Server.Historian.InMemory;
 using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
 
@@ -26,7 +29,7 @@ namespace Opc.Ua.Server.Tests
         private Mock<IServerInternal> m_serverMock = null!;
         private Mock<ISubscriptionManager> m_subscriptionManagerMock = null!;
 
-        private void SetupServerMock()
+        private void SetupServerMock(IHistorianProviderRegistry? historians = null)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
 
@@ -47,6 +50,10 @@ namespace Opc.Ua.Server.Tests
                 .Returns(new ValueTask());
 
             m_serverMock = new Mock<IServerInternal>();
+            if (historians != null)
+            {
+                m_serverMock.As<IHistorianRegistryProvider>().SetupGet(s => s.HistorianRegistry).Returns(historians);
+            }
             m_serverMock.Setup(s => s.Telemetry).Returns(telemetry);
             m_serverMock.Setup(s => s.NamespaceUris).Returns(namespaces);
             m_serverMock.Setup(s => s.ServerUris).Returns(serverUris);
@@ -381,6 +388,304 @@ namespace Opc.Ua.Server.Tests
             HistoryServerCapabilitiesState historyCapabilities =
                 manager.FindPredefinedNode<HistoryServerCapabilitiesState>(ObjectIds.HistoryServerCapabilities);
             Assert.That(historyCapabilities, Is.Not.Null, "HistoryServerCapabilities should be present.");
+        }
+
+        /// <summary>
+        /// The capabilities a historian adds are withdrawn with it, also when it was the last. Those
+        /// the server configured itself stay.
+        /// </summary>
+        [Test]
+        public async Task HistoryCapabilitiesFollowTheLastHistorianAsync()
+        {
+            NodeId nodeId = new("History", 2);
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianDataProvider>();
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadRawData = true, MaxReturnDataValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+
+            capabilities.AccessHistoryDataCapability!.Value = false;
+            capabilities.ReplaceDataCapability!.Value = true;
+            capabilities.MaxReturnDataValues!.Value = 73;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 73);
+
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
+            // the server changes its own values while the historian adds to them.
+            capabilities.ReplaceDataCapability.Value = false;
+            capabilities.MaxReturnDataValues.Value = 40;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: false, limit: 40);
+
+            capabilities.ReplaceDataCapability.Value = true;
+            capabilities.MaxReturnDataValues.Value = 60;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 60);
+
+            // the server decides for what the historian adds already.
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+
+            // a status is no decision for the value the node shows.
+            capabilities.AccessHistoryDataCapability.StatusCode = StatusCodes.UncertainInitialValue;
+            capabilities.MaxReturnDataValues.StatusCode = StatusCodes.UncertainInitialValue;
+            await PublishAsync().ConfigureAwait(false);
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: false, replace: true, limit: 60);
+            registry.RegisterForNode(nodeId, historian.Object);
+            await PublishAsync().ConfigureAwait(false);
+            capabilities.AccessHistoryDataCapability.Value = true;
+            capabilities.MaxReturnDataValues.Value = 50;
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+            Assert.That(registry.UnregisterForNode(nodeId), Is.True);
+            await PublishAsync().ConfigureAwait(false);
+            AssertPublished(data: true, replace: true, limit: 50);
+
+            async Task PublishAsync()
+            {
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            }
+
+            void AssertPublished(bool data, bool replace, uint limit)
+            {
+                Assert.That(capabilities.AccessHistoryDataCapability!.Value, Is.EqualTo(data));
+                Assert.That(capabilities.ReplaceDataCapability!.Value, Is.EqualTo(replace));
+                Assert.That(capabilities.MaxReturnDataValues!.Value, Is.EqualTo(limit));
+            }
+        }
+
+        /// <summary>
+        /// What a historian changes is reported once all of it is published. The observers can use the
+        /// address space, and one that fails does not leave the Server object outdated.
+        /// </summary>
+        [Test]
+        public async Task ChangesOfTheHistoryCapabilitiesAreReportedAsync()
+        {
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianEventProvider>();
+            historian.Setup(h => h.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadEventHistory = true, MaxReturnEventValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            await manager.Capabilities.UpdateServerEventNotifierAsync().ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            ServerObjectState server = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server)!;
+            uint before = capabilities.MaxReturnEventValues!.Value;
+
+            var reported = new List<(bool Events, uint Limit)>();
+            capabilities.AccessHistoryEventsCapability!.OnStateChangedAsync = ObserveAsync;
+            capabilities.MaxReturnEventValues.OnStateChangedAsync = ObserveAsync;
+            var notifiers = new List<byte>();
+            server.OnStateChanged = (_, _, changes) =>
+            {
+                Assert.That(changes.HasFlag(NodeStateChangeMasks.NonValue), Is.True);
+                notifiers.Add(server.EventNotifier);
+            };
+
+            registry.RegisterForNode(ObjectIds.Server, historian.Object);
+            await UpdateAsync().ConfigureAwait(false);
+            await UpdateAsync().ConfigureAwait(false);
+            Assert.That(reported, Is.EqualTo(new[] { (true, 50u), (true, 50u) }));
+            Assert.That(notifiers, Has.Count.EqualTo(1));
+            Assert.That(notifiers[0] & EventNotifiers.HistoryRead, Is.Not.Zero);
+
+            Assert.That(registry.UnregisterForNode(ObjectIds.Server), Is.True);
+            capabilities.AccessHistoryEventsCapability.OnStateChangedAsync = null;
+            capabilities.MaxReturnEventValues.OnStateChangedAsync = (_, _, _, _) => throw new InvalidOperationException("Busy.");
+            await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(capabilities.MaxReturnEventValues.Value, Is.EqualTo(before));
+            Assert.That(server.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
+            Assert.That(notifiers, Has.Count.EqualTo(2));
+            Assert.That(notifiers[1] & EventNotifiers.HistoryRead, Is.Zero);
+
+            Task UpdateAsync()
+            {
+                return manager.Capabilities.UpdateServerEventNotifierAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+            }
+
+            async ValueTask ObserveAsync(
+                ISystemContext context, NodeState node, NodeStateChangeMasks changes, CancellationToken cancellationToken)
+            {
+                reported.Add((
+                    capabilities.AccessHistoryEventsCapability!.Value, capabilities.MaxReturnEventValues!.Value));
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The disposal waits for an observer of the capabilities, which can use the address space until it
+        /// returns.
+        /// </summary>
+        [Test]
+        public async Task DisposalWaitsForTheObserversOfTheHistoryCapabilitiesAsync([Values] bool isUpdate)
+        {
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianEventProvider>();
+            historian.Setup(h => h.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadEventHistory = true, MaxReturnEventValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ServerObjectState? found = null;
+            capabilities.MaxReturnEventValues!.OnStateChangedAsync = async (_, _, _, cancellationToken) =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.ConfigureAwait(false);
+                await manager.Capabilities.GetDefaultHistoryCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+                found = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
+            };
+            registry.RegisterForNode(ObjectIds.Server, historian.Object);
+
+            Task report = isUpdate
+                ? manager.Capabilities.UpdateServerEventNotifierAsync().AsTask()
+                : manager.Capabilities.GetDefaultHistoryCapabilitiesAsync().AsTask();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Task disposal = manager.DisposeAsync().AsTask();
+            try
+            {
+                await Task.Delay(200).ConfigureAwait(false);
+                Assert.That(disposal.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.SetResult(true);
+            }
+
+            await report.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            await disposal.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            Assert.That(found, Is.Not.Null);
+        }
+
+        /// <summary>
+        /// A change of the capabilities reaches its observers, also when the observer of another one or the
+        /// historian of the Server object fails. The caller learns of the failure.
+        /// </summary>
+        [Test]
+        public async Task HistoryCapabilitiesAreReportedDespiteAFailureAsync()
+        {
+            bool isServerHistorianBusy = false;
+            var historian = new Mock<IHistorianProvider>();
+            historian.As<IHistorianEventProvider>();
+            historian.Setup(h => h.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(() => isServerHistorianBusy
+                    ? throw new InvalidOperationException("The historian is busy.")
+                    : new ValueTask<bool>(true));
+            historian.Setup(h => h.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(
+                    new HistorianNodeCapabilities { ReadEventHistory = true, InsertEvent = true, MaxReturnEventValues = 50 }));
+            using var registry = new HistorianProviderRegistry(new NamespaceTable());
+            SetupServerMock(registry);
+            var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            await manager.Capabilities.UpdateServerEventNotifierAsync().ConfigureAwait(false);
+            HistoryServerCapabilitiesState capabilities = await manager.Capabilities
+                .GetDefaultHistoryCapabilitiesAsync().ConfigureAwait(false);
+            BaseVariableState[] changing =
+            [
+                capabilities.AccessHistoryEventsCapability!,
+                capabilities.InsertEventCapability!,
+                capabilities.MaxReturnEventValues!
+            ];
+            var reported = new List<BaseVariableState>();
+            var failing = new List<BaseVariableState>();
+            foreach (BaseVariableState property in changing)
+            {
+                property.OnStateChanged = (_, _, _) =>
+                {
+                    if (failing.Contains(property))
+                    {
+                        throw new InvalidOperationException("The observer is busy.");
+                    }
+                    reported.Add(property);
+                };
+            }
+
+            // each of the observers fails in turn, so the order of the reports does not matter.
+            foreach (BaseVariableState property in changing)
+            {
+                failing.Add(property);
+                Change();
+                await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
+                Assert.That(reported, Is.EquivalentTo(changing.Where(other => other != property)));
+
+                // the change stays pending for the observer that failed.
+                failing.Clear();
+                reported.Clear();
+                await UpdateAsync().ConfigureAwait(false);
+                Assert.That(reported, Is.EqualTo(new[] { property }));
+                reported.Clear();
+            }
+
+            // more than one fails.
+            failing.AddRange(changing);
+            Change();
+            AggregateException? failures = await Assert.ThrowsAsync<AggregateException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(failures!.InnerExceptions, Has.Count.EqualTo(changing.Length));
+            failing.Clear();
+            await UpdateAsync().ConfigureAwait(false);
+            reported.Clear();
+
+            // the historian is registered again, and does not answer for the Server object.
+            isServerHistorianBusy = true;
+            Change();
+            await Assert.ThrowsAsync<InvalidOperationException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(reported, Is.EquivalentTo(changing));
+
+            // the caller learns of both failures.
+            Change();
+            await UpdateAsync().ConfigureAwait(false);
+            failing.Add(changing[0]);
+            Change();
+            AggregateException? both = await Assert.ThrowsAsync<AggregateException>(UpdateAsync).ConfigureAwait(false);
+            Assert.That(both!.InnerExceptions, Has.Count.EqualTo(2));
+            Assert.That(both.InnerExceptions[0].Message, Is.EqualTo("The historian is busy."));
+            Assert.That(both.InnerExceptions[1].Message, Is.EqualTo("The observer is busy."));
+
+            void Change()
+            {
+                if (!registry.UnregisterForNode(ObjectIds.Server))
+                {
+                    registry.RegisterForNode(ObjectIds.Server, historian.Object);
+                }
+            }
+
+            Task UpdateAsync()
+            {
+                return manager.Capabilities.UpdateServerEventNotifierAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+            }
         }
 
         [Test]

@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests
         /// attributes of the node once; the node is read again after another node.
         /// </summary>
         [Test]
-        [NonParallelizable] // other tests change the role permissions version of the whole process
+        [NonParallelizable] // other tests change the permissions version and the remembered defaults of the process
         public async Task ConsecutiveReadsOfANodeReadItsPermissionsOnceAsync()
         {
             (MasterNodeManager dispatcher, ITestNodeManager manager, ISession session) =

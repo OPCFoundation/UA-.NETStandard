@@ -1,0 +1,759 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Historian.InMemory;
+using Quickstarts.ReferenceServer;
+
+namespace Opc.Ua.Server.Tests.NodeManager.Providers
+{
+    /// <summary>
+    /// A reference server that hosts fluent managers built from a fluent callback and from a
+    /// definition, and a raw provider; the manager built from a definition and the raw provider
+    /// serve the same tree (Plant / Line / Station / Speed) in their own namespaces.
+    /// </summary>
+    public sealed class ProviderTierTestServer : ReferenceServer
+    {
+        public const string CallbackNamespaceUri = "urn:opcfoundation.org:tests:providers:callback";
+        public const string InMemoryNamespaceUri = "urn:opcfoundation.org:tests:providers:inmemory";
+        public const string RawNamespaceUri = "urn:opcfoundation.org:tests:providers:raw";
+        public const string ReadOnlyNamespaceUri = "urn:opcfoundation.org:tests:providers:readonly";
+
+        public ProviderTierTestServer(ITelemetryContext telemetry)
+            : base(telemetry)
+        {
+            AddNodeManager(new FluentNodeManagerFactory(CallbackNamespaceUri, BuildMachine));
+
+            AddNodeManager(new CapturingFactory(this, new FluentNodeManagerFactory(
+                definition => definition
+                    .AddNodes(context => CreateTree(context))
+                    .ConfigureFluent(nodes => nodes.AddFolder("Authored"))
+                    .Observe(Observer)
+                    .UseHistorian(Historian),
+                InMemoryNamespaceUri)));
+
+            AddNodeManager(NodeProviders.CreateFactory(
+                (context, configuration) => RawProvider = new DictionaryNodeProvider(RawNamespaceUri),
+                RawNamespaceUri));
+
+            AddNodeManager(NodeProviders.CreateFactory(
+                (context, configuration) => ReadOnlyProvider =
+                    new ReadOnlyNodeProvider(new DictionaryNodeProvider(ReadOnlyNamespaceUri)),
+                ReadOnlyNamespaceUri));
+        }
+
+        /// <summary>The calls of the Reset method.</summary>
+        public int ResetCalls => Volatile.Read(ref m_resetCalls);
+
+        /// <summary>The NodeIds of the nodes the fluent callback created, by name.</summary>
+        public ConcurrentDictionary<string, NodeId> CallbackIds { get; } = new();
+
+        /// <summary>The observer of the in-memory manager.</summary>
+        public CountingObserver Observer { get; } = new();
+
+        /// <summary>The historian of the in-memory manager.</summary>
+        public InMemoryHistorianProvider Historian { get; } = new();
+
+        /// <summary>The raw provider without any capability.</summary>
+        public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
+
+        /// <summary>The in-memory manager.</summary>
+        public AsyncCustomNodeManager InMemory { get; private set; } = null!;
+
+        /// <summary>The raw provider.</summary>
+        public DictionaryNodeProvider RawProvider { get; private set; } = null!;
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                Historian.Dispose();
+            }
+        }
+
+        private void BuildMachine(INodeManagerBuilder nodes)
+        {
+            NodeId machine = nodes.AddFolder("Machine").Node.NodeId;
+            IVariableBuilder<double> temperature = nodes.AddVariable<double>("Temperature", machine);
+            temperature.Node.Value = 21.5;
+            IVariableBuilder<double> setpoint = nodes.AddVariable<double>("Setpoint", machine);
+            setpoint.Writable();
+            setpoint.Node.Value = 20.0;
+            IVariableBuilder<int> counter = nodes.AddVariable<int>("Counter", machine);
+            counter.OnRead(ReadCounterAsync);
+            INodeBuilder<MethodState> add = nodes.AddMethod("Add", machine)
+                .AddInputArguments(CreateArgument("A"), CreateArgument("B"));
+            add.AddOutputArguments(CreateArgument("Sum"));
+            add.OnCall(AddAsync);
+            INodeBuilder<MethodState> reset = nodes.AddMethod("Reset", machine);
+            reset.OnCall((context, call) =>
+            {
+                Interlocked.Increment(ref m_resetCalls);
+                return new ValueTask<ServiceResult>(ServiceResult.Good);
+            });
+
+            CallbackIds["Machine"] = machine;
+            CallbackIds["Temperature"] = temperature.Node.NodeId;
+            CallbackIds["Setpoint"] = setpoint.Node.NodeId;
+            CallbackIds["Counter"] = counter.Node.NodeId;
+            CallbackIds["Add"] = add.Node.NodeId;
+            CallbackIds["Reset"] = reset.Node.NodeId;
+        }
+
+        private ValueTask<ValueReadResult> ReadCounterAsync(
+            NodeCallbackContext context,
+            BaseVariableState variable,
+            ValueReadRequest request)
+        {
+            return new ValueTask<ValueReadResult>(
+                new ValueReadResult(Variant.From(Interlocked.Increment(ref m_counterReads))));
+        }
+
+        private static ValueTask<ServiceResult> AddAsync(NodeCallbackContext context, MethodCall call)
+        {
+            if (!call.InputArguments[0].TryGetValue(out int a) || !call.InputArguments[1].TryGetValue(out int b))
+            {
+                return new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadInvalidArgument));
+            }
+            call.OutputArguments[0] = Variant.From(a + b);
+            return new ValueTask<ServiceResult>(ServiceResult.Good);
+        }
+
+        private static Argument CreateArgument(string name)
+        {
+            return new Argument { Name = name, DataType = DataTypeIds.Int32, ValueRank = ValueRanks.Scalar };
+        }
+
+        private NodeStateCollection CreateTree(ISystemContext context)
+        {
+            ushort ns = (ushort)context.NamespaceUris.GetIndexOrAppend(InMemoryNamespaceUri);
+            var plant = new FolderState(null)
+            {
+                NodeId = new NodeId("Plant", ns),
+                BrowseName = new QualifiedName("Plant", ns),
+                DisplayName = new LocalizedText("Plant"),
+                TypeDefinitionId = ObjectTypeIds.FolderType
+            };
+            plant.AddReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder);
+            var line = new FolderState(plant)
+            {
+                NodeId = new NodeId("Plant.Line", ns),
+                BrowseName = new QualifiedName("Line", ns),
+                DisplayName = new LocalizedText("Line"),
+                TypeDefinitionId = ObjectTypeIds.FolderType,
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            plant.AddChild(line);
+            var station = new BaseObjectState(line)
+            {
+                NodeId = new NodeId("Plant.Line.Station", ns),
+                BrowseName = new QualifiedName("Station", ns),
+                DisplayName = new LocalizedText("Station"),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType,
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            };
+            line.AddChild(station);
+            var speed = new BaseDataVariableState(station)
+            {
+                NodeId = new NodeId("Plant.Line.Station.Speed", ns),
+                BrowseName = new QualifiedName("Speed", ns),
+                DisplayName = new LocalizedText("Speed"),
+                TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                DataType = DataTypeIds.Double,
+                ValueRank = ValueRanks.Scalar,
+                Value = Variant.From(42.0),
+                StatusCode = StatusCodes.Good,
+                AccessLevel = AccessLevels.CurrentRead,
+                UserAccessLevel = AccessLevels.CurrentRead
+            };
+            station.AddChild(speed);
+            // hidden from everybody but the security administrator, in this tier and in the raw tier.
+            line.AddChild(new BaseObjectState(line)
+            {
+                NodeId = new NodeId("Plant.Line.Secret", ns),
+                BrowseName = new QualifiedName("Secret", ns),
+                DisplayName = new LocalizedText("Secret"),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType,
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                RolePermissions = DictionaryNodeProvider.SecretPermissions
+            });
+            var history = new BaseDataVariableState(null)
+            {
+                NodeId = new NodeId("History", ns),
+                BrowseName = new QualifiedName("History", ns),
+                DisplayName = new LocalizedText("History"),
+                TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                DataType = DataTypeIds.Double,
+                ValueRank = ValueRanks.Scalar,
+                Value = Variant.From(1.0),
+                Historizing = true,
+                AccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead,
+                UserAccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead
+            };
+            Historian.TryRegister(history.NodeId);
+            return [plant, history];
+        }
+
+        private sealed class CapturingFactory(ProviderTierTestServer owner, IAsyncNodeManagerFactory inner)
+            : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => inner.NamespacesUris;
+
+            public async ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                IAsyncNodeManager manager = await inner.CreateAsync(server, configuration, cancellationToken)
+                    .ConfigureAwait(false);
+                owner.InMemory = (AsyncCustomNodeManager)manager;
+                return manager;
+            }
+        }
+
+        private int m_resetCalls;
+        private int m_counterReads;
+    }
+
+    /// <summary>
+    /// Counts the events an in-memory manager reports to its observers.
+    /// </summary>
+    public sealed class CountingObserver : NodeManagerObserver
+    {
+        public int Created => Volatile.Read(ref m_created);
+
+        public int Deleted => Volatile.Read(ref m_deleted);
+
+        public int Modified => Volatile.Read(ref m_modified);
+
+        public int SessionsClosing => Volatile.Read(ref m_sessionsClosing);
+
+        public (MonitoringMode Previous, MonitoringMode Current) LastModeChange { get; private set; }
+
+        public override ValueTask OnMonitoredItemModifiedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_modified);
+            return default;
+        }
+
+        public override ValueTask OnMonitoringModeChangedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            MonitoringMode previousMode,
+            MonitoringMode monitoringMode,
+            CancellationToken cancellationToken)
+        {
+            LastModeChange = (previousMode, monitoringMode);
+            return default;
+        }
+
+        public override ValueTask OnSessionClosingAsync(
+            OperationContext context,
+            NodeId sessionId,
+            bool deleteSubscriptions,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_sessionsClosing);
+            return default;
+        }
+
+        public override void OnMonitoredItemCreated(
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem)
+        {
+            Interlocked.Increment(ref m_created);
+        }
+
+        public override ValueTask OnMonitoredItemDeletedAsync(
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_deleted);
+            return default;
+        }
+
+        private int m_created;
+        private int m_deleted;
+        private int m_modified;
+        private int m_sessionsClosing;
+    }
+
+    /// <summary>
+    /// A raw provider whose nodes live in a dictionary: the same tree as the in-memory
+    /// manager, plus references other providers publish at runtime.
+    /// </summary>
+    public sealed class DictionaryNodeProvider :
+        IWritableNodeProvider,
+        ICallableNodeProvider,
+        IExternalReferenceTarget
+    {
+        /// <summary>Only the security administrator may see the node.</summary>
+        public static ArrayOf<RolePermissionType> SecretPermissions { get; } =
+        [
+            new RolePermissionType
+            {
+                RoleId = ObjectIds.WellKnownRole_SecurityAdmin,
+                Permissions = (uint)PermissionType.Browse
+            }
+        ];
+
+        public DictionaryNodeProvider(string namespaceUri)
+        {
+            m_namespaceUri = namespaceUri;
+        }
+
+        public ArrayOf<string> NamespaceUris => [m_namespaceUri];
+
+        /// <summary>The context the host passed to <see cref="StartAsync"/>.</summary>
+        public INodeProviderContext Context { get; private set; } = null!;
+
+        /// <summary>A node the provider puts into the handles of its own id, or nothing.</summary>
+        public NodeState? HandleNode { get; set; }
+
+        /// <summary>The namespace index of the provider.</summary>
+        public ushort NamespaceIndex { get; private set; }
+
+        /// <summary>Whether <see cref="StopAsync"/> ran.</summary>
+        public bool Stopped { get; private set; }
+
+        /// <summary>Changes to the metadata of a node, by path.</summary>
+        public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
+
+        /// <summary>The nodes for which the host passed on references of other node managers.</summary>
+        public ConcurrentQueue<NodeId> ReferenceSources { get; } = new();
+
+        /// <summary>The operations the host passed on, as "service path".</summary>
+        public ConcurrentQueue<string> Received { get; } = new();
+
+        /// <summary>The number of times the host asked for the metadata of a node.</summary>
+        public int MetadataReads => Volatile.Read(ref m_metadataReads);
+
+        /// <summary>Removes the references of a type that <see cref="Refer"/> added to a node.</summary>
+        public void ForgetReferences(string source, NodeId referenceTypeId)
+        {
+            ForgetReferences(source, typeId => typeId == referenceTypeId);
+        }
+
+        /// <summary>Removes the references of some types that <see cref="Refer"/> added to a node.</summary>
+        public void ForgetReferences(string source, Predicate<NodeId> referenceTypes)
+        {
+            List<ProviderReference> references = m_nodes[source].References;
+            lock (m_referencesLock)
+            {
+                references.RemoveAll(reference => referenceTypes(reference.ReferenceTypeId));
+            }
+        }
+
+        /// <summary>Empties <see cref="Received"/>.</summary>
+        public void ForgetReceived()
+        {
+            while (Received.TryDequeue(out _))
+            {
+            }
+        }
+
+        public NodeId Id(string path)
+        {
+            return new NodeId(path, NamespaceIndex);
+        }
+
+        public ValueTask StartAsync(
+            INodeProviderContext context,
+            ExternalReferences references,
+            CancellationToken cancellationToken)
+        {
+            Context = context;
+            NamespaceIndex = (ushort)context.NamespaceUris.GetIndexOrAppend(m_namespaceUri);
+
+            Add("Plant", NodeClass.Object, ObjectTypeIds.FolderType, default);
+            Add("Plant.Line", NodeClass.Object, ObjectTypeIds.FolderType, default);
+            Add("Plant.Line.Station", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            Add("Plant.Line.Station.Speed", NodeClass.Variable, VariableTypeIds.BaseDataVariableType, Variant.From(42.0));
+            Link("Plant", ReferenceTypeIds.Organizes, "Plant.Line");
+            Link("Plant.Line", ReferenceTypeIds.Organizes, "Plant.Line.Station");
+            Link("Plant.Line.Station", ReferenceTypeIds.HasComponent, "Plant.Line.Station.Speed");
+
+            Add("Plant.Line.Secret", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            Link("Plant.Line", ReferenceTypeIds.Organizes, "Plant.Line.Secret");
+            Add("Tools", NodeClass.Object, ObjectTypeIds.BaseObjectType, default);
+            Add("Tools.Echo", NodeClass.Method, NodeId.Null, default);
+            Link("Tools", ReferenceTypeIds.HasComponent, "Tools.Echo");
+            Add("ToolsType", NodeClass.ObjectType, NodeId.Null, default);
+            Add("ToolsType.Echo", NodeClass.Method, NodeId.Null, default);
+            Link("ToolsType", ReferenceTypeIds.HasComponent, "ToolsType.Echo");
+
+            // types of the provider, which the type tree of the server does not know.
+            Add("SpecialToolsType", NodeClass.ObjectType, NodeId.Null, default);
+            Link("ToolsType", ReferenceTypeIds.HasSubtype, "SpecialToolsType");
+            Derive("ToolsType", ObjectTypeIds.FileType);
+            Add("Flows", NodeClass.ReferenceType, NodeId.Null, default);
+            Add("Feeds", NodeClass.ReferenceType, NodeId.Null, default);
+            Link("Flows", ReferenceTypeIds.HasSubtype, "Feeds");
+            Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
+            Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
+            Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
+
+            // the root hangs below the Objects folder of the server node manager.
+            m_nodes["Plant"].References.Add(
+                new ProviderReference(ReferenceTypeIds.Organizes, true, ObjectIds.ObjectsFolder));
+            references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, Id("Plant"));
+            return default;
+        }
+
+        public ValueTask StopAsync(CancellationToken cancellationToken)
+        {
+            Stopped = true;
+            return default;
+        }
+
+        public ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            if (nodeId.NamespaceIndex != NamespaceIndex || !nodeId.TryGetValue(out string path))
+            {
+                return new ValueTask<NodeHandle?>((NodeHandle?)null);
+            }
+            bool exists = m_nodes.ContainsKey(path);
+            // the form of the id says that it is a node of this provider, not that it exists.
+            return new ValueTask<NodeHandle?>(exists || path.StartsWith("Remote.", StringComparison.Ordinal)
+                ? new NodeHandle
+                {
+                    NodeId = nodeId,
+                    Validated = exists,
+                    Node = HandleNode?.NodeId == nodeId ? HandleNode! : null!
+                }
+                : null);
+        }
+
+        /// <summary>Adds a reference to a node of the provider.</summary>
+        public void Refer(string source, NodeId referenceTypeId, ExpandedNodeId targetId)
+        {
+            List<ProviderReference> references = m_nodes[source].References;
+            lock (m_referencesLock)
+            {
+                references.Add(new ProviderReference(referenceTypeId, false, targetId));
+            }
+        }
+
+        public ValueTask<NodeMetadata?> GetMetadataAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref m_metadataReads);
+            if (!TryGet(handle, out Node? node))
+            {
+                return new ValueTask<NodeMetadata?>((NodeMetadata?)null);
+            }
+            var metadata = new NodeMetadata(handle, handle.NodeId)
+            {
+                NodeClass = node.NodeClass,
+                BrowseName = new QualifiedName(node.Name, NamespaceIndex),
+                DisplayName = new LocalizedText(node.Name),
+                TypeDefinition = node.TypeDefinition
+            };
+            if (node.Name == "Secret")
+            {
+                metadata.RolePermissions = SecretPermissions;
+            }
+            if (node.NodeClass == NodeClass.Method)
+            {
+                metadata.Executable = true;
+            }
+            if (node.NodeClass == NodeClass.Variable)
+            {
+                metadata.DataType = DataTypeIds.Double;
+                metadata.ValueRank = ValueRanks.Scalar;
+                metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
+            }
+            if (handle.NodeId.TryGetValue(out string path) &&
+                Overlays.TryGetValue(path, out Action<NodeMetadata>? overlay))
+            {
+                overlay(metadata);
+            }
+            return new ValueTask<NodeMetadata?>(metadata);
+        }
+
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            if (!TryGet(handle, out Node? node))
+            {
+                return new ValueTask<ArrayOf<ProviderReference>>([]);
+            }
+            lock (m_referencesLock)
+            {
+                var references = new List<ProviderReference>(node.References.Count + 1)
+                {
+                    new(ReferenceTypeIds.HasTypeDefinition, false, node.TypeDefinition)
+                };
+                references.AddRange(node.References);
+                return new ValueTask<ArrayOf<ProviderReference>>(references);
+            }
+        }
+
+        public ValueTask ReadAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            CancellationToken cancellationToken)
+        {
+            foreach (ReadOperation operation in operations.Span)
+            {
+                Received.Enqueue("Read " + operation.Handle!.NodeId.IdentifierAsString);
+                if (!TryGet(operation.Handle, out Node? node))
+                {
+                    operation.SetError(StatusCodes.BadNodeIdUnknown);
+                    continue;
+                }
+                Variant value;
+                switch (operation.Request.AttributeId)
+                {
+                    case Attributes.NodeId:
+                        value = Variant.From(operation.Handle!.NodeId);
+                        break;
+                    case Attributes.NodeClass:
+                        value = Variant.From((int)node.NodeClass);
+                        break;
+                    case Attributes.BrowseName:
+                        value = Variant.From(new QualifiedName(node.Name, NamespaceIndex));
+                        break;
+                    case Attributes.DisplayName:
+                        value = Variant.From(new LocalizedText(node.Name));
+                        break;
+                    case Attributes.Value when node.NodeClass == NodeClass.Variable:
+                        value = node.Value;
+                        break;
+                    default:
+                        operation.SetError(StatusCodes.BadAttributeIdInvalid);
+                        continue;
+                }
+                operation.SetResult(new DataValue(value));
+            }
+            return default;
+        }
+
+        public ValueTask WriteAsync(
+            OperationContext context,
+            ReadOnlyMemory<WriteOperation> operations,
+            CancellationToken cancellationToken)
+        {
+            foreach (WriteOperation operation in operations.Span)
+            {
+                Received.Enqueue("Write " + operation.Handle!.NodeId.IdentifierAsString);
+                if (!TryGet(operation.Handle, out Node? node) ||
+                    node.NodeClass != NodeClass.Variable ||
+                    operation.Request.AttributeId != Attributes.Value)
+                {
+                    operation.SetError(StatusCodes.BadNotWritable);
+                    continue;
+                }
+                node.Value = operation.Request.Value.WrappedValue;
+                operation.SetError(ServiceResult.Good);
+            }
+            return default;
+        }
+
+        public ValueTask CallAsync(
+            OperationContext context,
+            ReadOnlyMemory<CallOperation> operations,
+            CancellationToken cancellationToken)
+        {
+            foreach (CallOperation operation in operations.Span)
+            {
+                Received.Enqueue("Call " + operation.Method!.NodeId.IdentifierAsString);
+                if (operation.Method.NodeId != Id("Tools.Echo"))
+                {
+                    operation.SetError(StatusCodes.BadMethodInvalid);
+                    continue;
+                }
+                operation.SetResult(new CallMethodResult
+                {
+                    StatusCode = StatusCodes.Good,
+                    OutputArguments = operation.Request.InputArguments
+                });
+            }
+            return default;
+        }
+
+        public ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken)
+        {
+            foreach (ExternalReference reference in references.Declared)
+            {
+                ReferenceSources.Enqueue(reference.SourceId);
+                if (reference.SourceId.NamespaceIndex == NamespaceIndex &&
+                    reference.SourceId.TryGetValue(out string path) &&
+                    m_nodes.TryGetValue(path, out Node? node))
+                {
+                    lock (m_referencesLock)
+                    {
+                        var added = new ProviderReference(reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
+                        if (!node.References.Contains(added))
+                        {
+                            node.References.Add(added);
+                        }
+                    }
+                }
+            }
+            return default;
+        }
+
+        public ValueTask<bool> RemoveReferenceAsync(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            ExpandedNodeId targetId,
+            CancellationToken cancellationToken)
+        {
+            if (!sourceId.TryGetValue(out string path) || !m_nodes.TryGetValue(path, out Node? node))
+            {
+                return new ValueTask<bool>(false);
+            }
+            lock (m_referencesLock)
+            {
+                return new ValueTask<bool>(
+                    node.References.Remove(new ProviderReference(referenceTypeId, isInverse, targetId)));
+            }
+        }
+
+        private void Add(string path, NodeClass nodeClass, NodeId typeDefinition, Variant value)
+        {
+            int dot = path.LastIndexOf('.', StringComparison.Ordinal);
+            m_nodes[path] = new Node(dot < 0 ? path : path[(dot + 1)..], nodeClass, typeDefinition) { Value = value };
+        }
+
+        private void Link(string source, NodeId referenceTypeId, string target)
+        {
+            m_nodes[source].References.Add(new ProviderReference(referenceTypeId, false, Id(target)));
+            m_nodes[target].References.Add(new ProviderReference(referenceTypeId, true, Id(source)));
+        }
+
+        private void Derive(string type, NodeId superTypeId)
+        {
+            m_nodes[type].References.Add(new ProviderReference(ReferenceTypeIds.HasSubtype, true, superTypeId));
+        }
+
+        private bool TryGet(NodeHandle? handle, out Node node)
+        {
+            if (handle != null && handle.NodeId.TryGetValue(out string path) &&
+                m_nodes.TryGetValue(path, out Node? found))
+            {
+                node = found;
+                return true;
+            }
+            node = null!;
+            return false;
+        }
+
+        private sealed class Node(string name, NodeClass nodeClass, NodeId typeDefinition)
+        {
+            public string Name { get; } = name;
+            public NodeClass NodeClass { get; } = nodeClass;
+            public NodeId TypeDefinition { get; } = typeDefinition;
+            public Variant Value { get; set; }
+            public List<ProviderReference> References { get; } = [];
+        }
+
+        private readonly string m_namespaceUri;
+        private readonly ConcurrentDictionary<string, Node> m_nodes = new();
+        private readonly Lock m_referencesLock = new();
+        private int m_metadataReads;
+    }
+
+    /// <summary>
+    /// Replaces a node of the raw provider while it is published, by default with a variable.
+    /// </summary>
+    internal sealed class ReplacingNodeManager(
+        INodeProviderContext context,
+        ApplicationConfiguration configuration,
+        NodeId replaced,
+        Func<NodeId, NodeState>? replacement,
+        string namespaceUri)
+        : AsyncCustomNodeManager(context, configuration, namespaceUri), INodeManagerNodeOverrides
+    {
+        public ArrayOf<NodeId> OverriddenNodeIds { get; } = [replaced];
+
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            definition.AddNodes(_ =>
+            [
+                replacement?.Invoke(OverriddenNodeIds[0]) ?? new BaseDataVariableState(null)
+                {
+                    NodeId = OverriddenNodeIds[0],
+                    BrowseName = new QualifiedName("Replaced", OverriddenNodeIds[0].NamespaceIndex),
+                    DisplayName = LocalizedText.From("Replaced"),
+                    TypeDefinitionId = VariableTypeIds.BaseDataVariableType,
+                    DataType = DataTypeIds.Double,
+                    ValueRank = ValueRanks.Scalar,
+                    Value = Variant.From(1.0)
+                }
+            ]);
+        }
+    }
+
+    /// <summary>
+    /// A raw provider with the required members only.
+    /// </summary>
+    public sealed class ReadOnlyNodeProvider(DictionaryNodeProvider inner) : INodeProvider
+    {
+        public ArrayOf<string> NamespaceUris => inner.NamespaceUris;
+
+        public NodeId Id(string path)
+        {
+            return inner.Id(path);
+        }
+
+        public ValueTask StartAsync(
+            INodeProviderContext context, ExternalReferences references, CancellationToken cancellationToken)
+        {
+            return inner.StartAsync(context, references, cancellationToken);
+        }
+
+        public ValueTask StopAsync(CancellationToken cancellationToken)
+        {
+            return inner.StopAsync(cancellationToken);
+        }
+
+        public ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken)
+        {
+            return inner.ResolveAsync(nodeId, cancellationToken);
+        }
+
+        public ValueTask<NodeMetadata?> GetMetadataAsync(
+            OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
+        {
+            return inner.GetMetadataAsync(context, handle, cancellationToken);
+        }
+
+        public ValueTask<ArrayOf<ProviderReference>> GetReferencesAsync(
+            OperationContext? context, NodeHandle handle, CancellationToken cancellationToken)
+        {
+            return inner.GetReferencesAsync(context, handle, cancellationToken);
+        }
+
+        public ValueTask ReadAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            CancellationToken cancellationToken)
+        {
+            return inner.ReadAsync(context, maxAge, operations, cancellationToken);
+        }
+    }
+}

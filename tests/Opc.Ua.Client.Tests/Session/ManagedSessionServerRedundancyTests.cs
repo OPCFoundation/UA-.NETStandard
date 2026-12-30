@@ -1276,7 +1276,13 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                set.Backup.OnSessionCreated(() =>
+                {
+                    // The Server answers only after the cancellation, or the client could finish opening
+                    // the session before the timer runs. The timer keeps the callbacks off this thread.
+                    cancel.CancelAfter(TimeSpan.Zero);
+                    cancel.Token.WaitHandle.WaitOne(TimeSpan.FromMinutes(1));
+                });
             }
             try
             {
