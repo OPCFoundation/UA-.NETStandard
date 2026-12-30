@@ -75,8 +75,9 @@ namespace Opc.Ua.Client
         public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
-        /// Whether the host name of a Server is also checked if the configuration has no
-        /// CertificateManager. That check is skipped otherwise.
+        /// Whether a certificate without the host name of the endpoint is always refused if the
+        /// domain is checked. Otherwise the CertificateManager can accept it, and nothing is
+        /// checked if the configuration has none.
         /// </summary>
         internal bool RequiresHostNameCheck { get; init; }
 
@@ -491,15 +492,15 @@ namespace Opc.Ua.Client
             if (endpoint.Description.ServerCertificate.Length > 0)
             {
                 using var certificate = Certificate.FromRawData(endpoint.Description.ServerCertificate);
-                if (checkDomain && RequiresHostNameCheck && configuration.CertificateManager == null)
-                {
-                    CertificateValidationExtensions.CheckHostName(certificate, endpoint);
-                }
                 configuration.CertificateManager.CheckServerDomain(
                     certificate,
                     endpoint,
                     checkDomain,
                     messageContext.Telemetry.CreateLogger<ChannelManagerSessionFactory>());
+                if (checkDomain && RequiresHostNameCheck)
+                {
+                    CertificateValidationExtensions.CheckHostName(certificate, endpoint);
+                }
             }
 
             MessageSecurityRules.ThrowIfMismatch(

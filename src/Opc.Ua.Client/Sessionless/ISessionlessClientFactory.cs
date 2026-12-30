@@ -25,6 +25,10 @@ namespace Opc.Ua.Client
         /// the host name of the endpoint. Keep it set to send access tokens.</param>
         /// <param name="ct">The cancellation token.</param>
         /// <returns>The client. The caller disposes it.</returns>
+        /// <exception cref="ServiceResultException">The Server could not be reached or is refused.
+        /// The status is <see cref="StatusCodes.BadCertificateHostNameInvalid"/> if its certificate
+        /// has another host name, and <see cref="StatusCodes.BadConfigurationError"/> if the
+        /// endpoint is encrypted and no CertificateManager can authenticate the Server.</exception>
         Task<SessionlessClient> CreateAsync(
             ConfiguredEndpoint endpoint,
             SessionlessInvokeOptions? options = null,

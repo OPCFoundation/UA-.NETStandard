@@ -16,9 +16,10 @@ namespace Opc.Ua.Client
         /// Creates the factory.
         /// </summary>
         /// <param name="configuration">The configuration with the certificates of the client
-        /// application.</param>
+        /// application. An encrypted endpoint needs one with a CertificateManager.</param>
         /// <param name="channelManager">The manager of the channels. The caller owns it. Clients
-        /// and Sessions that use the same manager share the channel to an endpoint.</param>
+        /// and Sessions that use the same manager share the channel to an endpoint. Its
+        /// configuration needs a CertificateManager as well.</param>
         /// <param name="telemetry">The telemetry context.</param>
         /// <exception cref="ArgumentNullException">A parameter is <c>null</c>.</exception>
         public SessionlessClientFactory(
@@ -27,6 +28,7 @@ namespace Opc.Ua.Client
             ITelemetryContext telemetry)
         {
             m_configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
+            m_channelManager = channelManager;
             m_channelFactory = new ChannelManagerSessionFactory(channelManager, telemetry)
             {
                 // an access token must not go to another Server
@@ -55,6 +57,13 @@ namespace Opc.Ua.Client
                 ct).ConfigureAwait(false);
             try
             {
+                if (SessionlessInvokeChannel.IsEncrypted(channel.EndpointDescription) && !CanAuthenticateServer())
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadConfigurationError,
+                        "The configuration has no CertificateManager to authenticate the Server at {0}.",
+                        channel.EndpointDescription.EndpointUrl!);
+                }
                 return new SessionlessClient(channel, m_channelFactory.Telemetry, options);
             }
             catch
@@ -64,7 +73,20 @@ namespace Opc.Ua.Client
             }
         }
 
+        /// <summary>
+        /// Whether the channels check that the certificate of a Server is trusted. They do with
+        /// every handshake if the configuration they are created with has a CertificateManager.
+        /// Otherwise some accept every certificate and leave the check to a Session, which a
+        /// session-less client does not have.
+        /// </summary>
+        private bool CanAuthenticateServer()
+        {
+            return m_configuration.CertificateManager != null &&
+                m_channelManager is not ClientChannelManager { Configuration.CertificateManager: null };
+        }
+
         private readonly ApplicationConfiguration m_configuration;
+        private readonly IClientChannelManager m_channelManager;
         private readonly ChannelManagerSessionFactory m_channelFactory;
     }
 }

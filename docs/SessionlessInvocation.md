@@ -321,8 +321,14 @@ ISessionlessClientFactory factory = provider.GetRequiredService<ISessionlessClie
 ```
 
 The factory refuses a server whose certificate does not have the host name of the
-endpoint, because the client could send it an access token. It checks that also if the
-configuration has no `CertificateManager`. Pass `checkDomain: false` to connect anyway.
+endpoint, because the client could send it an access token. The `AcceptError` callback of
+the `CertificateManager` cannot accept such a certificate. Pass `checkDomain: false` to
+connect anyway.
+The factory also needs a `CertificateManager`, in the configuration it gets and in that of
+the `ClientChannelManager`. Without a Session nothing else checks that the certificate of
+the server is trusted, so the factory refuses an encrypted endpoint with
+`Bad_ConfigurationError` otherwise. If you create the client from a channel of your own,
+that channel has to check the trust and the host name.
 
 The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
 binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,

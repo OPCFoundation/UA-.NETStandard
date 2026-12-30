@@ -283,7 +283,7 @@ namespace Opc.Ua
         /// <summary>
         /// Whether nobody but the Server can read what is sent over a channel to the endpoint.
         /// </summary>
-        private static bool IsEncrypted(EndpointDescription endpoint)
+        internal static bool IsEncrypted(EndpointDescription endpoint)
         {
             if (!Uri.TryCreate(endpoint.EndpointUrl, UriKind.Absolute, out Uri? url))
             {
@@ -690,7 +690,9 @@ namespace Opc.Ua
 
         /// <summary>
         /// Creates the request that reads the tables of the Server and their version. They are
-        /// read in one call, so that they belong together.
+        /// read in one call, so that they belong together: OPC 10000-5 §6.3.1 makes the Server
+        /// responsible for consistent values. The version is the first one, so that a Server that
+        /// still changes a table in between returns a version that is too old, which it refuses.
         /// </summary>
         private static ReadRequest CreateReadRequest(RequestHeader header)
         {

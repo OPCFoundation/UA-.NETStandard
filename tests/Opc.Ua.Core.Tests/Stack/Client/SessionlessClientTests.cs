@@ -518,6 +518,47 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             });
         }
 
+        /// <summary>
+        /// The version is read before the tables. If a table changes in between, the version is
+        /// older than the tables, so the server refuses it. It never runs a request with an index
+        /// of another table.
+        /// </summary>
+        [Test]
+        public async Task ATableThatChangesWhileItIsReadIsNotUsedAsync()
+        {
+            var server = new FakeServer(m_encoding, m_telemetry);
+            using SessionlessClient client = CreateClient(server, useVersion: true);
+            ushort a = client.NamespaceUris.GetIndexOrAppend(UriA);
+            var written = new List<NodeId>();
+            server.Handler = request =>
+            {
+                written.Add(((WriteRequest)request).NodesToWrite[0].NodeId);
+                return new WriteResponse { Results = [StatusCodes.Good] };
+            };
+            server.AfterVersionRead = () =>
+            {
+                server.AfterVersionRead = null;
+                server.InsertNamespace("urn:sessionless:meanwhile");
+            };
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(WriteAsync)
+                .ConfigureAwait(false))!;
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(written, Is.Empty);
+
+            await WriteAsync().ConfigureAwait(false);
+            Assert.That(written, Is.EqualTo(new[] { new NodeId("x", server.NamespaceIndex(UriA)) }));
+            Assert.That(server.Requests[^1].UrisVersion, Is.EqualTo(server.Version));
+
+            Task WriteAsync()
+            {
+                return client.WriteAsync(
+                    null,
+                    [new WriteValue { NodeId = new NodeId("x", a), AttributeId = Attributes.Value }],
+                    CancellationToken.None).AsTask();
+            }
+        }
+
 #if NET
         /// <summary>
         /// The tables can be long. A call with a version does not copy or search them, neither for
@@ -2649,6 +2690,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             /// </summary>
             public Func<CancellationToken, Task>? Hold { get; set; }
 
+            /// <summary>
+            /// Runs between the version and the tables when both are read.
+            /// </summary>
+            public Action? AfterVersionRead { get; set; }
+
             public ushort NamespaceIndex(string uri)
             {
                 return (ushort)m_context.NamespaceUris.GetIndex(uri);
@@ -2742,20 +2788,22 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 {
                     return Fault(StatusCodes.BadInvalidArgument);
                 }
-                return envelope.Request is ReadRequest read &&
-                    read.NodesToRead[0].NodeId == VariableIds.Server_UrisVersion
-                    ? new ReadResponse
-                    {
-                        Results =
-                        [
-                            HasVersion
-                                ? new DataValue(new Variant(Version))
-                                : DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown),
-                            new DataValue(new Variant(m_context.NamespaceUris.ToArrayOf())),
-                            new DataValue(new Variant(m_context.ServerUris.ToArrayOf()))
-                        ]
-                    }
-                    : Handler(envelope.Request!);
+                if (envelope.Request is not ReadRequest read ||
+                    read.NodesToRead[0].NodeId != VariableIds.Server_UrisVersion)
+                {
+                    return Handler(envelope.Request!);
+                }
+                var version = new Variant(Version);
+                AfterVersionRead?.Invoke();
+                return new ReadResponse
+                {
+                    Results =
+                    [
+                        HasVersion ? new DataValue(version) : DataValue.FromStatusCode(StatusCodes.BadNodeIdUnknown),
+                        new DataValue(new Variant(m_context.NamespaceUris.ToArrayOf())),
+                        new DataValue(new Variant(m_context.ServerUris.ToArrayOf()))
+                    ]
+                };
             }
 
             private byte[] Encode(IEncodeable message, IServiceMessageContext context)

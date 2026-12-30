@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Bindings;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Tests;
 
@@ -22,6 +23,16 @@ namespace Opc.Ua.Client.Tests.Sessionless
     [Parallelizable]
     public sealed class SessionlessClientFactoryTests
     {
+        /// <summary>
+        /// The CertificateManager of a configuration.
+        /// </summary>
+        public enum CertificateManagerKind
+        {
+            None,
+            Strict,
+            AcceptsErrors
+        }
+
         private readonly ITelemetryContext m_telemetry = NUnitTelemetryContext.Create();
 
         /// <summary>
@@ -57,13 +68,13 @@ namespace Opc.Ua.Client.Tests.Sessionless
         /// <summary>
         /// The certificate must have the host name of the endpoint, or an access token could go
         /// to another Server. That is checked before the client gets a channel, also if the
-        /// configuration has no CertificateManager.
+        /// configuration has no CertificateManager, or one that accepts every error.
         /// </summary>
         [Test]
         public async Task TheCertificateMustHaveTheHostNameAsync(
             [Values("server.test", "other.test")] string domain,
             [Values] bool checkDomain,
-            [Values] bool hasCertificateManager)
+            [Values] CertificateManagerKind kind)
         {
             bool isRefused = checkDomain && domain == "other.test";
             using Certificate certificate = CertificateBuilder.Create("CN=Session-less Server")
@@ -83,10 +94,13 @@ namespace Opc.Ua.Client.Tests.Sessionless
                     null,
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(channel.Object);
+            await using var acceptsErrors = new CertificateManager(m_telemetry) { AcceptError = (_, _) => true };
             var configuration = new ApplicationConfiguration(m_telemetry);
-            if (hasCertificateManager)
+            if (kind != CertificateManagerKind.None)
             {
-                configuration.CertificateManager = Mock.Of<ICertificateManager>();
+                configuration.CertificateManager = kind == CertificateManagerKind.AcceptsErrors
+                    ? acceptsErrors
+                    : Mock.Of<ICertificateManager>();
             }
             var factory = new SessionlessClientFactory(configuration, channelManager.Object, m_telemetry);
             // true is the default
@@ -114,6 +128,61 @@ namespace Opc.Ua.Client.Tests.Sessionless
                     It.IsAny<ITransportWaitingConnection?>(),
                     It.IsAny<CancellationToken>()),
                 isRefused ? Times.Never() : Times.Once());
+        }
+
+        /// <summary>
+        /// Without a Session only the channel can find out that a certificate is not trusted. It
+        /// cannot without a CertificateManager, and the Server could get an access token.
+        /// </summary>
+        [Test]
+        public async Task AnEncryptedEndpointNeedsACertificateManagerAsync(
+            [Values(
+                Profiles.HttpsBinaryTransport,
+                Profiles.HttpsJsonTransport,
+                Profiles.UaWssTransport,
+                Profiles.UaTcpTransport)] string profile,
+            [Values] bool hasFactoryOne,
+            [Values] bool hasChannelManagerOne)
+        {
+            bool isEncrypted = profile != Profiles.UaTcpTransport;
+            ConfiguredEndpoint endpoint = CreateEndpoint(profile);
+            if (isEncrypted)
+            {
+                endpoint.Description.EndpointUrl =
+                    profile == Profiles.UaWssTransport ? "opc.wss://localhost:4843" : "https://localhost:4843";
+            }
+            var channel = new Mock<ITransportChannel>();
+            channel.SetupGet(value => value.EndpointDescription).Returns(endpoint.Description);
+            channel.SetupGet(value => value.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            channel.As<ISecureChannel>();
+            var bindings = new Mock<ITransportChannelBindings>();
+            bindings.Setup(value => value.Create(It.IsAny<string>(), It.IsAny<ITelemetryContext>()))
+                .Returns(channel.Object);
+            await using var certificateManager = new CertificateManager(m_telemetry);
+            await using var channelManager = new ClientChannelManager(
+                CreateConfiguration(hasChannelManagerOne), m_telemetry, bindings.Object);
+            var factory = new SessionlessClientFactory(
+                CreateConfiguration(hasFactoryOne), channelManager, m_telemetry);
+
+            if (isEncrypted && !(hasFactoryOne && hasChannelManagerOne))
+            {
+                ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                    () => factory.CreateAsync(endpoint, checkDomain: false)).ConfigureAwait(false))!;
+                Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
+                return;
+            }
+            using SessionlessClient client = await factory.CreateAsync(endpoint).ConfigureAwait(false);
+            Assert.That(client.Endpoint.EndpointUrl, Is.EqualTo(endpoint.Description.EndpointUrl));
+
+            ApplicationConfiguration CreateConfiguration(bool hasCertificateManager)
+            {
+                var configuration = new ApplicationConfiguration(m_telemetry);
+                if (hasCertificateManager)
+                {
+                    configuration.CertificateManager = certificateManager;
+                }
+                return configuration;
+            }
         }
 
         [Test]
