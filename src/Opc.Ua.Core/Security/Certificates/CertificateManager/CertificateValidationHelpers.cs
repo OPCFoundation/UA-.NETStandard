@@ -190,8 +190,8 @@ namespace Opc.Ua
         private static bool HasPositiveIntegers(byte[] signature)
         {
             AsnReader reader = new AsnReader(signature, AsnEncodingRules.DER).ReadSequence();
-            return (reader.ReadIntegerBytes().Span[0] & 0x80) == 0 &&
-                (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
+            int firstSignBit = reader.ReadIntegerBytes().Span[0] & 0x80;
+            return firstSignBit == 0 && (reader.ReadIntegerBytes().Span[0] & 0x80) == 0;
         }
 
         /// <summary>
