@@ -161,6 +161,21 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Gets the installed transport like <see cref="Underlying"/>, and whether it was opened with
+        /// a validator for the certificate of the server. Some transports accept every certificate
+        /// without one.
+        /// </summary>
+        /// <param name="hasCertificateValidator">Whether the returned transport has a validator.</param>
+        internal ITransportChannel? GetUnderlying(out bool hasCertificateValidator)
+        {
+            lock (m_lock)
+            {
+                hasCertificateValidator = m_underlying?.HasCertificateValidator == true;
+                return m_underlying?.Channel;
+            }
+        }
+
         public event Action<IManagedTransportChannel, ChannelStateChange>? StateChanged;
 
         /// <summary>
@@ -1503,14 +1518,17 @@ namespace Opc.Ua
             OwnedTransport? transport = null;
             try
             {
-                ITransportChannel channel = await OwnerManager.CreateChannelAsync(
+                // read once: the configuration can get another one while the transport is opened
+                ICertificateValidatorEx? validator = OwnerManager.Configuration.CertificateManager;
+                ITransportChannel channel = await OwnerManager.OpenChannelAsync(
                     Endpoint,
                     MessageContext,
                     certificates.Certificate,
                     certificates.Chain,
+                    validator,
                     TakeReverseConnection(),
                     ct).ConfigureAwait(false);
-                transport = new OwnedTransport(channel, certificates);
+                transport = new OwnedTransport(channel, certificates, validator != null);
                 certificates = null;
                 if (IsClosing)
                 {
@@ -2018,9 +2036,11 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="channel">The transport whose lifetime is managed by the entry.</param>
         /// <param name="certificates">The certificate snapshot retained for that transport.</param>
+        /// <param name="hasCertificateValidator">Whether the transport was opened with a validator.</param>
         private sealed class OwnedTransport(
             ITransportChannel channel,
-            ClientChannelCertificateSnapshot certificates)
+            ClientChannelCertificateSnapshot certificates,
+            bool hasCertificateValidator)
         {
             /// <summary>
             /// Gets the transport opened with the retained certificate snapshot.
@@ -2031,6 +2051,11 @@ namespace Opc.Ua
             /// Gets the certificate references released after the transport is closed.
             /// </summary>
             public ClientChannelCertificateSnapshot Certificates { get; } = certificates;
+
+            /// <summary>
+            /// Gets whether the transport was opened with a validator for the certificate of the server.
+            /// </summary>
+            public bool HasCertificateValidator { get; } = hasCertificateValidator;
         }
 
         /// <summary>

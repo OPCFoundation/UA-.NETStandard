@@ -9,7 +9,8 @@ OPC 10000-4 [§6.3](https://reference.opcfoundation.org/Core/Part4/v105/docs/6.3
 lets a Client invoke a subset of the Services without CreateSession and
 ActivateSession. The request then carries either an Access Token in
 `RequestHeader.authenticationToken`, or no token at all. This page shows how
-to enable it on a server built with this stack.
+to enable it on a server built with this stack, and how to
+[call a server](#the-session-less-client) with the client library.
 
 ## Contents
 
@@ -22,6 +23,7 @@ to enable it on a server built with this stack.
 - [Answers without the feature](#answers-without-the-feature)
 - [Limiting concurrent requests](#limiting-concurrent-requests)
 - [Calling the server](#calling-the-server)
+- [The session-less client](#the-session-less-client)
 - [The SessionlessInvoke envelope](#the-sessionlessinvoke-envelope)
   - [Keeping the UrisVersion across restarts](#keeping-the-urisversion-across-restarts)
 
@@ -250,7 +252,9 @@ services.AddOpcUa()
 
 ## Calling the server
 
-Over opc.tcp, any client channel without a Session works, for example a
+Use the [session-less client](#the-session-less-client) if the server supports the
+SessionlessInvoke envelope, as one built with this stack does. Without the
+envelope, any client channel without a Session works over opc.tcp, for example a
 `SessionClient` on a channel from `ClientChannelManager`:
 
 ```csharp
@@ -282,6 +286,201 @@ request header:
   "NodesToRead": [ { "NodeId": "i=2259", "AttributeId": 13 } ]
 }
 ```
+
+## The session-less client
+
+`SessionlessClient` calls the Services of [Which Services](#which-services) in the
+[SessionlessInvoke envelope](#the-sessionlessinvoke-envelope). It has the same
+methods as a Session and works with everything that takes an `ISessionClient`.
+That includes the methods of the generated proxies, but not their typed variables
+(`ClientVariable<T>`) and the enumeration of their child objects: these need an
+`ISession` and throw an `ArgumentException`. Use `ReadAsync`, `WriteAsync` and
+`BrowseAsync` of the client instead.
+
+```csharp
+var factory = new SessionlessClientFactory(configuration, channelManager, telemetry);
+using SessionlessClient client = await factory.CreateAsync(endpoint, ct: ct);
+client.AccessToken = accessToken;
+
+ushort ns = client.NamespaceUris.GetIndexOrAppend("http://example.org/machine/");
+ReadResponse response = await client.ReadAsync(
+    null,
+    0,
+    TimestampsToReturn.Neither,
+    [new ReadValueId { NodeId = new NodeId("Temperature", ns), AttributeId = Attributes.Value }],
+    ct);
+```
+
+`configuration` is the `ApplicationConfiguration` of the client, and
+`channelManager` an `IClientChannelManager`, for example
+`new ClientChannelManager(configuration)`. With dependency injection, `AddClient`
+registers the factory:
+
+```csharp
+ISessionlessClientFactory factory = provider.GetRequiredService<ISessionlessClientFactory>();
+```
+
+The factory refuses a server whose certificate does not have the host name of the
+endpoint, because the client could send it an access token. The `AcceptError` callback of
+the `CertificateManager` cannot accept such a certificate. Pass `checkDomain: false` to
+connect anyway.
+The factory also needs a `CertificateManager`, in the configuration it gets and in that of
+the `ClientChannelManager`. Without a Session nothing else checks that the certificate of
+the server is trusted, so the factory refuses an encrypted endpoint with
+`Bad_ConfigurationError` otherwise. Set the `CertificateManager` before anything connects to
+the server: the factory also refuses a channel that a Session has opened without one, and a
+client does not send a request over such a channel. If you create the client from a channel of
+your own, or use your own `IClientChannelManager`, the channel has to check the trust and the
+host name.
+
+On .NET Framework, a WebSocket cannot ask the `CertificateManager` about the TLS certificate
+of the server: the operating system alone decides whether it is trusted. The factory refuses
+a WebSocket endpoint with `Bad_NotSupported` there, unless it has the profile
+`Profiles.UaWssTransport`, the mode SignAndEncrypt and a security policy. Use such an
+endpoint, or HTTPS or opc.tcp.
+
+The client works over opc.tcp and opc.wss, and over HTTPS and WebSockets with the
+binary or the JSON encoding. Its constructor takes any open `ITransportChannel`,
+and refuses those of the [REST binding](WebApi.md), which have no envelope.
+
+**Indexes.** The indexes in requests and responses are those of
+`client.NamespaceUris` and `client.ServerUris`, not those of the server. Get the
+index for a URI with `GetIndexOrAppend`. The client appends the URIs the server
+uses, so an index keeps its meaning even if the server changes its tables. An index
+beyond the end of the tables of the client is sent as an unknown one. What counts is the
+start of the call: an index that the client appends meanwhile stays unknown in the
+request.
+Server index 0 is the server the client is connected to. Its entry in `client.ServerUris`
+is empty, so that another server never gets index 0, whatever URI the client knows for its
+server.
+
+**Namespaces the server does not know.** The binary encoding sends one as an unknown
+index, the JSON encoding as its URI, as OPC 10000-6
+[§5.4.2.10](https://reference.opcfoundation.org/specs/OPC-10000-6/5.4.2.10) requires.
+Only the operations on such nodes fail. In a value, for example that of a Write, the
+server cannot keep such a NodeId: a server built with this stack stores the index 65535
+from a binary message, and a String NodeId in namespace 0 with the whole text
+(`nsu=<uri>;s=<name>`) from a JSON message.
+
+**Structures of unknown types.** A structure whose type is not registered with the
+client arrives undecoded. `TryGetValue` with `client.MessageContext` translates its
+indexes once the type is registered. `TryGetAsBinary`, `TryGetAsXml` and `TryGetAsJson`
+return the body as it was received, with the indexes of the server. Until its type is
+registered, such a structure can only be sent while the client has the same namespaces
+and servers with the same indexes as the server it is from. Otherwise the call fails
+with `Bad_EncodingError`. A JSON structure without indexes in its fields can always be
+sent.
+The structure remembers the URIs of its indexes. So another client, whose tables differ,
+can decode and send it as well if it knows the type and all namespaces and servers that
+the first client knew from the server. Otherwise `TryGetValue` with the `MessageContext` of
+that client returns `false`, and the call fails with `Bad_EncodingError`.
+A field that can only have one type and those derived from it has no place for an
+undecoded body. The client does not drop such a body: the call fails with
+`Bad_DecodingError`. With the binary encoding, `MaxDecoderRecoveries` in the transport
+quotas (0 by default) lets the structure with the field stay undecoded instead.
+An undecoded body that the caller creates has the indexes of the client, like the rest
+of the request. A JSON body can only be sent with the JSON encoding, as in a Session. It
+can have URIs that the client does not know. The client can append them to its tables
+while it encodes the request, but that defines no index in it.
+Undecoded bodies are only equal if their indexes mean the same as well. So a body from
+the server differs from one the caller created, and from the same body in a response from
+before the server got another namespace. Decode bodies to compare their values.
+A body that a Session retains in the mode `Explicit` (see
+[Client Complex Types](ComplexTypes.md)) has the indexes of that Session. It can only be
+sent as it is if the encoding matches and the client has exactly the namespaces and servers
+that the Session had when it received the body. If the client has more of them, an index
+without a meaning in the body would get one. A request with such a body lists the URIs, also
+with `UseUrisVersion`. Otherwise the call fails with `Bad_EncodingError`: resolve the body
+and use the indexes of the client in it. The same is true if the client has to find the
+indexes in the request, see **A series of calls**.
+A server built with this stack refuses a structure of a type that it does not know with
+`Bad_DataTypeIdUnknown` if the request lists the URIs, because it cannot translate the
+indexes in it. Write such a structure with `UseUrisVersion`: the client translates the
+indexes then. That needs a type the client knows. With the JSON encoding such a structure
+has URIs and no indexes, so the server accepts it either way.
+The binary encoding needs an index for the namespace of the type as well. Add it with
+`GetIndexOrAppend` before the call, which can fail with `Bad_EncodingError` otherwise.
+
+**A series of calls.** By default every request and response lists the URIs, which
+is right for a single call. If the client knows more than 1024 namespaces or
+servers, the most a server built with this stack accepts in a list, a request lists
+only those it uses. It has to know the types of all structures in the request then,
+to find the indexes in them, and fails with `Bad_EncodingError` otherwise. For a
+series, let the client refer to the tables of the server by their version:
+
+```csharp
+var options = new SessionlessInvokeOptions
+{
+    UseUrisVersion = true,
+    LocaleIds = ["de", "en"]
+};
+using SessionlessClient client = await factory.CreateAsync(endpoint, options, ct: ct);
+```
+
+- The client reads the UrisVersion, the NamespaceArray and the ServerArray in one
+  call before the first request, and again after the connection was lost. A request
+  is never sent with a version that was read on an earlier connection. HTTPS has no
+  lasting connection: there the client only notices that a server started again if a
+  request failed meanwhile. If you implement `IManagedTransportChannel` yourself, raise
+  `StateChanged` for every reconnect: the client has no other way to notice it. A server that
+  [keeps its UrisVersion](#keeping-the-urisversion-across-restarts) never uses a
+  version for other tables.
+- When the server answers with `Bad_InvalidArgument`, the version may be outdated.
+  The client reads the tables again and, if the version is another one, repeats a
+  Read, a Browse or a TranslateBrowsePathsToNodeIds once.
+- Every other request, for example a Write or a Call, fails with
+  `Bad_InvalidArgument` then, because the status does not prove that the server has
+  not run it. The client reads the tables again before the next request, so the
+  caller can repeat the request if that is safe.
+- If a table changed while the server ran a request, the response lists the URIs
+  although the request had a version. The client uses these lists for the response
+  and reads the tables again before the next request.
+- A server without a UrisVersion gets the lists. So does one that cannot return the
+  UrisVersion and both tables in one Read, because its `MaxNodesPerRead` is less than
+  three (`Bad_TooManyOperations`) or the tables are too long for a response
+  (`Bad_ResponseTooLarge`, `Bad_EncodingLimitsExceeded`). The client does not try to
+  read them again then.
+- A call that its caller cancels does not make the client read the tables again.
+- A request with an undecoded body of an unknown type has the lists as well: the
+  client cannot translate the indexes in it.
+- The client translates the indexes without going through the tables for every call.
+- Disposing the client while it reads the tables ends the calls that wait for them
+  with `Bad_SecureChannelClosed`.
+
+**Closing.** `Dispose` releases the channel and does not wait for the server. A channel
+of the factory is closed in the background then, if no other client uses it. A channel
+that you gave to the client and that connects again meanwhile stops that first, and the
+reconnect fails with `Bad_SecureChannelClosed`. Call `await client.CloseAsync()` first to
+wait until the channel is closed.
+
+**Lost connections.** A client of the factory gets a new connection when the next
+request needs one. As in a Session, a Read, a Browse or a TranslateBrowsePathsToNodeIds
+is repeated if the connection is lost before the response arrives. Every other request
+fails then, because the server can have run it, and is only sent over the new connection
+if nothing of it was sent before.
+
+**Access token.** `AccessToken` is sent with every request and can be replaced at
+any time, for example before it expires. It is not stored in a `RequestHeader` that you
+pass, so you can use the header again, also with another client. A token that you put
+into the header is sent instead. The client never sends a token over a channel
+that is not encrypted: the call then fails with `Bad_SecurityModeInsufficient`. The
+transport profile of the endpoint decides that together with its URL: an `https` URL
+does not encrypt the UA TCP transport, and a `ws` URL needs the profile
+`Profiles.UaWssTransport` and the mode SignAndEncrypt. A custom transport with another URL
+scheme counts as not encrypted.
+Leave it `null` if the certificate of the client application is sufficient
+(`AllowAnonymous`).
+
+**Errors.** A call throws a `ServiceResultException` like that of a Session. A
+Service that needs a Session, such as CreateSubscription, fails with
+`Bad_ServiceUnsupported` and is not sent.
+
+The channel is shared with the Sessions and other clients of the same channel
+manager and endpoint. When the connection is lost, it repeats a Read or a Browse in
+an envelope as it does without one, but not a Write or a Call.
+
+`SessionLessServiceMessage` and `SessionLessMessage` are obsolete. The JSON they
+create is not the envelope of the specification.
 
 ## The SessionlessInvoke envelope
 
@@ -345,7 +544,8 @@ sent without an envelope.
 - A body that is not the request of the `serviceId` is answered with
   `Bad_InvalidArgument`.
 
-The client library sends session-less requests without the envelope.
+The client library sends the envelope with the
+[session-less client](#the-session-less-client).
 
 ### Keeping the UrisVersion across restarts
 

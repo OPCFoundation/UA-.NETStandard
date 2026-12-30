@@ -75,6 +75,13 @@ namespace Opc.Ua.Client
         public ClientComplexTypeOptions? ComplexTypes { get; init; }
 
         /// <summary>
+        /// Whether a certificate without the host name of the endpoint is always refused if the
+        /// domain is checked. Otherwise the CertificateManager can accept it, and nothing is
+        /// checked if the configuration has none.
+        /// </summary>
+        internal bool RequiresHostNameCheck { get; init; }
+
+        /// <summary>
         /// The security policy registry forwarded to created sessions, or
         /// <see langword="null"/> when <see cref="SecurityPolicies.Default"/>
         /// is used.
@@ -100,7 +107,8 @@ namespace Opc.Ua.Client
                 engineFactory ?? throw new ArgumentNullException(nameof(engineFactory)),
                 SecurityPolicyRegistry)
             {
-                ComplexTypes = ComplexTypes
+                ComplexTypes = ComplexTypes,
+                RequiresHostNameCheck = RequiresHostNameCheck
             };
         }
 
@@ -489,6 +497,10 @@ namespace Opc.Ua.Client
                     endpoint,
                     checkDomain,
                     messageContext.Telemetry.CreateLogger<ChannelManagerSessionFactory>());
+                if (checkDomain && RequiresHostNameCheck)
+                {
+                    CertificateValidationExtensions.CheckHostName(certificate, endpoint);
+                }
             }
 
             MessageSecurityRules.ThrowIfMismatch(

@@ -146,6 +146,24 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
         }
 
+        /// <summary>
+        /// A decoder that keeps the mappings with the bodies leaves the binary bodies in an XML
+        /// body encoded, also if the XML body itself is decoded later, as that of a JSON message
+        /// is. Each of them is decoded, and counted, when it is read.
+        /// </summary>
+        [Test]
+        public void BinaryBodiesInXmlBodiesAreCountedAloneIfTheMappingsAreKept(
+            [Values] XmlBodyReader reader,
+            [Values] bool oneXmlBody)
+        {
+            ServiceMessageContext context = CreateContext(16, out _);
+            RegisterXmlContainer(context);
+
+            Assert.That(
+                ReadXmlBodies(context, reader, oneXmlBody ? 1 : 2, oneXmlBody ? 2 : 1, keepMappings: true),
+                Is.EqualTo(2));
+        }
+
         [Test]
         public void ExtensionObjectBodiesOfOneMessageShareTheLimit([Values] bool forwardOnly)
         {
@@ -584,7 +602,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             int xmlBodies,
             int binaryBodies,
             bool binaryBefore = false,
-            bool binaryAfter = false)
+            bool binaryAfter = false,
+            bool keepMappings = false)
         {
             int ns = context.NamespaceUris.GetIndexOrAppend(kNs);
             var xml = new StringBuilder("<Container xmlns=\"" + kNs + "\"><Items>");
@@ -621,7 +640,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 using var encoder = new BinaryEncoder(context);
                 encoder.WriteExtensionObjectArray(null, bodies.ToArrayOf());
                 using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);
-                decoder.SetIndexMappings(namespaceMappings, [0]);
+                decoder.SetIndexMappings(namespaceMappings, [0], keepMappings);
                 AddValues(decoder.ReadExtensionObjectArray(null));
             }
             else
@@ -629,7 +648,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                 using var encoder = new JsonEncoder(context, JsonEncoderOptions.Compact);
                 encoder.WriteExtensionObjectArray("F", bodies.ToArrayOf());
                 using var decoder = new JsonDecoder(encoder.CloseAndReturnText()!, context);
-                decoder.SetIndexMappings(namespaceMappings, [0]);
+                decoder.SetIndexMappings(namespaceMappings, [0], keepMappings);
                 if (reader == XmlBodyReader.Json)
                 {
                     AddValues(decoder.ReadExtensionObjectArray("F"));
@@ -650,7 +669,8 @@ namespace Opc.Ua.Types.Tests.Encoders
                 }
                 foreach (ExtensionObject item in ((Structure)value)["Items"].GetExtensionObjectArray())
                 {
-                    Assert.That(item.TryGetValue(out IEncodeable? flagged), Is.True);
+                    Assert.That(item.Encoding == ExtensionObjectEncoding.Binary, Is.EqualTo(keepMappings));
+                    Assert.That(item.TryGetValue(out IEncodeable? flagged, context), Is.True);
                     Assert.That(((Structure)flagged!)["Flag"], Is.EqualTo(new Variant(true)));
                     decoded++;
                 }
@@ -661,7 +681,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             {
                 foreach (ExtensionObject extension in extensions)
                 {
-                    Assert.That(extension.TryGetValue(out IEncodeable? value), Is.True);
+                    Assert.That(extension.TryGetValue(out IEncodeable? value, context), Is.True);
                     values.Add(value!);
                 }
             }

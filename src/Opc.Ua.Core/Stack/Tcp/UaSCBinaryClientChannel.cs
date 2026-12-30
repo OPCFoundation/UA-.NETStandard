@@ -1457,7 +1457,10 @@ namespace Opc.Ua.Bindings
         {
             // the response is decoded from the chunks with the decoder of the thread, across
             // the chunk boundaries, as the server decodes requests.
-            IServiceResponse? response = DecodeMessage<IServiceResponse>(chunksToProcess, context);
+            IServiceResponse? response = DecodeMessage<IServiceResponse>(
+                chunksToProcess,
+                context,
+                SessionlessInvokeResponse.Create);
             return response ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadStructureMissing,
@@ -2430,7 +2433,7 @@ namespace Opc.Ua.Bindings
                     context = pending.ResponseContextFactory.Create(context);
                 }
                 IServiceResponse? response = chunksToProcess == null
-                    ? DecodeMessage<IServiceResponse>(singleChunk, context)
+                    ? DecodeMessage<IServiceResponse>(singleChunk, context, SessionlessInvokeResponse.Create)
                     : ParseResponse(chunksToProcess, context);
 
                 if (response == null)

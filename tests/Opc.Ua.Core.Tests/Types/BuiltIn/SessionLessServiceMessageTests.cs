@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+#pragma warning disable CS0618 // tests exercise the obsolete helpers
+
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using NUnit.Framework;

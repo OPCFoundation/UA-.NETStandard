@@ -9,6 +9,7 @@ using System.Net.Security;
 #endif
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -24,10 +25,12 @@ namespace Opc.Ua.Client.WebApi
     /// <see cref="Profiles.OpcUaWsSubProtocolOpenApi"/> or the
     /// bearer-token variant
     /// <c>opcua+openapi+&lt;accesstoken&gt;</c>. Each request/response
-    /// round-trip writes / reads a single WebSocket text frame whose body
-    /// is the standard <c>{TypeId, Body}</c> OPC UA JSON envelope
-    /// (matches the server-side
-    /// <c>HttpsTransportListener.AcceptWebSocketOpenApiAsync</c>).
+    /// round-trip writes / reads a single WebSocket text frame with a
+    /// JSON message. <see cref="WebApiClientOptions.WssMessageFormat"/>
+    /// selects its form: the message of Part 6 §5.4.9 or the envelope of
+    /// Part 6 G.3. The channel reads responses in both forms (the
+    /// server-side <c>HttpsTransportListener.AcceptWebSocketOpenApiAsync</c>
+    /// answers in the form of the request).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -462,20 +465,100 @@ namespace Opc.Ua.Client.WebApi
             UpdateNamespaceTable = true
         };
 
+        /// <summary>
+        /// Encodes a request in the form of <see cref="WebApiClientOptions.WssMessageFormat"/>.
+        /// </summary>
+        private byte[] EncodeServiceRequest(IServiceRequest request, IServiceMessageContext context)
+        {
+            if (m_userOptions.WssMessageFormat == WebApiWssMessageFormat.OpenApiEnvelope)
+            {
+                ArrayOf<string?> localeIds = m_userOptions.WssLocaleIds!;
+                return OpenApiMessageEnvelope.Encode(request, localeIds.Count > 0 ? localeIds : default, context);
+            }
+
+            using var memory = new MemoryStream();
+            using (var encoder = new JsonEncoder(memory, context, JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(request, request.TypeId);
+            }
+            return memory.ToArray();
+        }
+
+        /// <summary>
+        /// Decodes a response in either form, whatever the form of the request was.
+        /// </summary>
         private static IServiceResponse DecodeServiceResponse(
             byte[] payload,
+            bool hasEnvelope,
             IServiceMessageContext context)
         {
-            using var decoder = new JsonDecoder(
-                new System.Buffers.ReadOnlySequence<byte>(payload),
-                context,
-                s_decoderOptions);
-            IServiceResponse response = decoder.DecodeMessage<IServiceResponse>();
+            IServiceResponse response;
+            if (hasEnvelope)
+            {
+                response = OpenApiMessageEnvelope.Decode<IServiceResponse>(
+                    payload, context, out _, s_decoderOptions);
+            }
+            else
+            {
+                using var decoder = new JsonDecoder(
+                    new System.Buffers.ReadOnlySequence<byte>(payload),
+                    context,
+                    s_decoderOptions);
+                response = decoder.DecodeMessage<IServiceResponse>();
+            }
             if (response?.ResponseHeader == null)
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "The response header is missing.");
             }
             return response;
+        }
+
+        /// <summary>
+        /// Reads the RequestHandle of a response in either form without decoding it; 0 if it has none.
+        /// </summary>
+        /// <param name="payload">The message.</param>
+        /// <param name="hasEnvelope">Whether the message has the OpenAPI envelope.</param>
+        /// <param name="context">The context of the message.</param>
+        /// <param name="hasResponse">False for an envelope with no response in it.</param>
+        private static uint ReadRequestHandle(
+            ReadOnlySpan<byte> payload,
+            bool hasEnvelope,
+            IServiceMessageContext context,
+            out bool hasResponse)
+        {
+            hasResponse = !hasEnvelope;
+            if (!hasEnvelope)
+            {
+                return RequestHandleReader.FromJsonResponse(payload, context);
+            }
+            try
+            {
+                var reader = new Utf8JsonReader(payload, new JsonReaderOptions
+                {
+                    AllowTrailingCommas = true,
+                    CommentHandling = JsonCommentHandling.Skip,
+                    MaxDepth = context.MaxEncodingNestingLevels
+                });
+                reader.Read();
+                while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    bool isBody = reader.ValueTextEquals("Body");
+                    reader.Read();
+                    if (isBody)
+                    {
+                        hasResponse = reader.TokenType == JsonTokenType.StartObject;
+                        // the response starts here; what follows it is ignored
+                        return RequestHandleReader.FromJsonResponse(
+                            payload[(int)reader.TokenStartIndex..], context);
+                    }
+                    reader.Skip();
+                }
+            }
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
+            {
+                // malformed before the response
+            }
+            return 0;
         }
 
         /// <inheritdoc/>
@@ -774,9 +857,10 @@ namespace Opc.Ua.Client.WebApi
                 }
             }
 
-            private PendingRequest? MatchResponse(byte[] bytes)
+            private PendingRequest? MatchResponse(byte[] bytes, bool hasEnvelope)
             {
-                uint wireHandle = RequestHandleReader.FromJsonResponse(bytes, Quotas.MessageContext);
+                uint wireHandle = ReadRequestHandle(
+                    bytes, hasEnvelope, Quotas.MessageContext, out bool hasResponse);
                 lock (m_lock)
                 {
                     if (m_pending.TryGetValue(wireHandle, out PendingRequest? pending))
@@ -793,10 +877,11 @@ namespace Opc.Ua.Client.WebApi
                 // activating any service or application fields for an unissued handle.
                 using var decoder = new JsonDecoder(
                     new System.Buffers.ReadOnlySequence<byte>(bytes), Quotas.MessageContext);
-                NodeId typeId = decoder.ReadNodeId("UaTypeId");
-                throw new ServiceResultException(Quotas.MessageContext.Factory.TryGetEncodeableType(typeId, out _)
-                    ? StatusCodes.BadUnknownResponse
-                    : StatusCodes.BadDecodingError);
+                NodeId typeId = decoder.ReadNodeId(hasEnvelope ? "ServiceId" : "UaTypeId");
+                throw new ServiceResultException(
+                    hasResponse && Quotas.MessageContext.Factory.TryGetEncodeableType(typeId, out _)
+                        ? StatusCodes.BadUnknownResponse
+                        : StatusCodes.BadDecodingError);
             }
 
             private bool TryBeginOperation()
@@ -826,7 +911,8 @@ namespace Opc.Ua.Client.WebApi
 
             private void ProcessResponse(byte[] bytes)
             {
-                PendingRequest? pending = MatchResponse(bytes);
+                bool hasEnvelope = OpenApiMessageEnvelope.IsEnvelope(bytes, Quotas.MessageContext);
+                PendingRequest? pending = MatchResponse(bytes, hasEnvelope);
                 if (pending == null)
                 {
                     return;
@@ -835,7 +921,8 @@ namespace Opc.Ua.Client.WebApi
                 try
                 {
                     IServiceMessageContext context = Quotas.MessageContext;
-                    response = DecodeServiceResponse(bytes, pending.ResponseContextFactory?.Create(context) ?? context);
+                    response = DecodeServiceResponse(
+                        bytes, hasEnvelope, pending.ResponseContextFactory?.Create(context) ?? context);
                     if (response.ResponseHeader.RequestHandle != pending.WireHandle)
                     {
                         throw new ServiceResultException(
@@ -1130,15 +1217,7 @@ namespace Opc.Ua.Client.WebApi
             PendingRequest pending = connection.Register(wireRequest, responseContextFactory);
             try
             {
-                byte[] requestBytes;
-                using (var memory = new MemoryStream())
-                {
-                    using (var encoder = new JsonEncoder(memory, quotas.MessageContext, JsonEncoderOptions.Compact))
-                    {
-                        encoder.EncodeMessage(wireRequest, wireRequest.TypeId);
-                    }
-                    requestBytes = memory.ToArray();
-                }
+                byte[] requestBytes = EncodeServiceRequest(wireRequest, quotas.MessageContext);
 
                 using CancellationTokenSource timeout = m_timeProvider.CreateCancellationTokenSource(
                     OperationTimeout > 0 ? TimeSpan.FromMilliseconds(OperationTimeout) : Timeout.InfiniteTimeSpan);

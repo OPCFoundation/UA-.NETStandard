@@ -411,6 +411,35 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// A request after the connection was closed fails before it is encoded, so that it is
+        /// known not to be sent.
+        /// </summary>
+        [Test]
+        public async Task ARequestWithoutAConnectionIsNotEncodedAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            using var ws = new AbortedBetweenOperationsWebSocket(cancellation.Cancel);
+            using var channel = new WssJsonTransportChannel(m_telemetry, () => ws);
+            await OpenChannelAsync(channel, operationTimeout: 0).ConfigureAwait(false);
+            await Assert.CatchAsync<OperationCanceledException>(
+                async () => await channel
+                    .SendRequestAsync(new ReadRequest(), cancellation.Token)
+                    .ConfigureAwait(false));
+            var body = new SessionlessInvokeBody(
+                new WriteRequest(), ServiceMessageContext.Create(m_telemetry), null, null);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel
+                    .SendRequestAsync(
+                        new SessionlessInvokeRequest { ServiceId = DataTypes.WriteRequest, Request = body },
+                        CancellationToken.None)
+                    .ConfigureAwait(false)))!;
+
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadNotConnected));
+            Assert.That(body.IsEncoded, Is.False);
+        }
+
+        /// <summary>
         /// The operation timeout elapsing between two socket operations is reported as a
         /// timeout, not as the connection loss that the aborted socket reports.
         /// </summary>
@@ -585,6 +614,37 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(response, Is.InstanceOf<ReadResponse>());
                 Assert.That(subsequentResponse, Is.InstanceOf<ReadResponse>());
                 Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+            });
+        }
+
+        /// <summary>
+        /// A request that waits behind an exchange that fails is not sent over another connection.
+        /// So what it says about the state of the server stays right, like the version of the
+        /// tables it was encoded for.
+        /// </summary>
+        [Test]
+        public async Task ARequestWaitingBehindAFailedExchangeIsNotSentAsync()
+        {
+            await using var server = new StalledWssJsonServer(holdFirstResponse: true);
+            using var channel = new WssJsonTransportChannel(m_telemetry);
+            await OpenChannelAsync(channel, server.EndpointUrl, operationTimeout: 0).ConfigureAwait(false);
+
+            Task<IServiceResponse> active = channel.SendRequestAsync(new ReadRequest()).AsTask();
+            await server.WaitForRequestAsync(1).ConfigureAwait(false);
+            Task<IServiceResponse> queued = channel.SendRequestAsync(new WriteRequest()).AsTask();
+            Assert.That(queued.IsCompleted, Is.False);
+
+            server.DropConnection();
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(active).ConfigureAwait(false));
+            ServiceResultException failure = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await WaitForClientAsync(queued).ConfigureAwait(false)))!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(failure.StatusCode, Is.EqualTo((uint)StatusCodes.BadNotConnected));
+                Assert.That(server.AcceptedConnections, Is.EqualTo(1));
+                Assert.That(server.ReceivedRequests, Is.EqualTo(1));
             });
         }
 
@@ -884,6 +944,17 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             internal Uri EndpointUrl { get; }
 
             internal int AcceptedConnections => Volatile.Read(ref m_acceptedConnections);
+
+            internal int ReceivedRequests => Volatile.Read(ref m_requestCount);
+
+            /// <summary>
+            /// Drops the connection without a response. The next one can be accepted.
+            /// </summary>
+            internal void DropConnection()
+            {
+                m_socket?.Abort();
+                ReleaseFirstResponse();
+            }
 
             internal void ReleaseFirstResponse()
             {

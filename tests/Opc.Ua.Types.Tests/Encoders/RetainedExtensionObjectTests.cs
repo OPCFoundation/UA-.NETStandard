@@ -940,6 +940,14 @@ namespace Opc.Ua.Types.Tests.Encoders
                 WrittenId = typeId;
                 WrittenEncoding = bodyEncoding;
             }
+
+            /// <summary>
+            /// Accepts the tables of every message.
+            /// </summary>
+            public bool HasTableSizes(int namespaceCount, int serverCount)
+            {
+                return true;
+            }
         }
     }
 }

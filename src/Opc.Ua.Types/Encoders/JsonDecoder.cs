@@ -194,6 +194,7 @@ namespace Opc.Ua
 
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -301,13 +302,22 @@ namespace Opc.Ua
         /// Sets already resolved mappings of the namespace and server indexes. An index
         /// beyond the end of its mapping becomes <see cref="IndexMapping.Unknown"/>.
         /// </summary>
-        /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
-        /// <param name="serverMappings">The server index for each index in the data.</param>
-        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
+        /// <param name="namespaceMappings">The namespace index for each index in the data;
+        /// <c>null</c> if it has none.</param>
+        /// <param name="serverMappings">The server index for each index in the data; <c>null</c> if
+        /// it has none.</param>
+        /// <param name="keepWithBodies">Whether an ExtensionObject whose body is not decoded keeps
+        /// the mappings. Its body can be decoded later then, but it cannot be encoded before its
+        /// type is known, unless its indexes are those of the context.</param>
+        internal void SetIndexMappings(
+            ushort[]? namespaceMappings,
+            ushort[]? serverMappings,
+            bool keepWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = true;
+            m_keepsMappingsWithBodies = keepWithBodies;
         }
 
         /// <inheritdoc/>
@@ -2054,6 +2064,7 @@ namespace Opc.Ua
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Binary),
                                             bytes);
+                                        KeepMappingsWithBody(ref value);
                                         return true;
                                     }
                                     break;
@@ -2069,6 +2080,7 @@ namespace Opc.Ua
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Xml),
                                             xml);
+                                        KeepMappingsWithBody(ref value);
                                         return true;
                                     }
                                     break;
@@ -2136,6 +2148,7 @@ namespace Opc.Ua
                                         hasTypeId = false;
                                     }
                                     value = new ExtensionObject(typeId, GetRawBody(element, typeId, hasTypeId));
+                                    KeepMappingsWithBody(ref value);
                                     return true;
                                 default:
                                     throw ServiceResultException.Create(
@@ -2156,9 +2169,22 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Gets the text of a JSON body that is not decoded. If the indexes in it are mapped, it
-        /// must not have any. The UaTypeId is not a part of the body and already mapped, so it is
-        /// left out then.
+        /// Keeps the index mappings, and whether unknown URIs are appended, with a body that is
+        /// not decoded, if that is wanted.
+        /// </summary>
+        private void KeepMappingsWithBody(ref ExtensionObject value)
+        {
+            if (m_keepsMappingsWithBodies)
+            {
+                value = value.WithIndexMappings(
+                    Context, m_namespaceMappings, m_serverMappings, m_options.UpdateNamespaceTable);
+            }
+        }
+
+        /// <summary>
+        /// Gets the text of a JSON body that is not decoded. If the indexes in it are mapped, and
+        /// the mappings are not kept with it, it must not have any. The UaTypeId is not a part of
+        /// the body and already mapped, so it is left out then.
         /// </summary>
         /// <param name="element">The body, or the ExtensionObject if the body is inline.</param>
         /// <param name="typeId">The type id of the ExtensionObject.</param>
@@ -2170,6 +2196,7 @@ namespace Opc.Ua
         {
             string json = element.GetRawText();
             if (!m_undefinedIndexesAreUnknown ||
+                m_keepsMappingsWithBodies ||
                 !IndexMapping.ChangesIndexes(Context, m_namespaceMappings, m_serverMappings) ||
                 !IndexMapping.MayHaveIndexes(json))
             {
@@ -2207,15 +2234,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether a binary or XML body has to be decoded, because the indexes in it are mapped.
-        /// Other messages keep it as it was received.
+        /// Whether a binary or XML body has to be decoded, because the indexes in it are mapped
+        /// and the mappings are not kept with it. Other messages keep it as it was received.
         /// </summary>
         /// <exception cref="ServiceResultException"> with
         /// <see cref="StatusCodes.BadDataTypeIdUnknown"/> if the type is not known and an index
         /// changes.</exception>
         private bool MapsEncodedBody(ExpandedNodeId typeId)
         {
-            if (!m_undefinedIndexesAreUnknown)
+            if (!m_undefinedIndexesAreUnknown || m_keepsMappingsWithBodies)
             {
                 return false;
             }
@@ -2243,7 +2270,8 @@ namespace Opc.Ua
                 m_serverMappings,
                 NestingLevel,
                 ShareEncodeableCount(bytes.Length),
-                m_undefinedIndexesAreUnknown);
+                m_undefinedIndexesAreUnknown,
+                m_keepsMappingsWithBodies);
         }
 
         /// <summary>
@@ -3276,7 +3304,8 @@ namespace Opc.Ua
                                             m_serverMappings,
                                             NestingLevel,
                                             ShareEncodeableCount(xml.OuterXml?.Length ?? 0),
-                                            m_undefinedIndexesAreUnknown);
+                                            m_undefinedIndexesAreUnknown,
+                                            m_keepsMappingsWithBodies);
                                         decoder.PushNamespace(xmlElement.NamespaceURI);
                                         value = decoder.ReadEncodeable<T>(xmlElement.LocalName, typeId);
                                         decoder.PopNamespace();
@@ -5154,6 +5183,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_keepsMappingsWithBodies;
 
         // Shared by the decoders of the binary and XML bodies embedded in this message.
         private DecoderRecoveries? m_bodyRecoveries;
@@ -5212,12 +5242,21 @@ namespace Opc.Ua
             }
 
             /// <summary>
-            /// Reads the standalone JSON body supplied to an unbound ExtensionObject.
+            /// Reads the standalone JSON body supplied to an unbound ExtensionObject. A body with
+            /// the indexes of other tables supplies its <paramref name="mapped"/> state.
             /// </summary>
-            internal static IEncodeable? DecodeJson(ExpandedNodeId typeId, string json, IServiceMessageContext context)
+            internal static IEncodeable? DecodeJson(
+                ExpandedNodeId typeId, string json, IServiceMessageContext context,
+                MappedExtensionObjectBody? mapped = null)
             {
                 using var decoder = new JsonDecoder(
-                    "{\"" + JsonProperties.UaBody + "\":" + json + "}", context);
+                    "{\"" + JsonProperties.UaBody + "\":" + json + "}",
+                    context,
+                    new JsonDecoderOptions { UpdateNamespaceTable = mapped?.AppendUris == true });
+                if (mapped != null)
+                {
+                    decoder.SetIndexMappings(mapped.NamespaceMappings, mapped.ServerMappings, keepWithBodies: true);
+                }
                 return decoder.ReadEncodeable<IEncodeable>(JsonProperties.UaBody, typeId);
             }
 

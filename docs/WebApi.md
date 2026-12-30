@@ -430,6 +430,23 @@ answers in the form of the request, also with a ServiceFault:
 - The SessionlessInvoke envelope of OPC 10000-4 §6.3.2 is a message of the second
   form.
 
+The client sends the second form and understands both in responses. Select the
+envelope for a server that accepts only that, or to name the locales of requests
+without a Session:
+
+```csharp
+await using ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
+    .UseWssOpenApiEndpoint("opc.wss://my-server:443/MyServer")
+    .WithWebApiAuthentication(options =>
+    {
+        options.WssMessageFormat = WebApiWssMessageFormat.OpenApiEnvelope;
+        options.WssLocaleIds = ["de-DE", "en-US"];
+    })
+    .ConnectAsync(ct);
+```
+
+`WssLocaleIds` are not sent in the second form, which has no field for them.
+
 ## Authentication
 
 Four auth modes are pluggable via DI:

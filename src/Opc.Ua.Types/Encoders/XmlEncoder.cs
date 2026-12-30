@@ -157,6 +157,9 @@ namespace Opc.Ua
             {
                 m_serverMappings = serverUris.CreateMapping(Context.ServerUris, false);
             }
+            // the message can have more indexes than the mappings
+            m_writtenNamespaceUris = namespaceUris;
+            m_writtenServerUris = serverUris;
         }
 
         /// <summary>
@@ -985,6 +988,13 @@ namespace Opc.Ua
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
             value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            if (value.HasOtherIndexesThan(
+                Context, m_namespaceMappings, m_serverMappings, m_writtenNamespaceUris, m_writtenServerUris))
+            {
+                // the indexes in the encoded body are not those to write.
+                value = value.WithDecodedBody(Context);
+            }
+
             if (BeginField(fieldName, value.IsNull, true, isArrayElement))
             {
                 PushNamespace(Namespaces.OpcUaXsd);
@@ -2221,6 +2231,12 @@ namespace Opc.Ua
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
         {
             extensionObject.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            if (extensionObject.HasOtherIndexesThan(
+                Context, m_namespaceMappings, m_serverMappings, m_writtenNamespaceUris, m_writtenServerUris))
+            {
+                // the indexes in the encoded body are not those to write.
+                extensionObject = extensionObject.WithDecodedBody(Context);
+            }
             WriteExtensionObjectBodyCore(extensionObject);
         }
 
@@ -2234,6 +2250,7 @@ namespace Opc.Ua
             SetMappingTables(namespaceUris, null);
             m_serverMappings = serverUris.CreateMapping(
                 Context.ServerUris, false, preserveLocalServerIndex: true);
+            m_writtenServerUris = serverUris;
         }
 
         private void WriteExtensionObjectBodyCore(ExtensionObject extensionObject)
@@ -2916,6 +2933,8 @@ namespace Opc.Ua
         private XmlQualifiedName? m_root;
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
+        private StringTable? m_writtenNamespaceUris;
+        private StringTable? m_writtenServerUris;
         private uint m_nestingLevel;
         private bool m_disposed;
         private bool m_prefixesInitialized;

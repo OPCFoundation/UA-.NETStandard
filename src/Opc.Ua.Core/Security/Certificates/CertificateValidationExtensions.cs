@@ -101,6 +101,21 @@ namespace Opc.Ua
                 return;
             }
 
+            CheckHostName(serverCertificate, endpoint);
+        }
+
+        /// <summary>
+        /// Checks that the endpoint URL host appears in the server certificate's domain list.
+        /// Needs no validator, so nothing can accept the error.
+        /// </summary>
+        /// <param name="serverCertificate">The server certificate.</param>
+        /// <param name="endpoint">The endpoint used to connect.</param>
+        /// <exception cref="ServiceResultException">
+        /// Thrown with <see cref="StatusCodes.BadCertificateHostNameInvalid"/>
+        /// when the endpoint URL host is not listed in the certificate.
+        /// </exception>
+        internal static void CheckHostName(Certificate serverCertificate, ConfiguredEndpoint? endpoint)
+        {
             Uri? endpointUrl = endpoint?.EndpointUrl;
             if (endpointUrl != null &&
                 !CertificateValidationHelpers.FindDomain(serverCertificate, endpointUrl))

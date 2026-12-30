@@ -103,13 +103,32 @@ namespace Opc.Ua
         /// share these idempotently disposed handles, not the manager's reusable handles, so transports that do
         /// not adopt the settings do not leave additional certificate references behind.
         /// </remarks>
-        public async ValueTask<ITransportChannel> CreateChannelAsync(
+        public ValueTask<ITransportChannel> CreateChannelAsync(
             ConfiguredEndpoint endpoint,
             IServiceMessageContext context,
             Certificate? clientCertificate,
             CertificateCollection? clientCertificateChain = null,
             ITransportWaitingConnection? connection = null,
             CancellationToken ct = default)
+        {
+            return ((IChannelEntryHost)this).OpenChannelAsync(
+                endpoint,
+                context,
+                clientCertificate,
+                clientCertificateChain,
+                certificateValidator: null,
+                connection,
+                ct);
+        }
+
+        async ValueTask<ITransportChannel> IChannelEntryHost.OpenChannelAsync(
+            ConfiguredEndpoint endpoint,
+            IServiceMessageContext context,
+            Certificate? clientCertificate,
+            CertificateCollection? clientCertificateChain,
+            ICertificateValidatorEx? certificateValidator,
+            ITransportWaitingConnection? connection,
+            CancellationToken ct)
         {
             try
             {
@@ -144,6 +163,7 @@ namespace Opc.Ua
                     context,
                     ChannelBindings,
                     SecurityPolicyRegistry,
+                    certificateValidator,
                     ct).ConfigureAwait(false);
             }
             else
@@ -157,6 +177,7 @@ namespace Opc.Ua
                     context,
                     ChannelBindings,
                     SecurityPolicyRegistry,
+                    certificateValidator,
                     ct).ConfigureAwait(false);
             }
             if (channel is ISecureChannel secureChannel)
@@ -194,6 +215,7 @@ namespace Opc.Ua
             IServiceMessageContext messageContext,
             ITransportChannelBindings? transportChannelBindings = null,
             ISecurityPolicyRegistry? securityPolicies = null,
+            ICertificateValidatorEx? certificateValidator = null,
             CancellationToken ct = default)
         {
             // Built before anything that can throw, so every failure below runs
@@ -237,10 +259,7 @@ namespace Opc.Ua
                         messageContext.Telemetry);
                 }
 
-                if (configuration != null)
-                {
-                    settings.CertificateValidator = configuration.CertificateManager;
-                }
+                settings.CertificateValidator = certificateValidator ?? configuration?.CertificateManager;
 
                 settings.NamespaceUris = messageContext.NamespaceUris;
                 settings.ServerUris = messageContext.ServerUris;
@@ -272,6 +291,8 @@ namespace Opc.Ua
         /// <param name="securityPolicies">Optional security policy registry the
         /// channel negotiates against. Defaults to
         /// <see cref="SecurityPolicies.Default"/>.</param>
+        /// <param name="certificateValidator">Validates the certificate of the server. Defaults to
+        /// the CertificateManager of the configuration.</param>
         /// <param name="ct">The cancellation token</param>
         /// <exception cref="ServiceResultException"></exception>
         /// <exception cref="ArgumentException"></exception>
@@ -284,6 +305,7 @@ namespace Opc.Ua
             IServiceMessageContext messageContext,
             ITransportChannelBindings? transportChannelBindings = null,
             ISecurityPolicyRegistry? securityPolicies = null,
+            ICertificateValidatorEx? certificateValidator = null,
             CancellationToken ct = default)
         {
             // Built before anything that can throw, so every failure below runs
@@ -304,17 +326,9 @@ namespace Opc.Ua
             {
                 var endpointUrl = new Uri(description.EndpointUrl
                     ?? throw new ArgumentException("EndpointUrl cannot be null", nameof(description)));
-                string uriScheme = description.TransportProfileUri switch
-                {
-                    Profiles.UaTcpTransport => Utils.UriSchemeOpcTcp,
-                    Profiles.HttpsBinaryTransport => Utils.UriSchemeOpcHttps,
-                    Profiles.HttpsJsonTransport => Utils.UriSchemeOpcHttps,
-                    Profiles.HttpsOpenApiTransport => Utils.UriSchemeOpcHttpsWebApi,
-                    Profiles.UaWssTransport => Utils.UriSchemeOpcWss,
-                    Profiles.UaWssJsonTransport => "opc.wss+json",
-                    Profiles.WssOpenApiTransport => Utils.UriSchemeOpcWssOpenApi,
-                    _ => endpointUrl.Scheme
-                };
+                string uriScheme = TransportProfileIdentity.GetUriScheme(
+                    description.TransportProfileUri,
+                    endpointUrl);
 
                 // initialize the channel which will be created with the server.
                 transportChannelBindings ??= GetDefaultBindingsLazy();
@@ -339,10 +353,7 @@ namespace Opc.Ua
                         messageContext.Telemetry);
                 }
 
-                if (configuration != null)
-                {
-                    settings.CertificateValidator = configuration.CertificateManager;
-                }
+                settings.CertificateValidator = certificateValidator ?? configuration?.CertificateManager;
 
                 settings.NamespaceUris = messageContext.NamespaceUris;
                 settings.ServerUris = messageContext.ServerUris;

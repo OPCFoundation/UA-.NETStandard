@@ -996,6 +996,8 @@ namespace Microsoft.Extensions.DependencyInjection
                     securityPolicies: sp.GetService<ISecurityPolicyRegistry>());
             });
 
+            services.TryAddSingleton<ISessionlessClientFactory, DefaultSessionlessClientFactory>();
+
             services.TryAddSingleton<ISessionFactory>(sp =>
             {
                 ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();

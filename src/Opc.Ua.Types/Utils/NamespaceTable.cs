@@ -125,6 +125,7 @@ namespace Opc.Ua
                 }
                 m_strings.Clear();
                 m_strings.AddRange(updated);
+                m_storage.Indexes = null;
                 Interlocked.Increment(ref m_version);
 
 #if DEBUG
@@ -210,7 +211,7 @@ namespace Opc.Ua
 
             lock (m_syncRoot)
             {
-                int index = m_strings.IndexOf(value);
+                int index = FindIndex(value, 0);
 
                 if (index == -1)
                 {
@@ -379,9 +380,14 @@ namespace Opc.Ua
         /// however many URIs there are.
         /// </summary>
         /// <param name="uris">The URIs of the indexes 1, 2, …; index 0 is not listed.</param>
+        /// <param name="append">Whether the URIs this table does not have are appended to it. Either
+        /// all of them are, or none if they are too many.</param>
         /// <returns>The index in this table for index 0, which stays 0, and for each URI;
         /// <see cref="IndexMapping.Unknown"/> for a URI this table does not have.</returns>
-        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris)
+        /// <exception cref="ServiceResultException"> with
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the table cannot hold the URIs to
+        /// append.</exception>
+        internal ushort[] CreateIndexMapping(ArrayOf<string?> uris, bool append = false)
         {
             ushort[] mapping = new ushort[uris.Count + 1];
             if (uris.Count == 0)
@@ -398,15 +404,22 @@ namespace Opc.Ua
                 }
             }
 
-            string?[] table = ToArray();
-            for (int ii = 0, missing = indexes.Count; ii < table.Length && missing > 0; ii++)
+            lock (m_syncRoot)
             {
-                if (table[ii] is { } uri &&
-                    indexes.TryGetValue(uri, out ushort index) &&
-                    index == IndexMapping.Unknown)
+                int missing = indexes.Count;
+                for (int ii = 0; ii < m_strings.Count && missing > 0; ii++)
                 {
-                    indexes[uri] = (ushort)ii;
-                    missing--;
+                    if (m_strings[ii] is { } uri &&
+                        indexes.TryGetValue(uri, out ushort index) &&
+                        index == IndexMapping.Unknown)
+                    {
+                        indexes[uri] = (ushort)ii;
+                        missing--;
+                    }
+                }
+                if (append && missing > 0)
+                {
+                    AppendMissing(uris, indexes, missing);
                 }
             }
 
@@ -418,14 +431,47 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
+        /// Appends the URIs without an index, in their order. The caller holds the lock.
+        /// </summary>
+        /// <param name="uris">The URIs.</param>
+        /// <param name="indexes">The index of each URI, <see cref="IndexMapping.Unknown"/> for those
+        /// to append.</param>
+        /// <param name="missing">The number of different URIs to append.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        private void AppendMissing(ArrayOf<string?> uris, Dictionary<string, ushort> indexes, int missing)
+        {
+            EnsureMutable();
+            ThrowIfFull(missing);
+            for (int ii = 0; ii < uris.Count; ii++)
+            {
+                if (uris[ii] is { Length: > 0 } uri && indexes[uri] == IndexMapping.Unknown)
+                {
+#if DEBUG
+                    if (m_shared)
+                    {
+                        Debug.WriteLine(
+                            "WARNING: Adding '{0}' to shared StringTable #{1}.",
+                            uri,
+                            InstanceId);
+                    }
+#endif
+                    indexes[uri] = (ushort)m_strings.Count;
+                    m_strings.Add(uri);
+                    Interlocked.Increment(ref m_version);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Throws if more entries would not fit a UInt16 index. The indexes of the table
         /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
         /// so an entry past index 0xFFFE would silently wrap onto an existing index.
         /// </summary>
+        /// <param name="added">The number of entries to add.</param>
         /// <exception cref="ServiceResultException"></exception>
-        private void ThrowIfFull()
+        private void ThrowIfFull(int added = 1)
         {
-            if (m_strings.Count >= ushort.MaxValue)
+            if (m_strings.Count > ushort.MaxValue - added)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadEncodingLimitsExceeded,
@@ -459,9 +505,43 @@ namespace Opc.Ua
                     return -1;
                 }
 
-                return m_strings.IndexOf(value, Math.Min(startIndex, m_strings.Count));
+                return FindIndex(value, startIndex);
             }
         }
+
+        /// <summary>
+        /// Finds the first of equal strings from an index on. The caller holds the lock.
+        /// </summary>
+        /// <remarks>
+        /// A peer decides how many URIs it sends, and each is looked up. So a long table is not
+        /// searched from its start every time. That needs to know all changes, but a derived class
+        /// can change the list itself, also that of the tables that share it.
+        /// </remarks>
+        private int FindIndex(string value, int startIndex)
+        {
+            if (m_strings.Count >= kMinIndexedCount && !IsDerived && !m_storage.IsSharedWithDerived)
+            {
+                if (!m_storage.GetIndexes(m_strings).TryGetValue(value, out int index))
+                {
+                    return -1;
+                }
+                if (index >= startIndex)
+                {
+                    return index;
+                }
+            }
+            return m_strings.IndexOf(value, Math.Min(startIndex, m_strings.Count));
+        }
+
+        /// <summary>
+        /// Whether the table is of a class that can change the list itself.
+        /// </summary>
+        private bool IsDerived => GetType() != typeof(NamespaceTable) && GetType() != typeof(StringTable);
+
+        /// <summary>
+        /// The number of strings from which on it is faster to look one up than to compare all.
+        /// </summary>
+        private const int kMinIndexedCount = 32;
 
         /// <summary>
         /// Access the string table from sub classes
@@ -486,6 +566,13 @@ namespace Opc.Ua
         {
             m_strings = canonical.m_strings;
             m_storage = canonical.m_storage;
+            if (IsDerived || canonical.IsDerived)
+            {
+                lock (m_syncRoot)
+                {
+                    m_storage.IsSharedWithDerived = true;
+                }
+            }
         }
 
         /// <summary>
@@ -602,6 +689,40 @@ namespace Opc.Ua
 
             /// <summary>Reserves the captured namespace prefix during a decision.</summary>
             internal Publication? PublicationPending;
+
+            /// <summary>
+            /// The index of each string, or the first one of equal strings. Created when one is
+            /// looked up in a long table; <c>null</c> after a change that did not only append.
+            /// </summary>
+            internal Dictionary<string, int>? Indexes;
+
+            /// <summary>
+            /// Whether one of several tables with this storage is of a derived class, which can
+            /// change the strings without a change of <see cref="Indexes"/>.
+            /// </summary>
+            internal bool IsSharedWithDerived;
+
+            /// <summary>
+            /// Returns the index of each string, with those appended since the last call.
+            /// </summary>
+            internal Dictionary<string, int> GetIndexes(List<string> strings)
+            {
+                if (Indexes == null)
+                {
+                    Indexes = new Dictionary<string, int>(strings.Count, StringComparer.Ordinal);
+                    m_indexedCount = 0;
+                }
+                for (; m_indexedCount < strings.Count; m_indexedCount++)
+                {
+                    if (strings[m_indexedCount] is { } value && !Indexes.ContainsKey(value))
+                    {
+                        Indexes.Add(value, m_indexedCount);
+                    }
+                }
+                return Indexes;
+            }
+
+            private int m_indexedCount;
         }
 
         /// <summary>

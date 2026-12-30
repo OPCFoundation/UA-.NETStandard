@@ -66,6 +66,52 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
+        public async Task AddClientRegistersTheSessionlessClientFactoryAsync()
+        {
+            ApplicationConfiguration configuration = CreateConfig();
+            var configurationProvider = new Mock<IOpcUaApplicationConfigurationProvider>();
+            configurationProvider.Setup(provider => provider.GetAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(configuration);
+            ConfiguredEndpoint endpoint = CreateEndpoint();
+            endpoint.UpdateBeforeConnect = false;
+            endpoint.Description.SecurityMode = MessageSecurityMode.None;
+            endpoint.Description.SecurityPolicyUri = SecurityPolicies.None;
+            var channel = new Mock<IManagedTransportChannel>();
+            channel.SetupGet(value => value.EndpointDescription).Returns(endpoint.Description);
+            channel.SetupGet(value => value.MessageContext)
+                .Returns(ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
+            var channelManager = new Mock<IClientChannelManager>();
+            channelManager
+                .Setup(manager => manager.GetAsync(
+                    endpoint,
+                    It.IsAny<Func<IManagedTransportChannel, IReconnectParticipant>>(),
+                    null,
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(channel.Object);
+            OpcUaClientOptions? clientOptions = null;
+            var services = new ServiceCollection();
+            services.AddSingleton(configurationProvider.Object);
+            services.AddSingleton(_ =>
+            {
+                // the real manager needs the configuration
+                Assert.That(clientOptions?.Configuration, Is.SameAs(configuration));
+                return channelManager.Object;
+            });
+            services.AddOpcUa().AddClient(_ => { });
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            clientOptions = provider.GetRequiredService<OpcUaClientOptions>();
+            ISessionlessClientFactory factory = provider.GetRequiredService<ISessionlessClientFactory>();
+
+            using (SessionlessClient client = await factory.CreateAsync(endpoint).ConfigureAwait(false))
+            {
+                Assert.That(client.TransportChannel.EndpointDescription, Is.SameAs(endpoint.Description));
+            }
+
+            channel.Verify(value => value.Dispose(), Times.Once);
+            await Assert.ThrowsAsync<ArgumentNullException>(() => factory.CreateAsync(null!)).ConfigureAwait(false);
+        }
+
+        [Test]
         public void AddClientReturnsBuilderWithServices()
         {
             var services = new ServiceCollection();

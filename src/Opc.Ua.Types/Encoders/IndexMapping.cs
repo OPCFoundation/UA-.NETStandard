@@ -49,6 +49,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Creates a mapping that keeps the indexes of a table. Those beyond its end are
+        /// <see cref="Unknown"/>, also if the table grows meanwhile.
+        /// </summary>
+        /// <param name="count">The number of entries in the table.</param>
+        public static ushort[] CreateIdentity(int count)
+        {
+            ushort[] mapping = new ushort[count];
+            for (int ii = 0; ii < mapping.Length; ii++)
+            {
+                mapping[ii] = (ushort)ii;
+            }
+            return mapping;
+        }
+
+        /// <summary>
         /// Refuses the body of an ExtensionObject that stays encoded, if a mapping changes an
         /// index: the indexes in the body would be those of other namespaces and servers.
         /// </summary>
@@ -114,13 +129,40 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether an index in a body means something else in a message, whose indexes can be those
+        /// of other tables than the ones of the context.
+        /// </summary>
+        /// <param name="mapping">The index in the table of the context for each index in the body,
+        /// or <c>null</c> to keep them.</param>
+        /// <param name="written">The index in the message for each index in the table of the
+        /// context, or <c>null</c> to keep them.</param>
+        /// <param name="count">The number of entries in the table of the message.</param>
+        public static bool ChangesIndexes(ushort[]? mapping, ushort[]? written, int count)
+        {
+            if (mapping == null || written == null)
+            {
+                return ChangesIndexes(mapping ?? written, count);
+            }
+            for (int ii = 0; ii < mapping.Length; ii++)
+            {
+                if (Map(written, mapping[ii], undefinedIsUnknown: false) != ii)
+                {
+                    return true;
+                }
+            }
+            return mapping.Length < count;
+        }
+
+        /// <summary>
         /// Whether a JSON text can have namespace or server indexes. That is so for a string that
         /// looks like a NodeId, an ExpandedNodeId or a QualifiedName with an index and not with a
         /// URI (OPC 10000-6 §5.4.2.10, §5.4.2.11, §5.4.2.14), and for an ExtensionObject with a
         /// binary or an XML body (§5.4.2.16).
         /// </summary>
         /// <param name="json">The text. No indexes are found in a text that is not JSON.</param>
-        public static bool MayHaveIndexes(string json)
+        /// <param name="skipTypeId">Whether the text is an ExtensionObject whose own UaTypeId does
+        /// not count.</param>
+        public static bool MayHaveIndexes(string json, bool skipTypeId = false)
         {
             var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json), new JsonReaderOptions
             {
@@ -132,11 +174,31 @@ namespace Opc.Ua
             {
                 while (reader.Read())
                 {
-                    if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!) ||
-                        reader.TokenType == JsonTokenType.PropertyName &&
-                            reader.ValueTextEquals(JsonProperties.UaEncoding))
+                    if (reader.TokenType == JsonTokenType.String && StartsWithIndex(reader.GetString()!))
                     {
                         return true;
+                    }
+                    if (reader.TokenType != JsonTokenType.PropertyName)
+                    {
+                        continue;
+                    }
+                    if (reader.ValueTextEquals(JsonProperties.UaEncoding))
+                    {
+                        // 0 and 3 are a JSON body, whose fields are in the text
+                        if (!reader.Read() ||
+                            reader.TokenType != JsonTokenType.Number ||
+                            !reader.TryGetByte(out byte encoding) ||
+                            encoding is not (0 or 3))
+                        {
+                            return true;
+                        }
+                    }
+                    else if (skipTypeId &&
+                        reader.CurrentDepth == 1 &&
+                        reader.ValueTextEquals(JsonProperties.UaTypeId))
+                    {
+                        // skips the text; the fields of another value are read next
+                        reader.Read();
                     }
                 }
             }

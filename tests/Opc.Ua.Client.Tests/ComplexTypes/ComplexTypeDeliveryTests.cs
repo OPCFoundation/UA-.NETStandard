@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -604,6 +606,95 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadEncodingError));
             Assert.That(request.NodesToWrite[0].Value.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+        }
+
+        /// <summary>
+        /// A request without a Session lists the URIs of its indexes. A retained body is not sent with
+        /// more of them than it was received with: an index in it that had no meaning would get one.
+        /// </summary>
+        [Test]
+        public async Task ASessionlessRequestDoesNotDefineMoreIndexesThanARetainedBodyHasAsync(
+            [Values(null, "namespace", "server")] string? added,
+            [Values] bool useUrisVersion)
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            IServiceMessageContext context = owner.Source;
+            var undefined = new NodeId(42, (ushort)context.NamespaceUris.Count);
+            ExtensionObject raw = Capture(owner, new Argument { DataType = undefined });
+            var requests = new List<SessionlessInvokeRequest>();
+            var channel = new Mock<ITransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(context);
+            channel.SetupGet(c => c.EndpointDescription).Returns(new EndpointDescription
+            {
+                EndpointUrl = "opc.tcp://localhost:4840",
+                SecurityMode = MessageSecurityMode.SignAndEncrypt,
+                SecurityPolicyUri = SecurityPolicies.Basic256Sha256
+            });
+            channel
+                .Setup(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                .Returns((IServiceRequest request, CancellationToken _) =>
+                    new ValueTask<IServiceResponse>(Answer(request)));
+            using var client = new SessionlessClient(
+                channel.Object, context.Telemetry, new SessionlessInvokeOptions { UseUrisVersion = useUrisVersion });
+            if (added == "namespace")
+            {
+                client.NamespaceUris.GetIndexOrAppend("urn:late:namespace");
+            }
+            else if (added == "server")
+            {
+                client.ServerUris.GetIndexOrAppend("urn:late:server");
+            }
+
+            if (added != null)
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(WriteAsync)
+                    .ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+                Assert.That(requests, Is.Empty);
+                raw = await raw.ResolveAsync().ConfigureAwait(false);
+            }
+            await WriteAsync().ConfigureAwait(false);
+
+            Assert.That(requests, Has.Count.EqualTo(1));
+            // the Server can get another namespace while it has the version, but not while it has the list
+            Assert.That(requests[0].UrisVersion, Is.EqualTo(useUrisVersion && added != null ? 1u : 0u));
+
+            Task<WriteResponse> WriteAsync()
+            {
+                return client.WriteAsync(
+                    null,
+                    [new WriteValue { AttributeId = Attributes.Value, Value = new DataValue(raw) }],
+                    CancellationToken.None).AsTask();
+            }
+
+            IServiceResponse Answer(IServiceRequest request)
+            {
+                byte[] message = BinaryEncoder.EncodeMessage(request, context);
+                var received = (SessionlessInvokeRequest)ServiceRequestDecoder.FromBinary(message, context);
+                IServiceResponse response;
+                if (received.Request is ReadRequest)
+                {
+                    response = new ReadResponse
+                    {
+                        Results =
+                        [
+                            new DataValue(new Variant(1u)),
+                            new DataValue(new Variant(context.NamespaceUris.ToArrayOf())),
+                            new DataValue(new Variant(context.ServerUris.ToArrayOf()))
+                        ]
+                    };
+                }
+                else
+                {
+                    requests.Add(received);
+                    response = new WriteResponse { Results = [StatusCodes.Good] };
+                }
+                using var stream = new MemoryStream(BinaryEncoder.EncodeMessage(
+                    new SessionlessInvokeResponse(response, received.UrisVersion != 1), context));
+                return ServiceResponseDecoder.FromBinary(stream, context);
+            }
         }
 
         /// <summary>

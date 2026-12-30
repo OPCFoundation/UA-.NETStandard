@@ -96,6 +96,14 @@ namespace Opc.Ua.Client
             }
         }
 
+        /// <inheritdoc/>
+        public bool HasTableSizes(int namespaceCount, int serverCount)
+        {
+            // index 0 has a meaning also if the table is empty
+            return Math.Max(m_namespaces.Count, 1) == Math.Max(namespaceCount, 1) &&
+                Math.Max(m_servers.Count, 1) == Math.Max(serverCount, 1);
+        }
+
         /// <summary>
         /// Uses a private type registry but keeps URI additions visible to the originating session.
         /// </summary>
@@ -146,7 +154,8 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Verifies that all original indexes still mean the same thing. An append is harmless.
+        /// Verifies that all original indexes still mean the same thing. An append is harmless,
+        /// unless a message has tables of its own: <see cref="HasTableSizes"/> compares them.
         /// </summary>
         internal bool Matches(IServiceMessageContext context)
         {

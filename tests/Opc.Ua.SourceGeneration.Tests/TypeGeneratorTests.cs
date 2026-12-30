@@ -1611,6 +1611,12 @@ namespace TestApp.InitDefaults
             {
                 throw new NotSupportedException();
             }
+
+            /// <inheritdoc/>
+            public bool HasTableSizes(int namespaceCount, int serverCount)
+            {
+                throw new NotSupportedException();
+            }
         }
 
         /// <summary>

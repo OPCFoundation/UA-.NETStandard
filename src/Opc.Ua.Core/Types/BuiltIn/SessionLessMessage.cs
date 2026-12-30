@@ -10,6 +10,8 @@ namespace Opc.Ua
     /// <summary>
     /// Extensions for encoders to encode or decode session-less messages.
     /// </summary>
+    [Obsolete("The JSON of this type is not the SessionlessInvoke envelope of OPC 10000-4 §6.3. " +
+        "Use SessionlessClient to invoke Services without a Session.")]
     public static class SessionLessMessage
     {
         /// <summary>

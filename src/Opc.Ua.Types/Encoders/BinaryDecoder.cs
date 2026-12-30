@@ -260,6 +260,7 @@ namespace Opc.Ua
 
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -273,17 +274,41 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
         /// <param name="serverMappings">The server index for each index in the data.</param>
-        internal void SetIndexMappings(ushort[] namespaceMappings, ushort[] serverMappings)
+        /// <param name="keepWithBodies">Whether an ExtensionObject whose body is not decoded keeps
+        /// the mappings. Its body can be decoded later then, but it cannot be encoded before its
+        /// type is known, unless its indexes are those of the context.</param>
+        internal void SetIndexMappings(
+            ushort[] namespaceMappings,
+            ushort[] serverMappings,
+            bool keepWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = true;
+            m_keepsMappingsWithBodies = keepWithBodies;
         }
 
         /// <summary>
         /// The number of bytes left to decode, or -1 if unknown.
         /// </summary>
         internal long RemainingLength => GetRemainingLength();
+
+        /// <summary>
+        /// Reads the bytes that are left to decode.
+        /// </summary>
+        /// <exception cref="ServiceResultException"> with <see cref="StatusCodes.BadDecodingError"/>
+        /// if their number is unknown.</exception>
+        internal byte[] ReadRemainingBytes()
+        {
+            long remaining = GetRemainingLength();
+            if (remaining is < 0 or > int.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "The end of the message is not known.");
+            }
+            return SafeReadBytes((int)remaining);
+        }
 
         /// <summary>
         /// Decodes the binary body of an ExtensionObject in a message of another encoding.
@@ -298,6 +323,8 @@ namespace Opc.Ua
         /// <param name="recoveries">What the bodies of the message share, if anything.</param>
         /// <param name="undefinedIndexesAreUnknown">Whether the indexes beyond the mappings
         /// become <see cref="IndexMapping.Unknown"/>.</param>
+        /// <param name="keepsMappingsWithBodies">Whether an ExtensionObject in the body whose own
+        /// body is not decoded keeps the mappings.</param>
         /// <exception cref="ServiceResultException"></exception>
         internal static T DecodeBody<T>(
             ByteString bytes,
@@ -307,7 +334,8 @@ namespace Opc.Ua
             ushort[]? serverMappings,
             uint nestingLevel,
             DecoderRecoveries? recoveries,
-            bool undefinedIndexesAreUnknown)
+            bool undefinedIndexesAreUnknown,
+            bool keepsMappingsWithBodies)
             where T : IEncodeable
         {
             byte[] body = bytes.ToArray();
@@ -318,7 +346,8 @@ namespace Opc.Ua
                 nestingLevel,
                 body.Length,
                 recoveries,
-                undefinedIndexesAreUnknown);
+                undefinedIndexesAreUnknown,
+                keepsMappingsWithBodies);
             T value = decoder.ReadEncodeable<T>(null, typeId);
             if (decoder.Position != body.Length)
             {
@@ -347,17 +376,21 @@ namespace Opc.Ua
         /// <param name="recoveries">The recoveries of the response, if shared.</param>
         /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
         /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
+        /// <param name="keepsMappingsWithBodies">Whether an ExtensionObject whose body is not
+        /// decoded keeps the mappings.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
             int bodyEnd = -1,
             DecoderRecoveries? recoveries = null,
-            bool undefinedIndexesAreUnknown = false)
+            bool undefinedIndexesAreUnknown = false,
+            bool keepsMappingsWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
+            m_keepsMappingsWithBodies = keepsMappingsWithBodies;
             m_nestingLevel = nestingLevel;
             m_bodyEnd = bodyEnd;
             m_recoveries = recoveries;
@@ -863,6 +896,7 @@ namespace Opc.Ua
             m_namespaceMappings = null;
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
             m_bufferPosition = 0;
             m_synchronizedStreamPosition = 0;
             m_nestingLevel = 0;
@@ -1846,16 +1880,19 @@ namespace Opc.Ua
                         length);
                 }
 
-                if (m_undefinedIndexesAreUnknown && length > 0)
+                if (m_undefinedIndexesAreUnknown && !m_keepsMappingsWithBodies && length > 0)
                 {
                     IndexMapping.CheckEncodedBody(
                         extension.TypeId, Context, m_namespaceMappings, m_serverMappings);
                 }
 
                 // read the bytes of the body.
-                return new ExtensionObject(
+                extension = new ExtensionObject(
                     extension.TypeId,
                     ReadByteStringBytes(length));
+                return m_keepsMappingsWithBodies
+                    ? extension.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings)
+                    : extension;
             }
 
             // any unread data indicates a decoding error.
@@ -2043,7 +2080,8 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true)
+                .GetTypedBody<T>(Context, m_keepsMappingsWithBodies);
         }
 
         /// <inheritdoc/>
@@ -4300,7 +4338,8 @@ namespace Opc.Ua
                         m_serverMappings,
                         m_nestingLevel,
                         ShareEncodeableCount(),
-                        m_undefinedIndexesAreUnknown);
+                        m_undefinedIndexesAreUnknown,
+                        m_keepsMappingsWithBodies);
                     try
                     {
                         // A body that does not parse as an element is malformed input.
@@ -4352,6 +4391,10 @@ namespace Opc.Ua
                     }
                 }
 
+                if (m_keepsMappingsWithBodies)
+                {
+                    return extension.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings);
+                }
                 if (m_undefinedIndexesAreUnknown && extension.Encoding == ExtensionObjectEncoding.Xml)
                 {
                     IndexMapping.CheckEncodedBody(
@@ -4413,7 +4456,8 @@ namespace Opc.Ua
                     m_nestingLevel,
                     body.Length,
                     ShareEncodeableCount(),
-                    m_undefinedIndexesAreUnknown);
+                    m_undefinedIndexesAreUnknown,
+                    m_keepsMappingsWithBodies);
                 return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
             }
 
@@ -4532,6 +4576,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_keepsMappingsWithBodies;
         // The buffer being read, one of m_segments when the input is a sequence
         // of buffers, and the position in it. m_segmentStart is the position of
         // the buffer in the input.
@@ -4627,11 +4672,12 @@ namespace Opc.Ua
 
             /// <summary>
             /// Reads one complete binary body. Legacy probes use their supplied activator
-            /// without inheriting a message budget.
+            /// without inheriting a message budget. A body with the indexes of other tables
+            /// supplies its <paramref name="mapped"/> state instead of a capture.
             /// </summary>
             internal static IEncodeable? DecodeBinary(
                 ByteString binary, IServiceMessageContext context, IEncodeableType activator,
-                ExtensionObjectCapture? capture = null)
+                ExtensionObjectCapture? capture = null, MappedExtensionObjectBody? mapped = null)
             {
                 ReadOnlyMemory<byte> memory = binary;
                 if (!MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment))
@@ -4641,6 +4687,14 @@ namespace Opc.Ua
                 if (capture == null)
                 {
                     using var probe = new BinaryDecoder(segment, context);
+                    // The end of the body is passed on, because a Decimal has no length of its own.
+                    probe.InheritDecodingState(
+                        mapped?.NamespaceMappings,
+                        mapped?.ServerMappings,
+                        nestingLevel: 0,
+                        bodyEnd: binary.Length,
+                        undefinedIndexesAreUnknown: mapped != null,
+                        keepsMappingsWithBodies: mapped != null);
                     IEncodeable probed = activator.CreateInstance();
                     probed.Decode(probe);
                     return probe.Position == binary.Length ? probed : null;

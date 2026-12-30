@@ -119,13 +119,15 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(openApi.SecurityPolicyUri, Is.EqualTo(SecurityPolicies.None));
         }
 
-        [Test]
-        public async Task ManagedSessionOverWssOpenApiOpensActivatesAndReadsAsync()
+        [TestCase(WebApiWssMessageFormat.JsonMessage)]
+        [TestCase(WebApiWssMessageFormat.OpenApiEnvelope)]
+        public async Task ManagedSessionOverWssOpenApiOpensActivatesAndReadsAsync(WebApiWssMessageFormat format)
         {
             ApplicationConfiguration appConfig = m_clientFixture.Config;
 
             await using ManagedSession session = await new ManagedSessionBuilder(appConfig, m_telemetry)
                 .UseWssOpenApiEndpoint(m_baseAddress.ToString())
+                .WithWebApiAuthentication(options => options.WssMessageFormat = format)
                 .WithUserIdentity(new UserIdentity("user1", "password"u8))
                 .WithSessionName("ManagedSessionWssOpenApi-Lifecycle")
                 .WithCheckDomain(false)

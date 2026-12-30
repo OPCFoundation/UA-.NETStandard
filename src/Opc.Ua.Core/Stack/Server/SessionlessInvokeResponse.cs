@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Text.Json;
 
 namespace Opc.Ua
 {
@@ -9,6 +10,12 @@ namespace Opc.Ua
     /// The SessionlessInvoke response: an envelope around the response of the Service that was
     /// invoked without a Session (OPC 10000-4 §6.3.2). A ServiceFault is sent without it.
     /// </summary>
+    /// <remarks>
+    /// The indexes in the body are those of the URIs in the envelope, or of the version of the
+    /// Server's tables the request had. The channel that receives the envelope knows neither
+    /// the version nor the tables of the caller, so it leaves the body encoded for
+    /// <see cref="DecodeBody"/>.
+    /// </remarks>
     internal sealed class SessionlessInvokeResponse : IServiceResponse, IPooledEncodeable
     {
         /// <summary>
@@ -26,7 +33,7 @@ namespace Opc.Ua
         /// which is required unless the request had the current urisVersion.</param>
         public SessionlessInvokeResponse(IServiceResponse response, bool includeUris)
         {
-            Response = response;
+            m_response = response;
             m_includeUris = includeUris;
         }
 
@@ -41,9 +48,26 @@ namespace Opc.Ua
         public ArrayOf<string?> ServerUris { get; private set; }
 
         /// <summary>
-        /// The response of the Service.
+        /// The numeric identifier of the DataType of the response in the body of a decoded
+        /// envelope.
         /// </summary>
-        public IServiceResponse Response { get; private set; } = null!;
+        public uint ServiceId { get; private set; }
+
+        /// <summary>
+        /// The response of the Service. That of a decoded envelope has the indexes of the
+        /// message, see <see cref="DecodeBody"/>.
+        /// </summary>
+        public IServiceResponse Response
+        {
+            get
+            {
+                if (m_response == null && m_context != null)
+                {
+                    m_response = DecodeBody(m_context);
+                }
+                return m_response!;
+            }
+        }
 
         /// <inheritdoc/>
         public ResponseHeader ResponseHeader => Response.ResponseHeader;
@@ -109,8 +133,84 @@ namespace Opc.Ua
         {
             NamespaceUris = decoder.ReadStringArray("NamespaceUris");
             ServerUris = decoder.ReadStringArray("ServerUris");
-            uint serviceId = decoder.ReadUInt32("ServiceId");
-            Response = decoder.ReadEncodeable<IServiceResponse>("Body", new ExpandedNodeId(serviceId));
+            ServiceId = decoder.ReadUInt32("ServiceId");
+            m_response = null;
+            m_context = decoder.Context;
+            switch (decoder)
+            {
+                case BinaryDecoder binary:
+                    m_binaryBody = binary.ReadRemainingBytes();
+                    break;
+                case JsonDecoder json:
+                    JsonElement body = json.GetPropertyElement("Body");
+                    if (body.ValueKind != JsonValueKind.Object)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadDecodingError,
+                            "The SessionlessInvoke response {0} has no body.",
+                            ServiceId);
+                    }
+                    m_jsonBody = "{\"Body\":" + body.GetRawText() + "}";
+                    break;
+                default:
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError,
+                        "A SessionlessInvoke response cannot be decoded from {0}.",
+                        decoder.EncodingType);
+            }
+        }
+
+        /// <summary>
+        /// Decodes the response of the Service in the body of a decoded envelope.
+        /// </summary>
+        /// <param name="context">The context to decode the body with.</param>
+        /// <param name="namespaceMappings">The index in the tables of <paramref name="context"/>
+        /// for each namespace index in the body; <c>null</c> to keep the indexes.</param>
+        /// <param name="serverMappings">The index in the tables of <paramref name="context"/>
+        /// for each server index in the body; <c>null</c> to keep the indexes.</param>
+        /// <param name="appendUris">Whether a URI in a JSON body that <paramref name="context"/>
+        /// does not know is appended to its tables.</param>
+        /// <exception cref="ServiceResultException">The body is not a response.</exception>
+        public IServiceResponse DecodeBody(
+            IServiceMessageContext context,
+            ushort[]? namespaceMappings = null,
+            ushort[]? serverMappings = null,
+            bool appendUris = false)
+        {
+            var typeId = new ExpandedNodeId(ServiceId);
+            if (m_binaryBody != null)
+            {
+                using var binary = new BinaryDecoder(m_binaryBody, context);
+                if (namespaceMappings != null && serverMappings != null)
+                {
+                    binary.SetIndexMappings(namespaceMappings, serverMappings, keepWithBodies: true);
+                }
+                IServiceResponse response = binary.ReadEncodeable<IServiceResponse>("Body", typeId);
+                if (binary.RemainingLength > 0)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError,
+                        "The body of the SessionlessInvoke response is longer than the response {0}.",
+                        ServiceId);
+                }
+                return response;
+            }
+
+            if (m_jsonBody == null)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "The SessionlessInvoke response has no encoded body.");
+            }
+            using var json = new JsonDecoder(
+                m_jsonBody,
+                context,
+                new JsonDecoderOptions { UpdateNamespaceTable = appendUris });
+            if (namespaceMappings != null && serverMappings != null)
+            {
+                json.SetIndexMappings(namespaceMappings, serverMappings, keepWithBodies: true);
+            }
+            return json.ReadEncodeable<IServiceResponse>("Body", typeId);
         }
 
         /// <inheritdoc/>
@@ -128,14 +228,14 @@ namespace Opc.Ua
         public object Clone()
         {
             var clone = (SessionlessInvokeResponse)MemberwiseClone();
-            clone.Response = CoreUtils.Clone(Response)!;
+            clone.m_response = CoreUtils.Clone(m_response);
             return clone;
         }
 
         /// <inheritdoc/>
         public void Reuse()
         {
-            (Response as IPooledEncodeable)?.Reuse();
+            (m_response as IPooledEncodeable)?.Reuse();
         }
 
         private static ArrayOf<string> WithoutIndexZero(StringTable table)
@@ -145,5 +245,9 @@ namespace Opc.Ua
         }
 
         private readonly bool m_includeUris;
+        private IServiceResponse? m_response;
+        private IServiceMessageContext? m_context;
+        private byte[]? m_binaryBody;
+        private string? m_jsonBody;
     }
 }

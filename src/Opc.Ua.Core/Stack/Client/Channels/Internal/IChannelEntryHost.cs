@@ -4,7 +4,9 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Security.Certificates;
 
 namespace Opc.Ua
 {
@@ -47,6 +49,28 @@ namespace Opc.Ua
         /// Gets the client application configuration used to open transports.
         /// </summary>
         ApplicationConfiguration Configuration { get; }
+
+        /// <summary>
+        /// Opens a transport like <see cref="IClientChannelManager"/> does, with a validator the
+        /// entry knows. The transport keeps it, whatever the configuration has later.
+        /// </summary>
+        /// <param name="endpoint">The configured endpoint.</param>
+        /// <param name="context">The service message context.</param>
+        /// <param name="clientCertificate">The client certificate handle whose ownership is transferred.</param>
+        /// <param name="clientCertificateChain">The certificate chain whose ownership is transferred.</param>
+        /// <param name="certificateValidator">Validates the certificate of the server. Defaults to
+        /// the CertificateManager of the configuration.</param>
+        /// <param name="connection">An optional reverse-connect waiting connection.</param>
+        /// <param name="ct">The cancellation token supplied by the caller.</param>
+        /// <returns>The opened transport channel.</returns>
+        ValueTask<ITransportChannel> OpenChannelAsync(
+            ConfiguredEndpoint endpoint,
+            IServiceMessageContext context,
+            Certificate? clientCertificate,
+            CertificateCollection? clientCertificateChain,
+            ICertificateValidatorEx? certificateValidator,
+            ITransportWaitingConnection? connection,
+            CancellationToken ct);
 
         /// <summary>
         /// Reports an entry state transition to manager diagnostics.

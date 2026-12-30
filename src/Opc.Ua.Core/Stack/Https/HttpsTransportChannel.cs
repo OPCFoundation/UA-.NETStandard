@@ -87,7 +87,11 @@ namespace Opc.Ua.Bindings
     /// Wraps the HttpsTransportChannel and provides an ITransportChannel implementation.
     /// </summary>
     public class HttpsTransportChannel :
-        ITransportChannel, ISecureChannel, IHttpsServerCertificateValidation, IResponsePolicyChannel
+        ITransportChannel,
+        ISecureChannel,
+        IHttpsServerCertificateValidation,
+        IResponsePolicyChannel,
+        IServerAuthentication
     {
         /// <summary>
         /// limit the number of concurrent service requests on the server
@@ -191,6 +195,9 @@ namespace Opc.Ua.Bindings
 
         /// <inheritdoc/>
         public int OperationTimeout { get; set; }
+
+        /// <inheritdoc/>
+        bool IServerAuthentication.AuthenticatesServer => !m_isCertificateCheckUnsupported;
 
         /// <inheritdoc/>
         public ValueTask OpenAsync(
@@ -708,6 +715,7 @@ namespace Opc.Ua.Bindings
                     }
                     // client may throw if not supported (e.g. UWP)
                     serverCertificateCustomValidationCallback = null;
+                    m_isCertificateCheckUnsupported = true;
                 }
 
                 // CA5400: revocation (CRL) is enforced by the UA CertificateValidator
@@ -761,6 +769,11 @@ namespace Opc.Ua.Bindings
         private ByteString m_httpsServerCertificate;
 
         /// <summary>
+        /// Whether the platform has no callback for the TLS certificate, so that it decides alone.
+        /// </summary>
+        private bool m_isCertificateCheckUnsupported;
+
+        /// <summary>
         /// Media type written to the HTTP <c>Content-Type</c> header on
         /// outbound requests. Defaults to <c>application/octet-stream</c>
         /// for the binary profile (Part 6 §7.4.4); switches to
@@ -805,9 +818,9 @@ namespace Opc.Ua.Bindings
             {
                 using var memory = new MemoryStream();
                 stream.CopyTo(memory);
-                return JsonDecoder.DecodeMessage<IServiceResponse>(memory.ToArray(), context);
+                return ServiceResponseDecoder.FromJson(memory.ToArray(), context);
             }
-            return BinaryDecoder.DecodeMessage<IServiceResponse>(stream, context);
+            return ServiceResponseDecoder.FromBinary(stream, context);
         }
 
         /// <summary>

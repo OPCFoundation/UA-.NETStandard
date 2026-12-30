@@ -24,14 +24,15 @@ namespace Opc.Ua.Bindings
     /// channel always operates with <see cref="MessageSecurityMode.None"/>
     /// and relies on TLS at the WebSocket layer for transport security.
     /// </remarks>
-    public sealed class WssJsonTransportChannel : ITransportChannel, ISecureChannel, IResponsePolicyChannel
+    public sealed class WssJsonTransportChannel :
+        ITransportChannel, ISecureChannel, IResponsePolicyChannel, IServerAuthentication
     {
         /// <summary>
         /// Pseudo-scheme used internally by <see cref="ClientChannelManager"/>
         /// to route the <c>UaWssJsonTransport</c> profile to this channel.
         /// Never appears in user-facing URLs.
         /// </summary>
-        internal const string PseudoScheme = "opc.wss+json";
+        internal const string PseudoScheme = TransportProfileIdentity.UriSchemeOpcWssJson;
 
         /// <summary>
         /// Create a new WSS JSON transport channel.
@@ -98,6 +99,13 @@ namespace Opc.Ua.Bindings
 
         /// <inheritdoc/>
         public ChannelToken CurrentToken => new();
+
+        /// <inheritdoc/>
+#if NET5_0_OR_GREATER
+        bool IServerAuthentication.AuthenticatesServer => true;
+#else
+        bool IServerAuthentication.AuthenticatesServer => false; // see ConfigureClientTls
+#endif
 
         /// <inheritdoc/>
         public byte[] ChannelThumbprint => [];
@@ -357,6 +365,16 @@ namespace Opc.Ua.Bindings
                 entered = true;
                 responseContextFactory?.ValidateDispatch();
 
+                lock (m_socketLock)
+                {
+                    // A request that is not encoded is known not to be sent, so that a
+                    // channel manager can send it over a new connection.
+                    if (m_url == null)
+                    {
+                        throw BadNotConnected();
+                    }
+                }
+
                 byte[] payload;
                 using (var memory = new MemoryStream())
                 {
@@ -440,7 +458,7 @@ namespace Opc.Ua.Bindings
                     messageContext.MaxMessageSize,
                     cts.Token).ConfigureAwait(false);
 
-                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(
+                IServiceResponse response = ServiceResponseDecoder.FromJson(
                     responseBytes,
                     responseContextFactory?.Create(messageContext) ?? messageContext);
                 completed = true;

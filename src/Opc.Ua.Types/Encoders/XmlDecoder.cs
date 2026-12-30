@@ -344,6 +344,7 @@ namespace Opc.Ua
 
             m_serverMappings = null;
             m_undefinedIndexesAreUnknown = false;
+            m_keepsMappingsWithBodies = false;
 
             if (serverUris != null && Context.ServerUris != null)
             {
@@ -364,16 +365,20 @@ namespace Opc.Ua
         /// this one count their encodeables there.</param>
         /// <param name="undefinedIndexesAreUnknown">Whether the outer decoder maps the indexes
         /// beyond its mappings to <see cref="IndexMapping.Unknown"/>.</param>
+        /// <param name="keepsMappingsWithBodies">Whether an ExtensionObject whose body is not
+        /// decoded keeps the mappings.</param>
         internal void InheritDecodingState(
             ushort[]? namespaceMappings,
             ushort[]? serverMappings,
             uint nestingLevel,
             DecoderRecoveries? recoveries,
-            bool undefinedIndexesAreUnknown = false)
+            bool undefinedIndexesAreUnknown = false,
+            bool keepsMappingsWithBodies = false)
         {
             m_namespaceMappings = namespaceMappings;
             m_serverMappings = serverMappings;
             m_undefinedIndexesAreUnknown = undefinedIndexesAreUnknown;
+            m_keepsMappingsWithBodies = keepsMappingsWithBodies;
             m_nestingLevel = nestingLevel;
             m_recoveries = recoveries;
         }
@@ -1218,7 +1223,8 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true)
+                .GetTypedBody<T>(Context, m_keepsMappingsWithBodies);
         }
 
         /// <inheritdoc/>
@@ -1884,7 +1890,7 @@ namespace Opc.Ua
                 {
                     CheckArrayLength(values.Count);
                     values.Add(ReadExtensionObject("ExtensionObject", false, fieldName, typed: true)
-                        .GetTypedBody<T>(Context));
+                        .GetTypedBody<T>(Context, m_keepsMappingsWithBodies));
                 }
 
                 PopNamespace();
@@ -3439,7 +3445,8 @@ namespace Opc.Ua
             if (binary)
             {
                 ByteString bytes = ReadBinaryBody();
-                if (m_undefinedIndexesAreUnknown && !bytes.IsEmpty)
+                // the field of a typed value cannot keep a body
+                if (m_undefinedIndexesAreUnknown && (typed || !m_keepsMappingsWithBodies) && !bytes.IsEmpty)
                 {
                     if (Context.Factory.TryGetEncodeableType(typeId, out _))
                     {
@@ -3453,11 +3460,15 @@ namespace Opc.Ua
                                 m_serverMappings,
                                 m_nestingLevel,
                                 m_recoveries,
-                                m_undefinedIndexesAreUnknown));
+                                m_undefinedIndexesAreUnknown,
+                                m_keepsMappingsWithBodies));
                     }
-                    IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                    if (!m_keepsMappingsWithBodies)
+                    {
+                        IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
+                    }
                 }
-                return new ExtensionObject(typeId, bytes);
+                return KeepMappingsWithBody(new ExtensionObject(typeId, bytes));
             }
 
             // lookup type.
@@ -3497,11 +3508,11 @@ namespace Opc.Ua
             }
 
             XmlElement xml = ReadXmlBody();
-            if (m_undefinedIndexesAreUnknown)
+            if (m_undefinedIndexesAreUnknown && !m_keepsMappingsWithBodies)
             {
                 IndexMapping.CheckEncodedBody(typeId, Context, m_namespaceMappings, m_serverMappings);
             }
-            return new ExtensionObject(typeId, xml);
+            return KeepMappingsWithBody(new ExtensionObject(typeId, xml));
 
             ByteString ReadBinaryBody()
             {
@@ -3534,6 +3545,16 @@ namespace Opc.Ua
                 }
                 return xmlElement;
             }
+        }
+
+        /// <summary>
+        /// Keeps the index mappings with a body that is not decoded, if that is wanted.
+        /// </summary>
+        private ExtensionObject KeepMappingsWithBody(ExtensionObject value)
+        {
+            return m_keepsMappingsWithBodies
+                ? value.WithIndexMappings(Context, m_namespaceMappings, m_serverMappings)
+                : value;
         }
 
         /// <summary>
@@ -3693,6 +3714,7 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private bool m_undefinedIndexesAreUnknown;
+        private bool m_keepsMappingsWithBodies;
         private uint m_nestingLevel;
 
         // What the bodies of the message share, if this decoder reads one of them.
@@ -3736,11 +3758,13 @@ namespace Opc.Ua
             }
 
             /// <summary>
-            /// Resumes at the XML body's root with the original mappings and enclosing depth.
+            /// Resumes at the XML body's root with the original mappings and enclosing depth. A body
+            /// with the indexes of other tables supplies its <paramref name="mapped"/> state instead
+            /// of a capture.
             /// </summary>
             internal static IEncodeable? DecodeXml(
                 ExpandedNodeId typeId, XmlElement xml, IServiceMessageContext context,
-                ExtensionObjectCapture? capture = null)
+                ExtensionObjectCapture? capture = null, MappedExtensionObjectBody? mapped = null)
             {
                 System.Xml.XmlElement? element = xml.AsXmlElement();
                 if (element == null)
@@ -3755,6 +3779,17 @@ namespace Opc.Ua
                     decoder.InheritDecodingState(
                         capture.NamespaceMappings, capture.ServerMappings, capture.NestingLevel,
                         capture.m_recoveries?.ForDecode(capture.IsReplay));
+                }
+                else if (mapped != null)
+                {
+                    // the binary bodies of all typed fields count together, the others stay encoded
+                    decoder.InheritDecodingState(
+                        mapped.NamespaceMappings,
+                        mapped.ServerMappings,
+                        nestingLevel: 0,
+                        recoveries: new DecoderRecoveries(),
+                        undefinedIndexesAreUnknown: true,
+                        keepsMappingsWithBodies: true);
                 }
                 decoder.PushNamespace(element.NamespaceURI);
                 try

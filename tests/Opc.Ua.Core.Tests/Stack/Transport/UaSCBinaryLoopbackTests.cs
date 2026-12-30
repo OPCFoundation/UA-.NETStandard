@@ -462,6 +462,78 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "A failed reconnect must release every AddRef handle on the server certificate.");
         }
 
+        /// <summary>
+        /// The channel holds its lock while it connects again, and its Dispose waits for the lock.
+        /// The client that owns the channel ends the connect instead.
+        /// </summary>
+        [Test]
+        [CancelAfter(30000)]
+        public async Task DisposeOfASessionlessClientEndsAReconnectAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            Uri endpointUrl = new($"opc.tcp://127.0.0.1:{GetFreeTcpPort()}");
+            EndpointDescription endpoint = CreateEndpoint(endpointUrl);
+            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var certificateRegistry = new Mock<ICertificateRegistry>();
+            await using var listener = new TcpTransportListener(telemetry);
+            await listener.OpenAsync(
+                endpointUrl,
+                new TransportListenerSettings
+                {
+                    Descriptions = new List<EndpointDescription> { endpoint },
+                    Configuration = configuration,
+                    ServerCertificates = certificateRegistry.Object,
+                    NamespaceUris = new NamespaceTable(),
+                    Factory = EncodeableFactory.Create(),
+                    MaxChannelCount = 10
+                },
+                new EchoCallback(),
+                CancellationToken.None).ConfigureAwait(false);
+
+            var connectStarted = new TaskCompletionSource<bool>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var stalled = new Mock<IUaSCByteTransport>();
+            stalled.SetupGet(transport => transport.Implementation).Returns("Test");
+            stalled
+                .Setup(transport => transport.ConnectAsync(It.IsAny<Uri>(), It.IsAny<CancellationToken>()))
+                .Returns((Uri _, CancellationToken ct) => new ValueTask(
+                    WaitForCancellationAsync(connectStarted, ct)));
+            var tcp = new TcpByteTransportFactory(telemetry);
+            int created = 0;
+            var factory = new Mock<IUaSCByteTransportFactory>();
+            factory.SetupGet(value => value.Implementation).Returns("Test");
+            factory
+                .Setup(value => value.Create(
+                    It.IsAny<BufferManager>(),
+                    It.IsAny<int>(),
+                    It.IsAny<ITelemetryContext>()))
+                .Returns((BufferManager buffers, int size, ITelemetryContext context) =>
+                    Interlocked.Increment(ref created) == 1 ? tcp.Create(buffers, size, context) : stalled.Object);
+            using var channel = new UaSCUaBinaryTransportChannel(factory.Object, telemetry)
+            {
+                OperationTimeout = 20000
+            };
+            await channel.OpenAsync(
+                endpointUrl,
+                CreateChannelSettings(endpoint, configuration),
+                CancellationToken.None).ConfigureAwait(false);
+            using var client = new SessionlessClient(channel, telemetry);
+            Task reconnect = client.TransportChannel.ReconnectAsync().AsTask();
+            await connectStarted.Task.ConfigureAwait(false);
+
+            Task dispose = Task.Run(client.Dispose);
+            Task first = await Task.WhenAny(dispose, Task.Delay(TimeSpan.FromSeconds(5))).ConfigureAwait(false);
+            Exception failure = await CaptureExceptionAsync(() => reconnect).ConfigureAwait(false);
+
+            Assert.That(first, Is.SameAs(dispose), "Dispose waits for the connection");
+            Assert.That(failure, Is.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode))
+                .EqualTo((uint)StatusCodes.BadSecureChannelClosed));
+            Exception disposed = await CaptureExceptionAsync(
+                () => channel.ReconnectAsync(null, CancellationToken.None).AsTask()).ConfigureAwait(false);
+            Assert.That(disposed, Is.InstanceOf<ObjectDisposedException>());
+        }
+
         [Test]
         [CancelAfter(15000)]
         public async Task CancelledInitialOpenCanRetryWithFreshTransportAsync()

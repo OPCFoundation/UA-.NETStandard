@@ -127,6 +127,64 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Returns a check whether the lease still has the connection it has now. A handler of
+        /// <see cref="StateChanged"/> can miss a reconnect, because the event is best-effort.
+        /// </summary>
+        internal Func<bool> TrackConnection()
+        {
+            ChannelEntry entry = Entry;
+            long generation = entry.ReconnectGeneration;
+            // While the entry connects again, a request can still be sent over the old connection,
+            // although the generation is already that of the new one.
+            bool isReady = entry.State == ChannelState.Ready;
+            return () => isReady &&
+                ReferenceEquals(Entry, entry) &&
+                entry.ReconnectGeneration == generation;
+        }
+
+        /// <summary>
+        /// Refuses every request of this lease from now on if the transport it would be sent over
+        /// cannot tell whether the certificate of the Server is trusted. The transport can have been
+        /// opened before the configuration got a CertificateManager, or a new one after it lost it.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The current transport was opened without a
+        /// CertificateManager, or cannot use it.</exception>
+        internal void RequireCertificateValidator()
+        {
+            Volatile.Write(ref m_requiresCertificateValidator, true);
+            GetTransport(Entry);
+        }
+
+        /// <summary>
+        /// Returns the transport of the entry if this lease can use it.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The lease requires a CertificateManager, and the
+        /// transport was opened without one or cannot use it.</exception>
+        private ITransportChannel? GetTransport(ChannelEntry entry)
+        {
+            ITransportChannel? transport = entry.GetUnderlying(out bool hasCertificateValidator);
+            if (transport == null || !Volatile.Read(ref m_requiresCertificateValidator))
+            {
+                return transport;
+            }
+            if (!hasCertificateValidator)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The channel to {0} was opened without a CertificateManager to authenticate the Server.",
+                    entry.EndpointUrl);
+            }
+            if (transport is IServerAuthentication { AuthenticatesServer: false })
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotSupported,
+                    "The transport to {0} cannot ask the CertificateManager about the Server on this platform.",
+                    entry.EndpointUrl);
+            }
+            return transport;
+        }
+
         internal void MarkReleased()
         {
             Interlocked.Exchange(ref m_active, 0);
@@ -148,7 +206,7 @@ namespace Opc.Ua
             {
                 throw TransportChannelBinding.InvalidBinding();
             }
-            ITransportChannel underlying = entry.Underlying ??
+            ITransportChannel underlying = GetTransport(entry) ??
                 throw TransportChannelBinding.InvalidBinding();
             if (underlying is not ITransportChannelBindingProvider provider)
             {
@@ -249,7 +307,7 @@ namespace Opc.Ua
 
                 ChannelEntry entry = Entry;
                 long generation = entry.ReconnectGeneration;
-                ITransportChannel? underlying = entry.Underlying
+                ITransportChannel? underlying = GetTransport(entry)
                     ?? throw ServiceResultException.Create(
                         StatusCodes.BadSecureChannelClosed,
                         "Channel has no underlying transport.");
@@ -262,7 +320,7 @@ namespace Opc.Ua
                     IsActive &&
                     attempt < kMaxTransientSendRetries &&
                     !ct.IsCancellationRequested &&
-                    IsIdempotentRequest(request) &&
+                    (IsIdempotentRequest(request) || IsUnsentRequest(request)) &&
                     IsTransientChannelError(sre.StatusCode))
                 {
                     // The shared channel broke while the request was in
@@ -396,7 +454,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether a request is safe to repeat if its transport failed without a response.
+        /// Whether a request is safe to repeat if its transport failed without a response,
+        /// although the server may have processed it.
         /// </summary>
         internal static bool IsIdempotentRequest(IServiceRequest request)
         {
@@ -409,8 +468,11 @@ namespace Opc.Ua
             // or corrupt continuation state. Non-idempotent requests surface
             // the transport error instead, letting the caller or a
             // higher-level recovery loop (for example the subscription
-            // engine's own re-create) decide how to retry.
-            return request is ReadRequest
+            // engine's own re-create) decide how to retry. A request in a
+            // SessionlessInvoke envelope is judged by the request it carries.
+            // One with a urisVersion is not re-sent over another connection:
+            // it refuses to be encoded, and its channel builds a new one.
+            return SessionlessInvokeBody.Unwrap(request) is ReadRequest
                 or BrowseRequest
                 or TranslateBrowsePathsToNodeIdsRequest
                 or GetEndpointsRequest
@@ -435,6 +497,17 @@ namespace Opc.Ua
                 code == StatusCodes.BadCommunicationError ||
                 code == StatusCodes.BadTcpInternalError ||
                 code == StatusCodes.BadRequestInterrupted;
+        }
+
+        /// <summary>
+        /// Whether the server cannot have received a request, so that it can be sent again
+        /// whatever it does. Only known for a request in a SessionlessInvoke envelope: its body
+        /// notices when a transport encodes it. Without a Session nobody else recovers a
+        /// connection, and a client that only writes would never get a new one.
+        /// </summary>
+        private static bool IsUnsentRequest(IServiceRequest request)
+        {
+            return request is SessionlessInvokeRequest { Request: SessionlessInvokeBody { IsEncoded: false } };
         }
 
         private async ValueTask DisposeAsyncCore()
@@ -531,6 +604,7 @@ namespace Opc.Ua
         private ChannelEntry m_entry;
         private int m_active;
         private int m_swapCount;
+        private bool m_requiresCertificateValidator;
         private readonly Lock m_participantLock = new();
         private IReconnectParticipant m_participant;
     }

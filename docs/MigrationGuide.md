@@ -495,6 +495,11 @@ uses the replacements:
   `AddSessionlessInvocation`; otherwise the server returns
   `Bad_ServiceUnsupported` or `Bad_SessionIdInvalid`. See
   [Session-less invocation](SessionlessInvocation.md).
+- **Session-less messages.** `SessionLessServiceMessage` and `SessionLessMessage`
+  are `[Obsolete]`, with unchanged behaviour. Their JSON is not the SessionlessInvoke
+  envelope of OPC 10000-4 §6.3. To call a server without a Session, use
+  `SessionlessClient`; see
+  [The session-less client](SessionlessInvocation.md#the-session-less-client).
 - **WSS OpenAPI bearer offers.** Custom authentication handlers must
   implement `IWssBearerTokenHandler` and report the validated token's
   expiry. A saved `access_token` alone no longer qualifies.

@@ -63,6 +63,21 @@ namespace Opc.Ua.Client.WebApi
         public bool OfferWssBearerAsCompanion { get; set; }
 
         /// <summary>
+        /// The form of the requests over an <c>opcua+openapi</c> WebSocket. The client
+        /// understands responses in both forms. Defaults to
+        /// <see cref="WebApiWssMessageFormat.JsonMessage"/>, which servers built with this stack
+        /// have always accepted. Not used for HTTPS.
+        /// </summary>
+        public WebApiWssMessageFormat WssMessageFormat { get; set; }
+
+        /// <summary>
+        /// The locales for the responses to requests without a Session, the preferred one first.
+        /// They are part of <see cref="WebApiWssMessageFormat.OpenApiEnvelope"/>, and are not
+        /// sent in the other form or over HTTPS. A Session has the locales it was activated with.
+        /// </summary>
+        public ArrayOf<string> WssLocaleIds { get; set; } = [];
+
+        /// <summary>
         /// HTTP Basic credentials to attach as
         /// <c>Authorization: Basic base64(user:password)</c>. <c>null</c>
         /// to omit the header. Cannot be combined with

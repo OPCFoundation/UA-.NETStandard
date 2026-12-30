@@ -136,5 +136,13 @@ namespace Opc.Ua
             ExpandedNodeId typeId,
             ExtensionObjectEncoding bodyEncoding,
             IEncoder encoder);
+
+        /// <summary>
+        /// Whether the tables the body was received with have these sizes. An index beyond their
+        /// end has no meaning in the body, but gets one in a message with longer tables.
+        /// </summary>
+        /// <param name="namespaceCount">The number of namespaces in the tables of a message.</param>
+        /// <param name="serverCount">The number of servers in the tables of a message.</param>
+        bool HasTableSizes(int namespaceCount, int serverCount);
     }
 }
