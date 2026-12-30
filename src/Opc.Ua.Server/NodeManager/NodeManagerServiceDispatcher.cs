@@ -3242,7 +3242,7 @@ namespace Opc.Ua.Server
             IList<MonitoringFilterResult> filterResults,
             CancellationToken cancellationToken = default)
         {
-            var subscribed = new Dictionary<(uint, IAsyncNodeManager), EventSubscriptionChange>();
+            var subscribed = new Dictionary<uint, EventSubscriptionChange>();
             using var admissions = new OwnerAdmissions();
             try
             {
@@ -3287,7 +3287,7 @@ namespace Opc.Ua.Server
         /// commits the new parameters.
         /// </summary>
         /// <remarks>
-        /// <paramref name="subscribed"/> receives the last change that each owner got for an item of a
+        /// <paramref name="subscribed"/> receives the last change that an owner got for each item of a
         /// single notifier; <paramref name="admissions"/> holds the owners.
         /// </remarks>
         private async ValueTask ModifyEventMonitoredItemsAsync(
@@ -3298,7 +3298,7 @@ namespace Opc.Ua.Server
             bool[] done,
             IList<ServiceResult> errors,
             IList<MonitoringFilterResult> filterResults,
-            Dictionary<(uint, IAsyncNodeManager), EventSubscriptionChange> subscribed,
+            Dictionary<uint, EventSubscriptionChange> subscribed,
             OwnerAdmissions admissions,
             CancellationToken cancellationToken)
         {
@@ -3437,13 +3437,23 @@ namespace Opc.Ua.Server
 
             async ValueTask SubscribePendingAsync()
             {
+                foreach (EventSubscriptionChange change in pending)
+                {
+                    // a repeated item can have moved since the modification before.
+                    if (subscribed.TryGetValue(change.MonitoredItem.Id, out EventSubscriptionChange? previous))
+                    {
+                        subscribed.Remove(change.MonitoredItem.Id);
+                        change.TakeLeftSources(previous);
+                        change.Leave(previous);
+                    }
+                }
                 await SubscribeNotifierItemsAsync(context, pending, admissions, cancellationToken)
                     .ConfigureAwait(false);
                 foreach (EventSubscriptionChange change in pending)
                 {
                     if (change.IsDispatched)
                     {
-                        subscribed[(change.MonitoredItem.Id, change.Owner)] = change;
+                        subscribed[change.MonitoredItem.Id] = change;
                     }
                 }
                 foreach (EventSubscriptionChange change in pending)

@@ -266,7 +266,8 @@ virtual. An override fails to compile (CS0506); move it as follows:
 | `IsNodeInViewAsync` | override `IsNodeInView` |
 | `ValidationComplete` | override `ValidateNodeAsync` |
 | `FindMethodStateAsync` | override `FindMethodState` |
-| `OnReportEvent`, `OnReportEventAsync`, `RestoreMonitoredItemsAsync`, `TranslateBrowsePathsAsync` | no replacement; the base implementation always runs |
+| `RestoreMonitoredItemsAsync` | override `RestoreMonitoredItem`, which is called for each stored item, or `ValidateNodeAsync` to change how its node is validated |
+| `OnReportEvent`, `OnReportEventAsync`, `TranslateBrowsePathsAsync` | no replacement; the base implementation always runs |
 
 ## Value sources and method binding
 

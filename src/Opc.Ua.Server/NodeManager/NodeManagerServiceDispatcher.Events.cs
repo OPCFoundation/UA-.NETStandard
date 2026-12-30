@@ -273,20 +273,22 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
 
                 // the callback of a retry can also move an item that was subscribed before it.
-                List<int>? moved = null;
+                var moved = new List<int>();
                 for (int ii = 0; ii < changes.Count; ii++)
                 {
-                    if (!changes[ii].IsDispatched || !changes[ii].IsSourceCurrent)
+                    EventSubscriptionChange change = changes[ii];
+                    if (!change.IsDispatched || !change.IsSourceCurrent)
                     {
-                        (moved ??= []).Add(ii);
+                        moved.Add(ii);
+                        if (change.IsDispatched)
+                        {
+                            change.Leave(change);
+                        }
                     }
                 }
-                if (moved == null)
-                {
-                    return;
-                }
 
-                bool released = await ReleaseMovedItemsAsync(context, changes, moved).ConfigureAwait(false);
+                bool released = await ReleaseLeftSourcesAsync(context, changes, MaxSourceAttempts)
+                    .ConfigureAwait(false);
 
                 var retries = new List<EventSubscriptionChange>();
                 foreach (int position in moved)
@@ -321,7 +323,7 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
-                    retry.ReleaseFailure = change.ReleaseFailure;
+                    retry.TakeLeftSources(change);
                     changes[position] = retry;
                 }
 
@@ -344,78 +346,66 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Releases items from the owners that subscribed them before they moved to another one.
+        /// Releases items from the owners of the sources they left. A release that fails is repeated;
+        /// when it does not succeed either, the source stays in
+        /// <see cref="EventSubscriptionChange.LeftSources"/> with the failure, and is tried again only
+        /// when the item leaves another source.
         /// </summary>
         /// <param name="context">The context of the request.</param>
         /// <param name="changes">The changes of the request.</param>
-        /// <param name="moved">The positions of the moved items in <paramref name="changes"/>.</param>
-        /// <returns>Whether an owner was called.</returns>
-        private ValueTask<bool> ReleaseMovedItemsAsync(
-            OperationContext context,
-            List<EventSubscriptionChange> changes,
-            List<int> moved)
-        {
-            var left = new List<EventSubscriptionChange>();
-            foreach (int position in moved)
-            {
-                if (changes[position].IsDispatched)
-                {
-                    left.Add(changes[position]);
-                }
-            }
-            return ReleaseLeftOwnersAsync(context, left, MaxSourceAttempts);
-        }
-
-        /// <summary>
-        /// Releases items from the owners they left. A release that fails is repeated; when it does
-        /// not succeed either, <see cref="EventSubscriptionChange.ReleaseFailure"/> has the reason.
-        /// </summary>
-        /// <param name="context">The context of the request.</param>
-        /// <param name="left">The changes that were passed to the owners the items left.</param>
         /// <param name="attempts">How often an owner is asked.</param>
         /// <returns>Whether an owner was called.</returns>
-        private async ValueTask<bool> ReleaseLeftOwnersAsync(
+        private async ValueTask<bool> ReleaseLeftSourcesAsync(
             OperationContext context,
-            List<EventSubscriptionChange> left,
+            List<EventSubscriptionChange> changes,
             int attempts)
         {
+            var left = new List<(EventSubscriptionChange Change, EventSubscriptionChange.LeftSource Source)>();
+            foreach (EventSubscriptionChange change in changes)
+            {
+                foreach (EventSubscriptionChange.LeftSource source in change.LeftSources)
+                {
+                    if (source.Failure == null)
+                    {
+                        left.Add((change, source));
+                    }
+                }
+            }
+
             bool called = false;
             for (int attempt = 0; attempt < attempts && left.Count > 0; attempt++)
             {
-                var changes = new List<EventSubscriptionChange>(left.Count);
-                var releases = new List<EventSubscriptionChange>(left.Count);
-                foreach (EventSubscriptionChange change in left)
+                left.RemoveAll(static entry =>
                 {
-                    change.ReleaseFailure = null;
-
                     // the registration at the same owner belongs to the new source.
-                    if (!ReferenceEquals(change.MonitoredItem.NodeManager, change.Owner))
-                    {
-                        changes.Add(change);
-                        releases.Add(new EventSubscriptionChange(
-                            change.Index,
-                            change.Owner,
-                            change.Handle,
-                            change.SubscriptionId,
-                            change.MonitoredItem,
-                            unsubscribe: true));
-                    }
-                }
+                    return ReferenceEquals(entry.Change.MonitoredItem.NodeManager, entry.Source.Owner) &&
+                        entry.Change.LeftSources.Remove(entry.Source);
+                });
+                List<EventSubscriptionChange> releases = left.ConvertAll(static entry => new EventSubscriptionChange(
+                    entry.Change.Index,
+                    entry.Source.Owner,
+                    entry.Source.Handle,
+                    entry.Change.SubscriptionId,
+                    entry.Change.MonitoredItem,
+                    unsubscribe: true));
 
                 await ChangeEventSubscriptionsAsync(context, releases, CancellationToken.None)
                     .ConfigureAwait(false);
                 called |= releases.Count > 0;
 
-                left = [];
-                for (int ii = 0; ii < releases.Count; ii++)
+                for (int ii = releases.Count - 1; ii >= 0; ii--)
                 {
                     if (LogReleaseFailure(releases[ii]) is { } failure)
                     {
-                        changes[ii].ReleaseFailure = ServiceResult.Create(
+                        left[ii].Source.Failure = ServiceResult.Create(
                             failure,
                             StatusCodes.BadUnexpectedError,
                             "The event source that the monitored item left did not release it.");
-                        left.Add(changes[ii]);
+                    }
+                    else
+                    {
+                        left[ii].Change.LeftSources.Remove(left[ii].Source);
+                        left.RemoveAt(ii);
                     }
                 }
             }
@@ -463,7 +453,6 @@ namespace Opc.Ua.Server
 
                 // an item that moved while its release failed is still registered at the owner it left;
                 // one that lost its source has no registration left to release.
-                var left = new List<EventSubscriptionChange>();
                 foreach (EventSubscriptionChange change in changes)
                 {
                     if (change.IsDispatched &&
@@ -471,10 +460,10 @@ namespace Opc.Ua.Server
                         LogReleaseFailure(change) != null &&
                         change.MonitoredItem.NodeManager != null)
                     {
-                        left.Add(change);
+                        change.Leave(change);
                     }
                 }
-                await ReleaseLeftOwnersAsync(context, left, MaxSourceAttempts - 1).ConfigureAwait(false);
+                await ReleaseLeftSourcesAsync(context, changes, MaxSourceAttempts - 1).ConfigureAwait(false);
 
                 // the callback of a retry can also move an item that was released before it.
                 var retries = new List<EventSubscriptionChange>();
@@ -511,7 +500,7 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
-                    retry.ReleaseFailure = change.ReleaseFailure;
+                    retry.TakeLeftSources(change);
                     changes[ii] = retry;
                 }
                 if (retries.Count == 0)

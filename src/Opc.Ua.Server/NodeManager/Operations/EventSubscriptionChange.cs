@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -159,15 +160,42 @@ namespace Opc.Ua.Server
             (Handle == null ? StatusCodes.BadNotSupported : StatusCodes.BadNodeIdUnknown);
 
         /// <summary>
+        /// The sources the item left whose owners did not release it yet, one per owner.
+        /// </summary>
+        public List<LeftSource> LeftSources { get; private set; } = [];
+
+        /// <summary>
         /// Why an owner the item left did not release it, or <c>null</c>.
         /// </summary>
-        public ServiceResult? ReleaseFailure { get; set; }
+        public ServiceResult? ReleaseFailure => LeftSources.Find(static left => left.Failure != null)?.Failure;
 
         /// <summary>
         /// The result to report for the item: the one of the change, or else the failed release at
         /// an owner the item left.
         /// </summary>
         public ServiceResult ItemResult => ServiceResult.IsBad(Result) ? Result : ReleaseFailure ?? Result;
+
+        /// <summary>
+        /// Takes over the sources that an earlier change of the item still has to release.
+        /// </summary>
+        public void TakeLeftSources(EventSubscriptionChange previous)
+        {
+            LeftSources = previous.LeftSources;
+        }
+
+        /// <summary>
+        /// Notes that the item left the source of a change, whose owner has to release it. The owners
+        /// that failed to release it before are asked again.
+        /// </summary>
+        public void Leave(EventSubscriptionChange change)
+        {
+            LeftSources.RemoveAll(left => ReferenceEquals(left.Owner, change.Owner));
+            LeftSources.Add(new LeftSource(change.Owner, change.Handle));
+            foreach (LeftSource left in LeftSources)
+            {
+                left.Failure = null;
+            }
+        }
 
         /// <summary>
         /// Sets the result of the change.
@@ -214,6 +242,36 @@ namespace Opc.Ua.Server
                 ExceptionDispatchInfo.Capture(change.Exception).Throw();
             }
             return change.Result;
+        }
+
+        /// <summary>
+        /// A source the item left.
+        /// </summary>
+        public sealed class LeftSource
+        {
+            /// <summary>
+            /// Creates the source an owner has to release.
+            /// </summary>
+            public LeftSource(IAsyncNodeManager owner, NodeHandle? handle)
+            {
+                Owner = owner;
+                Handle = handle;
+            }
+
+            /// <summary>
+            /// The node manager that has to release the item.
+            /// </summary>
+            public IAsyncNodeManager Owner { get; }
+
+            /// <summary>
+            /// The notifier.
+            /// </summary>
+            public NodeHandle? Handle { get; }
+
+            /// <summary>
+            /// Why the owner did not release the item, or <c>null</c> when it was not asked yet.
+            /// </summary>
+            public ServiceResult? Failure { get; set; }
         }
 
         private ServiceResult? m_result;

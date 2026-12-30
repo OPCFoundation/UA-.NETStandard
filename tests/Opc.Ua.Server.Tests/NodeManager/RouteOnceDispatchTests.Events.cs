@@ -907,6 +907,85 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The failure of an owner to release an item that left it is not forgotten when the item
+        /// leaves the next owner too. That one releases it, and the first owner is asked again.
+        /// </summary>
+        /// <param name="requestType">The service to call.</param>
+        /// <param name="recovers">Whether the first owner releases the item after the second move.</param>
+        [TestCase(RequestType.CreateMonitoredItems, false)]
+        [TestCase(RequestType.CreateMonitoredItems, true)]
+        [TestCase(RequestType.ModifyMonitoredItems, false)]
+        [TestCase(RequestType.ModifyMonitoredItems, true)]
+        [TestCase(RequestType.DeleteMonitoredItems, false)]
+        public async Task FailedReleaseIsKeptWhenTheItemMovesAgainAsync(RequestType requestType, bool recovers)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.A.ReleaseResult = StatusCodes.BadServerNotConnected;
+
+            ServiceResult[] errors = await harness.ChangeEventItemsAsync(
+                requestType,
+                (first, _) =>
+                {
+                    Harness.MoveTo(harness.B, first);
+                    int calls = 0;
+                    harness.B.BeforeService = () =>
+                    {
+                        // the first call is the one for the other item.
+                        if (++calls == 2)
+                        {
+                            harness.MoveToC(first);
+                            harness.A.ReleaseResult = recovers ? StatusCodes.Good : StatusCodes.BadServerNotConnected;
+                        }
+                        return Task.CompletedTask;
+                    };
+                }).ConfigureAwait(false);
+
+            bool deletes = requestType == RequestType.DeleteMonitoredItems;
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    errors[0].StatusCode,
+                    Is.EqualTo(recovers ? StatusCodes.Good : StatusCodes.BadServerNotConnected));
+                Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("Unsubscribe"), Has.Length.EqualTo(deletes ? 3 : recovers ? 4 : 6));
+                Assert.That(harness.C.Calls(deletes ? "Unsubscribe" : "Subscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// An item that moved between two modifications of a request is released from the owner it
+        /// left and subscribed once at the new one.
+        /// </summary>
+        [Test]
+        public async Task RepeatedEventItemThatMovedIsSubscribedOnceAtItsNewOwnerAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"), ObjectIds.Server).ConfigureAwait(false);
+            harness.C.BeforeService = () =>
+            {
+                harness.C.BeforeService = null;
+                harness.MoveToC(items[0]);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items[0], items[1], items[0])
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(1));
+                Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 2 } }));
+                Assert.That(items[0].ClientHandle, Is.EqualTo(102));
+            });
+        }
+
+        /// <summary>
         /// An item that keeps its source keeps the result of its release while another one moves.
         /// </summary>
         [Test]
