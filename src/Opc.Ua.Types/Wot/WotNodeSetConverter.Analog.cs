@@ -1345,7 +1345,8 @@ namespace Opc.Ua.Wot
             }
             var references = new List<Reference>(owner.References ?? [])
             {
-                new() {
+                new()
+                {
                     ReferenceType = "HasProperty",
                     IsForward = true,
                     Value = nodeId
