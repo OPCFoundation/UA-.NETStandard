@@ -8,7 +8,7 @@
     "bd40579dbc44f7b26890c84cbbf8cd07b1a52145": "44ad56138b2519946b7c84eb01eb59a1eb19711ef719bf532481ba9e377551fc",
     "6f4fbc9c1bd1d658526751239e1582791cf4c55f": "d691cfdfdfd0a5038fe7c5169492ee4bd5012bf6d8e6c9939ff3e75e8b315219"
   },
-  "toSources": "6e29690a7bbee91bf812a0e6d4820a50a2db4b77af32b1bf922a134c979e2668",
+  "toSources": "1ef811f1a96f671616c731fef4b4b9ea1cdff62505bffd883e69c29a4b0b45d1",
   "revised": [
     "CIT-VIS-RobotIntent-01",
     "CIT-VIS-RobotIntent-02",
@@ -6699,11 +6699,13 @@
         "CTT-Vision-ReferenceTypes-02",
         "CTT-Vision-ReferenceTypes-03",
         "CTT-Vision-ReferenceTypes-05",
+        "CTT-WOTB-PUBSUB-SUBSCRIPTION-001",
         "CTT-WOTCO-HOST-003",
         "CTT-WOTCO-HOST-004",
         "CTT-WOTCO-HOST-006",
         "CTT-WOTCO-HOST-009",
         "CTT-WOTCO-HOST-010",
+        "CTT-WOTI-MODEL-002",
         "CTT-WOTOB-DELIVERY-002",
         "CTT-WOTOB-DIRECT-001",
         "CTT-WOTOB-LOGS-001",
@@ -6716,7 +6718,9 @@
         "CTT-WOTOB-SUBJECT-001",
         "CTT-WOTOB-VALUES-001",
         "CTT-WOTOB-VIEW-003",
-        "CTT-WOTOB-VIEW-004"
+        "CTT-WOTOB-VIEW-004",
+        "CTT-WOTP-EXTENSION-001",
+        "CTT-WOTPS-SUBSCRIPTION-001"
       ],
       "introduced": [
         "CIT-VIS-Events-01",
@@ -6752,6 +6756,28 @@
         "CTT-VIS-Media-Rtsp-16",
         "CTT-Vision-09"
       ]
+    },
+    "6e29690a7bbee91bf812a0e6d4820a50a2db4b77af32b1bf922a134c979e2668": {
+      "fromSources": "6e29690a7bbee91bf812a0e6d4820a50a2db4b77af32b1bf922a134c979e2668",
+      "fromEvidence": "9dddde5c5086f66e1f8e7232f9b647ae767f584cebce41b514d6c105805d939d",
+      "stackEvidence": {
+        "c35462506da2c46774fc6f4891d7cf4dd9917bec": "1ab8e01c46135ee3027e8257b3ccc8e49424520bc5208355e284032044f057e8",
+        "753cc376bcfed1f92de5a76fede38421476a54ae": "fcd8b2e0c71cec9747f51b00c840b6fd6b2ac1497099e36e0e7f6e5ff937ddb7",
+        "acae4cb1ad7de2dac2cd73cc5b9e892b97779cc1": "fcd8b2e0c71cec9747f51b00c840b6fd6b2ac1497099e36e0e7f6e5ff937ddb7"
+      },
+      "revised": [
+        "CTT-OU-PubSub-EventDescriptor-02",
+        "CTT-OU-Representation-02",
+        "CTT-OU-WoTPubSub-Publisher-01",
+        "CTT-OU-WoTPubSub-Renderer-01",
+        "CTT-OU-WoTPubSub-Renderer-05",
+        "CTT-WOTB-PUBSUB-SUBSCRIPTION-001",
+        "CTT-WOTI-MODEL-002",
+        "CTT-WOTOB-VIEW-004",
+        "CTT-WOTP-EXTENSION-001",
+        "CTT-WOTPS-SUBSCRIPTION-001"
+      ],
+      "introduced": []
     }
   }
 }

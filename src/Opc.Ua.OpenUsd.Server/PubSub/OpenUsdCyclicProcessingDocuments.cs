@@ -14,7 +14,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
     /// <remarks>
     /// Correlation against supplied revision facts is not admission. The caller still needs a
     /// committed generation and deployment authorization before constructing a sender or receiver.
-    /// This helper does not resolve a document, interpret target annotations or validate a payload.
+    /// This helper does not retrieve assets, resolve prim existence or validate a payload.
     /// </remarks>
     internal static class OpenUsdCyclicProcessingDocuments
     {
@@ -40,8 +40,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 throw new ArgumentNullException(nameof(selection));
             }
             if (native.Id == Uuid.Empty || native.BuiltInType != BuiltInType.Double || native.Variable.IsNull ||
-                selection.Publication.IsNull || string.IsNullOrEmpty(selection.DescriptorId) ||
-                string.IsNullOrEmpty(selection.DescriptorVersion) ||
+                selection.Publication.IsNull || string.IsNullOrEmpty(selection.CloudEventType) ||
                 !Uri.IsWellFormedUriString(selection.ThingId, UriKind.Absolute) ||
                 string.IsNullOrEmpty(selection.ThingVersion) ||
                 !Uri.IsWellFormedUriString(selection.SourceThingId, UriKind.Absolute) ||
@@ -57,16 +56,14 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             using JsonDocument sourceDocument = OpenExact(selection.Source, source);
 
             JsonElement root = descriptorDocument.RootElement;
-            JsonElement entries = Property(root, "entries");
-            JsonElement description = SelectEntry(entries, "thingdescription");
-            JsonElement schemaEntry = SelectEntry(entries, "schema");
-            JsonElement writer = SelectEntry(entries, "opcuawriter");
+            JsonElement descriptions = Property(root, "thingdescription");
+            JsonElement description = SelectSoleEntry(descriptions);
+            JsonElement writer = Property(root, "opcua");
             string publisher = $"{native.Writer.PublisherId.Type}:{native.Writer.PublisherId}";
-            if (Text(root, "descriptorid") != selection.DescriptorId ||
-                Text(root, "versionid") != selection.DescriptorVersion ||
+            if (selection.DescribedBy != selection.Descriptor.Location.OriginalString ||
+                selection.DataSchema != selection.Schema.Location.OriginalString ||
                 Text(description, "url") != selection.View.Location.OriginalString ||
                 Text(description, "affordanceselector") != selection.Affordance ||
-                Text(schemaEntry, "url") != selection.Schema.Location.OriginalString ||
                 Text(writer, "opcuapublisherid") != publisher || !MatchesWriter(writer, "opcuadatasetwriterid", native))
             {
                 throw new InvalidOperationException(
@@ -85,7 +82,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             }
 
             JsonElement form = OnlyArrayItem(Property(affordance, "forms"));
-            if (ArrayText(Property(affordance, "@type")) != "uav:dataSet" ||
+            if (ArrayText(Property(affordance, "@type")) != "wot:dataSet" ||
+                ArrayText(Property(affordance, "wot:cloudEventTypes")) != selection.CloudEventType ||
                 Property(affordance, "readOnly").ValueKind != JsonValueKind.True ||
                 !MatchesWriter(form, "uav:dataSetWriterId", native) ||
                 Text(form, "uav:messageSchema") != selection.Schema.Location.OriginalString ||
@@ -98,7 +96,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
 
             JsonElement field = OnlyNamedProperty(Property(affordance, "properties"), native.Name);
             JsonElement member = Property(field, "uav:publicationMember");
-            string? from = Text(field, "uav:resolvedFrom");
+            string? from = Text(field, "wot:resolvedFrom");
             if (ArrayText(Property(affordance, "uav:fieldOrder")) != native.Name ||
                 !NodeId.TryParse(Text(field, "uav:dataTypeId") ?? string.Empty, out NodeId dataType) ||
                 dataType != native.DataType ||
@@ -114,6 +112,10 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                     "The resolved field does not match the selected native declaration.");
             }
             VerifySource(td, field, sourceDocument.RootElement, selection, native);
+            if (selection.Asset is { } expected)
+            {
+                VerifyAsset(Property(root, "usdasset"), expected, native.Name, field);
+            }
 
             JsonElement payload = schemaDocument.RootElement;
             if (Text(payload, "$id") != selection.Schema.Location.OriginalString ||
@@ -129,13 +131,22 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         /// </summary>
         internal static Edition BindingEdition { get; } = new(
             "c20a51ec2cac97f71e7024294e335587203e193f",
-            "7c84d94d49b3fad11312734158e63504dab38e4f",
-            "6ac67d40c38e63621d32f29c9f1a0d69c2d583da");
+            "07c3c06a77b0f598d3cd5dcb1384350a64fc63f4",
+            "96fc3388c62bf6d165a49ffda46b7a82fa46fe14",
+            "71ff3feb715c1b4fec8ef2b7e647ae1fa4b13089",
+            "81a8b5152624766aef56264dcdc5a570ca55c333",
+            "b9a231e3d7018e64ddc4959694f7959f427dcd16");
 
         /// <summary>
         /// Explicit Binding, WoT and CloudEvents editions, not inferred from JSON shape.
         /// </summary>
-        internal readonly record struct Edition(string Binding, string Wot, string CloudEvents);
+        internal readonly record struct Edition(
+            string Binding,
+            string DescriptorMapping,
+            string Wot,
+            string Descriptor,
+            string OpenUsdExtension,
+            string Registry);
 
         /// <summary>
         /// Exact acquisition location and digest required for one processing document.
@@ -150,14 +161,28 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             DocumentPin View,
             DocumentPin Schema,
             DocumentPin Source,
-            string DescriptorId,
-            string DescriptorVersion,
+            string DescribedBy,
+            string DataSchema,
+            string CloudEventType,
             string ThingId,
             string ThingVersion,
             string Affordance,
             ExpandedNodeId Publication,
             string SourceThingId,
-            string SourceFragment);
+            string SourceFragment,
+            AssetSelection? Asset);
+
+        /// <summary>
+        /// One required field association supplied by the deployment. The caller must verify
+        /// the stage is composed from this available asset and that the target prim exists.
+        /// A null name requires a single entry, not a choice based on its URL.
+        /// </summary>
+        internal sealed record AssetSelection(
+            string? Name,
+            Uri Location,
+            string OriginServerUri,
+            string TargetStage,
+            string TargetPrimPath);
 
         /// <summary>
         /// Original UTF-8 bytes acquired from the indicated location.
@@ -171,11 +196,11 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             JsonElement view, JsonElement field, JsonElement source, Selection selection,
             OpenUsdCyclicNativeDeclaration.Field native)
         {
-            JsonElement link = SelectLink(view, "uav:resolvedSource");
+            JsonElement link = SelectLink(view, "wot:resolvedSource");
             string sourceLocation = selection.Source.Location.OriginalString;
             string digest = "sha-256:" + selection.Source.Sha256;
             if (Text(link, "href") != sourceLocation ||
-                !string.Equals(Text(link, "uav:sourceDigest"), digest, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Text(link, "wot:sourceDigest"), digest, StringComparison.OrdinalIgnoreCase) ||
                 Text(source, "id") != selection.SourceThingId ||
                 !WotDocument.TryEvaluatePointer(
                     source, selection.SourceFragment.Substring(1), out JsonElement property) ||
@@ -251,24 +276,56 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             return JsonDocument.Parse(owned, new JsonDocumentOptions { AllowDuplicateProperties = false });
         }
 
-        private static JsonElement SelectEntry(JsonElement entries, string entryClass)
+        private static JsonElement SelectSoleEntry(JsonElement entries)
         {
-            JsonElement selected = default;
             if (entries.ValueKind == JsonValueKind.Object)
             {
-                foreach (JsonProperty item in entries.EnumerateObject())
+                var members = entries.EnumerateObject();
+                if (members.MoveNext() && members.Current.Name.Length > 0)
                 {
-                    if (Text(item.Value, "class") == entryClass)
+                    JsonElement value = members.Current.Value;
+                    if (!members.MoveNext())
                     {
-                        if (selected.ValueKind != JsonValueKind.Undefined)
-                        {
-                            throw new InvalidOperationException($"The Descriptor has ambiguous {entryClass} entries.");
-                        }
-                        selected = item.Value;
+                        return value;
                     }
                 }
             }
-            return selected;
+            return default;
+        }
+
+        /// <summary>
+        /// Checks an explicit single-field mapping against the supplied stage and target,
+        /// independently of document order or the CloudEvents subject.
+        /// </summary>
+        internal static void VerifyAsset(
+            JsonElement assets,
+            AssetSelection selection,
+            string fieldName,
+            JsonElement field)
+        {
+            JsonElement asset = selection.Name == null ? SelectSoleEntry(assets) : Property(assets, selection.Name);
+            if (selection.Name is { Length: 0 } || selection.Location is not { IsAbsoluteUri: true } url ||
+                url.Scheme is not ("https" or "http") || url.Host.Length == 0 || url.Fragment.Length != 0 ||
+                !url.IsWellFormedOriginalString() || Text(asset, "url") != url.OriginalString)
+            {
+                throw new InvalidOperationException("The required USD asset is missing, ambiguous or invalid.");
+            }
+            string? anchor = Text(asset, "primpath");
+            JsonElement mapping = OnlyArrayItem(Property(asset, "fieldmappings"));
+            string? descendant = Text(mapping, "prim");
+            string pointer = "/" + fieldName.Replace("~", "~0", StringComparison.Ordinal)
+                .Replace("/", "~1", StringComparison.Ordinal);
+            if (Text(mapping, "field") != pointer || anchor is not { Length: > 1 } || anchor[0] != '/' ||
+                descendant is not { Length: > 0 } || descendant[0] == '/' ||
+                anchor + "/" + descendant != selection.TargetPrimPath ||
+                selection.TargetPrimPath.Contains("//", StringComparison.Ordinal) ||
+                selection.TargetPrimPath.IndexOfAny(['.', '{', '}', '[', ']']) >= 0 ||
+                Text(Property(field, "pubsub:OriginServerUri"), "@id") != selection.OriginServerUri ||
+                Text(Property(field, "pubsub:TargetStage"), "@id") != selection.TargetStage ||
+                Text(Property(field, "pubsub:TargetPrimPath"), "@value") != selection.TargetPrimPath)
+            {
+                throw new InvalidOperationException("The USD asset field mapping disagrees with the stage target.");
+            }
         }
 
         private static bool MatchesWriter(

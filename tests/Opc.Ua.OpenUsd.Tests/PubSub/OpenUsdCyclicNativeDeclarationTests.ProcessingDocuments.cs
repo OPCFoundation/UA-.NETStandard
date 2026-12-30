@@ -26,8 +26,11 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
                 Processing.Representation schema, Processing.Representation source) = ReadShaftDocuments();
             var edition = new Processing.Edition(
                 "c20a51ec2cac97f71e7024294e335587203e193f",
-                "7c84d94d49b3fad11312734158e63504dab38e4f",
-                "6ac67d40c38e63621d32f29c9f1a0d69c2d583da");
+                "07c3c06a77b0f598d3cd5dcb1384350a64fc63f4",
+                "96fc3388c62bf6d165a49ffda46b7a82fa46fe14",
+                "71ff3feb715c1b4fec8ef2b7e647ae1fa4b13089",
+                "81a8b5152624766aef56264dcdc5a570ca55c333",
+                "b9a231e3d7018e64ddc4959694f7959f427dcd16");
             Assert.That(() => Processing.Verify(edition, new DeclarationFixture().Select(),
                 selection, descriptor, view, schema, source), Throws.Nothing);
         }
@@ -37,6 +40,11 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
         /// </summary>
         [TestCase("edition", "edition")]
         [TestCase("descriptorVersion", "selected view")]
+        [TestCase("descriptorBytes", "SHA-256")]
+        [TestCase("ambiguousView", "selected view")]
+        [TestCase("dataSchema", "selected view")]
+        [TestCase("eventType", "exact cyclic")]
+        [TestCase("stage", "field mapping")]
         [TestCase("thingVersion", "exact resolved TD")]
         [TestCase("location", "location or bytes")]
         [TestCase("bytes", "SHA-256")]
@@ -66,7 +74,23 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
                     edition = edition with { Wot = "6d9d1af97816c60a9ddd0030afd70af4b8b42d20" };
                     break;
                 case "descriptorVersion":
-                    selection = selection with { DescriptorVersion = "2" };
+                    selection = selection with { DescribedBy = "https://example.org/descriptors/other/versions/2" };
+                    break;
+                case "descriptorBytes":
+                    descriptor = Change(descriptor, "geometry", "Geometry");
+                    break;
+                case "ambiguousView":
+                    descriptor = Change(descriptor, "\"publication\":", "\"another\":{},\"publication\":");
+                    selection = selection with { Descriptor = Pin(descriptor) };
+                    break;
+                case "dataSchema":
+                    selection = selection with { DataSchema = "https://example.org/other-schema.json" };
+                    break;
+                case "eventType":
+                    selection = selection with { CloudEventType = "org.example.other" };
+                    break;
+                case "stage":
+                    selection = selection with { Asset = selection.Asset! with { TargetStage = "urn:other" } };
                     break;
                 case "thingVersion":
                     selection = selection with { ThingVersion = "2" };
@@ -81,8 +105,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
                     schema = default;
                     break;
                 case "duplicate":
-                    descriptor = Change(
-                        descriptor, "\"versionid\": \"1\"", "\"versionid\": \"1\", \"versionid\": \"1\"");
+                    descriptor = Change(descriptor, "\"opcua\":", "\"opcua\":{},\"opcua\":");
                     selection = selection with { Descriptor = Pin(descriptor) };
                     break;
                 case "wrongWriter":
@@ -150,6 +173,48 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             }
         }
 
+        [Test]
+        [Category("CTT-OU-WoTPubSub-Renderer-01")]
+        public void RequiredAssetUsesOnlyTheExactNameOrAnUnambiguousSoleEntry()
+        {
+            const string entry = """
+                {"url":"https://example.org/unit.usda","primpath":"/Unit",
+                 "fieldmappings":[{"field":"/value","prim":"Drive"}]}
+                """;
+            using var target = JsonDocument.Parse("""
+                {"pubsub:OriginServerUri":{"@id":"urn:plant"},
+                 "pubsub:TargetStage":{"@id":"urn:stage"},
+                 "pubsub:TargetPrimPath":{"@value":"/Unit/Drive"}}
+                """);
+            var selected = new Processing.AssetSelection(
+                "unit", new Uri("https://example.org/unit.usda"), "urn:plant", "urn:stage", "/Unit/Drive");
+            using var sole = JsonDocument.Parse("{\"unit\":" + entry + "}");
+            Processing.VerifyAsset(sole.RootElement, selected with { Name = null }, "value", target.RootElement);
+            Assert.That(() => Processing.VerifyAsset(
+                sole.RootElement, selected with { Name = "Unit" }, "value", target.RootElement),
+                Throws.InvalidOperationException.With.Message.Contains("required USD asset"));
+            foreach (string map in new[]
+            {
+                "{\"unit\":" + entry + ",\"second\":{}}",
+                "{\"second\":{},\"unit\":" + entry + "}"
+            })
+            {
+                using var multiple = JsonDocument.Parse(map);
+                Processing.VerifyAsset(multiple.RootElement, selected, "value", target.RootElement);
+                Assert.That(() => Processing.VerifyAsset(
+                    multiple.RootElement, selected with { Name = null }, "value", target.RootElement),
+                    Throws.InvalidOperationException.With.Message.Contains("ambiguous"));
+            }
+            using var mismatched = JsonDocument.Parse(sole.RootElement.GetRawText()
+                .Replace("Drive", "Elsewhere", StringComparison.Ordinal));
+            Assert.That(() => Processing.VerifyAsset(mismatched.RootElement, selected, "value", target.RootElement),
+                Throws.InvalidOperationException.With.Message.Contains("field mapping"));
+            using var relative = JsonDocument.Parse(sole.RootElement.GetRawText()
+                .Replace("https://example.org/", "./", StringComparison.Ordinal));
+            Assert.That(() => Processing.VerifyAsset(relative.RootElement, selected, "value", target.RootElement),
+                Throws.InvalidOperationException.With.Message.Contains("required USD asset"));
+        }
+
         private static (Processing.Selection, Processing.Representation, Processing.Representation,
             Processing.Representation, Processing.Representation) ReadShaftDocuments()
         {
@@ -158,7 +223,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
                     "OPCUA_OPENUSD_SHAFT_VECTORS must name the frozen archive folder.");
             const string root = "https://example.org/openusd/shaft/";
             var descriptor = new Processing.Representation(
-                new Uri(root + "descriptorgroups/streams/descriptors/shaft-publication-1/versions/1"),
+                new Uri(root + "descriptors/shaft-publication-1/versions/1"),
                 Read("shaft-publication-1-descriptor.json"));
             var view = new Processing.Representation(new Uri(root + "views/shaft-publication-1/versions/1"),
                 Read("shaft-publication-1-resolved.jsonld"));
@@ -168,13 +233,16 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
                 Read("shaft-source-projected.jsonld"));
             var selection = new Processing.Selection(
                 new DocumentPin(
-                    descriptor.Location, "6c910e49c8695c02d1120797211edb0f26f5c0a64503e776a8f6ab9695244d07"),
-                new DocumentPin(view.Location, "f0bd2999bc3077f9d981be1bcfa348c05b8811a9370de70f45c2f96bc6daeb42"),
+                    descriptor.Location, "dfbcaa1d29d717066b818531dcb7e70eff6a00635ca23adfcdf158991f51663e"),
+                new DocumentPin(view.Location, "b8f9b9cb5fd7ab72cc5cfd756136df7372af3f553df8db2db0b920e4171ece16"),
                 new DocumentPin(schema.Location, "6ecbb3a14b66d552c234c06c1bed72202d51f6a251523e207c13a5a910ab92fa"),
-                new DocumentPin(source.Location, "4603c9072a70fa46eb47983fe6bd99ea746243c129b589b26c36c21cf5189d17"),
-                "shaft-publication-1", "1", "urn:example:openusd:shaft:shaft-publication-1", "1",
+                new DocumentPin(source.Location, "0415e27735a2bac581dd276a9e2e0dd12be529e186699f8a3dfd7f965f5c92cb"),
+                root + "descriptors/shaft-publication-1/versions/1", root + "shaft-publication-1-schema.json",
+                "org.example.openusd.AngleSample.v1", "urn:example:openusd:shaft:shaft-publication-1", "1",
                 "/properties/data", new ExpandedNodeId(60u, k_shaftNamespace),
-                "urn:example:openusd:shaft:equipment", "#/properties/angle");
+                "urn:example:openusd:shaft:equipment", "#/properties/angle",
+                new Processing.AssetSelection("geometry", new Uri(root + "Shaft.usda"),
+                    "urn:example:openusd:publisher", "urn:example:openusd:shaft:stage", "/Machine/Shaft"));
             return (selection, descriptor, view, schema, source);
 
             ByteString Read(string file) => ByteString.From(File.ReadAllBytes(Path.Combine(directory, file)));

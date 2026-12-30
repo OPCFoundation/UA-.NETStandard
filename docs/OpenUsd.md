@@ -293,12 +293,15 @@ Variable's complete `Value` to a selected Part 14 JSON-Minimal writer. It retain
 the native field GUID and type, typed publisher, writer and metadata versions.
 The single-Double processing-document check verifies exact URI and SHA-256 pins
 for the Descriptor, resolved TD, payload schema and projected source in the
-Binding archive `c20a51ec` and its WoT `7c84d94` / CloudEvents `6ac67d40`
-dependencies. The WoT dependency is the revision named by the Binding, not
-the standalone WoT catalogue revision. The check correlates the form,
-writer and source field and checks the preserved live Double Scene annotations.
-The explicit archive tests take the frozen Shaft `extras/openusd-binding/examples/pubsub`
-directory from `OPCUA_OPENUSD_SHAFT_VECTORS`; they do not fetch example URLs.
+combined Shaft fixture. It uses the model at `c20a51ec` and the Descriptor mapping at
+`07c3c06a` with the latter's WoT `96fc3388`, Descriptor `71ff3feb`, OpenUSD extension
+`81a8b515` and registry `b9a231e3` dependencies. These are recipe pins, not the standalone
+WoT catalogue revision. The check matches `describedby` and `dataschema` independently,
+the sole TD entry, typed writer, CloudEvents type, source field and live Double annotations.
+For an explicit single-field asset mapping it selects the exact configured asset name or,
+when no name is given, requires a single entry. The URL cannot select a local stage.
+Set `OPCUA_OPENUSD_SHAFT_VECTORS` to the directory regenerated with the combined tools
+and model. The explicit archive tests do not fetch example URLs.
 
 Neither check admits a deployment or starts a publisher or receiver. The
 runtime still needs the native field-target's committed revision, independent
@@ -309,7 +312,7 @@ verified artifact Versions do not establish that generation.
 The server library has an internal, no-I/O wire encoder for a previously admitted
 `json-minimal-dataset` keyframe. It writes the bare JSON payload with the Part 14
 encoder and carries binary CloudEvents context in MQTT 5 properties. It targets
-the OpenUSD Binding's pinned WoT `7c84d94` and CloudEvents `6ac67d40` drafts.
+the OpenUSD Binding's separately pinned WoT and CloudEvents inputs above.
 Encoding does not authorize or activate a publication, deliver MQTT messages,
 or provide subscriber behavior.
 

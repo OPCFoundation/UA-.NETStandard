@@ -149,7 +149,7 @@ def wot_cases(lines):
         yield case
 
 
-def extract(source, data):
+def extract(source, data, amendment_data=None):
     require(digest(data) == source["sha256"], f'{source["path"]}: source SHA-256 mismatch')
     blob = subprocess.check_output(["git", "hash-object", "--stdin"], input=data).decode().strip()
     require(blob == source["blob"], f'{source["path"]}: git blob mismatch')
@@ -186,6 +186,22 @@ def extract(source, data):
             # A changed prerequisite can invalidate a result even when the procedure row is identical.
             controls = [lines[first - 1:last] for first, last in case["controls"]]
             case["sha256"] = digest(json.dumps([case["sha256"], controls], ensure_ascii=False).encode())
+    # Independent draft branches can amend existing trials while adding other cases on the base.
+    # Bind both original rows, with their own controls and coordinates, to a single case identity.
+    amendment = source.get("amendment")
+    if amendment is not None:
+        require(amendment_data is not None, "Missing pinned amendment catalog")
+        amended = {case["id"]: case for case in extract(amendment, amendment_data)}
+        keys = amendment["cases"]
+        require(keys and len(set(keys)) == len(keys) and set(keys) <= amended.keys() <= by_id.keys(),
+                "Unknown or duplicate amended procedure")
+        for key in keys:
+            case = by_id[key]
+            trial = amended[key]
+            require(trial["results"] == case["results"] == 1 and "columns" in trial and "columns" in case,
+                    f"{key}: amendment requires a table trial")
+            case["amendmentLine"] = trial["line"]
+            case["sha256"] = digest(bytes.fromhex(case["sha256"]) + bytes.fromhex(trial["sha256"]))
     return cases
 
 
@@ -203,7 +219,8 @@ def main():
     generated = {}
     for part, source in manifest["sources"].items():
         data = (args.archives / f"{part}.md").read_bytes()
-        text = render(extract(source, data))
+        amendment = (args.archives / f"{part}.amendment.md").read_bytes() if "amendment" in source else None
+        text = render(extract(source, data, amendment))
         generated[HERE / "inventory" / f"{part}.json"] = text
         require(digest(text.encode()) == source["indexSha256"], f"{part}: changed index {digest(text.encode())}")
     for path, text in generated.items():

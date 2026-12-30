@@ -407,6 +407,11 @@ def escape(value):
 def case_row(source, case, entry):
     url = f"https://github.com/{source['repository']}/blob/{source['commit']}/{source['path']}#L{case['line']}"
     evidence = []
+    if "amendmentLine" in case:
+        amendment = source["amendment"]
+        link = (f"https://github.com/{source['repository']}/blob/{amendment['commit']}/"
+                f"{amendment['path']}#L{case['amendmentLine']}")
+        evidence.append(f"[Amended trial]({link})")
     for test in entry.get("tests", []):
         line, _ = test_location(test)
         label = ".".join(test["method"].split(".")[-2:])
