@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Server.TestFramework;
 
@@ -239,6 +240,52 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             finally
             {
                 release.TrySetResult(true);
+                raw.BeforeReadOf.Clear();
+                raw.Statuses.Clear();
+            }
+            await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The filter of a restored item does not fit for the owner the subscription was stored with. When a
+        /// session has taken the item over by the time the host knows that, the host asks for that session.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsKeptWhenItsSubscriberChangesDuringTheCheckAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = HostOf(ProviderTierTestServer.RawNamespaceUri);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            var subscription = new Mock<ISubscription>();
+            subscription.SetupGet(value => value.Session).Returns(SubscriptionOf(client)!.Session);
+            var items = new IMonitoredItem[1];
+            var restored = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int reads = 0;
+            raw.Statuses[LevelRangePath] = StatusCodes.BadNoData;
+            raw.BeforeReadOf[LevelRangePath] = async () =>
+            {
+                if (Interlocked.Increment(ref reads) == 1)
+                {
+                    await restored.Task.ConfigureAwait(false);
+                    items[0].SubscriptionCallback = subscription.Object;
+                    return;
+                }
+                raw.Statuses.Clear();
+            };
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StorePercentItem()], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                restored.SetResult(true);
+
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                Assert.That(MonitoredItemBinding.Get(items[0]).IsSourceUnavailable, Is.False);
+                Assert.That(Volatile.Read(ref reads), Is.EqualTo(2));
+                await SampledAsync(raw).ConfigureAwait(false);
+            }
+            finally
+            {
                 raw.BeforeReadOf.Clear();
                 raw.Statuses.Clear();
             }

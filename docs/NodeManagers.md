@@ -722,7 +722,9 @@ the methods of the condition find the branch by the EventId.
   reports only the status when the access is denied. A deadband in percent uses the `EURange` of the replacement.
   When the filter of an item does not fit any more, or its `EURange` cannot be read, that item ends.
   When the client changes the filter meanwhile, another session takes over the subscription or the
-  rights of the subscriber change, the host asks the replacement again.
+  rights of the subscriber change, the host asks the replacement again. It does not read the value
+  before the replacement serves the nodes, so that this read counts as the first sample. When the read
+  fails, the item reports that and is sampled again.
 - The host calls `StopAsync` and disposes the provider after the last sample returned, after the
   last request that creates, modifies, restores or takes over an item, and after the last change of
   a reference of another node manager. Observe the cancellation in

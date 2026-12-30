@@ -489,7 +489,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Samples items that joined the group in the background, without waiting for its next cycle.
+        /// Waits until the server runs. The items of stored subscriptions are restored before that, when the
+        /// node managers may not be ready to be read yet.
+        /// </summary>
+        internal static async ValueTask WaitUntilRunningAsync(
+            IServerInternal server,
+            CancellationToken cancellationToken)
+        {
+            while (!server.IsRunning)
+            {
+                await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Samples items that joined the group in the background, without waiting for its next cycle, or as
+        /// soon as the server runs.
         /// </summary>
         /// <param name="items">The items.</param>
         /// <param name="firstSample">The first sample of the items of a raw provider.</param>
@@ -499,6 +514,16 @@ namespace Opc.Ua.Server
                 nameof(DoSampleAsync),
                 async ct =>
                 {
+                    if (!m_server.IsRunning)
+                    {
+                        await WaitUntilRunningAsync(m_server, ct).ConfigureAwait(false);
+                        lock (m_lock)
+                        {
+                            items = items.FindAll(item =>
+                                m_items.TryGetValue(item.Id, out ISampledDataChangeMonitoredItem? current) &&
+                                ReferenceEquals(current, item));
+                        }
+                    }
                     long started = m_timeProvider.GetTimestamp();
                     try
                     {
@@ -869,13 +894,12 @@ namespace Opc.Ua.Server
                 int sleepCycle = Convert.ToInt32(samplingInterval, CultureInfo.InvariantCulture);
                 var loop = new SamplingLoop(this, samplingCts);
 
+                // the group begins with the server, and ends once the server does not run any more.
+                await WaitUntilRunningAsync(m_server, cancellationToken).ConfigureAwait(false);
                 long frequency = m_timeProvider.TimestampFrequency;
                 var schedule = SamplingSchedule.Create(samplingInterval, frequency, m_timeProvider.GetTimestamp());
 
-                // the items of a stored subscription are restored before the server runs: their group
-                // waits for it, and ends once the server does not run any more.
-                bool hasRun = m_server.IsRunning;
-                while ((m_server.IsRunning || !hasRun) && !cancellationToken.IsCancellationRequested)
+                while (m_server.IsRunning && !cancellationToken.IsCancellationRequested)
                 {
                     long startTimestamp = m_timeProvider.GetTimestamp();
 
@@ -921,16 +945,6 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    if (!hasRun)
-                    {
-                        hasRun = m_server.IsRunning;
-                        if (!hasRun)
-                        {
-                            schedule.Advance(m_timeProvider.GetTimestamp());
-                            continue;
-                        }
-                    }
-
                     if (firstDeadline is { } deadline)
                     {
                         // the delay counts in whole milliseconds.
@@ -963,6 +977,10 @@ namespace Opc.Ua.Server
                 }
 
                 m_logger.ServerNameThreadExitedNormally(Thread.CurrentThread.Name);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // stopped before the server ran.
             }
             catch (Exception e)
             {
@@ -2230,6 +2248,11 @@ namespace Opc.Ua.Server
         /// worker costs more than it saves.
         /// </summary>
         internal const int kDefaultMinPartitionSize = 256;
+
+        /// <summary>
+        /// How often restored items check whether the server runs, in milliseconds.
+        /// </summary>
+        private const int kServerPollInterval = 50;
 
         /// <summary>
         /// The share of the sampling interval a cycle may take before it is split further.

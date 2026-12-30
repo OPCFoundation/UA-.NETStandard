@@ -885,12 +885,23 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        bool IMonitoredItemGenerationBinding.TryInvalidateRejectedSource(long sourceRevision, long settingsRevision)
+        bool IMonitoredItemGenerationBinding.TryInvalidateRejectedSource(
+            long sourceRevision,
+            long settingsRevision,
+            OperationContext subscriber)
         {
-            lock (m_lock)
+            // as for a publish, the lock of the subscription comes before the one of the item.
+            return Opc.Ua.Server.Subscription.Resolve(Volatile.Read(ref m_subscription)) is { } subscription
+                ? subscription.TryRunFor(subscriber, InvalidateUnmodified)
+                : ReferenceEquals(Session, subscriber.Session) && InvalidateUnmodified();
+
+            bool InvalidateUnmodified()
             {
-                return settingsRevision == m_settingsRevision &&
-                    ((IMonitoredItemGenerationBinding)this).TryInvalidateSource(sourceRevision, terminal: false);
+                lock (m_lock)
+                {
+                    return settingsRevision == m_settingsRevision &&
+                        ((IMonitoredItemGenerationBinding)this).TryInvalidateSource(sourceRevision, terminal: false);
+                }
             }
         }
 

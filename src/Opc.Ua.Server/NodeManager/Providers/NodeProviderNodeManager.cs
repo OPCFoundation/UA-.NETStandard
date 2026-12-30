@@ -1864,7 +1864,11 @@ namespace Opc.Ua.Server
                     if (m_isStopped)
                     {
                         // the cleanup after the stop removes the other half, unless a replacement keeps it.
-                        m_addedReferences.UnionWith(GetOwnReferences(references));
+                        List<ExternalReference> own = GetOwnReferences(references);
+                        // nothing is taken back at the provider, which must not be called any more.
+                        changes?.AddRange(own.Select(reference => new ReferenceChange(
+                            this, reference, Existed: true, m_addedReferences.Contains(reference))));
+                        m_addedReferences.UnionWith(own);
                         return;
                     }
                 }
@@ -1951,12 +1955,11 @@ namespace Opc.Ua.Server
             {
                 (NodeProviderNodeManager host, ExternalReference reference, bool existed, bool isRecorded) =
                     changes[ii];
-                var target = (IExternalReferenceTarget)host.m_provider;
                 try
                 {
                     if (isAddition && !existed)
                     {
-                        await target.RemoveReferenceAsync(
+                        await ((IExternalReferenceTarget)host.m_provider).RemoveReferenceAsync(
                             reference.SourceId,
                             reference.ReferenceTypeId,
                             reference.IsInverse,
@@ -1968,7 +1971,8 @@ namespace Opc.Ua.Server
                         var removed = new ExternalReferences();
                         removed.Add(
                             reference.SourceId, reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
-                        await target.AddReferencesAsync(removed, CancellationToken.None).ConfigureAwait(false);
+                        await ((IExternalReferenceTarget)host.m_provider).AddReferencesAsync(
+                            removed, CancellationToken.None).ConfigureAwait(false);
                     }
                     if (isRecorded)
                     {
@@ -3342,7 +3346,9 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="Host">The host whose provider changed the reference.</param>
         /// <param name="Reference">The reference.</param>
-        /// <param name="Existed">Whether the provider had the reference before.</param>
+        /// <param name="Existed">
+        /// Whether the provider had the reference before. Also set for an addition the provider is not asked for.
+        /// </param>
         /// <param name="IsRecorded">Whether the host knew before that another node manager declared it.</param>
         private readonly record struct ReferenceChange(
             NodeProviderNodeManager Host,

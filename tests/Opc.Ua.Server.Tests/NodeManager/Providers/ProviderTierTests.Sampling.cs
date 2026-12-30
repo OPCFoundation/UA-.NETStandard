@@ -1089,8 +1089,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     next.MinimumSamplingIntervals[SpeedPath] = 60000;
                     next.BeforeRead = async () =>
                     {
-                        // each time the interval and the value: the fourth read is the one of the takeover.
-                        if (Interlocked.Increment(ref reads) != 4)
+                        // the interval, and then the value.
+                        if (Interlocked.Increment(ref reads) != 2)
                         {
                             return;
                         }
@@ -1109,7 +1109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             Subscriber owner = isTransferred ? destination : source;
             Assert.That(await owner.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
-            Assert.That(Volatile.Read(ref reads), Is.EqualTo(6));
+            Assert.That(Volatile.Read(ref reads), Is.EqualTo(4));
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
@@ -1188,7 +1188,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The value an item continues with comes before every sample of the replacement, and stands
-        /// for the first one. The next one follows no earlier than the variable supports.
+        /// for the first one. The next one follows no earlier than the variable supports, so the check
+        /// before the replacement is published does not read the value.
         /// </summary>
         [Test]
         public async Task TakeoverReadsNoSampleBesidesTheFirstValueAsync()
@@ -1214,8 +1215,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
             Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
             await Task.Delay(500, timeout.Token).ConfigureAwait(false);
-            // one before the replacement is published, and one when it takes the item over.
-            Assert.That(provider.Received.Count(operation => operation == "Read " + SpeedPath), Is.EqualTo(2));
+            Assert.That(provider.Received.Count(operation => operation == "Read " + SpeedPath), Is.EqualTo(1));
             Assert.That(provider.IsIntervalReadForUser, Is.False);
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }

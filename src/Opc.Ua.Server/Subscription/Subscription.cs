@@ -1592,6 +1592,30 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Runs an operation unless the subscription belongs to another subscriber by now, or the grants of its
+        /// subscriber have changed. Neither can happen before the operation has ended.
+        /// </summary>
+        /// <param name="subscriber">The context of the subscriber the operation is meant for.</param>
+        /// <param name="operation">The operation, which may lock a monitored item, as a publish does.</param>
+        /// <returns>What the operation returns, or <c>false</c> when it did not run.</returns>
+        internal bool TryRunFor(OperationContext subscriber, Func<bool> operation)
+        {
+            lock (m_lock)
+            {
+                if (!ReferenceEquals(Session, subscriber.Session))
+                {
+                    return false;
+                }
+                // a session that no SessionManager created has no grants that could change.
+                return Opc.Ua.Server.Session.Resolve(Session) is not { } session
+                    ? operation()
+                    : session.ExecuteNotificationOperation(() =>
+                        ReferenceEquals(session.NotificationAuthorization, subscriber.NotificationAuthorization) &&
+                        operation());
+            }
+        }
+
+        /// <summary>
         /// Runs an operation of a subscription without an owning session, checking its authorization first.
         /// The check fails closed for an <see cref="ISession"/> that no <see cref="SessionManager"/> created.
         /// </summary>

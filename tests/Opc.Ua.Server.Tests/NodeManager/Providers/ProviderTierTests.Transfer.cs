@@ -308,6 +308,57 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// What did not fit for one subscriber ends no item of the next one. The subscription does not change
+        /// hands between the check of that and the end of the item.
+        /// </summary>
+        [Test]
+        public async Task RefusalDoesNotEndTheItemOfTheNextSubscriberAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            var host = (INodeManagerMonitoredItemSource)HostOf(ProviderTierTestServer.RawNamespaceUri);
+            await using Subscriber source = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await using Subscriber destination = await Subscriber.CreateAsync(m_server, TransferApplicationUri)
+                .ConfigureAwait(false);
+            await source.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await source.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            Subscription subscription = Subscription.Resolve(SubscriptionOf(source))!;
+            IMonitoredItem item = NodeManagerGenerationRegistry.Of(m_server.CurrentInstance)
+                .GetRegistered(HostOf(ProviderTierTestServer.RawNamespaceUri))
+                .MonitoredItems.Keys.Single(candidate => candidate.SubscriptionId == subscription.Id);
+            IMonitoredItemGenerationBinding binding = MonitoredItemBinding.Get(item);
+            // CA2000: the session owns the shared context, so callers never dispose it.
+#pragma warning disable CA2000
+            OperationContext refused = MonitoredReadAuthorization.GetSubscriberContext(item);
+            Task transfer = Task.CompletedTask;
+
+            bool isHeld = subscription.TryRunFor(
+                refused,
+                () =>
+                {
+                    transfer = Task.Run(() => destination.TransferAsync(source));
+                    return !transfer.Wait(300);
+                });
+
+            Assert.That(isHeld, Is.True);
+            await transfer.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            long revision = binding.SourceRevision;
+            Assert.That(
+                ServiceResult.IsGood(
+                    await host.ReleaseSourceAsync(item, revision, CancellationToken.None).ConfigureAwait(false)),
+                Is.True);
+            Assert.That(
+                binding.TryInvalidateRejectedSource(revision, binding.SettingsRevision, refused), Is.False);
+            Assert.That(
+                binding.TryInvalidateRejectedSource(
+                    revision, binding.SettingsRevision, MonitoredReadAuthorization.GetSubscriberContext(item)),
+                Is.True);
+#pragma warning restore CA2000
+            DataValue last = await destination.NextAsync().ConfigureAwait(false);
+            Assert.That(last.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+        }
+
         private async Task<NodeManagerSlot> AddObservedAsync(
             NodeManagerObserver[] observers,
             CancellationToken cancellationToken)

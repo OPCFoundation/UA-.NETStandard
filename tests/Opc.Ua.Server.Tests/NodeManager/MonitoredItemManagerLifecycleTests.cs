@@ -2088,8 +2088,9 @@ namespace Opc.Ua.Server.Tests
             binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
                 .Callback(() => invalidations++)
                 .Returns(true);
-            binding.Setup(value => value.TryInvalidateRejectedSource(It.IsAny<long>(), It.IsAny<long>()))
-                .Returns((long _, long rejected) =>
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
+                .Returns((long _, long rejected, OperationContext _) =>
                 {
                     if (rejected != settingsRevision)
                     {
@@ -2233,7 +2234,8 @@ namespace Opc.Ua.Server.Tests
             binding.Setup(value => value.TryInvalidateSource(It.IsAny<long>(), false))
                 .Callback(() => invalidations++)
                 .Returns(true);
-            binding.Setup(value => value.TryInvalidateRejectedSource(It.IsAny<long>(), It.IsAny<long>()))
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
                 .Callback(() => invalidations++)
                 .Returns(true);
             var replacement = new TestNodeManagerLifecycle();
@@ -2256,6 +2258,45 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(replacement.AttachCount, Is.EqualTo(1));
             Assert.That(invalidations, Is.Zero);
+        }
+
+        /// <summary>
+        /// The subscriber can also change right when the refused item is about to end. The replacement is
+        /// asked again then.
+        /// </summary>
+        [Test]
+        public async Task SubscriberThatChangesAtTheLastMomentKeepsItsItemAsync()
+        {
+            IUserIdentity identity = new UserIdentity();
+            IUserIdentity? refused = null;
+            var item = new Mock<IMonitoredItem>();
+            item.SetupGet(value => value.EffectiveIdentity).Returns(() => identity);
+            Mock<IMonitoredItemGenerationBinding> binding = item.As<IMonitoredItemGenerationBinding>();
+            binding.SetupGet(value => value.SettingsRevision).Returns(1);
+            binding.Setup(value => value.TryInvalidateRejectedSource(
+                It.IsAny<long>(), It.IsAny<long>(), It.IsAny<OperationContext>()))
+                .Callback((long _, long _, OperationContext subscriber) =>
+                {
+                    refused = subscriber.UserIdentity;
+                    identity = new UserIdentity();
+                })
+                .Returns(false);
+            var replacement = new TestNodeManagerLifecycle();
+            var transition = new NodeManagerLifecycle.MonitoredItemTransition(
+                new TestNodeManagerLifecycle(),
+                replacement,
+                [],
+                [item.Object],
+                static _ => true,
+                rejections: Reject(item.Object));
+            IUserIdentity before = identity;
+            Assert.That(await transition.AdoptAsync(CancellationToken.None).ConfigureAwait(false), Is.Empty);
+
+            await transition.FinalizeDeletedItemsAsync(CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(refused, Is.SameAs(before));
+            Assert.That(replacement.AttachCount, Is.EqualTo(1));
+            binding.Verify(value => value.TryInvalidateSource(It.IsAny<long>(), It.IsAny<bool>()), Times.Never);
         }
 
         /// <summary>

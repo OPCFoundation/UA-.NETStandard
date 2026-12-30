@@ -266,11 +266,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
         /// <summary>
         /// The items of a stored subscription are restored before the server runs. Their group reads
-        /// nothing until then, and ends once the server does not run any more.
+        /// nothing until then, and ends once the server does not run any more. An item without a first
+        /// value gets it as soon as the server runs, and not an interval later.
         /// </summary>
         [Test]
-        public async Task ItemsRestoredBeforeTheServerRunsAreSampledOnceItRunsAsync()
+        public async Task ItemsRestoredBeforeTheServerRunsAreSampledOnceItRunsAsync([Values] bool initialValueQueued)
         {
+            int interval = initialValueQueued ? 20 : 60000;
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queueFactory);
             using (queueFactory)
             {
@@ -289,9 +291,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 using OperationContext context = CreateContext();
                 using var group = new SamplingGroup(
-                    server.Object, manager.Object, [new SamplingRateGroup(20, 20, 4)], context, 20);
-                Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1, 20, manager.Object);
-                Assert.That(group.StartMonitoring(context, item.Object, null, initialValueQueued: true), Is.True);
+                    server.Object, manager.Object, [new SamplingRateGroup(interval, 20, 4)], context, interval);
+                Mock<ISampledDataChangeMonitoredItem> item = CreateItem(1, interval, manager.Object);
+                Mock<ISampledDataChangeMonitoredItem> left = CreateItem(2, interval, manager.Object);
+                Assert.That(group.StartMonitoring(context, item.Object, null, initialValueQueued), Is.True);
+                Assert.That(group.StartMonitoring(context, left.Object, null, initialValueQueued), Is.True);
+                Assert.That(group.ApplyChanges(), Is.False);
+                Assert.That(group.StopMonitoring(left.Object), Is.True);
                 Assert.That(group.ApplyChanges(), Is.False);
 
                 await Task.Delay(300).ConfigureAwait(false);
@@ -305,6 +311,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int last = Volatile.Read(ref reads);
                 await Task.Delay(300).ConfigureAwait(false);
                 Assert.That(Volatile.Read(ref reads), Is.EqualTo(last));
+                left.Verify(value => value.GetReadValueId(), Times.Never);
             }
         }
 

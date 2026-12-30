@@ -245,6 +245,35 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A stopped host still passes an addition on to its replacement. When that one fails, the host does
+        /// not remember the reference: its cleanup would remove the other half of one nobody has added.
+        /// </summary>
+        [Test]
+        public async Task FailedAdditionAfterTheStopIsForgottenAsync()
+        {
+            (IAsyncNodeManager host, DictionaryNodeProvider provider) = await HostAsync("Tools", "Own")
+                .ConfigureAwait(false);
+            (IAsyncNodeManager next, DictionaryNodeProvider replacement) = await HostAsync("Tools", "Own")
+                .ConfigureAwait(false);
+            NodeId target = InMemoryId("Plant.Line");
+            await ((INodeManagerReloadParticipant)host).PrepareReloadAsync(next).ConfigureAwait(false);
+            await host.DeleteAddressSpaceAsync().ConfigureAwait(false);
+            int calls = provider.Received.Count;
+            replacement.BeforeReferenceChange = () => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+
+            await Assert.ThrowsAsync<ServiceResultException>(
+                () => AddEventSourceAsync(host, provider, target, "Own")).ConfigureAwait(false);
+
+            Assert.That(await RemovedReferencesAsync(host).ConfigureAwait(false), Is.Empty);
+            Assert.That(provider.Received, Has.Count.EqualTo(calls));
+
+            replacement.BeforeReferenceChange = null;
+            await AddEventSourceAsync(host, provider, target, "Own").ConfigureAwait(false);
+            ExpandedNodeId[] expected = [target];
+            Assert.That(await EventSourcesAsync(replacement, "Own").ConfigureAwait(false), Is.EqualTo(expected));
+        }
+
+        /// <summary>
         /// A stop that is cancelled while the host asks the provider for its nodes does not make the
         /// references on the nodes of another manager go, whether or not the stop is repeated.
         /// </summary>

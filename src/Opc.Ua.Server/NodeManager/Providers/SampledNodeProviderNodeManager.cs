@@ -617,10 +617,7 @@ namespace Opc.Ua.Server
             bool ignoreFilters,
             CancellationToken cancellationToken)
         {
-            while (!Server.IsRunning)
-            {
-                await Task.Delay(kServerPollInterval, cancellationToken).ConfigureAwait(false);
-            }
+            await SamplingGroup.WaitUntilRunningAsync(Server, cancellationToken).ConfigureAwait(false);
             await Task.WhenAll(items.ConvertAll(ContinueAsync)).ConfigureAwait(false);
 
             async Task ContinueAsync(ISampledDataChangeMonitoredItem item)
@@ -750,17 +747,22 @@ namespace Opc.Ua.Server
                     }
                     if (released != null)
                     {
-                        if (ii < kMaxPreparations && !IsSubscriber(item, subscriber))
-                        {
-                            // the filter may fit for the one the item belongs to now.
-                            continue;
-                        }
+                        NodeHandle handle = item.ManagerHandle!;
                         ServiceResult result = ReleaseSource(item, binding, released, sourceRevision);
-                        if (ServiceResult.IsGood(result) && !binding.IsRemoved && !binding.IsDisposed)
+                        if (ServiceResult.IsBad(result) ||
+                            binding.IsRemoved ||
+                            binding.IsDisposed ||
+                            binding.TryInvalidateRejectedSource(sourceRevision, settingsRevision, subscriber))
                         {
-                            binding.TryInvalidateSource(binding.SourceRevision, terminal: false);
+                            return result;
                         }
-                        return result;
+                        // the filter may fit for the one the item belongs to now.
+                        result = RegisterAgain(handle, sourceRevision);
+                        if (ServiceResult.IsBad(result))
+                        {
+                            return result;
+                        }
+                        continue;
                     }
                     // the session can have changed since the value was read.
                     // CA2000: the shared context is owned by the item and never disposed by callers.
@@ -794,7 +796,23 @@ namespace Opc.Ua.Server
             async ValueTask<(ServiceResult Error, AdoptedSource? Source)> PrepareAsync(OperationContext subscriber)
             {
                 using IDisposable limit = m_continuationCalls.Apply();
-                return await PrepareAdoptionAsync(item, subscriber, cancellationToken).ConfigureAwait(false);
+                return await PrepareAdoptionAsync(item, subscriber, reportsFailure: false, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            // registers the item like after its restore: nothing samples it yet.
+            ServiceResult RegisterAgain(NodeHandle handle, long sourceRevision)
+            {
+                using var context = new OperationContext(item);
+                (ServiceResult result, _) = ((IMonitoredItemSourceManager)m_items).AdoptSource(
+                    GetSystemContext(context),
+                    handle,
+                    item,
+                    s_addNoNode,
+                    s_removeNoNode,
+                    sourceRevision,
+                    new MonitoredItemAdoption(sourceRevision) { Bound = static () => false });
+                return result;
             }
 
             bool IsPending(long sourceRevision)
@@ -894,7 +912,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Checks whether the provider can take over an item. What does not fit any more can be a filter
         /// that the client has just replaced, or one that another subscriber may use: the provider is asked
-        /// again then.
+        /// again then. The value is not read before the item is taken over: the provider can allow the next
+        /// read only much later.
         /// </summary>
         private async ValueTask<ServiceResult> ValidateItemAsync(
             IMonitoredItem monitoredItem,
@@ -908,7 +927,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2000
                 OperationContext subscriber = GetSubscriber(monitoredItem);
 #pragma warning restore CA2000
-                (ServiceResult result, _) = await PrepareAdoptionAsync(monitoredItem, subscriber, cancellationToken)
+                (ServiceResult result, _) = await FindAdoptionAsync(monitoredItem, subscriber, cancellationToken)
                     .ConfigureAwait(false);
                 if (ServiceResult.IsGood(result) ||
                     ii == kMaxPreparations ||
@@ -1003,7 +1022,7 @@ namespace Opc.Ua.Server
                 OperationContext subscriber = GetSubscriber(monitoredItem);
 #pragma warning restore CA2000
                 (ServiceResult result, AdoptedSource? source) = await PrepareAdoptionAsync(
-                    monitoredItem, subscriber, cancellationToken).ConfigureAwait(false);
+                    monitoredItem, subscriber, reportsFailure: true, cancellationToken).ConfigureAwait(false);
                 if (source != null)
                 {
                     result = await AdoptAsync(source, settingsRevision).ConfigureAwait(false);
@@ -1060,15 +1079,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks that the provider can take over an item of the provider it replaces, and reads
-        /// the value the item continues with: the denial when the subscriber has no access to the
-        /// node of this provider.
+        /// Checks that the provider can take over an item of the provider it replaces, without reading the
+        /// value.
         /// </summary>
         /// <param name="monitoredItem">The item.</param>
         /// <param name="context">The context of the subscriber.</param>
         /// <param name="cancellationToken">Cancels the reads.</param>
-        /// <returns>The source is <c>null</c> when the item cannot be taken over.</returns>
-        private async ValueTask<(ServiceResult Error, AdoptedSource? Source)> PrepareAdoptionAsync(
+        /// <returns>The node is <c>null</c> when the item cannot be taken over.</returns>
+        private async ValueTask<(ServiceResult Error, AdoptedNode? Node)> FindAdoptionAsync(
             IMonitoredItem monitoredItem,
             OperationContext context,
             CancellationToken cancellationToken)
@@ -1100,10 +1118,37 @@ namespace Opc.Ua.Server
             {
                 return (MonitoredItemFilterValidation.ToAttachResult(validation.StatusCode), null);
             }
+            return (ServiceResult.Good, new AdoptedNode(item, handle, validation.Range));
+        }
+
+        /// <summary>
+        /// Checks that the provider can take over an item, and reads the value the item continues with: the
+        /// denial when the subscriber has no access to the node of this provider.
+        /// </summary>
+        /// <param name="monitoredItem">The item.</param>
+        /// <param name="context">The context of the subscriber.</param>
+        /// <param name="reportsFailure">
+        /// Whether the item continues with the failure of a provider that throws while it reads the value.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the reads.</param>
+        /// <returns>The source is <c>null</c> when the item cannot be taken over.</returns>
+        private async ValueTask<(ServiceResult Error, AdoptedSource? Source)> PrepareAdoptionAsync(
+            IMonitoredItem monitoredItem,
+            OperationContext context,
+            bool reportsFailure,
+            CancellationToken cancellationToken)
+        {
+            (ServiceResult error, AdoptedNode? node) = await FindAdoptionAsync(
+                monitoredItem, context, cancellationToken).ConfigureAwait(false);
+            if (node == null)
+            {
+                return (error, null);
+            }
+            (ISampledDataChangeMonitoredItem item, NodeHandle handle, Range? range) = node;
             (double samplingInterval, double minimumInterval) = await ReviseSamplingIntervalAsync(
                 handle, item.AttributeId, item.SamplingInterval, cancellationToken).ConfigureAwait(false);
             // the provider can have changed the access since it described the node.
-            (error, metadata) = await GetMonitoredNodeAsync(
+            (error, NodeMetadata? metadata) = await GetMonitoredNodeAsync(
                 context, handle, item.AttributeId, cancellationToken).ConfigureAwait(false);
             if (metadata == null)
             {
@@ -1116,18 +1161,31 @@ namespace Opc.Ua.Server
             {
                 return Deny();
             }
-            (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
-                context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
-                .ConfigureAwait(false);
-            if (IsRefused(errors[0], values[0], out ServiceResult? refusal))
+            DataValue value = default;
+            ServiceResult readError;
+            try
+            {
+                (DataValue[] values, ServiceResult[] errors, readTime) = await ReadAsync(
+                    context, [item.GetReadValueId()], [handle], [item.IndexRange], cancellationToken)
+                    .ConfigureAwait(false);
+                (value, readError) = (values[0], errors[0]);
+            }
+            catch (Exception exception) when (reportsFailure && IsProviderFailure(exception, cancellationToken))
+            {
+                // an item that nothing else serves any more must not end because of one failed read.
+                readTime = Clock.GetTimestamp();
+                readError = ToError(exception);
+                value = CreateDenial(readError);
+            }
+            if (IsRefused(readError, value, out ServiceResult? refusal))
             {
                 return (refusal, null);
             }
 
-            DataValue value = ServiceResult.IsBad(errors[0])
-                ? values[0].WithWrappedValue(default).WithStatus(errors[0].StatusCode)
+            value = ServiceResult.IsBad(readError)
+                ? value.WithWrappedValue(default).WithStatus(readError.StatusCode)
                 : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
-                    this, context, handle.NodeId, item.AttributeId, values[0], cancellationToken).ConfigureAwait(false);
+                    this, context, handle.NodeId, item.AttributeId, value, cancellationToken).ConfigureAwait(false);
 
             // the provider can change the access to a node while it reads the value.
             (error, metadata) = await GetMonitoredNodeAsync(
@@ -1153,7 +1211,7 @@ namespace Opc.Ua.Server
                 value,
                 ServiceResult.Good,
                 readTime,
-                validation.Range,
+                range,
                 samplingInterval,
                 minimumInterval));
 
@@ -1167,7 +1225,7 @@ namespace Opc.Ua.Server
                         CreateDenial(access),
                         access,
                         readTime,
-                        validation.Range,
+                        range,
                         samplingInterval,
                         minimumInterval));
             }
@@ -1467,6 +1525,14 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The node of this provider that can serve an item.
+        /// </summary>
+        /// <param name="Item">The item.</param>
+        /// <param name="Handle">The handle of the node.</param>
+        /// <param name="Range">The EURange a deadband in percent refers to.</param>
+        private sealed record AdoptedNode(ISampledDataChangeMonitoredItem Item, NodeHandle Handle, Range? Range);
+
+        /// <summary>
         /// What an item continues with when the provider takes it over.
         /// </summary>
         /// <param name="Context">The context of the subscriber, which its session owns.</param>
@@ -1492,11 +1558,6 @@ namespace Opc.Ua.Server
         private static readonly Func<ISystemContext, NodeHandle, NodeState, NodeState> s_addNoNode =
             static (_, _, node) => node;
         private static readonly Action<ISystemContext, NodeHandle> s_removeNoNode = static (_, _) => { };
-
-        /// <summary>
-        /// How often restored items check whether the server runs, in milliseconds.
-        /// </summary>
-        private const int kServerPollInterval = 50;
 
         /// <summary>
         /// The time until an item that could not be continued is tried again, in milliseconds.

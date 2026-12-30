@@ -254,9 +254,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The same for the first value of a replacement, which it reads before it is published and
-        /// again when it takes the item over. It can also revoke the access when the host asks for the
-        /// metadata after that read.
+        /// The same for the first value of a replacement, which it reads when it takes the item over. It
+        /// can also revoke the access when the host asks for the metadata after that read.
         /// </summary>
         [Test]
         public async Task AccessRevokedDuringTheTakeoverHidesTheValueAsync(
@@ -278,8 +277,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     var next = new DictionaryNodeProvider(ReloadNamespaceUri) { InitialSpeed = 7.0 };
                     next.BeforeRead = () =>
                     {
-                        // each time the interval and the value: the fourth read is the last one.
-                        if (Interlocked.Increment(ref reads) == 4)
+                        // the interval, and then the value.
+                        if (Interlocked.Increment(ref reads) == 2)
                         {
                             if (lookup == 0)
                             {
@@ -328,7 +327,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(
                 await client.NextAsync<uint>().ConfigureAwait(false), Is.EqualTo((uint)AttributeWriteMask.DisplayName));
 
-            // the replacement reads the value twice for the takeover. The samples after that wait, so
+            // the replacement reads the value once for the takeover. The samples after that wait, so
             // that they do not replace the value the item continues with.
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int reads = 0;
@@ -339,7 +338,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     () =>
                     {
                         provider = Create(AttributeWriteMask.Description);
-                        provider.BeforeRead = () => Interlocked.Increment(ref reads) <= 2
+                        provider.BeforeRead = () => Interlocked.Increment(ref reads) <= 1
                             ? default
                             : new ValueTask(release.Task.WaitAsync(timeout.Token));
                         return provider;
@@ -401,6 +400,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 denied.StatusCode,
                 Is.EqualTo(restricted ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.BadUserAccessDenied));
             Assert.That(denied.WrappedValue.IsNull, Is.True);
+            // it is not asked for a value the subscriber may not see.
+            Assert.That(provider.Received, Has.No.Member("Read " + SpeedPath));
 
             // the item continues once the subscriber has access.
             provider.Overlays.Clear();
@@ -409,10 +410,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The provider that takes over an item is not asked for a value the subscriber may not see.
+        /// Whether a provider can take over an item is found out without a read of the value. The item moves
+        /// also when the subscriber has no access: it reports the denial then.
         /// </summary>
         [Test]
-        public async Task ReplacementReadsNoValueWithoutAccessAsync([Values] bool denied)
+        public async Task ReplacementIsCheckedWithoutReadingTheValueAsync([Values] bool denied)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             IAsyncNodeManager current = HostOf(ProviderTierTestServer.RawNamespaceUri);
@@ -431,17 +433,49 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             ServiceResult result = await ((INodeManagerMonitoredItemSource)host)
                 .ValidateSourceAsync(items[0], CancellationToken.None).ConfigureAwait(false);
 
-            // the item moves in both cases: without access it reports the denial.
             Assert.That(ServiceResult.IsGood(result), Is.True);
-            Assert.That(
-                provider.Received.Count(operation => operation == "Read " + SpeedPath),
-                Is.EqualTo(denied ? 0 : 1));
+            Assert.That(provider.Received, Has.No.Member("Read " + SpeedPath));
             await ((IAsyncDisposable)host).DisposeAsync().ConfigureAwait(false);
             using var context = new OperationContext(items[0]);
             await current.DeleteMonitoredItemsAsync(
                 context, NodeManagerOperations.CreateMonitoredItem([items[0]], out _)).ConfigureAwait(false);
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
             items[0].Dispose();
+        }
+
+        /// <summary>
+        /// The replacement can fail to read the value when it takes over an item. It serves by then, so the
+        /// item reports the failure and goes on.
+        /// </summary>
+        [Test]
+        public async Task FailedReadDuringTheTakeoverEndsNoItemAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            DictionaryNodeProvider provider = null!;
+            NodeManagerSlot slot = await AddProviderAsync(
+                () => provider = new DictionaryNodeProvider(ReloadNamespaceUri), timeout.Token).ConfigureAwait(false);
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(provider.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            int reads = 0;
+
+            await ReplaceProviderAsync(
+                slot,
+                () => new DictionaryNodeProvider(ReloadNamespaceUri)
+                {
+                    InitialSpeed = 7.0,
+                    // the interval, and then the value.
+                    BeforeRead = () => Interlocked.Increment(ref reads) == 2
+                        ? throw new InvalidOperationException("The device is gone.")
+                        : default(ValueTask)
+                },
+                timeout.Token).ConfigureAwait(false);
+
+            DataValue failed = await client.NextAsync().ConfigureAwait(false);
+            Assert.That(failed.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(failed.WrappedValue.IsNull, Is.True);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(7.0));
+            await RemoveStepsAsync(slot, timeout.Token).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -641,8 +675,8 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri);
                     provider.BeforeReadOf[LevelPath] = async () =>
                     {
-                        // each time the interval and the value: the fourth read is the one of the takeover.
-                        if (Interlocked.Increment(ref reads) != 4)
+                        // the interval, and then the value.
+                        if (Interlocked.Increment(ref reads) != 2)
                         {
                             return;
                         }
@@ -732,9 +766,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     provider = new DictionaryNodeProvider(ReloadNamespaceUri);
                     provider.BeforeReadOf[isFilterRemoved ? LevelRangePath : LevelPath] = async () =>
                     {
-                        // once before the publication and once for the takeover; of the variable itself the
-                        // interval and the value each time.
-                        if (Interlocked.Increment(ref reads) == (isFilterRemoved ? 2 : 4))
+                        // the EURange once before the publication and once for the takeover; of the variable
+                        // itself the interval and the value, both for the takeover.
+                        if (Interlocked.Increment(ref reads) == 2)
                         {
                             modified = await client.ModifyItemAsync(item.MonitoredItemId, null, 2000)
                                 .WaitAsync(timeout.Token).ConfigureAwait(false);

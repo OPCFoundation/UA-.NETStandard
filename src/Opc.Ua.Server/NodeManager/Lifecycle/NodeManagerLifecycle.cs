@@ -1955,7 +1955,8 @@ namespace Opc.Ua.Server
                 MonitoredItemRejection rejection)
             {
                 return !rejection.IsOutdated(monitoredItem, binding) &&
-                    (binding.TryInvalidateRejectedSource(sourceRevision, rejection.SettingsRevision) ||
+                    (binding.TryInvalidateRejectedSource(
+                        sourceRevision, rejection.SettingsRevision, rejection.Subscriber) ||
                         !rejection.IsOutdated(monitoredItem, binding));
             }
 
