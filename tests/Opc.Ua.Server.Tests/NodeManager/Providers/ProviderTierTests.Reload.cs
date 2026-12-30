@@ -699,7 +699,14 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Assert.That(created.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
 
-            LifecycleResult changed = await m_server.NodeManagerLifecycle
+            // a refused item is asked for again when the grants of its session have changed meanwhile, which
+            // other tests can cause. So the item continuing does not tell that the type was found in time.
+            INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
+            int publishedCount = lifecycle.Registrations.Count;
+            bool isAskedBeforePublication = false;
+            source.Overlays["Pressure"] = _ =>
+                isAskedBeforePublication |= lifecycle.Registrations.Count == publishedCount;
+            LifecycleResult changed = await lifecycle
                 .ApplyAsync(
                     [
                         LifecycleChange.Add(NodeProviders.CreateFactory((_, _) => source, SourceNamespaceUri)),
@@ -709,10 +716,17 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .ConfigureAwait(false);
             await changed.Retired.WaitAsync(timeout.Token).ConfigureAwait(false);
 
-            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
-            foreach (NodeManagerRegistrationSnapshot registration in changed.Registrations.ToList())
+            try
             {
-                await RemoveStepsAsync(registration.Slot, timeout.Token).ConfigureAwait(false);
+                Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(100.0));
+                Assert.That(isAskedBeforePublication, Is.True);
+            }
+            finally
+            {
+                foreach (NodeManagerRegistrationSnapshot registration in changed.Registrations.ToList())
+                {
+                    await RemoveStepsAsync(registration.Slot, timeout.Token).ConfigureAwait(false);
+                }
             }
         }
 
