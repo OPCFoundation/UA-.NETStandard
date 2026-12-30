@@ -365,10 +365,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The subscriber gets the first value of a replacement only with access to its node.
+        /// The subscriber gets the first value of a replacement only with access to its node, also when only
+        /// the node itself denies it.
         /// </summary>
         [Test]
-        public async Task ReplacementDeniesTheAccessToItsNodesAsync([Values] bool restricted)
+        public async Task ReplacementDeniesTheAccessToItsNodesAsync([Values] bool restricted, [Values] bool ofNode)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             DictionaryNodeProvider provider = null!;
@@ -386,6 +387,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     provider.Overlays[SpeedPath] = restricted
                         ? metadata => metadata.AccessRestrictions = AccessRestrictionType.EncryptionRequired
                         : DenyAccess;
+                    if (ofNode)
+                    {
+                        provider.UserOverlays[SpeedPath] = AllowAccess;
+                    }
                     return provider;
                 },
                 timeout.Token).ConfigureAwait(false);
@@ -873,7 +878,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Property,
 
             /// <summary>The subscriber may not read the property.</summary>
-            Denied
+            Denied,
+
+            /// <summary>The property itself denies the read that the subscriber is granted.</summary>
+            DeniedByNode
         }
 
         /// <summary>
@@ -906,9 +914,13 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     };
                     if (failure != RangeFailure.References)
                     {
-                        provider.Overlays[LevelRangePath] = failure == RangeFailure.Denied
+                        provider.Overlays[LevelRangePath] = failure != RangeFailure.Property
                             ? DenyAccess
                             : _ => throw new ServiceResultException(StatusCodes.BadDeviceFailure);
+                    }
+                    if (failure == RangeFailure.DeniedByNode)
+                    {
+                        provider.UserOverlays[LevelRangePath] = AllowAccess;
                     }
                     return provider;
                 },
@@ -921,7 +933,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 .MonitorAsync(provider.Id(LevelPath), Deadband(DeadbandType.Percent, 10)).ConfigureAwait(false);
             Assert.That(
                 refused.StatusCode,
-                Is.EqualTo(failure == RangeFailure.Denied
+                Is.EqualTo(failure is RangeFailure.Denied or RangeFailure.DeniedByNode
                     ? StatusCodes.BadDeadbandFilterInvalid
                     : StatusCodes.BadDeviceFailure));
             MonitoredItemCreateResult accepted = await level
@@ -1115,6 +1127,35 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         {
             metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
             metadata.UserRolePermissions = DictionaryNodeProvider.SecretPermissions;
+        }
+
+        /// <summary>
+        /// What a provider tells for a user it grants the access.
+        /// </summary>
+        private static void AllowAccess(NodeMetadata metadata)
+        {
+            metadata.AccessRestrictions = AccessRestrictionType.None;
+            metadata.RolePermissions = metadata.UserRolePermissions =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse |
+                        PermissionType.Read |
+                        PermissionType.Write |
+                        PermissionType.ReadRolePermissions)
+                }
+            ];
+        }
+
+        /// <summary>
+        /// What a provider tells for a user when it grants the access to everybody, also to a restored
+        /// subscriber, which has no roles.
+        /// </summary>
+        private static void AllowEverybody(NodeMetadata metadata)
+        {
+            metadata.RolePermissions = default;
+            metadata.UserRolePermissions = default;
         }
 
         private async Task<NodeManagerSlot> AddProviderAsync(

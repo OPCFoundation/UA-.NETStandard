@@ -481,14 +481,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             raw.Overlays["Tools.Level.EURange"] = DenyAccess;
             try
             {
-                StoredMonitoredItem denied = StoreFiltered(LevelPath, 3);
-                await host.RestoreMonitoredItemsAsync([denied], items, new UserIdentity()).ConfigureAwait(false);
-                await ContinuedAsync(items[0], isServed: false).ConfigureAwait(false);
-                items[0].Dispose();
+                foreach (uint id in new uint[] { 3, 4 })
+                {
+                    StoredMonitoredItem denied = StoreFiltered(LevelPath, id);
+                    await host.RestoreMonitoredItemsAsync([denied], items, new UserIdentity()).ConfigureAwait(false);
+                    await ContinuedAsync(items[0], isServed: false).ConfigureAwait(false);
+                    items[0].Dispose();
+                    // what the property itself does not allow stays denied when the user is granted it.
+                    raw.UserOverlays["Tools.Level.EURange"] = AllowEverybody;
+                }
             }
             finally
             {
-                raw.Overlays.Clear();
+                raw.ClearOverlays();
             }
             await SamplingStoppedAsync(raw).ConfigureAwait(false);
 

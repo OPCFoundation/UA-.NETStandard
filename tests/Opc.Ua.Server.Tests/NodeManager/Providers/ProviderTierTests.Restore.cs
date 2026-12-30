@@ -509,6 +509,45 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
+        /// A restored item reports the denial of the node itself, and the provider is not read for it, although
+        /// the metadata for the user grants the access.
+        /// </summary>
+        [Test]
+        public async Task RestoredItemIsNotReadWithoutAccessToTheNodeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            IAsyncNodeManager host = RawHost();
+            raw.UserOverlays[SpeedPath] = AllowEverybody;
+            raw.Overlays[SpeedPath] = DenyAccess;
+            raw.ForgetReceived();
+            var items = new IMonitoredItem[1];
+            try
+            {
+                await host.RestoreMonitoredItemsAsync([StoreItem(raw.Id(SpeedPath), 1)], items, new UserIdentity())
+                    .ConfigureAwait(false);
+                await ContinuedAsync(items[0]).ConfigureAwait(false);
+                var notifications = new Queue<MonitoredItemNotification>();
+                using var context = new OperationContext(
+                    new RequestHeader(), null, RequestType.Publish, RequestLifetime.None);
+
+                items[0].DataChangeItem!.Publish(
+                    context, notifications, new Queue<DiagnosticInfo>(), 1, NullLogger.Instance);
+
+                Assert.That(notifications.Dequeue().Value.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(raw.Received, Has.No.Member("Read " + SpeedPath));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+                if (items[0] != null)
+                {
+                    await DeleteRestoredAsync(host, items[0]).ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
         /// The provider can tell why it has no value for a restored item. The client gets the diagnostics
         /// with the first notification.
         /// </summary>

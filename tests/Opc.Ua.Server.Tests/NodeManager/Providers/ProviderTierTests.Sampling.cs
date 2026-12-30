@@ -346,10 +346,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>
         /// The provider does not read a value for a subscriber that may not see it: from the periodic
-        /// samples, and from the one that is taken at once when an item is enabled.
+        /// samples, and from the one that is taken at once when an item is enabled. That also holds when
+        /// only the node itself denies the access.
         /// </summary>
         [Test]
-        public async Task ValueIsNotReadWithoutAccessAsync([Values] bool enabled)
+        public async Task ValueIsNotReadWithoutAccessAsync([Values] bool enabled, [Values] bool ofNode)
         {
             DictionaryNodeProvider raw = m_server.RawProvider;
             await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
@@ -361,6 +362,10 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 {
                     await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
                     await SamplingStoppedAsync(raw).ConfigureAwait(false);
+                }
+                if (ofNode)
+                {
+                    raw.UserOverlays[SpeedPath] = AllowAccess;
                 }
                 raw.Overlays[SpeedPath] = DenyAccess;
                 if (enabled)
@@ -380,6 +385,77 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
                 raw.ClearOverlays();
                 Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            }
+            finally
+            {
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// The provider can revoke the permission whenever the host asks it before a sample. The value is not
+        /// read for the subscriber after that.
+        /// </summary>
+        [Test]
+        public async Task ValueIsNotReadAfterThePermissionEndedAsync([Values(1, 2, 3, 4)] int lookup)
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            MonitoredItemCreateResult item = await client.MonitorAsync(raw.Id(SpeedPath)).ConfigureAwait(false);
+            Assert.That(await client.NextAsync<double>().ConfigureAwait(false), Is.EqualTo(42.0));
+            await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Disabled).ConfigureAwait(false);
+            await SamplingStoppedAsync(raw).ConfigureAwait(false);
+            bool isReadAfterwards = false;
+            try
+            {
+                raw.BeforeRead = () =>
+                {
+                    if (!raw.Overlays.IsEmpty)
+                    {
+                        Volatile.Write(ref isReadAfterwards, true);
+                    }
+                    return default;
+                };
+                RevokeAt(raw, lookup, unreadable: false);
+                await client.SetModeAsync(item.MonitoredItemId, MonitoringMode.Reporting).ConfigureAwait(false);
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(Volatile.Read(ref isReadAfterwards), Is.False);
+            }
+            finally
+            {
+                raw.BeforeRead = null;
+                raw.BeforeMetadata = null;
+                raw.ClearOverlays();
+            }
+        }
+
+        /// <summary>
+        /// The permissions of the node also count for the samples of an attribute other than the Value, when
+        /// the metadata for the user still grants them.
+        /// </summary>
+        [Test]
+        public async Task PermissionsOfTheNodeHideTheSampleOfAnotherAttributeAsync()
+        {
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            await using Subscriber client = await Subscriber.CreateAsync(m_server).ConfigureAwait(false);
+            await client.MonitorAsync(raw.Id(SpeedPath), null, Attributes.DisplayName).ConfigureAwait(false);
+            Assert.That((await client.NextAsync().ConfigureAwait(false)).StatusCode, Is.EqualTo(StatusCodes.Good));
+            try
+            {
+                raw.UserOverlays[SpeedPath] = AllowAccess;
+                raw.Overlays[SpeedPath] = metadata =>
+                {
+                    metadata.DisplayName = LocalizedText.From("Hidden");
+                    DenyAccess(metadata);
+                };
+
+                DataValue denied = await client.NextAsync().ConfigureAwait(false);
+
+                Assert.That(denied.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(denied.WrappedValue.IsNull, Is.True);
             }
             finally
             {
@@ -847,6 +923,47 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             static RolePermissionType Allow(NodeId roleId, PermissionType permissions)
             {
                 return new RolePermissionType { RoleId = roleId, Permissions = (uint)permissions };
+            }
+        }
+
+        /// <summary>
+        /// A user is not told about a permission that the node itself does not grant, although the metadata for
+        /// the user does.
+        /// </summary>
+        [Test]
+        public async Task UserRolePermissionsAreLimitedToThoseOfTheNodeAsync([Values] bool isAnswered)
+        {
+            ArrayOf<RolePermissionType> granted =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse | PermissionType.ReadRolePermissions)
+                }
+            ];
+            DictionaryNodeProvider raw = m_server.RawProvider;
+            var claimed = new NodeMetadata(null, raw.Id(SpeedPath));
+            AllowAccess(claimed);
+            try
+            {
+                raw.Overlays[SpeedPath] = metadata => metadata.RolePermissions = granted;
+                raw.UserOverlays[SpeedPath] = AllowAccess;
+                if (isAnswered)
+                {
+                    raw.OwnAttributes[Attributes.UserRolePermissions] =
+                        Variant.FromStructure(claimed.UserRolePermissions);
+                }
+
+                DataValue result = await ReadAttributeAsync(raw.Id(SpeedPath), Attributes.UserRolePermissions)
+                    .ConfigureAwait(false);
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.WrappedValue, Is.EqualTo(Variant.FromStructure(granted)));
+            }
+            finally
+            {
+                raw.OwnAttributes.Clear();
+                raw.ClearOverlays();
             }
         }
 
