@@ -565,6 +565,30 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The policy travels with the surviving sample through overflow, replacement and resize.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void QueueResizingRetainsEachSamplesOmissionPolicy(bool discardOldest)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var queue = new DataChangeMonitoredItemQueue(false, 1, telemetry);
+            using var handler = new DataChangeQueueHandler(queue, discardOldest, 0, telemetry);
+            handler.SetQueueSize(2, discardOldest, DiagnosticsMasks.None);
+            handler.QueueValue(new DataValue(1), ServiceResult.Good, optional: false);
+            handler.QueueValue(new DataValue(2), ServiceResult.Good, optional: true);
+            handler.QueueValue(new DataValue(3), ServiceResult.Good, optional: false);
+            handler.SetQueueSize(4, discardOldest, DiagnosticsMasks.None);
+
+            Assert.That(handler.PublishSingleValue(out DataValue first, out _), Is.True);
+            Assert.That(first.WrappedValue.GetInt32(), Is.EqualTo(discardOldest ? 2 : 1));
+            Assert.That(handler.LastDequeuedWasOptional, Is.EqualTo(discardOldest));
+            Assert.That(handler.PublishSingleValue(out DataValue last, out _), Is.True);
+            Assert.That(last.WrappedValue.GetInt32(), Is.EqualTo(3));
+            Assert.That(handler.LastDequeuedWasOptional, Is.False);
+        }
+
+        /// <summary>
         /// A fresh handler coalesces a second sample relative to the first sample, not to
         /// timestamp zero, even when the host clock is still below the sampling interval.
         /// </summary>

@@ -18,6 +18,36 @@ namespace Opc.Ua.Client.Subscriptions
     /// </summary>
     internal abstract class MessageProcessor : IMessageProcessor, IAsyncDisposable
     {
+        /// <summary>
+        /// Create subscription
+        /// </summary>
+        /// <param name="services"></param>
+        /// <param name="completion"></param>
+        /// <param name="telemetry"></param>
+        /// <param name="timeProvider">Optional <see cref="TimeProvider"/>
+        /// for elapsed-time and timestamp calculations. Defaults to
+        /// <see cref="TimeProvider.System"/> when <c>null</c>.</param>
+        /// <param name="delivery">The session's optional notification delivery policy.</param>
+        protected MessageProcessor(
+            ISubscriptionServiceSetClientMethods services,
+            IMessageAckQueue completion,
+            ITelemetryContext telemetry,
+            TimeProvider? timeProvider = null,
+            INotificationDelivery? delivery = null)
+        {
+            TimeProvider = timeProvider ?? TimeProvider.System;
+            Observability = telemetry;
+            AvailableInRetransmissionQueue = [];
+            Logger = Observability.LoggerFactory.CreateLogger<Subscription>();
+            m_services = services;
+            m_delivery = delivery is { RequiresMaterializedNotifications: true } ? delivery : null;
+            AckQueue = completion;
+            m_messages = new SingleReaderPriorityQueue<IncomingMessage>(
+                IncomingMessage.Compare);
+            m_messageCapacity = new SemaphoreSlim(kIncomingMessageCapacity);
+            m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
+        }
+
         /// <inheritdoc/>
         public uint Id
         {
@@ -35,14 +65,6 @@ namespace Opc.Ua.Client.Subscriptions
 
         /// <inheritdoc/>
         public long MessageGeneration => Volatile.Read(ref m_generation);
-
-        /// <inheritdoc/>
-        public AcknowledgementScope GetAcknowledgementScope(long generation)
-        {
-            return generation == MessageGeneration
-                ? AcknowledgementScope.GetOrCreate(ref m_acknowledgementScope, this, generation, Id)
-                : new AcknowledgementScope(this, generation, Id);
-        }
 
         /// <summary>
         /// Number of notification messages detected as missing during
@@ -67,35 +89,120 @@ namespace Opc.Ua.Client.Subscriptions
         /// dispatch completes. Reflects the current
         /// <see cref="IMessageAckQueue.PoolNotifications"/> setting on the
         /// subscription manager; toggling the manager-level setting takes
-        /// effect on the next dispatch.
+        /// effect on the next dispatch. A materialized message is owned and may
+        /// escape through the failure callback, so its payloads are not recycled.
         /// </summary>
-        protected bool PoolNotifications => AckQueue.PoolNotifications;
+        protected bool PoolNotifications => AckQueue.PoolNotifications && m_delivery == null;
 
         /// <summary>
-        /// Create subscription
+        /// Whether the processor has opted into complete-message delivery.
         /// </summary>
-        /// <param name="services"></param>
-        /// <param name="completion"></param>
-        /// <param name="telemetry"></param>
-        /// <param name="timeProvider">Optional <see cref="TimeProvider"/>
-        /// for elapsed-time and timestamp calculations. Defaults to
-        /// <see cref="TimeProvider.System"/> when <c>null</c>.</param>
-        protected MessageProcessor(
-            ISubscriptionServiceSetClientMethods services,
-            IMessageAckQueue completion,
-            ITelemetryContext telemetry,
-            TimeProvider? timeProvider = null)
+        protected virtual bool HandlesNotificationMessages => false;
+
+        /// <summary>
+        /// Whether the owner has begun shutting down. A derived class that cancels its
+        /// callbacks before it disposes the processor reports that here, so no further
+        /// message reaches the application in between.
+        /// </summary>
+        protected virtual bool IsShuttingDown => false;
+
+        protected TimeProvider TimeProvider { get; }
+
+        /// <summary>
+        /// Exposes the ack queue / completion sink supplied to the
+        /// processor so derived classes can interact with it without
+        /// reaching for a private field — used today by the recovery
+        /// path to drop stale acknowledgements before recreating a
+        /// subscription that the server has invalidated under us.
+        /// </summary>
+        protected IMessageAckQueue AckQueue { get; }
+
+        /// <summary>
+        /// Whether the current asynchronous flow is dispatching one of this
+        /// processor's notification callbacks.
+        /// </summary>
+        protected bool IsDispatchingNotification
         {
-            TimeProvider = timeProvider ?? TimeProvider.System;
-            Observability = telemetry;
-            AvailableInRetransmissionQueue = [];
-            Logger = Observability.LoggerFactory.CreateLogger<Subscription>();
-            m_services = services;
-            AckQueue = completion;
-            m_messages = new SingleReaderPriorityQueue<IncomingMessage>(
-                IncomingMessage.Compare);
-            m_messageCapacity = new SemaphoreSlim(kIncomingMessageCapacity);
-            m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
+            get
+            {
+                DispatchScope? scope = s_dispatchScope.Value;
+                return scope != null &&
+                    ReferenceEquals(scope.Processor, this) &&
+                    Volatile.Read(ref scope.Active) != 0;
+            }
+        }
+
+        /// <summary>
+        /// Number of received messages that were not admitted because the ingress
+        /// queue was full and the publish worker could not wait for room. They were
+        /// not acknowledged, so the server keeps them for Republish.
+        /// </summary>
+        internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
+
+        /// <summary>
+        /// The sequence numbers the server last listed as available. Reading returns
+        /// a copy. The numbers are kept in a reused array, so a long-lived subscription
+        /// does not reference a new array per response: each such write is a dirty card
+        /// every following gen0 collection has to walk.
+        /// </summary>
+        internal IReadOnlyList<uint> AvailableInRetransmissionQueue
+        {
+            get
+            {
+                lock (m_availableLock)
+                {
+                    return m_available.AsSpan(0, m_availableCount).ToArray();
+                }
+            }
+            set
+            {
+                int count = value?.Count ?? 0;
+                lock (m_availableLock)
+                {
+                    if (m_available.Length < count)
+                    {
+                        m_available = new uint[Math.Max(count * 2, 16)];
+                    }
+                    for (int i = 0; i < count; i++)
+                    {
+                        m_available[i] = value![i];
+                    }
+                    m_availableCount = count;
+                }
+            }
+        }
+
+        private bool RecoveryPending =>
+            RetirementBlocksDelivery || m_retryTransfer != null || Volatile.Read(ref m_transfer) != null;
+
+        private bool RetirementBlocksDelivery =>
+            m_retiredSequence != 0 && m_gapTail?.SuspendedSequence != m_retiredSequence;
+
+        /// <summary>
+        /// The gap buffer reached its limit in messages or in retained bytes, so the
+        /// gap is skipped instead of waiting for its recovery timeout.
+        /// </summary>
+        private bool IsPendingBufferFull =>
+            m_pendingMessages.Count >= kMaxPendingMessages || m_pendingBytes >= kMaxPendingBytes;
+
+        /// <summary>
+        /// Buffered data is waiting behind a gap whose reorder grace has not
+        /// ended in a recovery attempt yet.
+        /// </summary>
+        private bool IsReorderGraceRunning => m_pendingMessages.Count != 0 && !m_gapRecoveryAttempted;
+
+        /// <summary>
+        /// A gap is open while data is buffered behind it or a keep-alive
+        /// proved messages missing that the server can still republish.
+        /// </summary>
+        private bool HasUnresolvedGap => m_pendingMessages.Count != 0 || m_keepAliveGapEnd != 0;
+
+        /// <inheritdoc/>
+        public AcknowledgementScope GetAcknowledgementScope(long generation)
+        {
+            return generation == MessageGeneration
+                ? AcknowledgementScope.GetOrCreate(ref m_acknowledgementScope, this, generation, Id)
+                : new AcknowledgementScope(this, generation, Id);
         }
 
         /// <inheritdoc/>
@@ -122,6 +229,7 @@ namespace Opc.Ua.Client.Subscriptions
             CancellationToken shutdownToken = AckQueue.ShutdownToken;
             shutdownToken.ThrowIfCancellationRequested();
             long generation = Volatile.Read(ref m_generation);
+            int recoveryEpoch = Volatile.Read(ref m_recoveryEpoch);
             uint[] availableSequenceNumberSnapshot = availableSequenceNumbers is null
                 ? []
                 : [.. availableSequenceNumbers];
@@ -186,7 +294,8 @@ namespace Opc.Ua.Client.Subscriptions
                 availableSequenceNumberSnapshot,
                 TimeProvider.GetUtcNow(),
                 generation,
-                size)))
+                size,
+                recoveryEpoch)))
             {
                 ReleaseQueuedBytes(size);
                 m_messageCapacity.Release();
@@ -195,13 +304,6 @@ namespace Opc.Ua.Client.Subscriptions
             }
             return true;
         }
-
-        /// <summary>
-        /// Number of received messages that were not admitted because the ingress
-        /// queue was full and the publish worker could not wait for room. They were
-        /// not acknowledged, so the server keeps them for Republish.
-        /// </summary>
-        internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
 
         /// <summary>
         /// A message is left on the server: it is neither queued nor acknowledged.
@@ -375,6 +477,8 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         ReleaseDeferredBodies(queued.Message);
                     }
+                    m_transfer = null;
+                    m_retryTransfer = null;
                     m_messages.Dispose();
                     ClearPendingMessages();
                     Disposed = true;
@@ -443,18 +547,6 @@ namespace Opc.Ua.Client.Subscriptions
             IReadOnlyList<string> stringTable);
 
         /// <summary>
-        /// Whether the processor has opted into complete-message delivery.
-        /// </summary>
-        protected virtual bool HandlesNotificationMessages => false;
-
-        /// <summary>
-        /// Whether the owner has begun shutting down. A derived class that cancels its
-        /// callbacks before it disposes the processor reports that here, so no further
-        /// message reaches the application in between.
-        /// </summary>
-        protected virtual bool IsShuttingDown => false;
-
-        /// <summary>
         /// Delivers a complete message when <see cref="HandlesNotificationMessages"/> is true.
         /// </summary>
         protected virtual ValueTask OnNotificationMessageAsync(
@@ -507,23 +599,54 @@ namespace Opc.Ua.Client.Subscriptions
                 Task<bool>? waitForMessage = null;
                 while (true)
                 {
-                    if (m_messages.TryRead(out IncomingMessage incoming))
+                    TransferRecovery? resumed = null;
+                    IncomingMessage incoming = default;
+                    if (m_gapTail is { } tail && m_unavailableGap == 0 && !RecoveryPending)
                     {
-                        try
+                        resumed = tail;
+                        m_gapTail = null;
+                        incoming = IncomingMessage.TransferMarker();
+                    }
+                    if (resumed != null || m_messages.TryRead(out incoming))
+                    {
+                        TransferRecovery? transfer = incoming.IsTransfer
+                            ? resumed ?? Interlocked.Exchange(ref m_transfer, null)
+                            : m_retryTransfer is { WaitForActivation: false } retry ? retry : null;
+                        if (!incoming.IsTransfer)
                         {
-                            await ProcessMessageAsync(incoming, ct).ConfigureAwait(false);
+                            // A retry must see this original too, not republish it and then acknowledge it twice.
+                            try
+                            {
+                                await ProcessMessageAsync(incoming, ct).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                ReleaseQueuedBytes(incoming.Size);
+                                m_messageCapacity.Release();
+                            }
                         }
-                        finally
+                        if (transfer != null)
                         {
-                            ReleaseQueuedBytes(incoming.Size);
-                            m_messageCapacity.Release();
+                            try
+                            {
+                                await RecoverTransferredMessagesCoreAsync(transfer, ct).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (
+                                !ct.IsCancellationRequested && ex is not OutOfMemoryException)
+                            {
+                                // Match inline transfer recovery: a failed walk does not stop Publish.
+                                Logger.SubscriptionFailedToRecoverTransferredMessages(ex, Id);
+                            }
                         }
-
+                        if (incoming.IsTransfer)
+                        {
+                            continue;
+                        }
                         // Check the deadline after every response so a steady
                         // backlog of keep-alives or duplicates cannot hold
                         // buffered data past the gap recovery timeout.
-                        if (IsPendingBufferFull ||
-                            IsGapDeadlineDue())
+                        if (!RecoveryPending &&
+                            (IsPendingBufferFull || IsGapDeadlineDue()))
                         {
                             await HandleGapDeadlineAsync(ct).ConfigureAwait(false);
                         }
@@ -536,7 +659,7 @@ namespace Opc.Ua.Client.Subscriptions
                         continue;
                     }
 
-                    if (!HasUnresolvedGap)
+                    if (RecoveryPending || !HasUnresolvedGap)
                     {
                         // Common path: await the queue's reusable waiter
                         // directly; only the gap race below needs a Task.
@@ -649,6 +772,11 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 await ProcessMessageCoreAsync(incoming, ct).ConfigureAwait(false);
             }
+            catch (DeliveryRetiredException)
+            {
+                // A preceding Republish may have been interrupted before we reached this original.
+                ReleaseDeferredBodies(incoming.Message);
+            }
             finally
             {
                 m_messageDispatchGate.Release();
@@ -659,9 +787,42 @@ namespace Opc.Ua.Client.Subscriptions
             IncomingMessage incoming, CancellationToken ct)
         {
             uint curSeqNum = incoming.Message.SequenceNumber;
+            uint retired = m_retiredSequence;
+            if (RetirementBlocksDelivery && m_retryTransfer == null && Volatile.Read(ref m_transfer) == null &&
+                m_delivery?.NotificationRecoveryInProgress != true &&
+                incoming.AvailableSequenceNumbers.Contains(retired))
+            {
+                bool recovered = await TryRepublishAsync(retired, retired, ct).ConfigureAwait(false);
+                if (!recovered && m_lastRepublishFailure == RepublishFailure.Transient)
+                {
+                    // The next Publish must resume this sequence's budget, not start another one.
+                    m_notDispatched.Remove(retired);
+                    m_retryTransfer = new TransferRecovery([retired], MessageGeneration, IsRetry: true);
+                }
+                else if (recovered || m_lastRepublishFailure != RepublishFailure.None)
+                {
+                    if (!recovered)
+                    {
+                        SettleRetiredSequence(retired);
+                    }
+                    AdvanceRecoveredSequence(retired);
+                    if (recovered && retired == curSeqNum && incoming.Message.NotificationData.Count != 0)
+                    {
+                        // Republish already owns this sequence's acknowledgement.
+                        ReleaseDeferredBodies(incoming.Message);
+                        return;
+                    }
+                    await DrainPendingMessagesAsync(ct, advanced: true).ConfigureAwait(false);
+                }
+            }
             bool isKeepAlive = incoming.Message.NotificationData.Count == 0;
             const uint kBackwardThreshold = 1u << 31;
 
+            if (RecoveryPending && !isKeepAlive)
+            {
+                BufferUntilRecovery(incoming);
+                return;
+            }
             if (isKeepAlive)
             {
                 // Per OPC UA Part 4 §7.30, a keep-alive NotificationMessage
@@ -717,6 +878,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     ReleaseDeferredBodies(incoming.Message);
                     bool firstReceipt = m_notDispatched.Remove(curSeqNum);
+                    m_retryFailures?.Remove(curSeqNum);
                     firstReceipt |= TryConsumeSkippedSequenceNumber(curSeqNum);
                     if (firstReceipt)
                     {
@@ -758,7 +920,8 @@ namespace Opc.Ua.Client.Subscriptions
                     // for its original.
                     await RepublishConsecutiveAsync(curSeqNum, incoming.AvailableSequenceNumbers, ct)
                         .ConfigureAwait(false);
-                    if (GetNextSequenceNumber(LastDataSequenceNumberProcessed) != curSeqNum)
+                    if (RecoveryPending ||
+                        GetNextSequenceNumber(LastDataSequenceNumberProcessed) != curSeqNum)
                     {
                         BufferDataMessage(incoming);
                         return;
@@ -825,7 +988,8 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
-                if (seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
+                if (RecoveryPending ||
+                    seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
                 }
@@ -833,12 +997,11 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
                 }
-                else if (!await TryRepublishAsync(seq, curSeqNum, ct).ConfigureAwait(false))
+                else if (!await TryRepublishGapAsync(seq, curSeqNum, ct).ConfigureAwait(false))
                 {
                     break;
                 }
-                LastDataSequenceNumberProcessed = seq;
-                LastSequenceNumberProcessed = seq;
+                AdvanceRecoveredSequence(seq);
             }
         }
 
@@ -854,12 +1017,17 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] available = GetKnownAvailableSequenceNumbers();
             foreach (uint seq in SortAscendingWrapAware(available))
             {
-                if (IsNewerSequenceNumber(oldest, seq))
+                if (RecoveryPending)
                 {
-                    await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false);
+                    return;
+                }
+                if (IsNewerSequenceNumber(oldest, seq) &&
+                    await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false))
+                {
+                    AdvanceRecoveredSequence(seq);
                 }
             }
-            if (TryTakePending(oldest, out IncomingMessage pending))
+            if (!RecoveryPending && TryTakePending(oldest, out IncomingMessage pending))
             {
                 await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
             }
@@ -943,13 +1111,6 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// The gap buffer reached its limit in messages or in retained bytes, so the
-        /// gap is skipped instead of waiting for its recovery timeout.
-        /// </summary>
-        private bool IsPendingBufferFull =>
-            m_pendingMessages.Count >= kMaxPendingMessages || m_pendingBytes >= kMaxPendingBytes;
-
-        /// <summary>
         /// Drops a buffered copy of a message, unless it is the one about to be delivered.
         /// </summary>
         private void RemovePendingMessage(uint sequenceNumber, NotificationMessage? delivered)
@@ -989,18 +1150,34 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private async ValueTask DispatchDataMessageAsync(
             IncomingMessage incoming,
-            CancellationToken ct)
+            CancellationToken ct,
+            OriginalRecovery recovery = OriginalRecovery.None,
+            Func<uint, ValueTask>? beforeDispatch = null)
         {
             uint sequenceNumber = incoming.Message.SequenceNumber;
-            LastDataSequenceNumberProcessed = sequenceNumber;
-            LastSequenceNumberProcessed = sequenceNumber;
+            if (beforeDispatch == null)
+            {
+                LastDataSequenceNumberProcessed = sequenceNumber;
+                LastSequenceNumberProcessed = sequenceNumber;
+            }
             m_notDispatched.Remove(sequenceNumber);
             RemovePendingMessage(sequenceNumber, incoming.Message);
+            if (recovery == OriginalRecovery.None && incoming.RecoveryEpoch != m_recoveryEpoch)
+            {
+                // The marker can overtake ingress (even a writer waiting for capacity).
+                // Transfer has already walked its entire list. Reactivation has no list.
+                recovery = m_reactivated ? OriginalRecovery.Reactivated : OriginalRecovery.Unavailable;
+            }
             await OnNotificationReceivedAsync(
                 incoming.Message,
-                PublishState.None,
+                incoming.State,
                 incoming.StringTable ?? [],
-                ct).ConfigureAwait(false);
+                ct, recovery, beforeDispatch).ConfigureAwait(false);
+            if (beforeDispatch != null && !HasRetiredPredecessor(sequenceNumber))
+            {
+                // Earlier originals may have arrived while this transfer slot was being converted.
+                AdvanceRecoveredSequence(sequenceNumber);
+            }
         }
 
         /// <summary>
@@ -1010,6 +1187,9 @@ namespace Opc.Ua.Client.Subscriptions
         {
             RemoveStalePendingMessages();
             while (LastDataSequenceNumberProcessed != 0 &&
+                !RecoveryPending &&
+                (m_gapTail == null || (m_unavailableGap != 0 &&
+                    IsNewerSequenceNumber(m_unavailableGap, LastDataSequenceNumberProcessed))) &&
                 TryTakePending(
                     GetNextSequenceNumber(LastDataSequenceNumberProcessed),
                     out IncomingMessage pending))
@@ -1026,11 +1206,15 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private async Task HandleGapDeadlineAsync(CancellationToken ct)
         {
+            if (RecoveryPending || (m_gapTail != null && m_unavailableGap == 0))
+            {
+                return;
+            }
             if (IsReorderGraceExpired())
             {
                 await RecoverAfterReorderGraceAsync(ct).ConfigureAwait(false);
             }
-            if (IsPendingBufferFull || IsGapRecoveryExpired())
+            if (!RecoveryPending && (IsPendingBufferFull || IsGapRecoveryExpired()))
             {
                 await SkipExpiredGapAsync(ct).ConfigureAwait(false);
 
@@ -1038,7 +1222,7 @@ namespace Opc.Ua.Client.Subscriptions
                 // it. Buffered messages behind further holes can keep the buffer at
                 // its limit, so skip on before the next message is admitted.
                 int pending = m_pendingMessages.Count;
-                while (IsPendingBufferFull && HasUnresolvedGap)
+                while (IsPendingBufferFull && HasUnresolvedGap && m_gapTail == null)
                 {
                     await SkipExpiredGapAsync(ct).ConfigureAwait(false);
                     int remaining = m_pendingMessages.Count;
@@ -1090,6 +1274,10 @@ namespace Opc.Ua.Client.Subscriptions
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previous).ConfigureAwait(false);
             }
+            catch (DeliveryRetiredException)
+            {
+                // Reset cleared this generation's gap state while conversion was in progress.
+            }
             finally
             {
                 m_messageDispatchGate.Release();
@@ -1129,18 +1317,24 @@ namespace Opc.Ua.Client.Subscriptions
                     return;
                 }
 
-                // Skip up to the newer of the oldest buffered message and the
-                // keep-alive that proved a gap. Everything before it was sent.
+                // Ordered conversion gives each hole its own deadline. Ordinary dispatch
+                // retains its existing keep-alive high-water mark.
                 uint gapEnd = m_keepAliveGapEnd;
                 if (m_pendingMessages.Count != 0)
                 {
                     uint firstPending = GetOldestPendingSequenceNumber();
-                    if (gapEnd == 0 || IsNewerSequenceNumber(firstPending, gapEnd))
+                    if (m_delivery != null || gapEnd == 0 || IsNewerSequenceNumber(firstPending, gapEnd))
                     {
                         gapEnd = firstPending;
                     }
                 }
                 uint firstMissing = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
+                if (m_gapTail != null && m_unavailableGap != 0)
+                {
+                    // Only expire the blocking gap. The retained walk owns all its successors,
+                    // including buffered originals, and must run before any later data is released.
+                    gapEnd = GetNextSequenceNumber(m_unavailableGap);
+                }
                 Logger.SubscriptionGapRecoveryTimedOut(
                     Id,
                     firstMissing,
@@ -1151,6 +1345,10 @@ namespace Opc.Ua.Client.Subscriptions
                 // A hole left behind the skipped range is a new gap and gets
                 // its own recovery window.
                 UpdateGapTimer(advanced: true);
+            }
+            catch (DeliveryRetiredException)
+            {
+                // Do not advance the replacement generation's cursors.
             }
             finally
             {
@@ -1191,6 +1389,10 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
+                if (RecoveryPending)
+                {
+                    return;
+                }
                 uint next = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
                 if (seq != next)
                 {
@@ -1204,9 +1406,17 @@ namespace Opc.Ua.Client.Subscriptions
                 if (!await TryRepublishAsync(seq, gapEnd, ct)
                     .ConfigureAwait(false))
                 {
+                    if (RecoveryPending)
+                    {
+                        return;
+                    }
                     RecordSkippedSequenceNumbers(seq, GetNextSequenceNumber(seq));
                 }
                 LastDataSequenceNumberProcessed = seq;
+            }
+            if (RecoveryPending)
+            {
+                return;
             }
             uint firstSkipped = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
             if (firstSkipped != gapEnd)
@@ -1241,12 +1451,6 @@ namespace Opc.Ua.Client.Subscriptions
             return oldest;
         }
 
-        /// <summary>
-        /// Buffered data is waiting behind a gap whose reorder grace has not
-        /// ended in a recovery attempt yet.
-        /// </summary>
-        private bool IsReorderGraceRunning => m_pendingMessages.Count != 0 && !m_gapRecoveryAttempted;
-
 
         private bool IsReorderGraceExpired()
         {
@@ -1256,7 +1460,7 @@ namespace Opc.Ua.Client.Subscriptions
 
         private bool IsGapDeadlineDue()
         {
-            return IsReorderGraceExpired() || IsGapRecoveryExpired();
+            return !RecoveryPending && (IsReorderGraceExpired() || IsGapRecoveryExpired());
         }
 
         private bool IsGapRecoveryExpired()
@@ -1266,12 +1470,6 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// A gap is open while data is buffered behind it or a keep-alive
-        /// proved messages missing that the server can still republish.
-        /// </summary>
-        private bool HasUnresolvedGap => m_pendingMessages.Count != 0 || m_keepAliveGapEnd != 0;
-
-        /// <summary>
         /// Close a keep-alive gap the data gate has reached and keep the gap
         /// timer running only while a gap is open. A gap that just started,
         /// or that moved because the gate <paramref name="advanced"/>, gets
@@ -1279,6 +1477,10 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private void UpdateGapTimer(bool advanced)
         {
+            if (m_unavailableGap != 0 && !IsNewerSequenceNumber(m_unavailableGap, LastDataSequenceNumberProcessed))
+            {
+                m_unavailableGap = 0;
+            }
             if (m_gapAvailableSequenceNumbers.Count != 0)
             {
                 m_gapAvailableSequenceNumbers.RemoveWhere(
@@ -1355,6 +1557,7 @@ namespace Opc.Ua.Client.Subscriptions
                     // availability is still consulted when the gap times out.
                     return;
                 }
+
                 uint sequenceNumber = availableSequenceNumbers[i];
                 uint offset = unchecked(sequenceNumber - previousSequenceNumber);
                 if (previousSequenceNumber == 0
@@ -1404,18 +1607,39 @@ namespace Opc.Ua.Client.Subscriptions
                 : next == 1 ? uint.MaxValue : next - 1;
         }
 
+        private void SettleRetiredSequence(uint sequenceNumber)
+        {
+            m_notDispatched.Remove(sequenceNumber);
+            m_retryFailures?.Remove(sequenceNumber);
+            // A gap timeout may have recorded this sequence as replayable before the transfer.
+            _ = TryConsumeSkippedSequenceNumber(sequenceNumber);
+            RecordSkippedSequenceNumbers(sequenceNumber, GetNextSequenceNumber(sequenceNumber), terminal: true);
+            if (m_retiredSequence == sequenceNumber)
+            {
+                m_retiredSequence = 0;
+            }
+        }
+
         /// <summary>
         /// Remember the sequence numbers the gap timeout moved the data gate
         /// past without delivering them. Their acknowledgement lifetime was
         /// never admitted, so a late original must be tracked before it is
         /// acknowledged.
         /// </summary>
-        private void RecordSkippedSequenceNumbers(uint firstMissing, uint firstPending)
+        private void RecordSkippedSequenceNumbers(uint firstMissing, uint firstPending, bool terminal = false)
         {
+            if (terminal)
+            {
+                m_terminalSkips ??= new bool[kMaxSkippedSequenceNumbers];
+            }
             uint sequenceNumber = firstMissing;
             for (int i = 0; i < kMaxSkippedSequenceNumbers && sequenceNumber != firstPending; i++)
             {
                 m_skippedSequenceNumbers[m_skippedSequenceNumberIndex] = sequenceNumber;
+                if (m_terminalSkips != null)
+                {
+                    m_terminalSkips[m_skippedSequenceNumberIndex] = terminal;
+                }
                 m_skippedSequenceNumberIndex =
                     (m_skippedSequenceNumberIndex + 1) % kMaxSkippedSequenceNumbers;
                 sequenceNumber = GetNextSequenceNumber(sequenceNumber);
@@ -1440,9 +1664,9 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
-        /// Check whether the gap timeout previously skipped a sequence number.
+        /// Only gap skips remain eligible for retransmission. Exhausted retries can still be acknowledged.
         /// </summary>
-        private bool IsSkippedSequenceNumber(uint sequenceNumber)
+        private bool WasSkipped(uint sequenceNumber, bool terminal)
         {
             if (sequenceNumber == 0)
             {
@@ -1452,7 +1676,7 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 if (m_skippedSequenceNumbers[i] == sequenceNumber)
                 {
-                    return true;
+                    return (m_terminalSkips?[i] == true) == terminal;
                 }
             }
             return false;
@@ -1562,7 +1786,8 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] ordered = SortAscendingWrapAware(candidates.ToArray());
             foreach (uint seq in ordered)
             {
-                if (seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
+                if (RecoveryPending ||
+                    seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
                 }
@@ -1571,7 +1796,7 @@ namespace Opc.Ua.Client.Subscriptions
                     await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
                     continue;
                 }
-                if (!await TryRepublishAsync(
+                if (!await TryRepublishGapAsync(
                     seq,
                     keepAliveSeqNum,
                     ct)
@@ -1634,6 +1859,10 @@ namespace Opc.Ua.Client.Subscriptions
                 OnDispatchGateAcquired();
                 await retireAsync(ct).ConfigureAwait(false);
                 Interlocked.Increment(ref m_generation);
+                if (m_cancelDelivery != null)
+                {
+                    await m_cancelDelivery().ConfigureAwait(false);
+                }
                 LastSequenceNumberProcessed = 0;
                 LastDataSequenceNumberProcessed = 0;
                 LastNotificationTimestamp = 0;
@@ -1647,6 +1876,11 @@ namespace Opc.Ua.Client.Subscriptions
                 Array.Clear(m_skippedSequenceNumbers, 0, m_skippedSequenceNumbers.Length);
                 m_skippedSequenceNumberIndex = 0;
                 m_notDispatched.Clear();
+                m_retiredSequence = 0;
+                m_unavailableGap = 0;
+                m_gapTail = null;
+                m_retryFailures?.Clear();
+                m_retryTransfer = null;
                 await initializeAsync(ct).ConfigureAwait(false);
             }
             finally
@@ -1705,106 +1939,31 @@ namespace Opc.Ua.Client.Subscriptions
             IReadOnlyList<uint> availableSequenceNumbers,
             CancellationToken ct)
         {
-            if (availableSequenceNumbers.Count == 0)
+            if (availableSequenceNumbers.Count == 0 && m_delivery == null)
             {
                 return;
             }
-            await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
-            try
+            if (m_delivery != null)
             {
-                BeginRecovery();
-                uint previousDataSequenceNumber = LastDataSequenceNumberProcessed;
-                // Buffered originals older than the newest advertised
-                // message are delivered in sequence with it; otherwise the
-                // gate would pass them and the drain would drop them, even
-                // when the server no longer holds a copy.
-                RemoveStalePendingMessages();
-                uint[] advertised = SortAscendingWrapAware(availableSequenceNumbers);
-                uint newestAdvertised = advertised[advertised.Length - 1];
-                var sequenceNumbers = new HashSet<uint>(advertised);
-                foreach (uint sequenceNumber in m_pendingMessages.Keys)
+                // Transfer may own the session's recovery writer. Let the partition's sole
+                // reader perform the walk after transfer returns, ahead of new Publish data.
+                // One reserved wake-up and the latest availability snapshot suffice even
+                // when a second recovery happens while discovery is still pending.
+                ct.ThrowIfCancellationRequested();
+                var transfer = new TransferRecovery([.. availableSequenceNumbers], MessageGeneration)
                 {
-                    if (!IsNewerSequenceNumber(sequenceNumber, newestAdvertised))
-                    {
-                        sequenceNumbers.Add(sequenceNumber);
-                    }
-                }
-                uint[] ordered = sequenceNumbers.Count == advertised.Length
-                    ? advertised
-                    : SortAscendingWrapAware(sequenceNumbers.ToArray());
-                Logger.SubscriptionRecoveringTransferredMessages(Id, ordered.Length);
-
-                // Advance the dedup gate after each completed attempt so
-                // cancellation preserves progress already made and the
-                // next message is not treated as the first after create.
-                foreach (uint sequenceNumber in ordered)
+                    IsTransferSnapshot = true
+                };
+                if (Interlocked.Exchange(ref m_transfer, transfer) == null &&
+                    !m_messages.TryWrite(IncomingMessage.TransferMarker()))
                 {
-                    if (LastDataSequenceNumberProcessed != 0 &&
-                        !IsNewerSequenceNumber(
-                            sequenceNumber,
-                            LastDataSequenceNumberProcessed) &&
-                        !m_notDispatched.Contains(sequenceNumber) &&
-                        !IsSkippedSequenceNumber(sequenceNumber))
-                    {
-                        // The subscription survived the transfer with its
-                        // dedup gate intact (reconnect onto the same
-                        // object), and this message was already dispatched
-                        // - it is only still listed because its
-                        // acknowledgement had not reached the server yet
-                        // (Part 4 §5.14.7.2). Do not republish or
-                        // re-dispatch it; just acknowledge it so the server
-                        // can drop it from its retransmission queue.
-                        // Messages whose republish failed earlier were
-                        // never dispatched and are recovered below.
-                        await AckQueue.QueueAsync(this, MessageGeneration, new SubscriptionAcknowledgement
-                        {
-                            SequenceNumber = sequenceNumber,
-                            SubscriptionId = Id
-                        }, ct).ConfigureAwait(false);
-                        continue;
-                    }
-                    if (TryTakePending(sequenceNumber, out IncomingMessage pending))
-                    {
-                        // The original already arrived and was buffered
-                        // behind a gap. Deliver that copy instead of
-                        // republishing it, so the gap timeout does not
-                        // deliver it a second time.
-                        await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
-                    }
-                    else if (!await TryRepublishAsync(
-                            sequenceNumber,
-                            sequenceNumber,
-                            ct)
-                            .ConfigureAwait(false) &&
-                        !m_notDispatched.Contains(sequenceNumber))
-                    {
-                        // Not recovered and no longer remembered as such: moving
-                        // the gate past it would make a later recovery acknowledge
-                        // it as delivered. Stop here, the rest stays ahead of the
-                        // gate and is recovered later.
-                        break;
-                    }
-                    if (IsNewerSequenceNumber(
-                        sequenceNumber,
-                        LastDataSequenceNumberProcessed))
-                    {
-                        LastDataSequenceNumberProcessed = sequenceNumber;
-                    }
-                    if (IsNewerSequenceNumber(
-                        sequenceNumber,
-                        LastSequenceNumberProcessed))
-                    {
-                        LastSequenceNumberProcessed = sequenceNumber;
-                    }
-                    ct.ThrowIfCancellationRequested();
+                    Interlocked.Exchange(ref m_transfer, null);
+                    throw new ChannelClosedException();
                 }
-                await DrainPendingMessagesAsync(
-                    ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+                return;
             }
-            finally
-            {
-                m_messageDispatchGate.Release();
-            }
+            await RecoverTransferredMessagesCoreAsync(
+                new TransferRecovery(availableSequenceNumbers, MessageGeneration), ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1862,6 +2021,46 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Keeps an ordinary gap on its original deadline, even when a retry finds the server's copy gone.
+        /// </summary>
+        private async ValueTask<bool> TryRepublishGapAsync(uint missing, uint current, CancellationToken ct)
+        {
+            if (m_delivery?.NotificationRecoveryInProgress == true)
+            {
+                DeferGap();
+                return false;
+            }
+            bool recovered = await TryRepublishAsync(missing, current, ct).ConfigureAwait(false);
+            if (!recovered && m_delivery != null)
+            {
+                if (m_lastRepublishFailure == RepublishFailure.Transient)
+                {
+                    DeferGap();
+                }
+                else if (m_lastRepublishFailure == RepublishFailure.Unavailable)
+                {
+                    // Keep the gap open for an in-flight original, not another request for a missing copy.
+                    m_unavailableGap = missing;
+                }
+            }
+            return recovered;
+
+            void DeferGap()
+            {
+                m_retryTransfer = new TransferRecovery([missing], MessageGeneration, IsRetry: true)
+                {
+                    GapSequence = missing
+                };
+            }
+        }
+
+        private int RetryFailures(uint sequenceNumber)
+        {
+            return m_retryFailures != null && m_retryFailures.TryGetValue(sequenceNumber, out int count)
+                ? count : 0;
+        }
+
+        /// <summary>
         /// Republish a message the server lists as available, within the budget of
         /// the current recovery. Callers pass only sequence numbers taken from the
         /// server's availability lists. Past the budget the message is not requested
@@ -1871,8 +2070,23 @@ namespace Opc.Ua.Client.Subscriptions
         private async ValueTask<bool> TryRepublishAsync(
             uint missing,
             uint curSeqNum,
-            CancellationToken ct)
+            CancellationToken ct,
+            Func<uint, ValueTask>? beforeDispatch = null)
         {
+            m_lastRepublishFailure = RepublishFailure.None;
+            if ((m_unavailableGap != 0 && missing == m_unavailableGap) ||
+                (m_terminalSkips != null && WasSkipped(missing, terminal: true)))
+            {
+                m_lastRepublishFailure = RepublishFailure.Unavailable;
+                return false;
+            }
+            if (RetryFailures(missing) >= kMaxConsecutiveRepublishFailures)
+            {
+                // One exhausted sequence does not exhaust the budget for the rest of the walk.
+                m_lastRepublishFailure = RepublishFailure.Limit;
+                RememberNotDispatched(missing);
+                return false;
+            }
             if (m_recoveryRepublishCount >= kMaxRepublishPerRecovery ||
                 m_recoveryRepublishFailures >= kMaxConsecutiveRepublishFailures)
             {
@@ -1886,13 +2100,29 @@ namespace Opc.Ua.Client.Subscriptions
                         missing);
                     m_recoveryRepublishCount = int.MaxValue;
                 }
+                m_lastRepublishFailure = RepublishFailure.Limit;
                 RememberNotDispatched(missing);
                 return false;
             }
             m_recoveryRepublishCount++;
             Interlocked.Increment(ref m_republishCount);
-            return await RepublishAvailableAsync(missing, curSeqNum, ct)
+            bool recovered = await RepublishAvailableAsync(missing, curSeqNum, beforeDispatch, ct)
                 .ConfigureAwait(false);
+            if (m_delivery != null && !recovered && m_lastRepublishFailure == RepublishFailure.Transient)
+            {
+                // Attempts belong to the subscription sequence, not a particular transfer snapshot.
+                // A readiness signal or an interrupted predecessor can replace the entire pending tail.
+                m_retryFailures ??= [];
+                if (m_retryFailures.Count < kMaxNotDispatched || m_retryFailures.ContainsKey(missing))
+                {
+                    m_retryFailures[missing] = RetryFailures(missing) + 1;
+                }
+                else
+                {
+                    m_lastRepublishFailure = RepublishFailure.Limit;
+                }
+            }
+            return recovered;
         }
 
         /// <summary>
@@ -1905,6 +2135,7 @@ namespace Opc.Ua.Client.Subscriptions
         private async ValueTask<bool> RepublishAvailableAsync(
             uint missing,
             uint curSeqNum,
+            Func<uint, ValueTask>? beforeDispatch,
             CancellationToken ct)
         {
             try
@@ -1932,13 +2163,17 @@ namespace Opc.Ua.Client.Subscriptions
                         republish.NotificationMessage,
                         PublishState.Republish,
                         republish.ResponseHeader.StringTable.ToArray() ?? [],
-                        ct).ConfigureAwait(false);
-                    return true;
+                        ct, beforeDispatch: beforeDispatch).ConfigureAwait(false);
+                    return m_retiredSequence != missing;
                 }
                 Logger.SubscriptionRepublishingMessageSequenceNumberSeqNumber(
                     Id,
                     missing);
                 CountRepublishFailure(republish.ResponseHeader.ServiceResult);
+            }
+            catch (DeliveryRetiredException)
+            {
+                throw;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1967,8 +2202,10 @@ namespace Opc.Ua.Client.Subscriptions
         {
             if (status == StatusCodes.BadMessageNotAvailable)
             {
+                m_lastRepublishFailure = RepublishFailure.Unavailable;
                 return;
             }
+            m_lastRepublishFailure = RepublishFailure.Transient;
             m_recoveryRepublishFailures++;
         }
 
@@ -1987,7 +2224,15 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     m_recoveryNotDispatchedPruned = true;
                     var available = new HashSet<uint>(AvailableInRetransmissionQueue);
-                    m_notDispatched.RemoveWhere(s => !available.Contains(s));
+                    m_notDispatched.RemoveWhere(sequence =>
+                    {
+                        if (available.Contains(sequence))
+                        {
+                            return false;
+                        }
+                        m_retryFailures?.Remove(sequence);
+                        return true;
+                    });
                 }
                 if (m_notDispatched.Count >= kMaxNotDispatched)
                 {
@@ -2005,12 +2250,16 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="stringTable">The string table of the publish or
         /// republish response the notification arrived in.</param>
         /// <param name="ct"></param>
+        /// <param name="recovery">Whether a stale original can be recovered on the replacement session.</param>
+        /// <param name="beforeDispatch">Reconciles transfer ingress after conversion and before callbacks.</param>
         /// <returns></returns>
         private async ValueTask OnNotificationReceivedAsync(
             NotificationMessage message,
             PublishState publishStateMask,
             IReadOnlyList<string> stringTable,
-            CancellationToken ct)
+            CancellationToken ct,
+            OriginalRecovery recovery = OriginalRecovery.None,
+            Func<uint, ValueTask>? beforeDispatch = null)
         {
             // Once the subscription or its manager shuts down, nothing more reaches the
             // application. The drain of the reorder buffer and the recovery loops dispatch
@@ -2031,6 +2280,90 @@ namespace Opc.Ua.Client.Subscriptions
             // read once: the handlers of this message saw the same setting.
             bool recycle = PoolNotifications;
             bool shouldAcknowledge = message.NotificationData.Count != 0;
+            bool waitForTransfer = false;
+            uint sequenceNumber = message.SequenceNumber;
+            ServiceResult? error = null;
+            if (shouldAcknowledge && m_delivery != null)
+            {
+                message.StringTable = [.. stringTable];
+                NotificationMessage received = message;
+                (message, error) = await PrepareDeliveryAsync(m_delivery, message).ConfigureAwait(false);
+                if (beforeDispatch != null)
+                {
+                    try
+                    {
+                        await beforeDispatch(sequenceNumber).ConfigureAwait(false);
+                        if (HasRetiredPredecessor(sequenceNumber))
+                        {
+                            // A second activation interrupted an earlier original. The next walk must
+                            // apply its own decoder to this receipt before acknowledging either slot.
+                            BufferUntilRecovery(new IncomingMessage(received, stringTable, [], TimeProvider.GetUtcNow(),
+                                MessageGeneration, EstimateRetainedSize(received, 0, stringTable), m_recoveryEpoch,
+                                State: publishStateMask));
+                            return;
+                        }
+                    }
+                    catch
+                    {
+                        ReleaseDeferredBodies(message);
+                        throw;
+                    }
+                }
+                if (m_cts.IsCancellationRequested || AckQueue.ShutdownToken.IsCancellationRequested || IsShuttingDown)
+                {
+                    return;
+                }
+                if (error != null && (error is NotificationConversionError { GenerationRetired: true } ||
+                    error.StatusCode == StatusCodes.BadInvalidState ||
+                    error.StatusCode == StatusCodes.BadSessionIdInvalid))
+                {
+                    TransferRecovery? pending = Volatile.Read(ref m_transfer);
+                    bool advertised = pending != null && pending.Generation == MessageGeneration &&
+                        pending.Available?.Contains(sequenceNumber) == true;
+                    // Only the active recovery walk may republish inline. A pending marker
+                    // must run first, before the gap buffer advances beyond this sequence.
+                    bool retired = error is NotificationConversionError { GenerationRetired: true };
+                    if (recovery == OriginalRecovery.None &&
+                        error is NotificationConversionError { CanRepublishNow: true })
+                    {
+                        // A response may reach ingress after its decoder's activation marker. Never
+                        // recursively republish a replacement which itself failed conversion.
+                        recovery = publishStateMask == PublishState.Republish
+                            ? OriginalRecovery.Unavailable
+                            : OriginalRecovery.Reactivated;
+                    }
+                    bool republish = recovery == OriginalRecovery.Republish ||
+                        (recovery == OriginalRecovery.Reactivated && retired);
+                    if (republish && pending == null && !m_delivery.NotificationRecoveryInProgress)
+                    {
+                        if (await TryRepublishAsync(sequenceNumber, sequenceNumber, ct, beforeDispatch)
+                            .ConfigureAwait(false))
+                        {
+                            return;
+                        }
+                        if (recovery == OriginalRecovery.Reactivated && m_lastRepublishFailure != RepublishFailure.None)
+                        {
+                            m_notDispatched.Remove(sequenceNumber);
+                            republish = m_lastRepublishFailure == RepublishFailure.Transient;
+                            if (republish)
+                            {
+                                m_retryTransfer = new TransferRecovery(
+                                    [sequenceNumber], MessageGeneration, IsRetry: true);
+                            }
+                        }
+                    }
+                    // Discovery can be cancelled by retirement before transfer posts its marker.
+                    // Leave the sequence eligible for retransmission instead of acknowledging it.
+                    waitForTransfer = advertised || republish ||
+                        (retired && (recovery == OriginalRecovery.None || pending != null ||
+                            m_delivery.NotificationRecoveryInProgress));
+                    if (waitForTransfer)
+                    {
+                        // Ordered delivery stops here, so at most one retired sequence can be outstanding.
+                        m_retiredSequence = sequenceNumber;
+                    }
+                }
+            }
             try
             {
                 if (!shouldAcknowledge)
@@ -2044,8 +2377,38 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 else
                 {
-                    AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
-                    if (HandlesNotificationMessages)
+                    if (!waitForTransfer)
+                    {
+                        m_retryFailures?.Remove(sequenceNumber);
+                        if (m_retiredSequence == sequenceNumber)
+                        {
+                            m_retiredSequence = 0;
+                        }
+                        AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
+                    }
+                    if (error != null)
+                    {
+                        AcknowledgementHandle handle = waitForTransfer ? default : new AcknowledgementHandle(
+                            GetAcknowledgementScope(MessageGeneration), message.SequenceNumber);
+                        await DispatchCallbackAsync(() =>
+                        {
+                            m_delivery!.ReportDeliveryFailure(
+                                Id, NotificationDelivery.ForFailureObserver(message), error, handle);
+                            return default;
+                        }).ConfigureAwait(false);
+                        // Status changes still drive timeout and transfer recovery. Never
+                        // project data, events or a partial whole-message on this path.
+                        for (int i = 0; i < message.NotificationData.Count; i++)
+                        {
+                            ExtensionObject payload = message.NotificationData[i];
+                            if (payload.TryGetValue(out StatusChangeNotification? _))
+                            {
+                                await DispatchAsync(message, publishStateMask, payload, stringTable)
+                                    .ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    else if (HandlesNotificationMessages)
                     {
                         await DispatchCallbackAsync(() => OnNotificationMessageAsync(
                             message, publishStateMask, stringTable, ct)).ConfigureAwait(false);
@@ -2075,7 +2438,6 @@ namespace Opc.Ua.Client.Subscriptions
             // collected, although nothing can reach the message any more. With pooling
             // the handlers are done with the notifications: the arrays their decode
             // rented go back to the pool and the message to its activator.
-            uint sequenceNumber = message.SequenceNumber;
             ReleaseDeferredBodies(message, recycle);
             if (recycle)
             {
@@ -2094,7 +2456,7 @@ namespace Opc.Ua.Client.Subscriptions
             // dedup gate has already advanced, so the message would only be
             // reachable via an explicit Republish and discarded as a duplicate
             // - it just pins the entry until the queue overflows.
-            if (shouldAcknowledge)
+            if (shouldAcknowledge && !waitForTransfer)
             {
                 try
                 {
@@ -2184,6 +2546,14 @@ namespace Opc.Ua.Client.Subscriptions
         protected async ValueTask DispatchValueSnapshotsAsync(Func<ValueTask> callback, CancellationToken ct)
         {
             await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
+            while (m_cancelDelivery != null)
+            {
+                Task pending = (m_deliveryCompleted ??=
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                m_messageDispatchGate.Release();
+                await pending.WaitAsync(ct).ConfigureAwait(false);
+                await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
+            }
             try
             {
                 await DispatchCallbackAsync(callback).ConfigureAwait(false);
@@ -2192,6 +2562,605 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 m_messageDispatchGate.Release();
             }
+        }
+
+        /// <summary>
+        /// Schedules recovery on the partition reader even when the session resumes without transfer.
+        /// An existing transfer marker already carries the server's authoritative availability list.
+        /// </summary>
+        internal void RecoverAfterReactivation()
+        {
+            if (m_delivery == null)
+            {
+                return;
+            }
+            var recovery = new TransferRecovery(null, MessageGeneration);
+            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
+                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
+            {
+                Interlocked.CompareExchange(ref m_transfer, null, recovery);
+            }
+        }
+
+        private void BufferUntilRecovery(IncomingMessage incoming)
+        {
+            if (!IsNewerSequenceNumber(incoming.Message.SequenceNumber, LastDataSequenceNumberProcessed))
+            {
+                ReleaseDeferredBodies(incoming.Message);
+            }
+            else if (IsPendingBufferFull)
+            {
+                OnMessageNotAdmitted(incoming.Message);
+            }
+            else
+            {
+                BufferDataMessage(incoming);
+            }
+        }
+
+        private bool HasRetiredPredecessor(uint successor)
+        {
+            return m_retiredSequence != 0 && IsNewerSequenceNumber(successor, m_retiredSequence);
+        }
+
+        private async ValueTask RecoverTransferredMessagesCoreAsync(TransferRecovery transfer, CancellationToken ct)
+        {
+            (IReadOnlyList<uint>? availableSequenceNumbers, long generation, bool isRetry) = transfer;
+            bool reactivated = availableSequenceNumbers == null;
+            Dictionary<uint, IncomingMessage>? originals = null;
+            await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (m_delivery != null && generation != MessageGeneration)
+                {
+                    return;
+                }
+                // Transfer considers the entire buffered interval, including data buffered before
+                // the first delivery. Ordinary expiry still stops at the oldest buffered successor.
+                uint ordinaryGapEnd = m_keepAliveGapEnd;
+                foreach (uint buffered in m_pendingMessages.Keys)
+                {
+                    if (IsNewerSequenceNumber(buffered, LastDataSequenceNumberProcessed) &&
+                        IsNewerSequenceNumber(buffered, ordinaryGapEnd))
+                    {
+                        ordinaryGapEnd = buffered;
+                    }
+                }
+                if (availableSequenceNumbers != null && m_retryTransfer is { GapSequence: not 0 } gap)
+                {
+                    transfer = transfer with { GapSequence = gap.GapSequence };
+                    if (!availableSequenceNumbers.Contains(gap.GapSequence))
+                    {
+                        m_unavailableGap = gap.GapSequence;
+                    }
+                }
+                if (transfer.IsTransferSnapshot)
+                {
+                    // A real transfer supersedes a previously held list. Readiness supplies no list.
+                    m_gapTail = null;
+                    uint firstMissing = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
+                    if (LastDataSequenceNumberProcessed != 0 &&
+                        ordinaryGapEnd != 0 && IsNewerSequenceNumber(ordinaryGapEnd, firstMissing))
+                    {
+                        // The proven interval includes later holes even when its first slot is advertised.
+                        transfer = transfer with { GapSequence = firstMissing };
+                        if (m_retiredSequence != firstMissing && !availableSequenceNumbers!.Contains(firstMissing))
+                        {
+                            m_unavailableGap = firstMissing;
+                        }
+                    }
+                    if (m_unavailableGap != 0)
+                    {
+                        transfer = transfer with { GapSequence = m_unavailableGap };
+                    }
+                }
+                if (Volatile.Read(ref m_transfer) is TransferRecovery next)
+                {
+                    // A ready signal posted between dequeue and gate acquisition has no list of its own.
+                    if (next.Available == null && availableSequenceNumbers != null)
+                    {
+                        m_retryTransfer = transfer;
+                    }
+                    return;
+                }
+                if (m_delivery?.NotificationRecoveryInProgress == true)
+                {
+                    // A marker can precede the managed owner's Connected transition. Do not
+                    // spend any of the retry budget on Publish responses queued before it.
+                    if (transfer.Available != null || m_retryTransfer == null)
+                    {
+                        m_retryTransfer = transfer;
+                    }
+                    else if (m_retryTransfer.WaitForActivation)
+                    {
+                        // The activation arrived before recovery ownership was released. Keep
+                        // its tail and attempt count, but let the next ready Publish resume it.
+                        m_retryTransfer = m_retryTransfer with { WaitForActivation = false };
+                    }
+                    return;
+                }
+                if (availableSequenceNumbers == null && m_retryTransfer is { Available: not null } deferred)
+                {
+                    availableSequenceNumbers = deferred.Available;
+                    isRetry = deferred.IsRetry;
+                    transfer = deferred;
+                }
+                m_retryTransfer = null;
+                if (m_delivery != null && (reactivated || !isRetry))
+                {
+                    m_reactivated = reactivated && !transfer.IsTransferSnapshot;
+                    Interlocked.Increment(ref m_recoveryEpoch);
+                }
+                BeginRecovery();
+                availableSequenceNumbers ??= m_retiredSequence == 0 ? [] : [m_retiredSequence];
+                if (availableSequenceNumbers.Count == 0 && m_retiredSequence == 0)
+                {
+                    await DrainPendingMessagesAsync(ct).ConfigureAwait(false);
+                    return;
+                }
+                uint previousDataSequenceNumber = LastDataSequenceNumberProcessed;
+                uint retiredAtStart = m_retiredSequence;
+                // Merge local originals through the last advertised or interrupted sequence
+                // before advancing the gate, even when the server no longer holds a copy.
+                RemoveStalePendingMessages();
+                if (isRetry && transfer.GapSequence != 0 && m_keepAliveGapEnd != 0 &&
+                    IsNewerSequenceNumber(transfer.GapSequence, LastDataSequenceNumberProcessed))
+                {
+                    // Include consecutive keep-alive candidates in this walk. Each one gets the
+                    // same ingress reconciliation and readiness handling as the interrupted gap.
+                    var consecutive = new HashSet<uint>(availableSequenceNumbers);
+                    uint nextGap = GetNextSequenceNumber(transfer.GapSequence);
+                    while (IsNewerSequenceNumber(m_keepAliveGapEnd, nextGap) &&
+                        (m_gapAvailableSequenceNumbers.Contains(nextGap) || m_pendingMessages.ContainsKey(nextGap)))
+                    {
+                        if (m_gapAvailableSequenceNumbers.Contains(nextGap))
+                        {
+                            consecutive.Add(nextGap);
+                        }
+                        nextGap = GetNextSequenceNumber(nextGap);
+                    }
+                    availableSequenceNumbers = [.. consecutive];
+                }
+                uint[] advertised = SortAscendingWrapAware(availableSequenceNumbers);
+                var sequenceNumbers = new HashSet<uint>(advertised);
+                uint newest = advertised.Length == 0 ? m_retiredSequence : advertised[advertised.Length - 1];
+                if (m_retiredSequence != 0)
+                {
+                    sequenceNumbers.Add(m_retiredSequence);
+                    if (IsNewerSequenceNumber(m_retiredSequence, newest))
+                    {
+                        newest = m_retiredSequence;
+                    }
+                }
+                CollectOriginals(newest);
+                if (originals != null)
+                {
+                    sequenceNumbers.UnionWith(originals.Keys);
+                }
+                foreach (uint sequenceNumber in m_pendingMessages.Keys)
+                {
+                    if (!IsNewerSequenceNumber(sequenceNumber, newest))
+                    {
+                        sequenceNumbers.Add(sequenceNumber);
+                    }
+                }
+                uint[] ordered = sequenceNumbers.Count == advertised.Length && sequenceNumbers.SetEquals(advertised)
+                    ? advertised
+                    : SortAscendingWrapAware(sequenceNumbers.ToArray());
+                Logger.SubscriptionRecoveringTransferredMessages(Id, ordered.Length);
+
+                // Advance the dedup gate after each completed attempt so
+                // cancellation preserves progress already made and the
+                // next message is not treated as the first after create.
+                int advertisedIndex = 0;
+                Func<uint, ValueTask>? reconcile = null;
+                if (m_delivery != null)
+                {
+                    reconcile = DispatchPredecessorsAsync;
+                }
+                foreach (uint sequenceNumber in ordered)
+                {
+                    while (advertisedIndex < advertised.Length &&
+                        IsNewerSequenceNumber(sequenceNumber, advertised[advertisedIndex]))
+                    {
+                        advertisedIndex++;
+                    }
+                    if (RecoveryInterrupted())
+                    {
+                        break;
+                    }
+                    if (LastDataSequenceNumberProcessed != 0 &&
+                        !IsNewerSequenceNumber(
+                            sequenceNumber,
+                            LastDataSequenceNumberProcessed) &&
+                        !m_notDispatched.Contains(sequenceNumber) &&
+                        m_retiredSequence != sequenceNumber &&
+                        !WasSkipped(sequenceNumber, terminal: false))
+                    {
+                        // The subscription survived the transfer with its
+                        // dedup gate intact (reconnect onto the same
+                        // object), and this message was already dispatched
+                        // - it is only still listed because its
+                        // acknowledgement had not reached the server yet
+                        // (Part 4 §5.14.7.2). Do not republish or
+                        // re-dispatch it; just acknowledge it so the server
+                        // can drop it from its retransmission queue.
+                        // Messages whose republish failed earlier were
+                        // never dispatched and are recovered below.
+                        if (TryConsumeSkippedSequenceNumber(sequenceNumber))
+                        {
+                            AckQueue.TrackAcknowledgement(this, MessageGeneration, sequenceNumber);
+                        }
+                        await AckQueue.QueueAsync(this, MessageGeneration, new SubscriptionAcknowledgement
+                        {
+                            SequenceNumber = sequenceNumber,
+                            SubscriptionId = Id
+                        }, ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    // Ingress continues while a preceding callback or metadata lookup is pending.
+                    await CollectThroughAsync(sequenceNumber).ConfigureAwait(false);
+                    if (RecoveryInterrupted())
+                    {
+                        break;
+                    }
+                    if (HoldForPredecessor(sequenceNumber))
+                    {
+                        break;
+                    }
+                    if (HasMissingPredecessor(sequenceNumber))
+                    {
+                        // More than one consecutive original can be absent from the replacement list.
+                        m_unavailableGap = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
+                        HoldGapTail(advertisedIndex);
+                        break;
+                    }
+                    // A buffered original may retire without making a Republish attempt of its own.
+                    m_lastRepublishFailure = RepublishFailure.None;
+                    OriginalRecovery recovery = m_reactivated ||
+                        (advertisedIndex < advertised.Length && advertised[advertisedIndex] == sequenceNumber)
+                        ? OriginalRecovery.Republish
+                        : OriginalRecovery.Unavailable;
+                    if (TryTakePending(sequenceNumber, out IncomingMessage pending))
+                    {
+                        // The original already arrived and was buffered
+                        // behind a gap. Deliver that copy instead of
+                        // republishing it, so the gap timeout does not
+                        // deliver it a second time.
+                        await DispatchDataMessageAsync(pending, ct, recovery, reconcile).ConfigureAwait(false);
+                    }
+                    else if (originals != null && originals.Remove(sequenceNumber, out IncomingMessage queued))
+                    {
+                        await DispatchQueuedAsync(queued, recovery).ConfigureAwait(false);
+                    }
+                    else if (recovery == OriginalRecovery.Unavailable)
+                    {
+                        // Only settle an omitted retry after looking for an admitted original. A new
+                        // transfer marker can overtake the Publish that arrived during Republish.
+                        SettleRetiredSequence(sequenceNumber);
+                    }
+                    else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct, reconcile)
+                        .ConfigureAwait(false))
+                    {
+                        bool terminal = m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
+                            (m_lastRepublishFailure != RepublishFailure.Transient ||
+                                RetryFailures(sequenceNumber) >= kMaxConsecutiveRepublishFailures);
+                        if (terminal)
+                        {
+                            RepublishFailure disposition = m_lastRepublishFailure;
+                            await CollectThroughAsync(sequenceNumber).ConfigureAwait(false);
+                            if (HoldForPredecessor(sequenceNumber))
+                            {
+                                if (disposition == RepublishFailure.Unavailable)
+                                {
+                                    if (IsOrdinaryGap(sequenceNumber))
+                                    {
+                                        m_unavailableGap = sequenceNumber;
+                                    }
+                                    else
+                                    {
+                                        SettleRetiredSequence(sequenceNumber);
+                                    }
+                                }
+                                break;
+                            }
+                            m_lastRepublishFailure = disposition;
+                        }
+                        if (terminal && originals != null && originals.Remove(sequenceNumber, out IncomingMessage late))
+                        {
+                            // A Publish admitted during Republish is still usable even when the server
+                            // no longer has a copy. Do not spend another attempt on the same sequence.
+                            m_lastRepublishFailure = RepublishFailure.None;
+                            await DispatchQueuedAsync(late, OriginalRecovery.Unavailable).ConfigureAwait(false);
+                        }
+                        else if (IsOrdinaryGap(sequenceNumber) &&
+                            m_lastRepublishFailure == RepublishFailure.Unavailable)
+                        {
+                            // The retry ended, but another Publish worker may still carry the original.
+                            m_unavailableGap = sequenceNumber;
+                            m_retiredSequence = 0;
+                            HoldGapTail(advertisedIndex + 1);
+                            break;
+                        }
+                        else if (m_delivery != null && (m_lastRepublishFailure == RepublishFailure.Unavailable ||
+                            RetryFailures(sequenceNumber) >= kMaxConsecutiveRepublishFailures))
+                        {
+                            // The last attempt may have been interrupted by a retired predecessor.
+                            // Its limit still closes this slot, even when the predecessor owned the marker.
+                            SettleRetiredSequence(sequenceNumber);
+                        }
+                        else if (IsOrdinaryGap(sequenceNumber) &&
+                            m_lastRepublishFailure == RepublishFailure.Transient)
+                        {
+                            // A gap has no retired decoder. An empty transfer must not close its deadline.
+                            PreserveTail(waitForActivation: false);
+                            break;
+                        }
+                        else if (m_delivery != null && m_lastRepublishFailure == RepublishFailure.Transient)
+                        {
+                            // Advertised-only predecessors have the same ordering requirement as originals.
+                            m_retiredSequence = sequenceNumber;
+                        }
+                        else if (m_retiredSequence != sequenceNumber && !m_notDispatched.Contains(sequenceNumber))
+                        {
+                            // Advancing past an unremembered failure could acknowledge it as delivered.
+                            break;
+                        }
+                    }
+                    if (HoldForPredecessor(sequenceNumber))
+                    {
+                        break;
+                    }
+                    if (m_retiredSequence == sequenceNumber)
+                    {
+                        if (m_lastRepublishFailure == RepublishFailure.None)
+                        {
+                            PreserveTail(waitForActivation: true);
+                            break;
+                        }
+                        // Charge the completed attempt before considering a readiness-only signal.
+                        if (m_lastRepublishFailure == RepublishFailure.Transient &&
+                            RetryFailures(sequenceNumber) < kMaxConsecutiveRepublishFailures)
+                        {
+                            // Retry on the next Publish (including a keep-alive), never in the receive loop.
+                            // Retain only the server's unprocessed tail; originals go back to their own queues.
+                            m_notDispatched.Remove(sequenceNumber);
+                            PreserveTail(waitForActivation: false);
+                            break;
+                        }
+                        // Unavailable or out of retries: the failure has already been reported.
+                        // Do not replay it behind a newer callback on a later advertisement.
+                        SettleRetiredSequence(sequenceNumber);
+                    }
+                    AdvanceRecoveredSequence(sequenceNumber);
+                    ct.ThrowIfCancellationRequested();
+                }
+                await DrainPendingMessagesAsync(
+                    ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+
+                bool IsOrdinaryGap(uint number)
+                {
+                    if (previousDataSequenceNumber == 0 && LastDataSequenceNumberProcessed != 0 &&
+                        ordinaryGapEnd != 0 && IsNewerSequenceNumber(ordinaryGapEnd, number))
+                    {
+                        // The walk itself can establish the first cursor from an admitted original.
+                        return true;
+                    }
+                    return transfer.GapSequence == number || (transfer.GapSequence != 0 && ordinaryGapEnd != 0 &&
+                        IsNewerSequenceNumber(number, transfer.GapSequence) &&
+                        IsNewerSequenceNumber(ordinaryGapEnd, number));
+                }
+
+                bool HasMissingPredecessor(uint successor)
+                {
+                    uint previous = LastDataSequenceNumberProcessed;
+                    uint expected = GetNextSequenceNumber(previous);
+                    return previous != 0 && IsNewerSequenceNumber(successor, expected) &&
+                        (m_unavailableGap == expected || IsOrdinaryGap(expected));
+                }
+
+                void HoldGapTail(int start)
+                {
+                    uint suspended = m_retiredSequence != 0 &&
+                        IsNewerSequenceNumber(m_retiredSequence, m_unavailableGap)
+                        ? m_retiredSequence : 0;
+                    if (start < advertised.Length || suspended != 0)
+                    {
+                        m_gapTail = new TransferRecovery(advertised.AsSpan(start).ToArray(), generation, IsRetry: true)
+                        {
+                            GapSequence = m_unavailableGap,
+                            SuspendedSequence = suspended
+                        };
+                    }
+                }
+
+                void CollectOriginals(uint through)
+                {
+                    uint previous = LastDataSequenceNumberProcessed;
+                    if (m_delivery == null || m_messages.Count == 0 || !IsNewerSequenceNumber(through, previous))
+                    {
+                        return;
+                    }
+                    // Keep reservations until dispatch. The outer finally returns undispatched entries.
+                    originals ??= [];
+                    m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
+                        item.Message.NotificationData.Count != 0 &&
+                        IsNewerSequenceNumber(item.Message.SequenceNumber, previous) &&
+                        !IsNewerSequenceNumber(item.Message.SequenceNumber, through) &&
+                        !m_pendingMessages.ContainsKey(item.Message.SequenceNumber) &&
+                        originals.TryAdd(item.Message.SequenceNumber, item));
+                }
+
+                ValueTask DispatchPredecessorsAsync(uint successor)
+                {
+                    // The worker already has the successor. Do not extract a duplicate of that copy.
+                    return CollectThroughAsync(successor, includeSuccessor: false);
+                }
+
+                async ValueTask CollectThroughAsync(uint successor, bool includeSuccessor = true)
+                {
+                    if (m_delivery == null || m_messages.Count == 0)
+                    {
+                        return;
+                    }
+                    uint through = includeSuccessor ? successor : successor == 1 ? uint.MaxValue : successor - 1;
+                    while (IsNewerSequenceNumber(successor, LastDataSequenceNumberProcessed))
+                    {
+                        // Each awaited conversion can admit another original. Select only the
+                        // earliest predecessor, then merge ingress again before moving the gate.
+                        CollectOriginals(through);
+                        uint previous = LastDataSequenceNumberProcessed;
+                        if (originals == null || originals.Count == 0 ||
+                            (previous != 0 && GetNextSequenceNumber(previous) == successor))
+                        {
+                            return;
+                        }
+                        uint next = successor;
+                        foreach (uint number in originals.Keys)
+                        {
+                            if (IsNewerSequenceNumber(number, previous) && IsNewerSequenceNumber(next, number))
+                            {
+                                next = number;
+                            }
+                        }
+                        if (next == successor || HasMissingPredecessor(next) ||
+                            !originals.Remove(next, out IncomingMessage queued))
+                        {
+                            return;
+                        }
+                        await DispatchQueuedAsync(queued, OriginalRecovery.Unavailable).ConfigureAwait(false);
+                        if (HasRetiredPredecessor(successor))
+                        {
+                            return;
+                        }
+                    }
+                }
+
+                async ValueTask DispatchQueuedAsync(IncomingMessage queued, OriginalRecovery recovery)
+                {
+                    try
+                    {
+                        await DispatchDataMessageAsync(queued, ct, recovery, reconcile).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ReleaseQueuedBytes(queued.Size);
+                        m_messageCapacity.Release();
+                    }
+                }
+
+                bool HoldForPredecessor(uint successor)
+                {
+                    if (!HasRetiredPredecessor(successor))
+                    {
+                        return false;
+                    }
+                    PreserveTail(waitForActivation: Volatile.Read(ref m_transfer) == null);
+                    return true;
+                }
+
+                bool RecoveryInterrupted()
+                {
+                    TransferRecovery? next = Volatile.Read(ref m_transfer);
+                    if (next == null)
+                    {
+                        return false;
+                    }
+                    if (next.Available == null)
+                    {
+                        PreserveTail(waitForActivation: false);
+                    }
+                    return true;
+                }
+
+                void PreserveTail(bool waitForActivation)
+                {
+                    // A reactivation does not supply a new list. Include a retired original that
+                    // arrived after the server advertised the tail, without duplicating its first slot.
+                    ReadOnlySpan<uint> tail = advertised.AsSpan(advertisedIndex);
+                    bool omitted = transfer.IsTransferSnapshot && retiredAtStart != 0 &&
+                        m_retiredSequence == retiredAtStart && !advertised.Contains(retiredAtStart);
+                    bool prepend = !omitted && m_retiredSequence != 0 &&
+                        (tail.IsEmpty || HasRetiredPredecessor(tail[0]));
+                    if (omitted || prepend || !tail.IsEmpty)
+                    {
+                        m_retryTransfer = new TransferRecovery(
+                            prepend ? [m_retiredSequence, .. tail] : tail.ToArray(), generation,
+                            IsRetry: !waitForActivation && !prepend && !tail.IsEmpty && RetryFailures(tail[0]) != 0)
+                        {
+                            IsTransferSnapshot = omitted,
+                            GapSequence = !tail.IsEmpty && IsOrdinaryGap(tail[0]) ? tail[0] : transfer.GapSequence,
+                            WaitForActivation = waitForActivation
+                        };
+                    }
+                }
+            }
+            catch (DeliveryRetiredException)
+            {
+                // The replacement subscription owns a different retransmission queue.
+            }
+            finally
+            {
+                if (originals != null)
+                {
+                    foreach (IncomingMessage queued in originals.Values)
+                    {
+                        if (!m_messages.TryWrite(queued))
+                        {
+                            ReleaseDeferredBodies(queued.Message);
+                            ReleaseQueuedBytes(queued.Size);
+                            m_messageCapacity.Release();
+                        }
+                    }
+                }
+                m_messageDispatchGate.Release();
+            }
+        }
+
+        private void AdvanceRecoveredSequence(uint sequenceNumber)
+        {
+            if (IsNewerSequenceNumber(sequenceNumber, LastDataSequenceNumberProcessed))
+            {
+                LastDataSequenceNumberProcessed = sequenceNumber;
+            }
+            if (IsNewerSequenceNumber(sequenceNumber, LastSequenceNumberProcessed))
+            {
+                LastSequenceNumberProcessed = sequenceNumber;
+            }
+        }
+
+        private async ValueTask<(NotificationMessage Message, ServiceResult? Error)> PrepareDeliveryAsync(
+            INotificationDelivery delivery, NotificationMessage message)
+        {
+            // Only the partition reader walks sequence numbers. While it waits the reset
+            // path can retire this lifetime; no callback or snapshot may pass this point.
+            long generation = MessageGeneration;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                m_cts.Token, AckQueue.ShutdownToken);
+            m_cancelDelivery = cancellation.CancelAsync;
+            m_messageDispatchGate.Release();
+            (NotificationMessage Message, ServiceResult? Error) result;
+            try
+            {
+                result = await NotificationDelivery.PrepareAsync(delivery, message, cancellation.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                result = (message, StatusCodes.BadRequestCancelledByClient);
+            }
+            finally
+            {
+                await m_messageDispatchGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                m_cancelDelivery = null;
+                m_deliveryCompleted?.TrySetResult(true);
+                m_deliveryCompleted = null;
+            }
+            if (generation != MessageGeneration)
+            {
+                throw new DeliveryRetiredException();
+            }
+            return result;
         }
 
         private async ValueTask DispatchCallbackAsync(Func<ValueTask> callback)
@@ -2217,6 +3186,49 @@ namespace Opc.Ua.Client.Subscriptions
             public int Active = 1;
         }
 
+        private sealed class DeliveryRetiredException : OperationCanceledException
+        {
+        }
+
+        private enum OriginalRecovery
+        {
+            None,
+            Republish,
+            Reactivated,
+            Unavailable
+        }
+
+        private enum RepublishFailure
+        {
+            None,
+            Unavailable,
+            Transient,
+            Limit
+        }
+
+        private sealed record TransferRecovery(IReadOnlyList<uint>? Available, long Generation, bool IsRetry = false)
+        {
+            /// <summary>
+            /// The server supplied this authoritative list, even if a later readiness marker wakes the worker.
+            /// </summary>
+            public bool IsTransferSnapshot { get; init; }
+
+            /// <summary>
+            /// An ordinary gap keeps its original deadline when a retry reports the copy unavailable.
+            /// </summary>
+            public uint GapSequence { get; init; }
+
+            /// <summary>
+            /// The later retired slot that must wait for this gap. A newly retired predecessor still blocks.
+            /// </summary>
+            public uint SuspendedSequence { get; init; }
+
+            /// <summary>
+            /// A retired decoder needs a new activation, not a retry triggered by old ingress.
+            /// </summary>
+            public bool WaitForActivation { get; init; }
+        }
+
         /// <summary>
         /// A message received from the server cached until is processed or discarded.
         /// </summary>
@@ -2226,16 +3238,34 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="Enqueued"></param>
         /// <param name="Generation"></param>
         /// <param name="Size">The estimated bytes the message retains.</param>
+        /// <param name="RecoveryEpoch">Recovery completed before this message started admission.</param>
+        /// <param name="IsTransfer">A reserved wake-up for coalesced transfer recovery.</param>
+        /// <param name="State">Retains Republish provenance when an earlier sequence suspends dispatch.</param>
         private readonly record struct IncomingMessage(
             NotificationMessage Message,
             IReadOnlyList<string> StringTable,
             IReadOnlyList<uint> AvailableSequenceNumbers,
             DateTimeOffset Enqueued,
             long Generation,
-            int Size)
+            int Size,
+            int RecoveryEpoch,
+            bool IsTransfer = false,
+            PublishState State = PublishState.None)
         {
+            /// <summary>
+            /// Wakes the partition reader without consuming an incoming message reservation.
+            /// </summary>
+            public static IncomingMessage TransferMarker()
+            {
+                return new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, 0, IsTransfer: true);
+            }
+
             public static int Compare(IncomingMessage message, IncomingMessage other)
             {
+                if (message.IsTransfer || other.IsTransfer)
+                {
+                    return other.IsTransfer.CompareTo(message.IsTransfer);
+                }
                 // Greater than zero � message follows the
                 // other message in sort order.
                 return
@@ -2253,82 +3283,7 @@ namespace Opc.Ua.Client.Subscriptions
         internal long m_missingCount;
         internal long m_republishCount;
 
-        /// <summary>
-        /// The sequence numbers the server last listed as available. Reading returns
-        /// a copy. The numbers are kept in a reused array, so a long-lived subscription
-        /// does not reference a new array per response: each such write is a dirty card
-        /// every following gen0 collection has to walk.
-        /// </summary>
-        internal IReadOnlyList<uint> AvailableInRetransmissionQueue
-        {
-            get
-            {
-                lock (m_availableLock)
-                {
-                    return m_available.AsSpan(0, m_availableCount).ToArray();
-                }
-            }
-            set
-            {
-                int count = value?.Count ?? 0;
-                lock (m_availableLock)
-                {
-                    if (m_available.Length < count)
-                    {
-                        m_available = new uint[Math.Max(count * 2, 16)];
-                    }
-                    for (int i = 0; i < count; i++)
-                    {
-                        m_available[i] = value![i];
-                    }
-                    m_availableCount = count;
-                }
-            }
-        }
-
         internal readonly ILogger Logger;
-        protected TimeProvider TimeProvider { get; }
-
-        /// <summary>
-        /// Exposes the ack queue / completion sink supplied to the
-        /// processor so derived classes can interact with it without
-        /// reaching for a private field — used today by the recovery
-        /// path to drop stale acknowledgements before recreating a
-        /// subscription that the server has invalidated under us.
-        /// </summary>
-        protected IMessageAckQueue AckQueue { get; }
-
-        /// <summary>
-        /// Whether the current asynchronous flow is dispatching one of this
-        /// processor's notification callbacks.
-        /// </summary>
-        protected bool IsDispatchingNotification
-        {
-            get
-            {
-                DispatchScope? scope = s_dispatchScope.Value;
-                return scope != null &&
-                    ReferenceEquals(scope.Processor, this) &&
-                    Volatile.Read(ref scope.Active) != 0;
-            }
-        }
-
-        private static readonly AsyncLocal<DispatchScope?> s_dispatchScope = new();
-        private readonly ISubscriptionServiceSetClientMethods m_services;
-        // CA2213: fields are disposed in DisposeAsync(bool) — suppressed
-        // because the analyzer does not track IAsyncDisposable disposal paths.
-#pragma warning disable CA2213
-        private readonly SemaphoreSlim m_messageDispatchGate = new(1, 1);
-        private readonly CancellationTokenSource m_cts = new();
-        private readonly SemaphoreSlim m_messageCapacity;
-        private readonly SingleReaderPriorityQueue<IncomingMessage> m_messages;
-#pragma warning restore CA2213
-        private long m_generation;
-        private AcknowledgementScope? m_acknowledgementScope;
-        private readonly Task m_messageWorkerTask;
-        private const int kIncomingMessageCapacity = 1024;
-        private const int kMaxPendingMessages = kIncomingMessageCapacity;
-        private const int kMaxNotDispatched = 1024;
 
         /// <summary>
         /// The most bytes the messages waiting in the ingress queue may retain.
@@ -2357,6 +3312,34 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         internal const int kMaxConsecutiveRepublishFailures = 3;
 
+        private static readonly AsyncLocal<DispatchScope?> s_dispatchScope = new();
+        private readonly ISubscriptionServiceSetClientMethods m_services;
+        private readonly INotificationDelivery? m_delivery;
+        private TransferRecovery? m_transfer;
+        private TransferRecovery? m_retryTransfer;
+        private TransferRecovery? m_gapTail;
+        private int m_recoveryEpoch;
+        private bool m_reactivated;
+        private uint m_retiredSequence;
+        private uint m_unavailableGap;
+        private Dictionary<uint, int>? m_retryFailures;
+        private Func<Task>? m_cancelDelivery;
+        private TaskCompletionSource<bool>? m_deliveryCompleted;
+        // CA2213: fields are disposed in DisposeAsync(bool) — suppressed
+        // because the analyzer does not track IAsyncDisposable disposal paths.
+#pragma warning disable CA2213
+        private readonly SemaphoreSlim m_messageDispatchGate = new(1, 1);
+        private readonly CancellationTokenSource m_cts = new();
+        private readonly SemaphoreSlim m_messageCapacity;
+        private readonly SingleReaderPriorityQueue<IncomingMessage> m_messages;
+#pragma warning restore CA2213
+        private long m_generation;
+        private AcknowledgementScope? m_acknowledgementScope;
+        private readonly Task m_messageWorkerTask;
+        private const int kIncomingMessageCapacity = 1024;
+        private const int kMaxPendingMessages = kIncomingMessageCapacity;
+        private const int kMaxNotDispatched = 1024;
+
         private const int kMessageOverhead = 256;
         private const int kArrayOverhead = 24;
         private const int kStringOverhead = 24;
@@ -2371,6 +3354,7 @@ namespace Opc.Ua.Client.Subscriptions
         private long m_pendingBytes;
         private int m_recoveryRepublishCount;
         private int m_recoveryRepublishFailures;
+        private RepublishFailure m_lastRepublishFailure;
         private bool m_recoveryNotDispatchedPruned;
         private static readonly TimeSpan kGapRecoveryTimeout = TimeSpan.FromMilliseconds(2500);
 
@@ -2423,6 +3407,8 @@ namespace Opc.Ua.Client.Subscriptions
         /// dispatch gate held.
         /// </summary>
         private readonly uint[] m_skippedSequenceNumbers = new uint[kMaxSkippedSequenceNumbers];
+        /// <summary>Parallel ring allocated only after a transfer gives up on a sequence.</summary>
+        private bool[]? m_terminalSkips;
         private int m_skippedSequenceNumberIndex;
         private const int kMaxSkippedSequenceNumbers = 1024;
     }

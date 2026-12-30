@@ -1331,7 +1331,7 @@ namespace Opc.Ua.Server
 
             // the items with an equal filter share one evaluation of the event: the where
             // clause and the select clauses are evaluated once per group, not per item.
-            var evaluations = new SharedEventEvaluations();
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
             int count = 0;
             foreach (IEventMonitoredItem item in monitoredItems)
             {
@@ -1353,7 +1353,8 @@ namespace Opc.Ua.Server
                     Array.Resize(ref m_eventDeliveries, Math.Max(16, (offset + count) * 2));
                 }
 
-                EventMonitoredItem.SharedEventEvaluation? evaluation = evaluations.Get(
+                EventMonitoredItem.SharedEventEvaluation? evaluation = GetSharedEvaluation(
+                    ref evaluations,
                     item,
                     out EventMonitoredItem.SharedEventFilterKey? key);
                 m_eventDeliveries[offset + count++] = new EventItemDelivery(item, key, evaluation);
@@ -1695,37 +1696,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The evaluations of one event, one per group of items with an equal filter.
+        /// Returns the evaluation of the group <paramref name="item"/> belongs to, or
+        /// <c>null</c> when the item evaluates the event itself.
         /// </summary>
-        /// <remarks>
-        /// Only the consumer looks up the groups, before the event is delivered to any item.
-        /// </remarks>
-        private sealed class SharedEventEvaluations
+        private static EventMonitoredItem.SharedEventEvaluation? GetSharedEvaluation(
+            ref EventMonitoredItem.SharedEventEvaluations evaluations,
+            IEventMonitoredItem item,
+            out EventMonitoredItem.SharedEventFilterKey? key)
         {
-            /// <summary>
-            /// Returns the evaluation of the group <paramref name="item"/> belongs to, or
-            /// <c>null</c> when the item evaluates the event itself.
-            /// </summary>
-            public EventMonitoredItem.SharedEventEvaluation? Get(
-                IEventMonitoredItem item,
-                out EventMonitoredItem.SharedEventFilterKey? key)
-            {
-                key = MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? native) ? native.GetSharedEventFilterKey() : null;
-                if (key == null)
-                {
-                    return null;
-                }
-
-                m_groups ??= [];
-                if (!m_groups.TryGetValue(key, out EventMonitoredItem.SharedEventEvaluation? evaluation))
-                {
-                    evaluation = new EventMonitoredItem.SharedEventEvaluation();
-                    m_groups.Add(key, evaluation);
-                }
-                return evaluation;
-            }
-
-            private Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>? m_groups;
+            key = MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? native)
+                ? native.GetSharedEventFilterKey()
+                : null;
+            return key == null ? null : evaluations.GetOrAdd(key);
         }
 
         /// <summary>
@@ -1760,7 +1742,7 @@ namespace Opc.Ua.Server
 
             (NodeId eventTypeId, NodeId sourceNodeId) = ExtractEventIdentity(target);
             EventSourceLookup? sourceLookup = CreateEventSourceLookup(eventTypeId, sourceNodeId);
-            SharedEventEvaluations? evaluations = monitoredItems.Count > 1 ? new SharedEventEvaluations() : null;
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
             List<Task>? pending = null;
             foreach (IEventMonitoredItem monitoredItem in monitoredItems)
             {
@@ -1770,9 +1752,9 @@ namespace Opc.Ua.Server
                 }
                 EventMonitoredItem.SharedEventFilterKey? key = null;
                 EventMonitoredItem.SharedEventEvaluation? evaluation = null;
-                if (evaluations != null)
+                if (monitoredItems.Count > 1)
                 {
-                    evaluation = evaluations.Get(monitoredItem, out key);
+                    evaluation = GetSharedEvaluation(ref evaluations, monitoredItem, out key);
                 }
                 Task delivery = ProcessEventForItemAsync(
                     monitoredItem,

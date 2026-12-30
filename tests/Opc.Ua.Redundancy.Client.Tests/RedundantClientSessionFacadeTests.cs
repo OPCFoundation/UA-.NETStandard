@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.FileSystem;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Identity;
@@ -1002,6 +1003,140 @@ namespace Opc.Ua.Client.Redundancy.Tests
             Assert.That(
                 async () => await facade.StartAsync(CancellationToken.None).ConfigureAwait(false),
                 Throws.InstanceOf<ObjectDisposedException>());
+        }
+
+        /// <summary>
+        /// Losing leadership prevents handoff, but only losing the issuing generation prevents cleanup.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task TemporaryReadRejectsLeaderSwitchDuringPollingAsync(bool pending, bool recreate)
+        {
+            var calls = new List<CallMethodRequest>();
+            Mock<ISession> first = CreateFileLeader(calls, new NodeId(100u));
+            var second = new Mock<ISession>();
+            ISession current = first.Object;
+            RedundantClientSession facade = CreateLeaderFacade(() => current);
+            first.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = new NodeId(101u),
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            int polls = 0;
+            first.Setup(s => s.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                It.IsAny<ArrayOf<ReadValueId>>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    current = second.Object;
+                    facade.RefreshActiveSessionForTesting();
+                    if (recreate)
+                    {
+                        first.SetupGet(s => s.SessionId).Returns(new NodeId(2u));
+                    }
+                    polls++;
+                    NodeId state = pending && polls == 1
+                        ? ObjectIds.FileTransferStateMachineType_ReadPrepare
+                        : ObjectIds.FileTransferStateMachineType_ReadTransfer;
+                    return new ValueTask<ReadResponse>(new ReadResponse
+                    {
+                        Results = [new DataValue(Variant.From(state))]
+                    });
+                });
+            var transfer = new TemporaryFileTransferClient(facade, new NodeId(80u));
+
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await transfer.GenerateFileForReadAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(polls, Is.EqualTo(1));
+            Assert.That(calls, Has.Count.EqualTo(recreate ? 1 : 2));
+            if (!recreate)
+            {
+                Assert.That(calls[1].MethodId, Is.EqualTo(MethodIds.FileType_Close));
+                Assert.That(calls[1].ObjectId, Is.EqualTo(new NodeId(81u)));
+                Assert.That(calls[1].InputArguments[0], Is.EqualTo(Variant.From(7u)));
+            }
+            second.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A later leader must not receive a handed-off temporary handle, including on CloseAndCommit.
+        /// </summary>
+        [Test]
+        public async Task TemporaryFilesKeepIssuingLeaderAfterHandoffAsync()
+        {
+            var calls = new List<CallMethodRequest>();
+            Mock<ISession> first = CreateFileLeader(calls);
+            var second = new Mock<ISession>();
+            ISession current = first.Object;
+            RedundantClientSession facade = CreateLeaderFacade(() => current);
+            var transfer = new TemporaryFileTransferClient(facade, new NodeId(80u));
+
+            await using (UaFileStream input = await transfer.GenerateFileForReadAsync().ConfigureAwait(false))
+            await using (UaTemporaryWriteFile output = await transfer.GenerateFileForWriteAsync().ConfigureAwait(false))
+            {
+                current = second.Object;
+                facade.RefreshActiveSessionForTesting();
+                using var destination = new MemoryStream();
+                await input.CopyToAsync(destination).ConfigureAwait(false);
+                using var source = new MemoryStream([42]);
+                await source.CopyToAsync(output.Stream).ConfigureAwait(false);
+                Assert.That(await output.CommitAsync().ConfigureAwait(false), Is.EqualTo(new NodeId(83u)));
+            }
+
+            Assert.That(calls.ConvertAll(call => call.MethodId), Is.EqualTo(
+            [
+                MethodIds.TemporaryFileTransferType_GenerateFileForRead,
+                MethodIds.TemporaryFileTransferType_GenerateFileForWrite,
+                MethodIds.FileType_Read, MethodIds.FileType_Write,
+                MethodIds.TemporaryFileTransferType_CloseAndCommit, MethodIds.FileType_Close
+            ]));
+            Assert.That(calls[4].ObjectId, Is.EqualTo(new NodeId(80u)));
+            Assert.That(calls[4].InputArguments[0], Is.EqualTo(Variant.From(8u)));
+            Assert.That(calls[5].InputArguments[0], Is.EqualTo(Variant.From(7u)));
+            second.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        private Mock<ISession> CreateFileLeader(List<CallMethodRequest> calls, NodeId completion = default)
+        {
+            var session = new Mock<ISession>();
+            session.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            session.SetupGet(s => s.SessionId).Returns(new NodeId(1u));
+            session.SetupGet(s => s.TransportChannel).Returns(Mock.Of<ITransportChannel>());
+            session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>((_, requests, _) =>
+                {
+                    CallMethodRequest call = requests[0];
+                    calls.Add(call);
+                    call.MethodId.TryGetValue(out uint method);
+                    ArrayOf<Variant> outputs = method switch
+                    {
+                        Methods.TemporaryFileTransferType_GenerateFileForRead =>
+                            [Variant.From(new NodeId(81u)), Variant.From(7u), Variant.From(completion)],
+                        Methods.TemporaryFileTransferType_GenerateFileForWrite =>
+                            [Variant.From(new NodeId(82u)), Variant.From(8u)],
+                        Methods.TemporaryFileTransferType_CloseAndCommit => [Variant.From(new NodeId(83u))],
+                        Methods.FileType_Read => [Variant.From(ByteString.Empty)],
+                        Methods.FileType_Write or Methods.FileType_Close => [],
+                        _ => throw new InvalidOperationException("Unexpected temporary file method.")
+                    };
+                    return new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [new CallMethodResult { OutputArguments = outputs }]
+                    });
+                });
+            return session;
         }
 
         private RedundantClientSession CreateLeaderFacade(Mock<ISession> session)

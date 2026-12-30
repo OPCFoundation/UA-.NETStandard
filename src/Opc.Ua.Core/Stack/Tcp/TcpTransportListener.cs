@@ -656,7 +656,7 @@ namespace Opc.Ua.Bindings
                     this,
                     m_bufferManager,
                     m_quotas,
-                    m_serverCertificates,
+                    CurrentCertificateRegistry.Create(() => m_serverCertificates),
                     m_descriptions,
                     m_telemetry);
 
@@ -1121,7 +1121,8 @@ namespace Opc.Ua.Bindings
             {
                 try
                 {
-                    if (channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                    if (channel.TryCloseForCertificateRotation(
+                            oldThumbprint, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
@@ -1385,7 +1386,8 @@ namespace Opc.Ua.Bindings
                     ? new TcpReverseConnectChannel(
                         ListenerId, this, m_bufferManager, m_quotas, m_descriptions, m_telemetry, m_timeProvider)
                     : new TcpServerChannel(
-                        ListenerId, this, m_bufferManager, m_quotas, m_serverCertificates,
+                        ListenerId, this, m_bufferManager, m_quotas,
+                        CurrentCertificateRegistry.Create(() => m_serverCertificates),
                         m_descriptions, m_telemetry, m_timeProvider);
                 if (m_callback != null)
                 {
@@ -2230,7 +2232,7 @@ namespace Opc.Ua.Bindings
         private List<EndpointDescription> m_descriptions = null!;
         private BufferManager m_bufferManager = null!;
         private ChannelQuotas m_quotas = null!;
-        private ICertificateRegistry m_serverCertificates = null!;
+        private volatile ICertificateRegistry m_serverCertificates = null!;
         private int m_lastChannelId;
         private bool m_deferAccept;
         private bool m_accepting;

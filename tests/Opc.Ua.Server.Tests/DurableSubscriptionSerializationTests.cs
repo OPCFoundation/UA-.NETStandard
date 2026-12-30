@@ -59,6 +59,44 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A prebatched message is already final. A version-four reader needs no
+        /// per-item hints and must stop exactly at the next subscription record.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void VersionFourRestoresFinalQueuedPayloadWithoutHints(bool reduced)
+        {
+            var original = CreateMinimalSubscription(46);
+            original.SequenceNumber = 9;
+            DataValue value = reduced
+                ? DataValue.FromStatusCode(StatusCodes.BadEncodingLimitsExceeded.SetSemanticsChanged(true))
+                : new DataValue(Variant.From(ByteString.From(new byte[4096])));
+            var changes = new DataChangeNotification
+            {
+                MonitoredItems = [new MonitoredItemNotification { ClientHandle = 9, Value = value }]
+            };
+            original.SentMessages.Add(new NotificationMessage
+            {
+                SequenceNumber = 8,
+                NotificationData = [new ExtensionObject(changes)]
+            });
+            using var encoder = new BinaryEncoder(m_context);
+            SubscriptionStore.EncodeSubscription(encoder, original);
+            SubscriptionStore.EncodeSubscription(encoder, CreateMinimalSubscription(47));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, m_context);
+            StoredSubscription restored = SubscriptionStore.DecodeSubscription(decoder, version: 4);
+
+            Assert.That(restored.LastSentMessage, Is.Zero);
+            Assert.That(restored.SequenceNumber, Is.EqualTo(9u));
+            Assert.That(restored.SentMessages[0].SequenceNumber, Is.EqualTo(8u));
+            Assert.That(restored.SentMessages[0].NotificationData[0].TryGetValue(
+                out DataChangeNotification? data), Is.True);
+            Assert.That(data!.MonitoredItems[0].Value.WrappedValue, Is.EqualTo(value.WrappedValue));
+            Assert.That(data.MonitoredItems[0].Value.StatusCodeValue, Is.EqualTo(value.StatusCodeValue));
+            Assert.That(SubscriptionStore.DecodeSubscription(decoder, version: 4).Id, Is.EqualTo(47u));
+        }
+
+        /// <summary>
         /// Verifies that the current sample format preserves publishing state and anonymous owner application URI.
         /// </summary>
         [TestCase(false)]

@@ -5954,8 +5954,7 @@ namespace Opc.Ua.Server
             // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
 
-            // The Value reads of variables with an external source, read with one call of
-            // each provider after the other operations.
+            // The Value reads of variables with an external source, batched by provider.
             List<ExternalReadOperation>? externalReads = null;
 
             // a read whose values exceed the response byte budget fails as a whole, so the
@@ -5976,6 +5975,7 @@ namespace Opc.Ua.Server
                 ServiceResult? error;
 
                 NodeState? node = operation.Node;
+                BaseVariableState? variable;
                 if (node == null)
                 {
                     if (operation.Handle is not { } handle)
@@ -5996,6 +5996,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    variable = nodeToRead.AttributeId == Attributes.Value ? source as BaseVariableState : null;
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
                         systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
@@ -6010,8 +6011,8 @@ namespace Opc.Ua.Server
                     DateTimeUtc readTime = DateTimeUtc.Now;
                     DateTimeUtc servedFromCacheAt = DateTimeUtc.MinValue;
 
-                    if (nodeToRead.AttributeId == Attributes.Value &&
-                        node is BaseVariableState { ValueSource: ExternalValueSource external } variable &&
+                    variable = nodeToRead.AttributeId == Attributes.Value ? node as BaseVariableState : null;
+                    if (variable?.ValueSource is ExternalValueSource external &&
                         variable.Middleware.Count == 0)
                     {
                         // checked now, read with the other values of the provider below.
@@ -6072,7 +6073,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                operation.SetResult(value, error);
+                responseBytes += SetReadResult(context, operation, variable, value, error, responseBytesLeft);
 #if DEBUG
                 if (nodeToRead.AttributeId == Attributes.Value)
                 {
@@ -6080,19 +6081,16 @@ namespace Opc.Ua.Server
                 }
 #endif
 
-                if (responseBytesLeft >= 0)
+                if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
 
             if (externalReads != null)
             {
                 await ReadExternalValuesAsync(
+                    context,
                     systemContext,
                     middleware,
                     operations,
@@ -6232,11 +6230,33 @@ namespace Opc.Ua.Server
             return value;
         }
 
+        private long SetReadResult(
+            OperationContext context,
+            ReadOperation operation,
+            BaseVariableState? variable,
+            in DataValue value,
+            ServiceResult? error,
+            long limit)
+        {
+            if (limit >= 0 && variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+                !value.WrappedValue.IsNull)
+            {
+                DataValue translated = NodeManagerServiceDispatcher.TranslateValue(Server, context, value);
+                operation.SetOptionalResult(translated, error, Server.MessageContext, limit);
+                // Even a reduced result retains its DataValue encoding mask.
+                return 1;
+            }
+            operation.SetResult(value, error);
+            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value) : 0;
+        }
+
         /// <summary>
-        /// Reads the values of the variables with an external source with one call of each
-        /// provider, and completes their operations in request order.
+        /// Batches external reads by provider and completes them in request order. Optional
+        /// results waiting for an earlier provider share a bounded read-ahead allowance.
         /// </summary>
         private async ValueTask ReadExternalValuesAsync(
+            OperationContext context,
             ServerSystemContext systemContext,
             AttributeMiddleware[]? middleware,
             ReadOnlyMemory<ReadOperation> operations,
@@ -6246,24 +6266,42 @@ namespace Opc.Ua.Server
         {
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
             var results = new ValueReadResult[externalReads.Count];
-            var done = new bool[externalReads.Count];
-            for (int ii = 0; ii < externalReads.Count; ii++)
+            // Zero is unread, -1 needs no reservation, positive entries reserve the
+            // maximum size of an optional result waiting behind another provider.
+            var reservations = new long[externalReads.Count];
+            long responseBytes = 0;
+            int next = 0;
+            while (next < externalReads.Count)
             {
-                if (done[ii])
-                {
-                    continue;
-                }
-
                 // the reads of one value I/O, in request order.
-                IValueIo provider = externalReads[ii].Source.Io;
+                IValueIo provider = externalReads[next].Source.Io;
                 var indexes = new List<int>();
-                for (int jj = ii; jj < externalReads.Count; jj++)
+                bool gap = false;
+                for (int jj = next; jj < externalReads.Count; jj++)
                 {
-                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Io, provider))
+                    if (reservations[jj] != 0)
                     {
-                        indexes.Add(jj);
-                        done[jj] = true;
+                        continue;
                     }
+                    ExternalReadOperation read = externalReads[jj];
+                    if (!ReferenceEquals(read.Source.Io, provider))
+                    {
+                        gap = true;
+                        continue;
+                    }
+                    long reservation = -1;
+                    if (gap && responseBytesLeft >= 0 &&
+                        read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
+                    {
+                        reservation = ReadAheadSize(variable);
+                        if (!operations.Span[read.Index].TryReserveReadAhead(
+                            reservation, responseBytesLeft - responseBytes))
+                        {
+                            break;
+                        }
+                    }
+                    indexes.Add(jj);
+                    reservations[jj] = reservation;
                 }
 
                 var batch = new ValueIoRead[indexes.Count];
@@ -6292,31 +6330,57 @@ namespace Opc.Ua.Server
                 for (int jj = 0; jj < batch.Length; jj++)
                 {
                     results[indexes[jj]] = batch[jj].Result;
+                    batch[jj] = default;
                 }
-            }
 
-            long responseBytes = 0;
-            for (int ii = 0; ii < externalReads.Count; ii++)
-            {
-                ExternalReadOperation read = externalReads[ii];
-                var variable = (BaseVariableState)read.Access.Node;
-                (ServiceResult error, DataValue value) = variable.CompleteValueRead(
-                    systemContext, read.Request, results[ii], new DataValue());
-                AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
-
-                ReadOperation operation = operations.Span[read.Index];
-                operation.SetResult(value, error);
-
-                if (responseBytesLeft >= 0)
+                while (next < externalReads.Count && reservations[next] != 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
-                    if (responseBytes > responseBytesLeft)
+                    ExternalReadOperation read = externalReads[next];
+                    ReadOperation operation = operations.Span[read.Index];
+                    if (reservations[next] > 0)
+                    {
+                        operation.ReleaseReadAhead(reservations[next]);
+                    }
+                    var variable = (BaseVariableState)read.Access.Node;
+                    (ServiceResult error, DataValue value) = variable.CompleteValueRead(
+                        systemContext, read.Request, results[next], new DataValue());
+                    results[next++] = default;
+                    AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
+                    value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
+                    responseBytes += SetReadResult(
+                        context, operation, variable, value, error, responseBytesLeft);
+                    if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                     {
                         return;
                     }
                 }
             }
+        }
+
+        private long ReadAheadSize(BaseVariableState variable)
+        {
+            // Cached lengths are not bounds on the next sample. Fixed-width scalars
+            // occupy at most a Guid plus the Variant tag. For variable-length data
+            // reserve the encoding quota, or defer if there is no finite bound.
+            if (variable.ValueRank == ValueRanks.Scalar)
+            {
+                BuiltInType type = TypeInfo.GetBuiltInType(variable.DataType);
+                if (TypeInfo.IsValueType(type) || type == BuiltInType.Enumeration)
+                {
+                    return 1 + 16;
+                }
+                int maximum = type switch
+                {
+                    BuiltInType.String => Server.MessageContext.MaxStringLength,
+                    BuiltInType.ByteString => Server.MessageContext.MaxByteStringLength,
+                    _ => 0
+                };
+                if (maximum > 0)
+                {
+                    return 1L + sizeof(int) + maximum;
+                }
+            }
+            return long.MaxValue;
         }
 
         /// <summary>
@@ -9230,12 +9294,20 @@ namespace Opc.Ua.Server
 
                 // call the method.
                 var result = new CallMethodResult();
-                operation.SetResult(result, await CallAsync(
+                ServiceResult error = await CallAsync(
                     systemContext,
                     operation.Request,
                     method,
                     result,
-                    cancellationToken).ConfigureAwait(false));
+                    cancellationToken).ConfigureAwait(false);
+                if (method.OnResponseBudgetFallback is { } fallback &&
+                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    context.Execution.ResponseBytesRemaining >= 0)
+                {
+                    MethodCallResultBuilder.RetainOutputs(
+                        context, operation, result, fallback, Server.MessageContext, m_logger);
+                }
+                operation.SetResult(result, error);
             }
         }
 
@@ -9268,7 +9340,8 @@ namespace Opc.Ua.Server
             ).ConfigureAwait(false);
 
             return MethodCallResultBuilder.Apply(
-                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
+                method.OnResponseBudgetFallback != null);
         }
 
         /// <summary>

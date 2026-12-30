@@ -88,7 +88,9 @@ namespace Opc.Ua.SourceGeneration
                 .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(
                     new Dictionary<string, string>
                     {
-                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true"
+                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                        // The test checks the text of the generated code.
+                        ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code"
                     }));
         }
 

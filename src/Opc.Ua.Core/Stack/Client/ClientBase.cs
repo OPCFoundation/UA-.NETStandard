@@ -334,6 +334,12 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Per-client dispatch, defaulting to a direct send on the current transport.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
+            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
+
+        /// <summary>
         /// Updates the header of a service request.
         /// </summary>
         /// <param name="request">The request.</param>
@@ -418,41 +424,7 @@ namespace Opc.Ua
                         request.RequestHeader.AuditEntryId)
                 ]));
 
-                // https://reference.opcfoundation.org/Core/Part26/v105/docs/5.5.4
-                Span<byte> spanId = stackalloc byte[8];
-                Span<byte> traceId = stackalloc byte[16];
-                context.SpanId.CopyTo(spanId);
-                context.TraceId.CopyTo(traceId);
-                var spanContextParameter = new KeyValuePair
-                {
-                    Key = QualifiedName.From("SpanContext"),
-                    Value = Variant.FromStructure(new SpanContextDataType
-                    {
-#if NET8_0_OR_GREATER
-                        SpanId = BitConverter.ToUInt64(spanId),
-                        TraceId = new Guid(traceId)
-#else
-                        SpanId = BitConverter.ToUInt64(spanId.ToArray(), 0),
-                        TraceId = new Guid(traceId.ToArray())
-#endif
-                    })
-                };
-                if (request.RequestHeader.AdditionalHeader.IsNull)
-                {
-                    var additionalHeader = new AdditionalParametersType
-                    {
-                        Parameters = [spanContextParameter]
-                    };
-                    request.RequestHeader.AdditionalHeader
-                        = new ExtensionObject(additionalHeader);
-                }
-                else if (request.RequestHeader.AdditionalHeader.TryGetValue(
-                    out AdditionalParametersType? existingParameters))
-                {
-                    // Merge the trace data into the existing parameters.
-                    existingParameters!.Parameters =
-                        existingParameters.Parameters.AddItem(spanContextParameter);
-                }
+                ApplyTraceHeader(request.RequestHeader, context);
             }
         }
 
@@ -776,6 +748,14 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Sends one generated service request through this client's dispatch policy.
+        /// </summary>
+        protected ValueTask<IServiceResponse> SendServiceRequestAsync(IServiceRequest request, CancellationToken ct)
+        {
+            return ServiceDispatch(TransportChannel, request, ct);
+        }
+
+        /// <summary>
         /// Throw if the object has been disposed.
         /// </summary>
         /// <exception cref="ObjectDisposedException"></exception>
@@ -785,6 +765,80 @@ namespace Opc.Ua
             {
                 throw new ObjectDisposedException(nameof(ClientBase));
             }
+        }
+
+        /// <summary>
+        /// Disposes a non-owning client without closing the owner's transport channel.
+        /// </summary>
+        internal void DisposeBorrowedClient()
+        {
+            if (!Disposed)
+            {
+                ReleaseChannel();
+                DisposeClientResources();
+            }
+        }
+
+        /// <summary>
+        /// Adds the Part 26 span context without recording an activity event. A null activity
+        /// reserves the maximum encoded identifier widths on a private preflight header.
+        /// </summary>
+        internal static void ApplyTraceHeader(RequestHeader header, Activity? context)
+        {
+            ArrayOf<KeyValuePair> parameters = default;
+            if (!header.AdditionalHeader.IsNull)
+            {
+                if (!header.AdditionalHeader.TryGetValue(out AdditionalParametersType? existing))
+                {
+                    return;
+                }
+                parameters = existing.Parameters;
+            }
+
+            // https://reference.opcfoundation.org/Core/Part26/v105/docs/5.5.4
+            Span<byte> spanId = stackalloc byte[8];
+            Span<byte> traceId = stackalloc byte[16];
+            if (context == null)
+            {
+                spanId.Fill(byte.MaxValue);
+                traceId.Fill(byte.MaxValue);
+            }
+            else
+            {
+                context.SpanId.CopyTo(spanId);
+                context.TraceId.CopyTo(traceId);
+            }
+            var parameter = new KeyValuePair
+            {
+                Key = QualifiedName.From("SpanContext"),
+                Value = Variant.FromStructure(new SpanContextDataType
+                {
+#if NET8_0_OR_GREATER
+                    SpanId = BitConverter.ToUInt64(spanId),
+                    TraceId = new Guid(traceId)
+#else
+                    SpanId = BitConverter.ToUInt64(spanId.ToArray(), 0),
+                    TraceId = new Guid(traceId.ToArray())
+#endif
+                })
+            };
+            // Batches reuse a header. Refresh its span without growing or mutating the original parameters.
+            int index = 0;
+            while (index < parameters.Count)
+            {
+                KeyValuePair item = parameters[index];
+                if (item != null && item.Key == parameter.Key)
+                {
+                    break;
+                }
+                index++;
+            }
+            header.AdditionalHeader = new ExtensionObject(new AdditionalParametersType
+            {
+                Parameters = index == parameters.Count
+                    ? parameters.AddItem(parameter)
+                    : parameters.ReplaceItem(parameter, index)
+            });
         }
 
         /// <summary>

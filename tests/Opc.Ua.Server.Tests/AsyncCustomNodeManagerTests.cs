@@ -29,7 +29,8 @@ namespace Opc.Ua.Server.Tests
     [Category("AsyncCustomNodeManager")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    [Parallelizable(ParallelScope.All)]
+    // Run the two fixture variants separately so their non-parallel tests cannot reset each other's defaults.
+    [Parallelizable(ParallelScope.Children)]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
     // CA1001: NUnit test fixture: per-test instance lifecycle is managed by NUnit;
     // ApplicationConfiguration disposal is handled by the configuration manager pipeline.

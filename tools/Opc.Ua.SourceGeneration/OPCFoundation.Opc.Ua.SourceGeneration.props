@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project>
   <ItemGroup>
     <CompilerVisibleProperty Include="ModelSourceGeneratorVersion" />
@@ -13,6 +15,7 @@
     <CompilerVisibleProperty Include="ModelSourceGeneratorObjectTypeProxyNamespace" />
     <CompilerVisibleProperty Include="ModelSourceGeneratorUseTypeDefinitionModellingRules" />
     <CompilerVisibleProperty Include="ModelSourceGeneratorEmitNodeSetNodesOnly" />
+    <CompilerVisibleProperty Include="ModelSourceGeneratorNodeStateFormat" />
     <CompilerVisibleProperty Include="ModelSourceGeneratorGenerateNodeManager" />
     <CompilerVisibleProperty Include="ModelSourceGeneratorEmitDependencyMetadata" />
     <CompilerVisibleProperty Include="ModelSourceGeneratorOmitFluentApi" />
