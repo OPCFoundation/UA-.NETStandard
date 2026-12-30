@@ -98,7 +98,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
         public WotOtlpLimits Limits { get; }
 
         /// <summary>
-        /// Reads one named delivery declaration. The caller resolves the view and selects routes.
+        /// Reads a resolved, single-receiver delivery declaration. The caller selects routes.
         /// </summary>
         /// <exception cref="FormatException">The requested declaration is absent, invalid or unsupported.</exception>
         public static WotOtlpBinding FromView(WotDocument view, string name)
@@ -111,31 +111,26 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             {
                 throw new ArgumentException("A binding name is required.", nameof(name));
             }
+            if (view.Kind != WotDocumentKind.ThingDescription || WotProjection.IsProjection(view))
+            {
+                throw new FormatException("Expected a resolved export TD, not a template or projection plan.");
+            }
             Dictionary<string, JsonElement> root = Members(view, view.RootElement, root: true);
-            if (!root.TryGetValue("exports", out JsonElement exports) || exports.ValueKind != JsonValueKind.Array)
+            if (Text(Get(root, "wot:scenario")) != Vocabulary + "Export" || Text(Get(root, "mode")) != "delivery")
             {
-                throw new FormatException("The view has no export declarations.");
+                throw new FormatException("Expected the Export scenario and root obs:mode 'delivery'.");
             }
-            Dictionary<string, JsonElement>? selected = null;
-            var names = new HashSet<string>(StringComparer.Ordinal);
-            foreach (JsonElement export in exports.EnumerateArray())
+            JsonElement exports = Get(root, "exports");
+            if (exports.ValueKind != JsonValueKind.Array || exports.GetArrayLength() != 1 ||
+                root.ContainsKey("record") || root.ContainsKey("replay"))
             {
-                Dictionary<string, JsonElement> members = Members(view, export);
-                string candidate = Text(Get(members, "name"));
-                if (!names.Add(candidate))
-                {
-                    throw new FormatException("Duplicate export name.");
-                }
-                if (candidate == name)
-                {
-                    selected = members;
-                }
+                throw new FormatException("Expected one obs:exports entry and no recording or replay.");
             }
-            if (selected is null ||
+            Dictionary<string, JsonElement> selected = Members(view, exports[0]);
+            if (Text(Get(selected, "name")) != name ||
                 Expand(view, Text(Get(selected, "@type"))) != "OtlpHttp" ||
                 Text(Get(selected, "encoding")) != "json" ||
-                (selected.TryGetValue("replayOnly", out JsonElement replay) &&
-                    replay.ValueKind != JsonValueKind.False))
+                selected.ContainsKey("replayOnly"))
             {
                 throw new FormatException("A live OTLP/HTTP binding with explicit JSON encoding is required.");
             }
@@ -302,8 +297,9 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             var members = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             foreach (JsonProperty property in node.EnumerateObject())
             {
-                string? key = property.Name == "@type" ? "@type" : Expand(view, property.Name);
-                if (root && key is not ("exports" or "settings"))
+                string? key = property.Name == "@type" || (root && property.Name == "wot:scenario")
+                    ? property.Name : Expand(view, property.Name);
+                if (root && key is not ("wot:scenario" or "mode" or "exports" or "settings" or "record" or "replay"))
                 {
                     continue;
                 }
@@ -362,7 +358,7 @@ namespace Opc.Ua.WotCon.Bindings.Observability
         /// <summary>
         /// The vocabulary identifying outbound OTLP credential references.
         /// </summary>
-        internal const string Vocabulary = "http://opcfoundation.org/UA/WoT-Observability/1.1/";
+        internal const string Vocabulary = "http://opcfoundation.org/UA/WoT-Observability/";
 
         private readonly Uri m_address;
         private readonly bool m_isBase;
