@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
@@ -281,6 +282,10 @@ namespace Microsoft.Extensions.DependencyInjection
 
             var options = new OpcUaClientOptions();
             section.Bind(options);
+            if (BindComplexTypes(section.GetSection(nameof(OpcUaClientOptions.Session))) is { } policy)
+            {
+                options.Session = options.Session with { ComplexTypes = policy };
+            }
             postConfigure?.Invoke(options);
             EnsureClientConnectGate(options);
             ApplyClientApplicationOptions(builder, options);
@@ -996,6 +1001,8 @@ namespace Microsoft.Extensions.DependencyInjection
                 ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();
                 OpcUaClientOptions options = sp.GetRequiredService<OpcUaClientOptions>();
                 TimeProvider? timeProvider = sp.GetService<TimeProvider>();
+                // Discovery and registrar clients also use this factory. Their generated types
+                // must not inherit the managed application's discovery or delivery mode.
                 return new DefaultSessionFactory(telemetry)
                 {
                     SubscriptionEngineFactory =
@@ -1009,7 +1016,11 @@ namespace Microsoft.Extensions.DependencyInjection
             services.TryAddSingleton(sp =>
             {
                 ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();
-                return new ManagedSessionFactory(telemetry);
+                OpcUaClientOptions options = sp.GetRequiredService<OpcUaClientOptions>();
+                return new ManagedSessionFactory(telemetry)
+                {
+                    ComplexTypes = BindTypeFactories(sp, options.Session.ComplexTypes)
+                };
             });
 
             services.TryAddSingleton<IManagedSessionFactory, DefaultManagedSessionFactory>();
@@ -1065,26 +1076,62 @@ namespace Microsoft.Extensions.DependencyInjection
             var builder = new ManagedSessionBuilder(options.Configuration!, telemetry);
             ApplyManagedSessionOptions(sp, builder, sessionOptions);
             configure(builder);
-
-            ManagedSession session = await builder.ConnectAsync(ct).ConfigureAwait(false);
-            try
+            ClientComplexTypeOptions? selected = builder.Build().ComplexTypes;
+            if (BindTypeFactories(sp, selected) is { } policy && policy != selected)
             {
-                if (sessionOptions.LoadComplexTypes)
-                {
-                    IComplexTypeSystemFactory complexTypeSystemFactory =
-                        sp.GetService<IComplexTypeSystemFactory>() ??
-                        new DefaultComplexTypeSystemFactory(telemetry);
-                    using ComplexTypeSystem complexTypeSystem = complexTypeSystemFactory.Create(session);
-                    await complexTypeSystem.LoadAsync(ct: ct).ConfigureAwait(false);
-                }
+                builder.WithComplexTypes(policy.Mode, _ => policy);
             }
-            catch
+            return await builder.ConnectAsync(ct).ConfigureAwait(false);
+        }
+
+        private static ClientComplexTypeOptions? BindComplexTypes(IConfigurationSection session)
+        {
+            if (session.GetSection("LoadComplexTypes").Exists() || session.GetSection("LazyComplexTypes").Exists())
             {
-                await session.DisposeAsync().ConfigureAwait(false);
-                throw;
+                throw new InvalidOperationException(
+                    "Replace Session.LoadComplexTypes and Session.LazyComplexTypes with Session.ComplexTypes.Mode.");
+            }
+            IConfigurationSection types = session.GetSection(nameof(ManagedSessionOptions.ComplexTypes));
+            if (!types.Exists())
+            {
+                return null;
             }
 
-            return session;
+            // The source-generated binder skips init-only properties. Read the scalar settings
+            // explicitly so NativeAOT and the reflection binder construct the same immutable policy.
+            ClientComplexTypeOptions defaults = ClientComplexTypeOptions.Manual;
+            const string idleTimeout = nameof(ClientComplexTypeOptions.TypeIdleTimeout);
+            bool hasIdleTimeout = types.GetChildren().Any(
+                child => string.Equals(child.Key, idleTimeout, StringComparison.OrdinalIgnoreCase));
+            var policy = new ClientComplexTypeOptions
+            {
+                Mode = types.GetValue<ComplexTypeMode?>(nameof(defaults.Mode)) ??
+                    throw new InvalidOperationException("Session.ComplexTypes.Mode is required."),
+                TypeIdleTimeout = hasIdleTimeout ? types.GetValue<TimeSpan?>(idleTimeout) : defaults.TypeIdleTimeout,
+                MaxCachedTypes = types.GetValue<int?>(nameof(defaults.MaxCachedTypes)),
+                ResolutionTimeout = types.GetValue(nameof(defaults.ResolutionTimeout), defaults.ResolutionTimeout),
+                MaxPendingTypes = types.GetValue(nameof(defaults.MaxPendingTypes), defaults.MaxPendingTypes),
+                MaxTypesPerLoad = types.GetValue(nameof(defaults.MaxTypesPerLoad), defaults.MaxTypesPerLoad),
+                MaxBodiesPerDelivery = types.GetValue(
+                    nameof(defaults.MaxBodiesPerDelivery), defaults.MaxBodiesPerDelivery)
+            };
+            policy.Validate();
+            return policy;
+        }
+
+        private static ClientComplexTypeOptions? BindTypeFactories(
+            IServiceProvider sp, ClientComplexTypeOptions? policy)
+        {
+            return policy?.Discovery switch
+            {
+                ComplexTypeDiscovery.Full when sp.GetService<IComplexTypeSystemFactory>() is { } system =>
+                    policy with { SystemFactory = system },
+                ComplexTypeDiscovery.OnDemand when
+                    policy.TypeBuilderFactory == ClientComplexTypeOptions.Manual.TypeBuilderFactory &&
+                    sp.GetService<Func<IComplexTypeFactory>>() is { } builder =>
+                    policy with { TypeBuilderFactory = builder },
+                _ => policy
+            };
         }
 
         private static void RegisterClientOptions(
@@ -1324,6 +1371,10 @@ namespace Microsoft.Extensions.DependencyInjection
             ManagedSessionBuilder builder,
             ManagedSessionOptions sessionOptions)
         {
+            if (sessionOptions.ComplexTypes is { } policy)
+            {
+                builder.WithComplexTypes(policy.Mode, _ => policy);
+            }
             if (sessionOptions.Endpoint != null)
             {
                 builder.UseEndpoint(sessionOptions.Endpoint);

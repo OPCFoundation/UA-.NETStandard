@@ -399,103 +399,12 @@ namespace Opc.Ua.Bindings
         /// The state machine of a request is pooled, so the returned task must be awaited
         /// once, like any value task.
         /// </remarks>
-#if NET6_0_OR_GREATER
-        [System.Runtime.CompilerServices.AsyncMethodBuilder(
-            typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
-        public async ValueTask<IServiceResponse> SendRequestAsync(
+        public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
             int timeout,
             CancellationToken ct)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-
-            if (timeout <= 0)
-            {
-                throw new ArgumentException("Timeout must be greater than zero.", nameof(timeout));
-            }
-
-            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
-            WriteOperation? operation = null;
-            bool startWriter = false;
-
-            // a request that waits for the gate (another request or a response is being
-            // processed) must not block its thread: a blocking wait spins first, and with
-            // many concurrent requests on one channel the spinning took a fifth of the CPU.
-            try
-            {
-                using (await Gate.EnterAsync(ct).ConfigureAwait(false))
-                {
-                    // Queue the operation while connecting and it will be played once connected.
-                    if (State == TcpChannelState.Connecting)
-                    {
-                        operation = BeginOperation(timeout, null, null);
-                        QueueConnectOperation(operation, timeout, request);
-                    }
-                    else
-                    {
-                        if (State != TcpChannelState.Open)
-                        {
-                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
-                        }
-
-                        m_logger.UaSCClientLog5(ChannelId);
-
-                        if (m_reconnecting)
-                        {
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadRequestInterrupted,
-                                "Attempting to reconnect to the server.");
-                        }
-
-                        // send request: the operation is reused once the response was
-                        // read here and the write reported its completion.
-                        operation = BeginPooledOperation(timeout);
-                        startWriter = SendRequest(operation, request);
-                    }
-                }
-            }
-            finally
-            {
-                // the writer sends on this thread once the gate is released: a queued
-                // writer would wake a pool worker that finds no work (see StartWriterInline)
-                if (startWriter)
-                {
-                    StartWriterInline();
-                }
-            }
-            IEncodeable? body;
-            try
-            {
-                try
-                {
-                    await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    OperationCompleted(operation);
-                }
-                body = operation.MessageBody;
-
-                // the operation is often promoted while it waits (a Publish waits for the
-                // publishing interval); a dead old operation that still referenced the
-                // response would keep it alive through every collection until a full one.
-                operation.MessageBody = null;
-            }
-            finally
-            {
-                ReleaseOperation(operation, WriteOperation.kWaitHold);
-            }
-            if (body is not IServiceResponse response)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadUnknownResponse,
-                    "Server did not return a valid Service Response.");
-            }
-            return response;
+            return SendRequestAsync(request, timeout, null, ct);
         }
 
         /// <summary>
@@ -886,7 +795,7 @@ namespace Opc.Ua.Bindings
 
                 // read message body.
 
-                IServiceResponse parsed = ParseResponse(chunksToProcess);
+                IServiceResponse parsed = ParseResponse(chunksToProcess, Quotas.MessageContext);
                 if (parsed is ServiceFault fault)
                 {
                     // the server rejected the request (e.g. BadSecurityModeRejected):
@@ -1544,13 +1453,11 @@ namespace Opc.Ua.Bindings
         /// Parses the response return from the server.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private IServiceResponse ParseResponse(BufferCollection chunksToProcess)
+        private static IServiceResponse ParseResponse(BufferCollection chunksToProcess, IServiceMessageContext context)
         {
             // the response is decoded from the chunks with the decoder of the thread, across
             // the chunk boundaries, as the server decodes requests.
-            IServiceResponse? response = DecodeMessage<IServiceResponse>(
-                chunksToProcess,
-                Quotas.MessageContext);
+            IServiceResponse? response = DecodeMessage<IServiceResponse>(chunksToProcess, context);
             return response ??
                 throw ServiceResultException.Create(
                     StatusCodes.BadStructureMissing,
@@ -1812,7 +1719,7 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private WriteOperation BeginOperation(int timeout, AsyncCallback? callback, object? state)
         {
-            return BeginOperationCore(timeout, callback, state, pooled: false);
+            return BeginOperationCore(timeout, callback, state, pooled: false, null).Operation;
         }
 
         /// <summary>
@@ -1827,20 +1734,23 @@ namespace Opc.Ua.Bindings
         /// from elsewhere.
         /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
-        private WriteOperation BeginPooledOperation(int timeout)
+        private PendingOperation BeginPooledOperation(
+            int timeout,
+            IResponseContextFactory? responseContextFactory)
         {
-            return BeginOperationCore(timeout, null, null, pooled: true);
+            return BeginOperationCore(timeout, null, null, pooled: true, responseContextFactory);
         }
 
         /// <summary>
         /// Creates or rents an operation and adds it to the pending operations.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private WriteOperation BeginOperationCore(
+        private PendingOperation BeginOperationCore(
             int timeout,
             AsyncCallback? callback,
             object? state,
-            bool pooled)
+            bool pooled,
+            IResponseContextFactory? responseContextFactory)
         {
             uint requestId = Utils.IncrementIdentifier(ref m_lastRequestId);
             if (requestId == 0)
@@ -1853,37 +1763,46 @@ namespace Opc.Ua.Bindings
                 deadline = TimeProvider.GetTimestamp() +
                     (timeout * TimeProvider.TimestampFrequency / 1000);
             }
-            WriteOperation operation = pooled
+            WriteOperation? operation = pooled
                 ? RentOperation(requestId, deadline)
                 : new WriteOperation(callback, state, m_logger, TimeProvider, deadline)
                 {
                     RequestId = requestId
                 };
-            lock (m_requestsLock)
+            try
             {
-                // Dispose fails the operations it finds after it stopped the timer;
-                // an operation added later would neither be failed nor time out.
-                if (m_nextTimeoutScan == long.MinValue)
+                var pending = new PendingOperation(operation, responseContextFactory);
+                lock (m_requestsLock)
                 {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadSecureChannelClosed,
-                        "The channel is disposed.");
+                    // Dispose fails the operations it finds after it stopped the timer;
+                    // an operation added later would neither be failed nor time out.
+                    if (m_nextTimeoutScan == long.MinValue)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadSecureChannelClosed,
+                            "The channel is disposed.");
+                    }
+                    if (m_requests.ContainsKey(requestId))
+                    {
+                        throw ServiceResultException.Unexpected(
+                            "Could not add request {0} to list of pending operations.",
+                            requestId);
+                    }
+                    m_requests.Add(requestId, pending);
+                    operation = null; // now owned by the channel
+                    // added first, so that a scan that starts after the deadline is
+                    // scheduled finds the operation.
+                    if (deadline != long.MaxValue)
+                    {
+                        ScheduleTimeoutScanLocked(deadline);
+                    }
                 }
-                if (m_requests.ContainsKey(requestId))
-                {
-                    throw ServiceResultException.Unexpected(
-                        "Could not add request {0} to list of pending operations.",
-                        requestId);
-                }
-                m_requests.Add(requestId, operation);
-                // added first, so that a scan that starts after the deadline is
-                // scheduled finds the operation.
-                if (deadline != long.MaxValue)
-                {
-                    ScheduleTimeoutScanLocked(deadline);
-                }
+                return pending;
             }
-            return operation;
+            finally
+            {
+                operation?.Dispose();
+            }
         }
 
         /// <summary>
@@ -1941,18 +1860,6 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Returns the pending operation of a request, or <see langword="null"/>.
-        /// </summary>
-        private WriteOperation? FindPendingOperation(uint requestId)
-        {
-            lock (m_requestsLock)
-            {
-                m_requests.TryGetValue(requestId, out WriteOperation? operation);
-                return operation;
-            }
-        }
-
-        /// <summary>
         /// Removes an operation from the pending operations.
         /// </summary>
         /// <returns><see langword="true"/> for the one caller that removed it.</returns>
@@ -1962,8 +1869,8 @@ namespace Opc.Ua.Bindings
             lock (m_requestsLock)
             {
                 // an operation removed before does not remove a later one with its id
-                return m_requests.TryGetValue(requestId, out WriteOperation? pending) &&
-                    ReferenceEquals(pending, operation) &&
+                return m_requests.TryGetValue(requestId, out PendingOperation pending) &&
+                    ReferenceEquals(pending.Operation, operation) &&
                     m_requests.Remove(requestId);
             }
         }
@@ -1977,7 +1884,7 @@ namespace Opc.Ua.Bindings
         /// </remarks>
         private void FaultPendingOperations(ServiceResult error)
         {
-            Dictionary<uint, WriteOperation> pending;
+            Dictionary<uint, PendingOperation> pending;
             lock (m_requestsLock)
             {
                 if (m_requests.Count == 0)
@@ -1988,9 +1895,9 @@ namespace Opc.Ua.Bindings
                 m_requests = [];
             }
 
-            foreach (KeyValuePair<uint, WriteOperation> operation in pending)
+            foreach (KeyValuePair<uint, PendingOperation> entry in pending)
             {
-                operation.Value.TryFault(operation.Key, true, error);
+                entry.Value.Operation.TryFault(entry.Key, true, error);
             }
         }
 
@@ -2048,12 +1955,12 @@ namespace Opc.Ua.Bindings
                 m_nextTimeoutScan = long.MaxValue;
 
                 long next = long.MaxValue;
-                foreach (KeyValuePair<uint, WriteOperation> entry in m_requests)
+                foreach (KeyValuePair<uint, PendingOperation> entry in m_requests)
                 {
-                    long deadline = entry.Value.TimeoutDeadline;
+                    long deadline = entry.Value.Operation.TimeoutDeadline;
                     if (now >= deadline)
                     {
-                        (expired ??= []).Add(entry);
+                        (expired ??= []).Add(new KeyValuePair<uint, WriteOperation>(entry.Key, entry.Value.Operation));
                     }
                     else if (deadline < next)
                     {
@@ -2114,6 +2021,14 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// A response may race cancellation and reuse of the pooled operation. Keep its
+        /// decoder with the dictionary entry, never on the reusable operation itself.
+        /// </summary>
+        private readonly record struct PendingOperation(
+            WriteOperation Operation,
+            IResponseContextFactory? ResponseContextFactory);
+
+        /// <summary>
         /// Stores the state of a operation that was queued while waiting for the channel to connect.
         /// </summary>
         private struct QueuedOperation
@@ -2146,6 +2061,11 @@ namespace Opc.Ua.Bindings
                 for (int ii = 0; ii < m_queuedOperations.Count; ii++)
                 {
                     QueuedOperation request = m_queuedOperations[ii];
+                    if (!TryFindPendingOperation(request.Operation.RequestId, out PendingOperation pending) ||
+                        !ReferenceEquals(pending.Operation, request.Operation))
+                    {
+                        continue;
+                    }
 
                     if (CurrentToken == null)
                     {
@@ -2157,10 +2077,15 @@ namespace Opc.Ua.Bindings
 
                     try
                     {
+                        pending.ResponseContextFactory?.ValidateDispatch();
                         if (SendRequest(request.Operation, request.Request))
                         {
                             ScheduleWriter();
                         }
+                    }
+                    catch (ServiceResultException ex)
+                    {
+                        request.Operation.Fault(ex.StatusCode, ex.Message);
                     }
                     catch (Exception e)
                     {
@@ -2242,6 +2167,122 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Binds the response decoder to this use of the wire request id.
+        /// </summary>
+#if NET6_0_OR_GREATER
+        [System.Runtime.CompilerServices.AsyncMethodBuilder(
+            typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
+        internal async ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request,
+            int timeout,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            if (request == null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+
+            if (timeout <= 0)
+            {
+                throw new ArgumentException("Timeout must be greater than zero.", nameof(timeout));
+            }
+
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
+            WriteOperation? operation = null;
+            bool startWriter = false;
+
+            // a request that waits for the gate (another request or a response is being
+            // processed) must not block its thread: a blocking wait spins first, and with
+            // many concurrent requests on one channel the spinning took a fifth of the CPU.
+            try
+            {
+                using (await Gate.EnterAsync(ct).ConfigureAwait(false))
+                {
+                    responseContextFactory?.ValidateDispatch();
+                    // Queue the operation while connecting and it will be played once connected.
+                    if (State == TcpChannelState.Connecting)
+                    {
+                        operation = BeginOperationCore(
+                            timeout, null, null, pooled: false, responseContextFactory).Operation;
+                        QueueConnectOperation(operation, timeout, request);
+                    }
+                    else
+                    {
+                        if (State != TcpChannelState.Open)
+                        {
+                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                        }
+
+                        m_logger.UaSCClientLog5(ChannelId);
+
+                        if (m_reconnecting)
+                        {
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadRequestInterrupted,
+                                "Attempting to reconnect to the server.");
+                        }
+
+                        // send request: the operation is reused once the response was
+                        // read here and the write reported its completion.
+                        operation = BeginPooledOperation(timeout, responseContextFactory).Operation;
+                        startWriter = SendRequest(operation, request);
+                    }
+                }
+            }
+            finally
+            {
+                // the writer sends on this thread once the gate is released: a queued
+                // writer would wake a pool worker that finds no work (see StartWriterInline)
+                if (startWriter)
+                {
+                    StartWriterInline();
+                }
+            }
+            IEncodeable? body;
+            try
+            {
+                try
+                {
+                    await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    OperationCompleted(operation);
+                }
+                body = operation.MessageBody;
+
+                // the operation is often promoted while it waits (a Publish waits for the
+                // publishing interval); a dead old operation that still referenced the
+                // response would keep it alive through every collection until a full one.
+                operation.MessageBody = null;
+            }
+            finally
+            {
+                ReleaseOperation(operation, WriteOperation.kWaitHold);
+            }
+            if (body is not IServiceResponse response)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadUnknownResponse,
+                    "Server did not return a valid Service Response.");
+            }
+            return response;
+        }
+
+        /// <summary>
+        /// Looks up the operation and its response decoder together before the operation can be reused.
+        /// </summary>
+        private bool TryFindPendingOperation(uint requestId, out PendingOperation pending)
+        {
+            lock (m_requestsLock)
+            {
+                return m_requests.TryGetValue(requestId, out pending);
+            }
+        }
+
+        /// <summary>
         /// Sends an CloseSecureChannel request message.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -2319,7 +2360,9 @@ namespace Opc.Ua.Bindings
             }
 
             // check if operation is still available.
-            WriteOperation? operation = FindPendingOperation(requestId);
+            WriteOperation? operation = TryFindPendingOperation(requestId, out PendingOperation pending)
+                ? pending.Operation
+                : null;
 
             // check for replay attacks.
             if (!VerifySequenceNumber(sequenceNumber, "ProcessResponseMessage"))
@@ -2368,17 +2411,27 @@ namespace Opc.Ua.Bindings
 
                 // get response: a response in one chunk, which most are, is decoded
                 // from that chunk without a collection of the chunks.
-                IServiceResponse? response;
                 if (IsSingleChunkMessage(messageBody, isServerContext: false))
                 {
                     singleChunk = messageBody;
-                    response = DecodeMessage<IServiceResponse>(singleChunk, Quotas.MessageContext);
                 }
                 else
                 {
                     chunksToProcess = GetSavedChunks(requestId, messageBody, false, gateHeld: false);
-                    response = ParseResponse(chunksToProcess);
                 }
+
+                IServiceMessageContext context = Quotas.MessageContext;
+                if (pending.ResponseContextFactory != null)
+                {
+                    if (operation.RequestId != requestId || operation.IsCompleted)
+                    {
+                        return true;
+                    }
+                    context = pending.ResponseContextFactory.Create(context);
+                }
+                IServiceResponse? response = chunksToProcess == null
+                    ? DecodeMessage<IServiceResponse>(singleChunk, context)
+                    : ParseResponse(chunksToProcess, context);
 
                 if (response == null)
                 {
@@ -2390,7 +2443,10 @@ namespace Opc.Ua.Bindings
                 }
 
                 // is complete, unless the request ended meanwhile.
-                operation.TryCompleteResponse(requestId, response);
+                if (!operation.TryCompleteResponse(requestId, response))
+                {
+                    (response as IPooledEncodeable)?.Reuse();
+                }
                 return true;
             }
             catch (Exception e)
@@ -2432,7 +2488,7 @@ namespace Opc.Ua.Bindings
         /// completes it names the request id (see <c>WriteOperation.IsPooled</c>).
         /// </para>
         /// </remarks>
-        private Dictionary<uint, WriteOperation> m_requests = [];
+        private Dictionary<uint, PendingOperation> m_requests = [];
 
         /// <summary>
         /// Operations of finished requests, reused by later requests (see

@@ -365,6 +365,86 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(streamed, Is.EqualTo(document));
         }
 
+        /// <summary>
+        /// A malformed version or missing creation flag must not leak the handle in a completed Call.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegistrationProjectionFailureClosesOnIssuingBindingAsync(bool getOrCreate)
+        {
+            Mock<ISession> session = CreateSession();
+            Mock<ISession> binding = CreateSession();
+            session.As<ISessionBindingProvider>().Setup(p => p.CreateBindingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(binding.Object);
+            var calls = new List<CallMethodRequest>();
+            var response = new CallResponse
+            {
+                Results = [new CallMethodResult
+                {
+                    StatusCode = StatusCodes.Uncertain,
+                    OutputArguments = [Variant.From(s_createdResourceNodeId),
+                        getOrCreate ? Variant.From("7") : Variant.From(7), Variant.From(99u)]
+                }]
+            };
+            binding.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader?, ArrayOf<CallMethodRequest>, CancellationToken>((_, requests, _) =>
+                {
+                    calls.Add(requests[0]);
+                    return new ValueTask<CallResponse>(calls.Count == 1 ? response :
+                        new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.BadNotFound }] });
+                });
+
+            GenericXRegistryClient client = CreateClient(session);
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(() => getOrCreate
+                ? client.GetOrRegisterResourceAsync(s_createdGroupNodeId, "urn:doc", ByteString.From([1]))
+                : client.RegisterResourceAsync(s_createdGroupNodeId, "urn:doc", ByteString.From([1])))
+                .ConfigureAwait(false);
+
+            Assert.That(error!.Response, Is.SameAs(response));
+            Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+            Assert.That(calls, Has.Count.EqualTo(2));
+            Assert.That(calls[0].InputArguments[2], Is.EqualTo(Variant.From(true)));
+            Assert.That(calls[1].MethodId, Is.EqualTo(Ua.MethodIds.FileType_Close));
+            Assert.That(calls[1].ObjectId, Is.EqualTo(s_createdResourceNodeId));
+            Assert.That(calls[1].InputArguments[0], Is.EqualTo(Variant.From(99u)));
+            binding.Verify(s => s.Dispose(), Times.Once);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A replacement session cannot release the previous session's handle.
+        /// </summary>
+        [Test]
+        public async Task RegistrationProjectionFailureRejectsReplacementSessionAsync()
+        {
+            Mock<ISession> session = CreateSession();
+            session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    session.SetupGet(s => s.SessionId).Returns(new NodeId(2u));
+                    return new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [new CallMethodResult
+                        {
+                            OutputArguments =
+                                [Variant.From(s_createdResourceNodeId), Variant.From("7"), Variant.From(99u)]
+                        }],
+                        DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                    });
+                });
+
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(() =>
+                CreateClient(session).RegisterResourceAsync(s_createdGroupNodeId, "urn:doc", ByteString.From([1])))
+                .ConfigureAwait(false);
+
+            Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            session.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task RegistrationResultsExposeNamedMembersAndValueEqualityAsync()
         {
@@ -716,6 +796,7 @@ namespace Opc.Ua.XRegistry.Tests
             var messageContext = new Mock<IServiceMessageContext>();
             messageContext.SetupGet(c => c.NamespaceUris).Returns(namespaceUris);
             messageContext.SetupGet(c => c.Factory).Returns(EncodeableFactory.Create());
+            messageContext.SetupGet(c => c.Telemetry).Returns(CreateTelemetry());
             // ResolveResourceAsync reads through ReadBytesAsync, which chunks on this limit.
             messageContext.SetupGet(c => c.MaxByteStringLength).Returns(65536);
             session.SetupGet(s => s.MessageContext).Returns(messageContext.Object);

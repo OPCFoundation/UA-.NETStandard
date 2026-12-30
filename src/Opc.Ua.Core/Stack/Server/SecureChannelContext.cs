@@ -62,6 +62,12 @@ namespace Opc.Ua
         public RequestEncoding MessageEncoding { get; }
 
         /// <summary>
+        /// The response body limit in bytes after applying the negotiated message and chunk limits,
+        /// or zero when not available.
+        /// </summary>
+        public int MaxResponseMessageSize { get; init; }
+
+        /// <summary>
         /// The unique hash for the secure channel calculated during channel creation.
         /// </summary>
         /// <remarks>

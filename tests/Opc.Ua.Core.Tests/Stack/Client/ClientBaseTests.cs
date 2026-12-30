@@ -290,6 +290,51 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             activityListener.Dispose();
         }
 
+        /// <summary>
+        /// Reusing a header for another span refreshes its wire context without changing earlier parameters.
+        /// </summary>
+        [Test]
+        public void TraceHeaderRefreshesTheSpanAndPreservesPriorParameters()
+        {
+            using var sut = new TestableClientBase(m_transportChannelMock!.Object, m_telemetry!)
+            {
+                ActivityTraceFlags = ClientTraceFlags.Traces
+            };
+            var custom = new AdditionalParametersType
+            {
+                Parameters = [new KeyValuePair { Key = QualifiedName.From("Custom"), Value = Variant.From(42) }]
+            };
+            var request = new ReadRequest
+            {
+                RequestHeader = new RequestHeader { AdditionalHeader = new ExtensionObject(custom) }
+            };
+            using Activity parent = new Activity("Parent").SetIdFormat(ActivityIdFormat.W3C).Start();
+            sut.TestUpdateRequestHeader(request, false, "Read");
+            sut.TestRequestCompleted(request, new ReadResponse(), "Read");
+            Assert.That(request.RequestHeader.AdditionalHeader.TryGetValue(
+                out AdditionalParametersType? first), Is.True);
+            // A caller may reuse a slice of the previous set of parameters.
+            ArrayOf<KeyValuePair> padded = first!.Parameters.AddItem(new KeyValuePair(), 0);
+            request.RequestHeader.AdditionalHeader = new ExtensionObject(
+                new AdditionalParametersType { Parameters = padded[1..] });
+            using Activity child = new Activity("Child").Start();
+            sut.TestUpdateRequestHeader(request, false, "Read");
+            sut.TestRequestCompleted(request, new ReadResponse(), "Read");
+            Assert.That(request.RequestHeader.AdditionalHeader.TryGetValue(
+                out AdditionalParametersType? next), Is.True);
+            Assert.That(custom.Parameters.Count, Is.EqualTo(1));
+            Assert.That(first.Parameters.Count, Is.EqualTo(2));
+            Assert.That(next!.Parameters.Count, Is.EqualTo(2));
+            Assert.That(next.Parameters[0].Value, Is.EqualTo(Variant.From(42)));
+            Assert.That(EndpointBase.TryExtractActivityContextFromParameters(first, out ActivityContext previous),
+                Is.True);
+            Assert.That(previous.SpanId, Is.EqualTo(parent.SpanId));
+            Assert.That(EndpointBase.TryExtractActivityContextFromParameters(next, out ActivityContext current),
+                Is.True);
+            Assert.That(current.SpanId, Is.EqualTo(child.SpanId));
+            Assert.That(current.TraceId, Is.EqualTo(parent.TraceId));
+        }
+
         [Test]
         public void ActivityTraceFlags_MetricsAndLog_ShouldRecordBoth()
         {

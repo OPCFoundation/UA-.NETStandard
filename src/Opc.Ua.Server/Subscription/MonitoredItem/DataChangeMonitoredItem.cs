@@ -131,6 +131,7 @@ namespace Opc.Ua.Server
             m_parsedIndexRange = ParseIndexRange(itemToMonitor.IndexRange);
             DataEncoding = itemToMonitor.DataEncoding;
             AlwaysReportUpdates = false;
+            CaptureResponsePolicy();
 
             if (filterToUse is ServerAggregateFilter aggregateFilter)
             {
@@ -219,6 +220,7 @@ namespace Opc.Ua.Server
             AlwaysReportUpdates = storedMonitoredItem.AlwaysReportUpdates;
             m_lastError = storedMonitoredItem.LastError;
             m_lastValue = storedMonitoredItem.LastValue;
+            CaptureResponsePolicy();
 
             if (storedMonitoredItem.FilterToUse is ServerAggregateFilter aggregateFilter)
             {
@@ -267,6 +269,11 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc/>
         public override ISampledDataChangeMonitoredItem DataChangeItem => this;
+
+        /// <summary>
+        /// Whether the bound Value may be omitted from a Publish response on overflow.
+        /// </summary>
+        internal bool OmitValueOnResponseOverflow { get; private set; }
 
         /// <inheritdoc/>
         public override bool Publish(
@@ -434,7 +441,7 @@ namespace Opc.Ua.Server
                         }
                         else
                         {
-                            m_dataChangeQueueHandler.QueueValue(m_lastValue, m_lastError!);
+                            m_dataChangeQueueHandler.QueueValue(m_lastValue, m_lastError!, m_lastValueOptional);
                         }
                     }
                     break;
@@ -560,13 +567,21 @@ namespace Opc.Ua.Server
 
         private protected override void OnSourceLost(StatusCode statusCode)
         {
+            OmitValueOnResponseOverflow = false;
             m_valuePublication?.Fail(statusCode);
         }
 
         private protected override void OnSourceBound()
         {
+            CaptureResponsePolicy();
             m_finalValuePublished = false;
             StartAnnotationRead();
+        }
+
+        private void CaptureResponsePolicy()
+        {
+            OmitValueOnResponseOverflow = AttributeId == Attributes.Value &&
+                ManagerHandle?.Node is BaseVariableState { OmitValueOnResponseOverflow: true };
         }
 
         private protected override void OnSubscriptionAssigned()
@@ -1006,6 +1021,7 @@ namespace Opc.Ua.Server
                     replaceExisting);
             }
             m_lastValue = value;
+            m_lastValueOptional = false;
             m_lastError = error;
             m_readyToPublish = true;
             m_readyToTrigger = true;
@@ -1021,8 +1037,8 @@ namespace Opc.Ua.Server
             if (QueueSize > 1)
             {
                 overflow = isSample
-                    ? m_dataChangeQueueHandler!.QueueValue(value, error)
-                    : m_dataChangeQueueHandler!.QueueUnsampledValue(value, error);
+                    ? m_dataChangeQueueHandler!.QueueValue(value, error, OmitValueOnResponseOverflow)
+                    : m_dataChangeQueueHandler!.QueueUnsampledValue(value, error, OmitValueOnResponseOverflow);
             }
 
             // every notification triggers the linked items, including the first one after
@@ -1033,6 +1049,7 @@ namespace Opc.Ua.Server
 
             // save last value received.
             m_lastValue = value;
+            m_lastValueOptional = OmitValueOnResponseOverflow;
             m_lastError = error;
             m_readyToPublish = true;
             SignalReady();
@@ -1066,6 +1083,19 @@ namespace Opc.Ua.Server
             Queue<DiagnosticInfo> diagnostics,
             uint maxNotificationsPerPublish,
             ILogger logger)
+        {
+            return PublishBatch(context, notifications, diagnostics, maxNotificationsPerPublish, null);
+        }
+
+        /// <summary>
+        /// Associates optional payloads with their notification positions under the item lock.
+        /// </summary>
+        internal bool PublishBatch(
+            OperationContext context,
+            Queue<MonitoredItemNotification> notifications,
+            Queue<DiagnosticInfo> diagnostics,
+            uint maxNotificationsPerPublish,
+            NotificationBatch? batch)
         {
             if (context == null)
             {
@@ -1135,6 +1165,10 @@ namespace Opc.Ua.Server
                             out bool required))
                     {
                         PublishObservedValue(context, notifications, diagnostics, value, error, required);
+                        if (m_dataChangeQueueHandler.LastDequeuedWasOptional && !required)
+                        {
+                            batch?.MarkOptional(notifications.Count - 1);
+                        }
 
                         notificationCount++;
 
@@ -1154,6 +1188,10 @@ namespace Opc.Ua.Server
                         Id);
                     PublishObservedValue(
                         context, notifications, diagnostics, m_lastValue, m_lastError!, m_finalValuePending);
+                    if (m_lastValueOptional)
+                    {
+                        batch?.MarkOptional(notifications.Count - 1);
+                    }
                 }
 
                 bool moreValuesToPublish = m_dataChangeQueueHandler?.ItemsInQueue > 0;
@@ -1369,6 +1407,7 @@ namespace Opc.Ua.Server
         private NumericRange m_parsedIndexRange;
         private double m_range;
         private DataValue m_lastValue;
+        private bool m_lastValueOptional;
         private ServiceResult? m_lastError;
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by DisposeQueueHandlers, which the base Dispose calls once disposal is final.")]

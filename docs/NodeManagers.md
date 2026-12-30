@@ -312,6 +312,44 @@ A Call is routed by its `ObjectId`, and the owner of the object resolves the met
 
 Browse, TranslateBrowsePaths, ConditionRefresh, event subscriptions, `RestoreMonitoredItemsAsync` and the node-management services keep their shapes: they already address one manager per node or are broadcasts by design.
 
+For binary Read, Call and Publish responses the server uses the smaller of the
+server limit and the channel's negotiated message and chunk capacity. A node
+manager can opt in to a smaller representation for optional inline data:
+
+- Set `BaseVariableState.OmitValueOnResponseOverflow` only when the client can
+  retrieve the value separately. If a Read or Publish response would overflow,
+  the server can return a null payload with `BadEncodingLimitsExceeded` instead.
+  It preserves timestamps and status flags. The server reserves space for
+  required data, metadata, diagnostics and the smallest representation of
+  each optional value. It omits the payloads that save the most bytes first,
+  keeping earlier entries on ties. It never omits a payload if reporting the
+  error would cost as much or more, and it does not split notifications.
+  Configure this option before monitoring starts: the built-in data change item captures the setting on
+  creation, restoration or source rebind. Queued samples retain their original
+  policy across a rebind. Publish never omits a tracked final observation.
+  It fits every message in a batch to the request that creates it, **before**
+  queueing or mirroring it. A later Publish or Republish returns that same
+  representation. A smaller channel limit or more acknowledgement data on
+  the later request can therefore make a queued message too large to send.
+  A larger limit cannot recover payloads already omitted.
+- Custom sampled items can implement `IOptionalDataChangeMonitoredItem`.
+  `PublishWithOmissionPolicy` returns one flag per appended notification, in
+  the same order. Record that flag when queuing each sample, not from the
+  current source at Publish time. Never mark a required final observation
+  optional. Without explicit, aligned flags the server keeps all the item's
+  payloads. A wrapper can expose `IOptionalDataChangeMonitoredItem` through
+  `DataChangeItem` to use that facet's `PublishWithOmissionPolicy` instead of
+  the wrapper's `Publish`. Exposing a built-in item alone keeps the wrapper's
+  `Publish` callback and does not opt its notifications into omission.
+  An encoding error during fitting leaves the original message for normal
+  delivery and transport checks.
+- Set `MethodState.OnResponseBudgetFallback` to project smaller outputs from
+  the successful result. Keep the output signature and do not repeat the
+  method's side effects. The dispatcher can project a result during dispatch
+  to bound retained output bytes. It also checks the completed batch, including
+  failed calls and diagnostics. If it still cannot fit, the service fails
+  with `BadResponseTooLarge` without calling the methods again.
+
 #### Implementer contract
 
 The service methods on `IAsyncNodeManager` take the operations of one request that belong to the manager:
@@ -578,9 +616,16 @@ setpoint.ValueSource = new CallbackValueSource(
         new AttributeWriteResult(await plc.WriteAsync(request.Value, context.CancellationToken)));
 ```
 
-An `IValueIo` receives every Value read of one Read request that
-targets it in a single `ReadAsync` batch, in request order, and
-`AsyncCustomNodeManager` charges the response byte budget per completed value.
+An `IValueIo` normally receives its Value reads in one `ReadAsync` batch in
+request order. For interleaved providers A, B, A, a budgeted Read can fetch
+both A values together while still running completion middleware in A, B, A
+order. For optional values waiting behind other providers, the manager reserves
+space using the scalar type or the configured string or byte string quota.
+When the bound is unknown or would exceed the remaining read-ahead budget,
+the manager defers the later A value to another batch. It does not assume a
+cached sample bounds a future one. It selects the session's translation before
+deciding whether to retain a payload. The dispatcher checks the final
+response after applying timestamps and adding operation diagnostics.
 A node with node middleware is read on its own so the middleware sees it.
 Writes are batched the same way: the Value writes of one Write request to
 variables of one `IValueIo` (without node middleware, writable) reach a single
@@ -2983,6 +3028,15 @@ The base source generator already emits, for each model design:
   collection.
 - `Add{Ns}(INodeStateFactoryBuilder)` — registers strongly-typed activators.
 - `Add{Ns}DataTypes(IEncodeableFactoryBuilder)` — registers encodeables.
+
+The nodes themselves are written as a compact table (`{Ns}NodeStateTable`)
+that a loader in `Opc.Ua.Types` reads, both for `Add{Ns}` and for the
+`CreateInstanceOf<Type>` factories. A server therefore compiles almost no
+code to create its address space. To debug how a node is created, set
+`ModelSourceGeneratorNodeStateFormat` to `Code`: the generator then writes
+one method for each node, which creates the same nodes. The loader checks the
+version of the table format, so build a model with the generator of the same
+version as the stack packages.
 
 When `ModelSourceGeneratorGenerateNodeManager=true` is set **or** a
 class is annotated with `[Opc.Ua.Server.Fluent.NodeManagerAttribute]`,

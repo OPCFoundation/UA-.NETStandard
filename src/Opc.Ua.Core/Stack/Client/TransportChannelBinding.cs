@@ -16,14 +16,25 @@ namespace Opc.Ua
         /// Captures the currently selected transport without acquiring its lifetime ownership.
         /// </summary>
         /// <param name="ct">The cancellation token supplied by the caller.</param>
+        /// <returns>A non-owning binding that rejects sends after the captured transport is replaced.</returns>
         ValueTask<TransportChannelBinding> CreateTransportBindingAsync(CancellationToken ct);
     }
 
     /// <summary>
     /// Retains isolated transport observations and rejects generation invalidation.
     /// </summary>
-    internal sealed class TransportChannelBinding : ITransportChannel
+    internal sealed class TransportChannelBinding :
+        ITransportChannel,
+        IResponsePolicyChannel
     {
+        /// <summary>
+        /// Validation and local response decoding instructions for a single bound send.
+        /// </summary>
+        internal readonly record struct DispatchContext(
+            Func<bool> IsCurrent,
+            IResponseContextFactory? ResponseContextFactory,
+            CancellationToken ResponseCancellation);
+
         /// <summary>
         /// Initializes a new <c>TransportChannelBinding</c> instance.
         /// </summary>
@@ -33,7 +44,7 @@ namespace Opc.Ua
         internal TransportChannelBinding(
             ITransportChannel source,
             Func<bool> valid,
-            Func<IServiceRequest, Func<bool>, CancellationToken, ValueTask<IServiceResponse>> send)
+            Func<IServiceRequest, DispatchContext, CancellationToken, ValueTask<IServiceResponse>> send)
         {
             m_sourceContext = source.MessageContext;
             m_valid = () => valid() && ReferenceEquals(source.MessageContext, m_sourceContext);
@@ -82,6 +93,12 @@ namespace Opc.Ua
         public int OperationTimeout { get; set; }
 
         /// <summary>
+        /// Lets a private handle owner process a completed response even if cancellation raced receipt.
+        /// Dispatch and in-flight transport work still use the caller's cancellation token.
+        /// </summary>
+        internal bool PreserveCompletedResponse { get; set; }
+
+        /// <summary>
         /// Gets whether all captured owners remain current, latching invalidation permanently.
         /// </summary>
         internal bool IsCurrent
@@ -106,9 +123,19 @@ namespace Opc.Ua
         /// <param name="ct">The cancellation token supplied by the caller.</param>
         public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct = default)
         {
+            return SendRequestAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
             ct.ThrowIfCancellationRequested();
             ThrowIfInvalid();
-            return m_send(request, () => IsCurrent, ct);
+            return m_send(request, new DispatchContext(() => IsCurrent, responseContextFactory,
+                PreserveCompletedResponse ? CancellationToken.None : ct), ct);
         }
 
         /// <inheritdoc/>
@@ -136,6 +163,18 @@ namespace Opc.Ua
         public void Dispose()
         {
             Interlocked.Exchange(ref m_invalidated, 1);
+        }
+
+        /// <summary>
+        /// Borrows the same dispatch and validation for one handle owner without changing concurrent callers.
+        /// </summary>
+        internal TransportChannelBinding CaptureForOwnedCall()
+        {
+            ThrowIfInvalid();
+            return new TransportChannelBinding(this, () => IsCurrent, m_send)
+            {
+                PreserveCompletedResponse = true
+            };
         }
 
         /// <summary>
@@ -236,7 +275,7 @@ namespace Opc.Ua
         private readonly byte[] m_serverCertificate;
         private readonly IServiceMessageContext m_sourceContext;
         private Func<bool> m_valid;
-        private readonly Func<IServiceRequest, Func<bool>, CancellationToken, ValueTask<IServiceResponse>> m_send;
+        private readonly Func<IServiceRequest, DispatchContext, CancellationToken, ValueTask<IServiceResponse>> m_send;
         private int m_invalidated;
     }
 }

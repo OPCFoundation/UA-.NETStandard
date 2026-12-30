@@ -443,6 +443,86 @@ namespace Opc.Ua.Client.Tests
             Assert.That(result.Errors.ToList(), Is.All.EqualTo(ServiceResult.Good));
         }
 
+        /// <summary>
+        /// Node readers decode retained standard metadata without materializing application values.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExplicitNodeReadsDecodeOnlyStandardMetadataAsync(bool enumeration)
+        {
+            await using var session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session,
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }, TimeProvider.System);
+            DataTypeDefinition definition = enumeration
+                ? new EnumDefinition { Fields = [new EnumField { Name = "Running", Value = 2 }] }
+                : new StructureDefinition { BaseDataType = DataTypeIds.Structure, Fields = [] };
+            var node = new DataTypeNode
+            {
+                NodeId = new NodeId(42),
+                NodeClass = NodeClass.DataType,
+                BrowseName = QualifiedName.From("Status"),
+                DisplayName = LocalizedText.From("Status"),
+                RolePermissions = [new RolePermissionType { RoleId = new NodeId(44), Permissions = 3 }],
+                UserRolePermissions = [new RolePermissionType { RoleId = new NodeId(45), Permissions = 1 }]
+            };
+            Variant permissions = Capture(Variant.FromStructure(node.RolePermissions));
+            Variant userPermissions = Capture(Variant.FromStructure(node.UserRolePermissions));
+            Variant metadata = Capture(Variant.From(new ExtensionObject(definition)));
+            Variant applicationValue = Capture(Variant.From(new ExtensionObject(new BuildInfo())));
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
+                .Returns<ReadRequest, CancellationToken>((request, _) =>
+                    new ValueTask<IServiceResponse>(new ReadResponse
+                    {
+                        Results = request.NodesToRead.ConvertAll(r => r.AttributeId switch
+                        {
+                            Attributes.RolePermissions => new DataValue(permissions),
+                            Attributes.UserRolePermissions => new DataValue(userPermissions),
+                            Attributes.DataTypeDefinition => new DataValue(metadata),
+                            Attributes.Value => new DataValue(applicationValue),
+                            _ => ReadAttribute(r.AttributeId)
+                        })
+                    }));
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<IServiceResponse>(new BrowseResponse { Results = [new BrowseResult()] }));
+
+            AssertMetadata(await session.ReadNodeAsync(node.NodeId).ConfigureAwait(false));
+            AssertMetadata(await session.NodeCache.FindAsync(node.NodeId, CancellationToken.None)
+                .ConfigureAwait(false));
+            DataValue value = await session.NodeCache.GetValueAsync(new NodeId(46), CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(value.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            Assert.That(metadata.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            Assert.That(permissions.GetExtensionObjectArray()[0].TryGetAsBinary(out _), Is.True);
+            Assert.That(userPermissions.GetExtensionObjectArray()[0].TryGetAsBinary(out _), Is.True);
+
+            void AssertMetadata(INode? result)
+            {
+                Assert.That(result, Is.TypeOf<DataTypeNode>());
+                var dataType = (DataTypeNode)result!;
+                Assert.That(dataType.RolePermissions, Is.EqualTo(node.RolePermissions));
+                Assert.That(dataType.UserRolePermissions, Is.EqualTo(node.UserRolePermissions));
+                Assert.That(dataType.DataTypeDefinition.TryGetValue(out DataTypeDefinition? decoded), Is.True);
+                Assert.That(decoded, Is.EqualTo(definition));
+            }
+
+            Variant Capture(Variant source)
+            {
+                using var encoder = new BinaryEncoder(owner.Source);
+                encoder.WriteVariant(null, source);
+                using var decoder = new BinaryDecoder(
+                    encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
+                return decoder.ReadVariant(null);
+            }
+
+            DataValue ReadAttribute(uint id)
+            {
+                var result = new DataValue();
+                node.Read(null!, id, ref result);
+                return result;
+            }
+        }
+
         [Test]
         public async Task FetchNodeAsyncShouldReturnNodeAsync()
         {

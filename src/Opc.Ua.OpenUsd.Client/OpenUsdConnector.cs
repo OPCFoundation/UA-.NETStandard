@@ -1041,6 +1041,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// <returns></returns>
         private static bool TryGetTranslation(Variant raw, out double x, out double y, out double z)
         {
+            ExtensionObjectResolution.RequireTypedValue(raw);
 #pragma warning disable CS8600 // Converting null literal or possible null value to non-nullable type
             if (raw.TryGetStructure(out ThreeDCartesianCoordinates coordinates))
             {
@@ -1075,6 +1076,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// <returns></returns>
         private static bool TryGetRotation(Variant raw, out double a, out double b, out double c)
         {
+            ExtensionObjectResolution.RequireTypedValue(raw);
 #pragma warning disable CS8600 // Converting null literal or possible null value to non-nullable type
             if (raw.TryGetStructure(out ThreeDOrientation orientation))
             {
@@ -1473,6 +1475,7 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return true;
             }
+            ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
             if (!dv.WrappedValue.TryGetStructure(out ArrayOf<RolePermissionType> permissions) ||
                 permissions.Count == 0)
             {
@@ -1810,6 +1813,7 @@ namespace Opc.Ua.OpenUsd.Client
                 return null;
             }
             DataValue dv = await ReadAsync(id, ct).ConfigureAwait(false);
+            ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
 #pragma warning disable CS8600 // Converting null literal or possible null value to non-nullable type
             return dv.WrappedValue.TryGetStructure(out RelativePath path) && path.Elements.Count > 0
                 ? path
@@ -1825,6 +1829,7 @@ namespace Opc.Ua.OpenUsd.Client
                 return null;
             }
             DataValue dv = await ReadAsync(id, ct).ConfigureAwait(false);
+            ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
 #pragma warning disable CS8600 // Converting null literal or possible null value to non-nullable type
             return dv.WrappedValue.TryGetStructure(out EUInformation eu) ? eu : null;
 #pragma warning restore CS8600

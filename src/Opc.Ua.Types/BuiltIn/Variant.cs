@@ -957,6 +957,32 @@ namespace Opc.Ua
         internal object? Raw => AsBoxedObject(BoxingBehavior.None);
 
         /// <summary>
+        /// Rejects a retained body before a typed projection can mistake it for a missing value.
+        /// </summary>
+        internal void RequireTypedValue()
+        {
+            if ((TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null) ||
+                (TryGetValue(out ArrayOf<ExtensionObject> items) && ContainsCaptured(items.Span)) ||
+                (TryGetValue(out MatrixOf<ExtensionObject> matrix) && ContainsCaptured(matrix.Span)))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");
+            }
+
+            static bool ContainsCaptured(ReadOnlySpan<ExtensionObject> bodies)
+            {
+                foreach (ExtensionObject body in bodies)
+                {
+                    if (body.CapturePolicy != null)
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Whether the value is written as an inline matrix (OPC 10000-6
         /// 5.2.5) when it is the raw value of a multi-dimensional structure
         /// field. This is the case for a matrix type info and for a null
@@ -2021,6 +2047,41 @@ namespace Opc.Ua
             MatrixOf<T> defaultValue = default,
             IServiceMessageContext? context = null) where T : IEncodeable
         {
+            // A generated subtype matrix has no raw slots. Decode its registered elements
+            // only while resolving the enclosing body, never on an application's typed probe.
+            if (context is ServiceMessageContext { IsRetainedDecode: true } replay &&
+                TryGetValue(out MatrixOf<ExtensionObject> bodies) && !bodies.IsNull)
+            {
+                var elements = new T[bodies.Count];
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    ExtensionObject body = bodies.Span[i];
+                    if (body.IsNull && default(T) is null)
+                    {
+                        elements[i] = default!;
+                        continue;
+                    }
+                    if (body.CapturePolicy != null)
+                    {
+                        replay.CaptureBudget?.ConsumeInline();
+                    }
+                    if (body.TryGetValue(out T? typed))
+                    {
+                        elements[i] = typed;
+                    }
+                    else if (body.TryDecodeRetained(context, out IEncodeable? decoded, replay.CaptureBudget) &&
+                        decoded is T item)
+                    {
+                        elements[i] = item;
+                    }
+                    else
+                    {
+                        throw new ServiceResultException(StatusCodes.BadDecodingError,
+                            $"Cannot decode typed structure matrix element {i}.");
+                    }
+                }
+                return new MatrixOf<T>(elements, bodies.Dimensions);
+            }
             return TryGetValue(out MatrixOf<T> v, context) ? v : defaultValue;
         }
 
