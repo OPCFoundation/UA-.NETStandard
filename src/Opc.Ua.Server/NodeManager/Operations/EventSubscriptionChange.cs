@@ -159,6 +159,17 @@ namespace Opc.Ua.Server
             (Handle == null ? StatusCodes.BadNotSupported : StatusCodes.BadNodeIdUnknown);
 
         /// <summary>
+        /// Why an owner the item left did not release it, or <c>null</c>.
+        /// </summary>
+        public ServiceResult? ReleaseFailure { get; set; }
+
+        /// <summary>
+        /// The result to report for the item: the one of the change, or else the failed release at
+        /// an owner the item left.
+        /// </summary>
+        public ServiceResult ItemResult => ServiceResult.IsBad(Result) ? Result : ReleaseFailure ?? Result;
+
+        /// <summary>
         /// Sets the result of the change.
         /// </summary>
         /// <param name="result">The result; <c>null</c> or Good for success.</param>

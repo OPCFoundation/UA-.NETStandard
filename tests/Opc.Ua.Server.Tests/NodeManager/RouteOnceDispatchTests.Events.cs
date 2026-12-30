@@ -758,6 +758,155 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// The callback of an item on the Server object can move an item before it that was done
+        /// already. That one follows its source, and reports the error when its new owner refuses it.
+        /// </summary>
+        /// <param name="requestType">The service to call.</param>
+        /// <param name="refused">Whether the new owner refuses the moved item.</param>
+        [Test]
+        public async Task EventItemFollowsItsSourceWhenALaterServerItemMovesItAsync(
+            [Values(
+                RequestType.CreateMonitoredItems,
+                RequestType.ModifyMonitoredItems,
+                RequestType.DeleteMonitoredItems)] RequestType requestType,
+            [Values] bool refused)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            NodeId[] nodeIds = [harness.B.Node("object-1"), ObjectIds.Server];
+            IMonitoredItem[] items = [];
+            if (requestType != RequestType.CreateMonitoredItems)
+            {
+                (_, items) = await harness.CreateEventItemsAsync(nodeIds).ConfigureAwait(false);
+            }
+            int subscribed = harness.B.Calls("Subscribe").Length;
+            harness.C.FailAt = refused ? "object-1" : string.Empty;
+            harness.C.ReleaseResult = refused ? StatusCodes.BadServerNotConnected : StatusCodes.Good;
+            harness.C.BeforeService = () =>
+            {
+                harness.C.BeforeService = null;
+                harness.MoveToC(items.Length > 0
+                    ? items[0]
+                    : harness.Events!.GetMonitoredItems().Single(
+                        item => ReferenceEquals(item.NodeManager, harness.B.Object)));
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors;
+            switch (requestType)
+            {
+                case RequestType.CreateMonitoredItems:
+                    (errors, items) = await harness.CreateEventItemsAsync(nodeIds).ConfigureAwait(false);
+                    Assert.That(items[0], refused ? Is.Null : Is.Not.Null);
+                    break;
+                case RequestType.ModifyMonitoredItems:
+                    errors = await harness.ModifyEventItemsAsync(items).ConfigureAwait(false);
+                    Assert.That(items[0].ClientHandle, Is.EqualTo(100));
+                    break;
+                default:
+                    errors = await harness.DeleteEventItemsAsync(items).ConfigureAwait(false);
+                    break;
+            }
+
+            bool deletes = requestType == RequestType.DeleteMonitoredItems;
+            Assert.Multiple(() =>
+            {
+                Assert.That(ServiceResult.IsBad(errors[0]), Is.EqualTo(refused));
+                Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.B.Calls("Subscribe"), Has.Length.EqualTo(deletes ? subscribed : subscribed + 1));
+                Assert.That(harness.B.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.C.Calls(deletes ? "Unsubscribe" : "Subscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
+        /// A modification that is repeated for an item puts the one before it into effect, whose item
+        /// a later callback can move.
+        /// </summary>
+        [Test]
+        public async Task ModifiedEventItemFollowsItsSourceWhenALaterModificationMovesItAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+            harness.B.BeforeService = () =>
+            {
+                harness.B.BeforeService = () =>
+                {
+                    harness.B.BeforeService = null;
+                    harness.MoveToC(items[0]);
+                    return Task.CompletedTask;
+                };
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items[0], items[1], items[1])
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0 } }));
+                Assert.That(items[0].ClientHandle, Is.EqualTo(100));
+            });
+        }
+
+        /// <summary>
+        /// An owner that fails to release an item that left it is asked again. The item reports the
+        /// failure when the owner does not release it in the end.
+        /// </summary>
+        /// <param name="requestType">The service to call.</param>
+        /// <param name="recovers">Whether the owner releases the item when it is asked again.</param>
+        [Test]
+        public async Task FailedReleaseAtTheOwnerAnItemLeftIsRepeatedAsync(
+            [Values(
+                RequestType.CreateMonitoredItems,
+                RequestType.ModifyMonitoredItems,
+                RequestType.DeleteMonitoredItems)] RequestType requestType,
+            [Values] bool recovers)
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.A.ReleaseResult = StatusCodes.BadServerNotConnected;
+
+            ServiceResult[] errors = await harness.ChangeEventItemsAsync(
+                requestType,
+                (first, _) =>
+                {
+                    harness.MoveToC(first);
+                    int releases = 0;
+                    harness.A.BeforeService = () =>
+                    {
+                        // the call that moves the item is the first release of a deleted item.
+                        if (++releases == (requestType == RequestType.DeleteMonitoredItems ? 1 : 2) && recovers)
+                        {
+                            harness.A.ReleaseResult = StatusCodes.Good;
+                        }
+                        return Task.CompletedTask;
+                    };
+                }).ConfigureAwait(false);
+
+            bool creates = requestType == RequestType.CreateMonitoredItems;
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    errors[0].StatusCode,
+                    Is.EqualTo(recovers ? StatusCodes.Good : StatusCodes.BadServerNotConnected));
+                Assert.That(errors[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("Unsubscribe"), Has.Length.EqualTo(recovers ? 2 : 3));
+                Assert.That(
+                    harness.C.Calls("Unsubscribe"),
+                    Has.Length.EqualTo((creates && !recovers) || requestType == RequestType.DeleteMonitoredItems ? 1 : 0));
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        /// <summary>
         /// An item that keeps its source keeps the result of its release while another one moves.
         /// </summary>
         [Test]

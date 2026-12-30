@@ -2375,8 +2375,10 @@ namespace Opc.Ua.Server
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
         {
-            // the items of single notifiers, which their owners subscribe in one call each.
-            var pending = new List<EventSubscriptionChange>();
+            // the items of single notifiers, which their owners subscribe in one call each. They are
+            // followed to the end of the request, because a later callback can move them.
+            var created = new List<EventSubscriptionChange>();
+            using var admissions = new OwnerAdmissions();
             try
             {
                 await CreateEventMonitoredItemsAsync(
@@ -2391,28 +2393,40 @@ namespace Opc.Ua.Server
                     monitoredItems,
                     createDurable,
                     monitoredItemIdFactory,
-                    pending,
+                    created,
+                    admissions,
                     cancellationToken).ConfigureAwait(false);
             }
             catch
             {
-                // nothing subscribed these items yet.
-                foreach (EventSubscriptionChange change in pending)
+                created.RemoveAll(change =>
                 {
+                    if (monitoredItems[change.Index] != null)
+                    {
+                        return false;
+                    }
+
+                    // nothing subscribed this item yet.
                     Server.EventManager.DeleteMonitoredItem(change.MonitoredItem.Id);
                     change.MonitoredItem.Dispose();
-                }
+                    return true;
+                });
+
+                // the caller deletes the other items at the sources they have now.
+                await SubscribeCreatedNotifierItemsAsync(
+                    context, created, errors, monitoredItems, admissions, CancellationToken.None)
+                    .ConfigureAwait(false);
                 throw;
             }
 
-            await SubscribeCreatedNotifierItemsAsync(context, pending, errors, monitoredItems, cancellationToken)
-                .ConfigureAwait(false);
+            await SubscribeCreatedNotifierItemsAsync(
+                context, created, errors, monitoredItems, admissions, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Validates and creates the event monitored items of a request. Items on the Server
-        /// object are subscribed at once, after the notifier items before them; the other items
-        /// of single notifiers are left in <paramref name="pending"/>.
+        /// object are subscribed at once, after the notifier items before them. The items of single
+        /// notifiers are left in <paramref name="created"/>, for the caller to subscribe the rest.
         /// </summary>
         private async ValueTask CreateEventMonitoredItemsAsync(
             OperationContext context,
@@ -2426,9 +2440,11 @@ namespace Opc.Ua.Server
             IList<IMonitoredItem> monitoredItems,
             bool createDurable,
             MonitoredItemIdFactory monitoredItemIdFactory,
-            List<EventSubscriptionChange> pending,
+            List<EventSubscriptionChange> created,
+            OwnerAdmissions admissions,
             CancellationToken cancellationToken)
         {
+            bool isPending = false;
             for (int ii = 0; ii < itemsToCreate.Count; ii++)
             {
                 MonitoredItemCreateRequest itemToCreate = itemsToCreate[ii];
@@ -2494,15 +2510,15 @@ namespace Opc.Ua.Server
                             m_logger);
                     }
 
-                    if (pending.Count > 0 && itemToCreate.ItemToMonitor.NodeId == ObjectIds.Server)
+                    if (isPending && itemToCreate.ItemToMonitor.NodeId == ObjectIds.Server)
                     {
                         // an all-events item reaches the event sources of the notifiers before it: those
                         // items take effect first, so that its failure cannot affect them, and it is authorized
                         // after their callbacks, which can change its permissions.
-                        List<EventSubscriptionChange> preceding = [.. pending];
-                        pending.Clear();
+                        isPending = false;
                         await SubscribeCreatedNotifierItemsAsync(
-                            context, preceding, errors, monitoredItems, cancellationToken).ConfigureAwait(false);
+                            context, created, errors, monitoredItems, admissions, cancellationToken)
+                            .ConfigureAwait(false);
                     }
 
                     // check if a valid node.
@@ -2574,8 +2590,9 @@ namespace Opc.Ua.Server
 
                     if (!monitoredItem.MonitoringAllEvents)
                     {
-                        pending.Add(EventSubscriptionChange.AtRoutedSource(
+                        created.Add(EventSubscriptionChange.AtRoutedSource(
                             ii, nodeManager, handle, subscriptionId, monitoredItem));
+                        isPending = true;
                         continue;
                     }
 
@@ -3225,6 +3242,66 @@ namespace Opc.Ua.Server
             IList<MonitoringFilterResult> filterResults,
             CancellationToken cancellationToken = default)
         {
+            var subscribed = new Dictionary<(uint, IAsyncNodeManager), EventSubscriptionChange>();
+            using var admissions = new OwnerAdmissions();
+            try
+            {
+                await ModifyEventMonitoredItemsAsync(
+                    context,
+                    timestampsToReturn,
+                    monitoredItems,
+                    itemsToModify,
+                    done,
+                    errors,
+                    filterResults,
+                    subscribed,
+                    admissions,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                // a later callback can have moved an item that was done already. It follows its source
+                // without another commit, also when the request was cancelled.
+                List<EventSubscriptionChange> changes = [.. subscribed.Values];
+                EventSubscriptionChange[] before = [.. changes];
+                await SubscribeNotifierItemsAsync(context, changes, admissions, CancellationToken.None)
+                    .ConfigureAwait(false);
+                for (int ii = 0; ii < before.Length; ii++)
+                {
+                    if (ReferenceEquals(changes[ii], before[ii]))
+                    {
+                        continue;
+                    }
+                    ServiceResult result = GetEventSubscriptionResult(changes[ii], CancellationToken.None);
+                    if (ServiceResult.IsBad(result))
+                    {
+                        errors[changes[ii].Index] = result;
+                        filterResults[changes[ii].Index] = null!;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Validates the modifications of event monitored items, subscribes the items again and
+        /// commits the new parameters.
+        /// </summary>
+        /// <remarks>
+        /// <paramref name="subscribed"/> receives the last change that each owner got for an item of a
+        /// single notifier; <paramref name="admissions"/> holds the owners.
+        /// </remarks>
+        private async ValueTask ModifyEventMonitoredItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            IList<IMonitoredItem> monitoredItems,
+            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
+            bool[] done,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterResults,
+            Dictionary<(uint, IAsyncNodeManager), EventSubscriptionChange> subscribed,
+            OwnerAdmissions admissions,
+            CancellationToken cancellationToken)
+        {
             // the items of single notifiers, which their owners subscribe in one call each.
             var pending = new List<EventSubscriptionChange>();
             var pendingItems = new HashSet<uint>();
@@ -3360,9 +3437,15 @@ namespace Opc.Ua.Server
 
             async ValueTask SubscribePendingAsync()
             {
-                using var admissions = new OwnerAdmissions();
                 await SubscribeNotifierItemsAsync(context, pending, admissions, cancellationToken)
                     .ConfigureAwait(false);
+                foreach (EventSubscriptionChange change in pending)
+                {
+                    if (change.IsDispatched)
+                    {
+                        subscribed[(change.MonitoredItem.Id, change.Owner)] = change;
+                    }
+                }
                 foreach (EventSubscriptionChange change in pending)
                 {
                     CommitModification(
@@ -3710,8 +3793,11 @@ namespace Opc.Ua.Server
         {
             bool retiredGenerationDrained = false;
 
-            // the withdrawn items of single notifiers, which their owners release in one call each.
-            var pending = new List<EventSubscriptionChange>();
+            // the withdrawn items of single notifiers, which their owners release in one call each. They
+            // are followed to the end of the request, because a later callback can move them.
+            var withdrawn = new List<EventSubscriptionChange>();
+            bool isPending = false;
+            using var admissions = new OwnerAdmissions();
 
             // A cancellation ends the withdrawal of further items; the withdrawn ones are released
             // before it propagates.
@@ -3733,10 +3819,11 @@ namespace Opc.Ua.Server
                 int index = ii;
                 done[ii] = true;
                 ServiceResult result = ServiceResult.Good;
-                if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.AllEvents) != 0)
+                if (isPending && (monitoredItem.MonitoredItemType & MonitoredItemTypeMask.AllEvents) != 0)
                 {
                     // the owners of the items before it can change while it is released.
-                    await ReleasePendingAsync().ConfigureAwait(false);
+                    isPending = false;
+                    await ReleaseNotifierItemsAsync(context, withdrawn, admissions).ConfigureAwait(false);
                 }
 
                 // Once withdrawn, finish the release sweep even if the caller cancels during a callback.
@@ -3791,7 +3878,8 @@ namespace Opc.Ua.Server
                     else if (EventSubscriptionChange.AtCurrentSource(
                         ii, subscriptionId, monitoredItem, unsubscribe: true) is { } change)
                     {
-                        pending.Add(change);
+                        withdrawn.Add(change);
+                        isPending = true;
                     }
 
                     retiredGenerationDrained |= owningNodeManager is not null &&
@@ -3809,23 +3897,19 @@ namespace Opc.Ua.Server
                 }
             }
 
-            await ReleasePendingAsync().ConfigureAwait(false);
+            await ReleaseNotifierItemsAsync(context, withdrawn, admissions).ConfigureAwait(false);
+            foreach (EventSubscriptionChange change in withdrawn)
+            {
+                errors[change.Index] = GetEventSubscriptionResult(change, CancellationToken.None);
+            }
 
+            // the observer can wait for the owners.
+            admissions.Dispose();
             if (retiredGenerationDrained)
             {
                 m_eventSources.NotifyRetiredGenerationDrainObserver();
             }
             cancellationToken.ThrowIfCancellationRequested();
-
-            async ValueTask ReleasePendingAsync()
-            {
-                await ReleaseNotifierItemsAsync(context, pending).ConfigureAwait(false);
-                foreach (EventSubscriptionChange change in pending)
-                {
-                    errors[change.Index] = GetEventSubscriptionResult(change, CancellationToken.None);
-                }
-                pending.Clear();
-            }
         }
 
         /// <summary>

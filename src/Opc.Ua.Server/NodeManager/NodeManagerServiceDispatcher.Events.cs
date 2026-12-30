@@ -248,7 +248,8 @@ namespace Opc.Ua.Server
         /// Subscribes new or existing items of single notifiers. A node manager can be replaced
         /// meanwhile, also by the callback of another owner. An item that moved to another source is
         /// released from the owner it left and passed to its new one, which replaces its entry in
-        /// <paramref name="changes"/>.
+        /// <paramref name="changes"/>. Changes that are done already are passed on only when their
+        /// item moved since.
         /// </summary>
         /// <param name="context">The context of the request.</param>
         /// <param name="changes">
@@ -257,17 +258,13 @@ namespace Opc.Ua.Server
         /// </param>
         /// <param name="admissions">Receives the owners to hold; the caller disposes it.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        /// <param name="onlyMoved">
-        /// Whether the items are subscribed already, so that only those that moved since are passed on.
-        /// </param>
         private async ValueTask SubscribeNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
             OwnerAdmissions admissions,
-            CancellationToken cancellationToken,
-            bool onlyMoved = false)
+            CancellationToken cancellationToken)
         {
-            List<EventSubscriptionChange> dispatched = onlyMoved ? [] : changes;
+            List<EventSubscriptionChange> dispatched = SelectNewChanges(changes);
             for (int attempt = 1; ; attempt++)
             {
                 await ChangeEventSubscriptionsAsync(
@@ -324,6 +321,7 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
+                    retry.ReleaseFailure = change.ReleaseFailure;
                     changes[position] = retry;
                 }
 
@@ -338,42 +336,90 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gets the changes that were not passed to their owners yet.
+        /// </summary>
+        private static List<EventSubscriptionChange> SelectNewChanges(List<EventSubscriptionChange> changes)
+        {
+            return changes.FindAll(static change => !change.IsDispatched && !change.HasOutcome);
+        }
+
+        /// <summary>
         /// Releases items from the owners that subscribed them before they moved to another one.
         /// </summary>
         /// <param name="context">The context of the request.</param>
         /// <param name="changes">The changes of the request.</param>
         /// <param name="moved">The positions of the moved items in <paramref name="changes"/>.</param>
         /// <returns>Whether an owner was called.</returns>
-        private async ValueTask<bool> ReleaseMovedItemsAsync(
+        private ValueTask<bool> ReleaseMovedItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
             List<int> moved)
         {
-            var releases = new List<EventSubscriptionChange>();
+            var left = new List<EventSubscriptionChange>();
             foreach (int position in moved)
             {
-                EventSubscriptionChange change = changes[position];
-
-                // the registration at the same owner belongs to the new source.
-                if (change.IsDispatched && !ReferenceEquals(change.MonitoredItem.NodeManager, change.Owner))
+                if (changes[position].IsDispatched)
                 {
-                    releases.Add(new EventSubscriptionChange(
-                        change.Index,
-                        change.Owner,
-                        change.Handle,
-                        change.SubscriptionId,
-                        change.MonitoredItem,
-                        unsubscribe: true));
+                    left.Add(changes[position]);
                 }
             }
+            return ReleaseLeftOwnersAsync(context, left, MaxSourceAttempts);
+        }
 
-            await ChangeEventSubscriptionsAsync(context, releases, CancellationToken.None).ConfigureAwait(false);
-            foreach (EventSubscriptionChange release in releases)
+        /// <summary>
+        /// Releases items from the owners they left. A release that fails is repeated; when it does
+        /// not succeed either, <see cref="EventSubscriptionChange.ReleaseFailure"/> has the reason.
+        /// </summary>
+        /// <param name="context">The context of the request.</param>
+        /// <param name="left">The changes that were passed to the owners the items left.</param>
+        /// <param name="attempts">How often an owner is asked.</param>
+        /// <returns>Whether an owner was called.</returns>
+        private async ValueTask<bool> ReleaseLeftOwnersAsync(
+            OperationContext context,
+            List<EventSubscriptionChange> left,
+            int attempts)
+        {
+            bool called = false;
+            for (int attempt = 0; attempt < attempts && left.Count > 0; attempt++)
             {
-                // the item works at its new source, so a failure is only logged.
-                LogReleaseFailure(release);
+                var changes = new List<EventSubscriptionChange>(left.Count);
+                var releases = new List<EventSubscriptionChange>(left.Count);
+                foreach (EventSubscriptionChange change in left)
+                {
+                    change.ReleaseFailure = null;
+
+                    // the registration at the same owner belongs to the new source.
+                    if (!ReferenceEquals(change.MonitoredItem.NodeManager, change.Owner))
+                    {
+                        changes.Add(change);
+                        releases.Add(new EventSubscriptionChange(
+                            change.Index,
+                            change.Owner,
+                            change.Handle,
+                            change.SubscriptionId,
+                            change.MonitoredItem,
+                            unsubscribe: true));
+                    }
+                }
+
+                await ChangeEventSubscriptionsAsync(context, releases, CancellationToken.None)
+                    .ConfigureAwait(false);
+                called |= releases.Count > 0;
+
+                left = [];
+                for (int ii = 0; ii < releases.Count; ii++)
+                {
+                    if (LogReleaseFailure(releases[ii]) is { } failure)
+                    {
+                        changes[ii].ReleaseFailure = ServiceResult.Create(
+                            failure,
+                            StatusCodes.BadUnexpectedError,
+                            "The event source that the monitored item left did not release it.");
+                        left.Add(changes[ii]);
+                    }
+                }
             }
-            return releases.Count > 0;
+            return called;
         }
 
         /// <summary>
@@ -383,22 +429,16 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The context of the request.</param>
         /// <param name="changes">
-        /// The changes, created by <see cref="EventSubscriptionChange.AtCurrentSource"/>.
+        /// The changes, created by <see cref="EventSubscriptionChange.AtCurrentSource"/>. Those that
+        /// are done already are passed on only when their item moved since.
         /// </param>
-        private async ValueTask ReleaseNotifierItemsAsync(
-            OperationContext context,
-            List<EventSubscriptionChange> changes)
-        {
-            using var admissions = new OwnerAdmissions();
-            await ReleaseNotifierItemsAsync(context, changes, admissions).ConfigureAwait(false);
-        }
-
+        /// <param name="admissions">Receives the owners to hold; the caller disposes it.</param>
         private async ValueTask ReleaseNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> changes,
             OwnerAdmissions admissions)
         {
-            List<EventSubscriptionChange> dispatched = changes;
+            List<EventSubscriptionChange> dispatched = SelectNewChanges(changes);
             for (int attempt = 1; ; attempt++)
             {
                 await ChangeEventSubscriptionsAsync(
@@ -421,6 +461,21 @@ namespace Opc.Ua.Server
                     }
                 }
 
+                // an item that moved while its release failed is still registered at the owner it left;
+                // one that lost its source has no registration left to release.
+                var left = new List<EventSubscriptionChange>();
+                foreach (EventSubscriptionChange change in changes)
+                {
+                    if (change.IsDispatched &&
+                        !change.IsSourceCurrent &&
+                        LogReleaseFailure(change) != null &&
+                        change.MonitoredItem.NodeManager != null)
+                    {
+                        left.Add(change);
+                    }
+                }
+                await ReleaseLeftOwnersAsync(context, left, MaxSourceAttempts - 1).ConfigureAwait(false);
+
                 // the callback of a retry can also move an item that was released before it.
                 var retries = new List<EventSubscriptionChange>();
                 for (int ii = 0; ii < changes.Count; ii++)
@@ -430,11 +485,6 @@ namespace Opc.Ua.Server
                     {
                         continue;
                     }
-                    if (change.IsDispatched)
-                    {
-                        LogReleaseFailure(change);
-                    }
-
                     var retry = EventSubscriptionChange.AtCurrentSource(
                         change.Index, change.SubscriptionId, change.MonitoredItem, unsubscribe: true);
                     if (retry == null)
@@ -461,6 +511,7 @@ namespace Opc.Ua.Server
                     {
                         retries.Add(retry);
                     }
+                    retry.ReleaseFailure = change.ReleaseFailure;
                     changes[ii] = retry;
                 }
                 if (retries.Count == 0)
@@ -474,7 +525,8 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Logs the failed release of an item from a source it no longer has.
         /// </summary>
-        private void LogReleaseFailure(EventSubscriptionChange release)
+        /// <returns>The failure, or <c>null</c> when the item was released.</returns>
+        private Exception? LogReleaseFailure(EventSubscriptionChange release)
         {
             Exception? failure = release.Exception ??
                 (IsEventReleaseFailure(release.Result)
@@ -484,6 +536,7 @@ namespace Opc.Ua.Server
             {
                 m_logger.MonitoredItemOwnerDispatchFailed(failure, release.Owner.GetType().Name);
             }
+            return failure;
         }
 
         /// <summary>
@@ -502,7 +555,7 @@ namespace Opc.Ua.Server
                 }
                 return GetMonitoredItemDispatchFailure(change.Owner, exception);
             }
-            ServiceResult result = change.Result;
+            ServiceResult result = change.ItemResult;
             if (ServiceResult.IsBad(result))
             {
                 m_logger.MonitoredItemOwnerDispatchFailed(
@@ -514,21 +567,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Subscribes new monitored items to the notifiers of their owners. The items an owner
         /// refuses are released again, including what the owner subscribed before it failed; the
-        /// other items are handed over to the subscription. The callback of such a release can move
-        /// one of them, which then follows its source and can be refused as well.
+        /// other items are handed over to the subscription and stay in <paramref name="created"/>. The
+        /// callback of such a release, or one that ran since an earlier call for the same items, can
+        /// move one of them, which then follows its source and can be refused as well.
         /// </summary>
-        private async ValueTask SubscribeCreatedNotifierItemsAsync(
-            OperationContext context,
-            List<EventSubscriptionChange> created,
-            IList<ServiceResult> errors,
-            IList<IMonitoredItem> monitoredItems,
-            CancellationToken cancellationToken)
-        {
-            using var admissions = new OwnerAdmissions();
-            await SubscribeCreatedNotifierItemsAsync(
-                context, created, errors, monitoredItems, admissions, cancellationToken).ConfigureAwait(false);
-        }
-
         private async ValueTask SubscribeCreatedNotifierItemsAsync(
             OperationContext context,
             List<EventSubscriptionChange> created,
@@ -538,14 +580,13 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             bool cancelled = false;
-            List<EventSubscriptionChange> remaining = created;
-            for (bool onlyMoved = false; ; onlyMoved = true)
+            while (true)
             {
-                await SubscribeNotifierItemsAsync(context, remaining, admissions, cancellationToken, onlyMoved)
+                await SubscribeNotifierItemsAsync(context, created, admissions, cancellationToken)
                     .ConfigureAwait(false);
 
                 // every round but the last one refuses an item, so this ends.
-                List<EventSubscriptionChange> refused = RemoveRefusedItems(remaining, errors);
+                List<EventSubscriptionChange> refused = RemoveRefusedItems(created, errors, monitoredItems);
                 if (refused.Count == 0)
                 {
                     break;
@@ -554,7 +595,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             }
 
-            foreach (EventSubscriptionChange change in remaining)
+            foreach (EventSubscriptionChange change in created)
             {
                 monitoredItems[change.Index] = change.MonitoredItem;
                 errors[change.Index] = StatusCodes.Good;
@@ -570,15 +611,17 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="created">The changes of the new items; the refused ones are removed.</param>
         /// <param name="errors">Receives the errors.</param>
+        /// <param name="monitoredItems">The items handed over so far; the refused ones are removed.</param>
         /// <returns>The changes that release the refused items.</returns>
         private List<EventSubscriptionChange> RemoveRefusedItems(
             List<EventSubscriptionChange> created,
-            IList<ServiceResult> errors)
+            IList<ServiceResult> errors,
+            IList<IMonitoredItem> monitoredItems)
         {
             var releases = new List<EventSubscriptionChange>();
             created.RemoveAll(change =>
             {
-                ServiceResult error = change.Result;
+                ServiceResult error = change.ItemResult;
                 if (change.Exception is { } exception)
                 {
                     m_logger.NodeManagerThrewAnExceptionSubscribingToAll(exception, change.Owner.GetType().Name);
@@ -589,6 +632,7 @@ namespace Opc.Ua.Server
                     return false;
                 }
                 errors[change.Index] = error;
+                monitoredItems[change.Index] = null!;
                 Server.EventManager.DeleteMonitoredItem(change.MonitoredItem.Id);
                 releases.Add(new EventSubscriptionChange(
                     change.Index,
