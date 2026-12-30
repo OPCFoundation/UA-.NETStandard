@@ -1268,6 +1268,8 @@ namespace Opc.Ua.Client.Tests
             inner.TransportChannel.OperationTimeout = 600_000;
             using var cancel = new CancellationTokenSource();
             using var answer = new ManualResetEventSlim();
+            using var answerCreate = new ManualResetEventSlim();
+            var creating = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var closing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             set.Primary.OnSessionClosing(() =>
             {
@@ -1276,7 +1278,11 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                set.Backup.OnSessionCreated(() =>
+                {
+                    creating.TrySetResult(true);
+                    answerCreate.Wait(TimeSpan.FromMinutes(2));
+                });
             }
             try
             {
@@ -1287,8 +1293,19 @@ namespace Opc.Ua.Client.Tests
                     cancel.Token,
                     retirePreviousSession: true,
                     expectedPeerUri: set.Backup.ApplicationUri);
+                if (duringOpen)
+                {
+                    // Finish cancellation before the backup can answer CreateSession.
+                    await creating.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                    await cancel.CancelAsync().WaitAsync(timeout.Token).ConfigureAwait(false);
+                    answerCreate.Set();
+                }
+
                 await closing.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                await cancel.CancelAsync().ConfigureAwait(false);
+                if (!duringOpen)
+                {
+                    await cancel.CancelAsync().ConfigureAwait(false);
+                }
 
                 Task completed = await Task.WhenAny(
                     recreate, Task.Delay(TimeSpan.FromSeconds(15), timeout.Token)).ConfigureAwait(false);
@@ -1300,6 +1317,7 @@ namespace Opc.Ua.Client.Tests
             }
             finally
             {
+                answerCreate.Set();
                 answer.Set();
             }
         }
