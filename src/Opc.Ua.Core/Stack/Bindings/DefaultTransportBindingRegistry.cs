@@ -82,6 +82,11 @@ namespace Opc.Ua.Bindings
             // without touching the optional Opc.Ua.Bindings.Https assembly.
             registry.RegisterChannelFactory(new HttpsTransportChannelFactory());
             registry.RegisterChannelFactory(new OpcHttpsTransportChannelFactory());
+#if NET8_0_OR_GREATER
+            // The OPC UA TLS tunnel (opc.tls) needs nothing but the platform's TLS.
+            registry.RegisterListenerFactory(new TlsTransportListenerFactory());
+            registry.RegisterChannelFactory(new TlsTransportChannelFactory());
+#endif
             // The HTTPS listener factories and the WSS channel / listener
             // factories live in Opc.Ua.Bindings.Https — discovered by
             // reflection when that assembly is in the AppDomain.

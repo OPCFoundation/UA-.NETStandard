@@ -18,7 +18,9 @@ const string usage = """
 
     Usage: PqcClient [server URL] (--policy <name> [--mode <mode>] | --all) [options]
 
-      server URL                 Default: opc.tcp://localhost:62600/PqcServer
+      server URL                 Default: opc.tcp://localhost:62600/PqcServer. Use
+                                 opc.tls://localhost:62601/PqcServer to test the same
+                                 endpoints through the OPC UA TLS tunnel.
       --policy <name>            Test the endpoints of one security policy, by display name
                                  (e.g. ML_DSA_ML_KEM_AesGcm) or URI.
       --mode <mode>              With --policy: only Sign or only SignAndEncrypt.

@@ -65,6 +65,7 @@ It replaces the previous `Observability.md` and `PacketCapture.md` docs.
   - [Reading the output](#reading-the-output)
   - [OpenSecureChannel signatures](#opensecurechannel-signatures)
   - [User identity token secrets](#user-identity-token-secrets)
+  - [TLS tunnel](#tls-tunnel)
   - [Scope](#scope)
 - [7. Related references](#7-related-references)
 
@@ -1897,10 +1898,46 @@ with the same labels on the client and on the server:
 > `PlainText` is the nonce, the secret and the padding. A short password is
 > therefore readable in full on the console.
 
+### TLS tunnel
+
+Each side of an `opc.tls` connection prints one block when it has checked the
+TLS connection against the transport profile, before any UA-CP message is
+exchanged. The title names the side (`Client` or `Server`) and the address of
+the peer.
+
+```text
+============ TLS Tunnel Client Verify [::1]:62601 ============
+  TransportProfileUri=http://opcfoundation.org/UA-Profile/Transport/uatls-uasc-uabinary
+  Negotiated=TLS 0x0304, TLS_AES_256_GCM_SHA384, X25519MLKem768
+  LocalCertificate Subject=CN=PqcClient, O=OPC Foundation
+  LocalCertificate Thumbprint=BCE3AC5357BE0DFD24C239030E32D5E44D498A2D
+  LocalCertificate PublicKeyAlgorithm=1.2.840.10045.2.1
+  RemoteCertificate Subject=CN=PqcServer, O=OPC Foundation
+  RemoteCertificate Thumbprint=97371EEABCB69286E832A31F764D7BFF1E1E27C4
+  RemoteCertificate PublicKeyAlgorithm=1.2.840.10045.2.1
+============ TLS Tunnel Client Verify [::1]:62601 Finished ============
+```
+
+- `Negotiated` is the TLS version, the cipher suite and the key exchange group
+  read from the ServerHello; both sides print the same line.
+- `LocalCertificate` is the certificate this side presented, so the
+  `LocalCertificate` of one side is the `RemoteCertificate` of the other.
+  `(none)` is a client that presented no certificate.
+- A connection that is closed prints the block in red and ends it with a
+  `FAILED` line that carries the error: `BadSecurityPolicyRejected` with the
+  reason when the handshake does not comply with the profile, the status code
+  of the certificate validation when the certificate of the peer was rejected,
+  or the error of the TLS implementation when the handshake did not complete.
+  The certificates are only printed when the handshake completed.
+
+The block contains no key material: the keys of the TLS connection stay inside
+the TLS implementation of the platform.
+
 ### Scope
 
 The trace covers the OpenSecureChannel signatures and the symmetric keys of an
-`opc.tcp` secure channel, and the ECC user identity token secrets. It does not
+`opc.tcp` secure channel, the outcome of the TLS tunnel check of an `opc.tls`
+connection, and the ECC user identity token secrets. It does not
 cover the asymmetric encryption of an RSA OpenSecureChannel message, the
 `RsaEncryptedSecret` or PubSub.
 

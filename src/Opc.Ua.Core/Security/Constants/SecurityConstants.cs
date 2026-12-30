@@ -106,6 +106,19 @@ namespace Opc.Ua
             = "http://opcfoundation.org/UA-Profile/Transport/wss-uasc-uabinary";
 
         /// <summary>
+        /// Communicates with UA TCP through a TLS tunnel, UA Security and UA Binary
+        /// (the OPC UA TLS Tunnel of OPC 10000-6). The profile limits the tunnel to
+        /// TLS 1.3 or later and to a fixed list of post-quantum algorithms.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-7 has not published the URI of this profile yet. The value
+        /// follows the naming pattern of <see cref="UaTcpTransport"/> and
+        /// <see cref="UaWssTransport"/> and is replaced once the URI is assigned.
+        /// </remarks>
+        public const string UaTlsTransport
+            = "http://opcfoundation.org/UA-Profile/Transport/uatls-uasc-uabinary";
+
+        /// <summary>
         /// Communicates with UA JSON over secure Websockets.
         /// </summary>
         /// <remarks>
@@ -290,6 +303,16 @@ namespace Opc.Ua
         public static bool IsWssOpenApi(string? transportProfileUri)
         {
             return string.Equals(transportProfileUri, WssOpenApiTransport, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> if <paramref name="transportProfileUri"/> identifies the
+        /// TLS tunnel UA Binary transport profile (<see cref="UaTlsTransport"/>).
+        /// </summary>
+        /// <param name="transportProfileUri">The transport profile URI to test.</param>
+        public static bool IsTlsBinary(string? transportProfileUri)
+        {
+            return string.Equals(transportProfileUri, UaTlsTransport, StringComparison.Ordinal);
         }
 
         /// <summary>

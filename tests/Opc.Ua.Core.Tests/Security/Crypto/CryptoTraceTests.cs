@@ -192,6 +192,60 @@ namespace Opc.Ua.Core.Tests.Security.Crypto
         }
 
         [Test]
+        public void AVerifiedTlsTunnelShowsTheSideTheProfileAndWhatWasNegotiated()
+        {
+            CryptoTrace.TlsTunnelVerified(
+                server: true,
+                authenticated: true,
+                "127.0.0.1:50000",
+                Profiles.UaTlsTransport,
+                "TLS 0x0304, TLS_AES_256_GCM_SHA384, X25519MLKem768",
+                localCertificate: null,
+                remoteCertificate: null,
+                error: null);
+
+            string output = m_output.ToString();
+            Assert.Multiple(() =>
+            {
+                Assert.That(output, Does.StartWith("============ TLS Tunnel Server Verify 127.0.0.1:50000 ====="));
+                Assert.That(output, Does.Contain("  TransportProfileUri=" + Profiles.UaTlsTransport));
+                Assert.That(output, Does.Contain("  Negotiated=TLS 0x0304, TLS_AES_256_GCM_SHA384, X25519MLKem768"));
+                Assert.That(output, Does.Contain("  RemoteCertificate=(none)"));
+                Assert.That(output, Does.Contain("Verify 127.0.0.1:50000 Finished ====="));
+                Assert.That(output, Does.Not.Contain("FAILED"));
+            });
+        }
+
+        [Test]
+        public void ATlsTunnelThatIsNotCompliantEndsWithTheError()
+        {
+            CryptoTrace.TlsTunnelVerified(
+                server: false,
+                authenticated: false,
+                "127.0.0.1:62601",
+                Profiles.UaTlsTransport,
+                "TLS 0x0304, TLS_AES_256_GCM_SHA384, X25519",
+                localCertificate: null,
+                remoteCertificate: null,
+                ServiceResultException.Create(
+                    StatusCodes.BadSecurityPolicyRejected,
+                    "The key exchange group X25519 is not permitted."));
+
+            string output = m_output.ToString();
+            Assert.Multiple(() =>
+            {
+                Assert.That(output, Does.Contain("  Negotiated=TLS 0x0304, TLS_AES_256_GCM_SHA384, X25519"));
+                Assert.That(
+                    output,
+                    Does.Contain(
+                        "!!!!!!!!!!!! TLS Tunnel Client Verify 127.0.0.1:62601 FAILED: ServiceResultException: "));
+                Assert.That(output, Does.Contain("The key exchange group X25519 is not permitted."));
+                Assert.That(output, Does.Contain("the certificates are not available"));
+                Assert.That(output, Does.Not.Contain("Finished"));
+            });
+        }
+
+        [Test]
         public void OnlyTheFirstMessagesOfATokenArePrinted()
         {
             using ChannelToken token = CreateAeadToken(out byte[] chunk);

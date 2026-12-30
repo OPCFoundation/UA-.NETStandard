@@ -243,7 +243,7 @@ namespace Opc.Ua.Server
                             try
                             {
                                 string? profile = context.ChannelContext.EndpointDescription!.TransportProfileUri;
-                                if (profile is Profiles.UaTcpTransport or Profiles.UaWssTransport &&
+                                if (profile is Profiles.UaTcpTransport or Profiles.UaWssTransport or Profiles.UaTlsTransport &&
                                     !context.ChannelContext.ClientChannelCertificate.Span.SequenceEqual(
                                         parsedClientCertificate!.RawData))
                                 {

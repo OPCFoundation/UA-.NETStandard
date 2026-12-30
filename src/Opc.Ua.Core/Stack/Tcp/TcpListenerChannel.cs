@@ -158,6 +158,15 @@ namespace Opc.Ua.Bindings
         internal Func<IUaSCByteTransport, IUaSCByteTransport>? TransportDecorator { get; set; }
 
         /// <summary>
+        /// Optional factory for the byte transport of an accepted socket. A
+        /// listener whose connections do not carry the chunks directly on the
+        /// socket (the TLS tunnel, for instance) sets it; when it is <c>null</c>
+        /// or returns <c>null</c> the socket is wrapped in a
+        /// <see cref="TcpByteTransport"/>.
+        /// </summary>
+        internal Func<Socket, BufferManager, int, IUaSCByteTransport?>? SocketTransportFactory { get; set; }
+
+        /// <summary>
         /// Sets the callback used to receive notifications of new events.
         /// </summary>
         /// <remarks>
@@ -226,7 +235,11 @@ namespace Opc.Ua.Bindings
             {
                 throw new ArgumentNullException(nameof(socket));
             }
-            TcpByteTransport? socketTransport = new(socket, BufferManager, ReceiveBufferSize, Telemetry);
+#pragma warning disable CA2000 // closed in the finally below unless the channel took it.
+            IUaSCByteTransport? socketTransport =
+                SocketTransportFactory?.Invoke(socket, BufferManager, ReceiveBufferSize) ??
+                new TcpByteTransport(socket, BufferManager, ReceiveBufferSize, Telemetry);
+#pragma warning restore CA2000
             IUaSCByteTransport? transport = null;
             try
             {
@@ -246,7 +259,7 @@ namespace Opc.Ua.Bindings
                 {
                     transport?.Close();
                 }
-                socketTransport?.Dispose();
+                socketTransport?.Close();
             }
         }
 

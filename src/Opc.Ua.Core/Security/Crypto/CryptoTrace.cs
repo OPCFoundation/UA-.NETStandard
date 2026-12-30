@@ -7,6 +7,7 @@
 
 using System;
 using System.Diagnostics;
+using System.Security.Cryptography.X509Certificates;
 using Opc.Ua.Bindings;
 using Opc.Ua.Security.Certificates;
 #if OPCUA_CRYPTOTRACE
@@ -426,7 +427,101 @@ namespace Opc.Ua
 #endif
         }
 
+        /// <summary>
+        /// Traces the outcome of the check a side of the OPC UA TLS tunnel
+        /// makes on its TLS connection before any UA-CP message is exchanged:
+        /// what the handshake negotiated, the certificates, and the error when
+        /// the handshake failed or does not comply with the transport profile.
+        /// </summary>
+        /// <param name="server">Whether the side that checked is the TLS server.</param>
+        /// <param name="authenticated">Whether the TLS handshake completed, so
+        /// that the certificates are known.</param>
+        /// <param name="remoteEndpoint">The address of the peer.</param>
+        /// <param name="transportProfileUri">The profile the connection is checked against.</param>
+        /// <param name="negotiated">What the handshake negotiated, or <c>null</c>
+        /// when that could not be determined.</param>
+        /// <param name="localCertificate">The certificate this side presented.</param>
+        /// <param name="remoteCertificate">The certificate the peer presented.</param>
+        /// <param name="error">The error the connection is closed with, or
+        /// <c>null</c> when it was accepted.</param>
+        [Conditional(Symbol)]
+        public static void TlsTunnelVerified(
+            bool server,
+            bool authenticated,
+            string? remoteEndpoint,
+            string transportProfileUri,
+            string? negotiated,
+            X509Certificate? localCertificate,
+            X509Certificate? remoteCertificate,
+            Exception? error)
+        {
 #if OPCUA_CRYPTOTRACE
+            if (!Enabled)
+            {
+                return;
+            }
+
+            FlushIncompleteBlock();
+            string title = string.Format(
+                CultureInfo.InvariantCulture,
+                "TLS Tunnel {0} Verify {1}",
+                server ? "Server" : "Client",
+                remoteEndpoint ?? "(unknown peer)");
+
+            var text = new StringBuilder();
+            AppendHeader(text, title);
+            text.Append("  TransportProfileUri=").AppendLine(transportProfileUri);
+            text.Append("  Negotiated=").AppendLine(negotiated ?? "(not determined)");
+            if (authenticated)
+            {
+                AppendTlsCertificate(text, "LocalCertificate", localCertificate);
+                AppendTlsCertificate(text, "RemoteCertificate", remoteCertificate);
+            }
+            else
+            {
+                text.AppendLine("  The TLS handshake did not complete; the certificates are not available.");
+            }
+
+            if (error == null)
+            {
+                AppendFooter(text, title);
+                Write(ConsoleColor.Green, text.ToString());
+                return;
+            }
+
+            text.Append("!!!!!!!!!!!! ")
+                .Append(title)
+                .Append(" FAILED: ")
+                .Append(error.GetType().Name)
+                .Append(": ")
+                .Append(error.Message)
+                .AppendLine(" !!!!!!!!!!!!");
+            Write(ConsoleColor.Red, text.ToString());
+#endif
+        }
+
+#if OPCUA_CRYPTOTRACE
+        private static void AppendTlsCertificate(StringBuilder text, string label, X509Certificate? certificate)
+        {
+            if (certificate == null)
+            {
+                text.Append("  ").Append(label).AppendLine("=(none)");
+                return;
+            }
+
+            // the trace must never be the reason a connection fails.
+            try
+            {
+                text.Append("  ").Append(label).Append(" Subject=").AppendLine(certificate.Subject);
+                text.Append("  ").Append(label).Append(" Thumbprint=").AppendLine(certificate.GetCertHashString());
+                text.Append("  ").Append(label).Append(" PublicKeyAlgorithm=").AppendLine(certificate.GetKeyAlgorithm());
+            }
+            catch (Exception e) when (e is CryptographicException or ObjectDisposedException)
+            {
+                text.Append("  ").Append(label).Append(" (unreadable: ").Append(e.Message).AppendLine(")");
+            }
+        }
+
         /// <summary>
         /// Pauses and resumes the trace.
         /// </summary>

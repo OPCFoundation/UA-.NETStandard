@@ -69,6 +69,11 @@ namespace Pqc.Samples
         public const int ServerPort = 62600;
 
         /// <summary>
+        /// The default port of the OPC UA TLS tunnel (<c>opc.tls</c>) of the server.
+        /// </summary>
+        public const int ServerTlsPort = 62601;
+
+        /// <summary>
         /// The default lifetime in seconds of the SecurityTokens the server issues. It is
         /// short, so that a connection test sees the SecureChannel renewal after a few seconds.
         /// </summary>

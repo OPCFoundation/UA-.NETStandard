@@ -25,6 +25,14 @@ The server exposes `opc.tcp://localhost:62600/PqcServer` with these security pro
 | `ECC_ML_KEM_brainpoolP384r1_AesGcm`, `ECC_ML_KEM_brainpoolP384r1_ChaChaPoly` (hybrid) | Sign, SignAndEncrypt | ECC brainpoolP384r1 |
 | `ECC_nistP384_ChaChaPoly` (classic, for comparison) | Sign, SignAndEncrypt | ECC nistP384 |
 
+The same endpoints are also reachable through the OPC UA TLS tunnel at
+`opc.tls://localhost:62601/PqcServer` (`--tls-port`, `0` turns it off): the UA-CP messages
+of `opc.tcp` over TLS 1.3. Pass that URL to the client to test them. The tunnel closes a
+connection whose TLS handshake did not negotiate a post-quantum key exchange, so on a
+machine whose TLS configuration offers no ML-KEM group every test through the tunnel fails
+with `BadSecurityPolicyRejected`; see
+[docs/Transports.md](../../docs/Transports.md#tls-tunnel-opctls).
+
 The hybrid policies for curve25519 and curve448 are defined by the stack but not
 supported on any platform yet, so the samples do not list them. A server
 certificate store created before the nistP256 and brainpool profiles were added
@@ -142,6 +150,7 @@ dotnet run --project samples/PQC/PqcServer -f net10.0
 | --- | --- |
 | `--pki <variant>` | The PKI variant: `self-signed` (default), `ca1` or `ca2`. |
 | `--port <port>` | The port. Default: `62600`. |
+| `--tls-port <port>` | The port of the TLS tunnel (`opc.tls`). Default: `62601`; `0` for no TLS tunnel. |
 | `--pki-root <dir>` | The directory with the PKI variants. Default: `samples/PQC/pki`. |
 | `--token-lifetime <seconds>` | The lifetime of the SecureChannel SecurityTokens the server issues. Default: `10`. |
 
@@ -181,7 +190,7 @@ dotnet run --project samples/PQC/PqcClient -f net10.0 -- opc.tcp://localhost:626
 
 | Option | Meaning |
 | --- | --- |
-| `<server URL>` | Default: `opc.tcp://localhost:62600/PqcServer`. |
+| `<server URL>` | Default: `opc.tcp://localhost:62600/PqcServer`. `opc.tls://localhost:62601/PqcServer` tests the endpoints of the TLS tunnel. |
 | `--policy <name>` | Test the endpoints of one security policy, by display name or URI. |
 | `--mode Sign\|SignAndEncrypt` | With `--policy`: test only this security mode. |
 | `--all` | Test every endpoint of the server. |

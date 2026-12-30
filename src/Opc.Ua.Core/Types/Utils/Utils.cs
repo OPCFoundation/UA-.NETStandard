@@ -91,6 +91,12 @@ namespace Opc.Ua
         public const string UriSchemeOpcWss = "opc.wss";
 
         /// <summary>
+        /// The URI scheme for the UA TCP protocol tunnelled through TLS
+        /// (the OPC UA TLS Tunnel of OPC 10000-6).
+        /// </summary>
+        public const string UriSchemeOpcTls = "opc.tls";
+
+        /// <summary>
         /// The URI scheme for the standard Secure WebSockets protocol.
         /// </summary>
         public const string UriSchemeWss = "wss";
@@ -121,6 +127,7 @@ namespace Opc.Ua
         public static readonly string[] DefaultUriSchemes =
         [
             UriSchemeOpcTcp,
+            UriSchemeOpcTls,
             UriSchemeOpcHttps,
             UriSchemeHttps,
             UriSchemeOpcWss,

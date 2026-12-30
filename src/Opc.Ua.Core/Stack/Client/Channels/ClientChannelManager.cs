@@ -307,6 +307,7 @@ namespace Opc.Ua
                 string uriScheme = description.TransportProfileUri switch
                 {
                     Profiles.UaTcpTransport => Utils.UriSchemeOpcTcp,
+                    Profiles.UaTlsTransport => Utils.UriSchemeOpcTls,
                     Profiles.HttpsBinaryTransport => Utils.UriSchemeOpcHttps,
                     Profiles.HttpsJsonTransport => Utils.UriSchemeOpcHttps,
                     Profiles.HttpsOpenApiTransport => Utils.UriSchemeOpcHttpsWebApi,

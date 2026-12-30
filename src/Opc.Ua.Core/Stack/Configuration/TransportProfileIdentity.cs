@@ -26,6 +26,7 @@ namespace Opc.Ua
             return uri.Scheme switch
             {
                 Utils.UriSchemeOpcTcp => Profiles.UaTcpTransport,
+                Utils.UriSchemeOpcTls => Profiles.UaTlsTransport,
                 Utils.UriSchemeHttps or Utils.UriSchemeOpcHttps =>
                     binaryEncoding ? Profiles.HttpsBinaryTransport : Profiles.HttpsJsonTransport,
                 Utils.UriSchemeOpcHttpsWebApi => Profiles.HttpsOpenApiTransport,

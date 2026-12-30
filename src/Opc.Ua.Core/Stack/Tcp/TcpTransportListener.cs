@@ -424,7 +424,43 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// The URI scheme handled by the listener.
         /// </summary>
-        public string UriScheme => Utils.UriSchemeOpcTcp;
+        public virtual string UriScheme => Utils.UriSchemeOpcTcp;
+
+        /// <summary>
+        /// Called by <see cref="OpenAsync"/> once the settings are stored and
+        /// before the listener binds its address.
+        /// </summary>
+        private protected virtual void OnOpening(TransportListenerSettings settings)
+        {
+        }
+
+        /// <summary>
+        /// Called after <see cref="CertificateUpdate"/> stored the new
+        /// certificates of the server.
+        /// </summary>
+        private protected virtual void OnCertificateUpdated(
+            ICertificateValidatorEx validator,
+            ICertificateRegistry serverCertificates)
+        {
+        }
+
+        /// <summary>
+        /// Creates the byte transport of an accepted socket, or returns
+        /// <c>null</c> to carry the chunks directly on the socket.
+        /// </summary>
+        private protected virtual IUaSCByteTransport? CreateAcceptedTransport(
+            Socket socket,
+            BufferManager bufferManager,
+            int receiveBufferSize)
+        {
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the listener can open a connection to a client and send a
+        /// ReverseHello on it.
+        /// </summary>
+        private protected virtual bool SupportsReverseConnect => true;
 
         /// <summary>
         /// The Id of the transport listener.
@@ -530,6 +566,8 @@ namespace Opc.Ua.Bindings
             m_admission.SetListenerCapacityCheck(HasChannelCapacity);
             m_acceptedTransportDecorator = settings.AcceptedTransportDecorator;
             m_onAcceptedChannel = settings.OnAcceptedChannel;
+            m_socketTransportFactory = CreateAcceptedTransport;
+            OnOpening(settings);
 
             // save the callback to the server.
             m_callback = callback;
@@ -650,6 +688,13 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         public void CreateReverseConnection(Uri url, int timeout)
         {
+            if (!SupportsReverseConnect)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotSupported,
+                    "The {0} listener does not support reverse connections.",
+                    UriScheme);
+            }
 #pragma warning disable CA2000 // Ownership of channel transfers to async callback via BeginReverseConnect
             TcpServerChannel? channel = null;
             try
@@ -691,6 +736,7 @@ namespace Opc.Ua.Bindings
         private void ConfigureAcceptedChannel(TcpListenerChannel channel)
         {
             channel.TransportDecorator = m_acceptedTransportDecorator;
+            channel.SocketTransportFactory = m_socketTransportFactory;
             m_onAcceptedChannel?.Invoke(channel);
         }
 
@@ -1087,6 +1133,7 @@ namespace Opc.Ua.Bindings
                     }
                 }
             }
+            OnCertificateUpdated(validator, serverCertificates);
         }
 
         /// <inheritdoc/>
@@ -2245,6 +2292,7 @@ namespace Opc.Ua.Bindings
         private ITransportListenerCallback? m_callback;
         private bool m_reverseConnectListener;
         private Func<IUaSCByteTransport, IUaSCByteTransport>? m_acceptedTransportDecorator;
+        private Func<Socket, BufferManager, int, IUaSCByteTransport?>? m_socketTransportFactory;
         private Action<TcpListenerChannel>? m_onAcceptedChannel;
         private int m_inactivityDetectPeriod;
         private ITimer? m_inactivityDetectionTimer;

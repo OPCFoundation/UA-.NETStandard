@@ -568,6 +568,10 @@ namespace Opc.Ua
                         address.ProfileUri = Profiles.UaWssTransport;
                         address.DiscoveryUrl = address.Url;
                         break;
+                    case Utils.UriSchemeOpcTls:
+                        address.ProfileUri = Profiles.UaTlsTransport;
+                        address.DiscoveryUrl = address.Url;
+                        break;
                     default:
                         throw ServiceResultException.ConfigurationError(
                             "Unsupported scheme for base address: {0}", address.Url);

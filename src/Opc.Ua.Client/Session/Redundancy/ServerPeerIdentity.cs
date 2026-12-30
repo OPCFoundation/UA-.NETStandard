@@ -23,7 +23,7 @@ namespace Opc.Ua.Client
                 selected.TransportProfileUri, selected.EndpointUrl ?? string.Empty);
             string channelProfile = TransportProfileIdentity.GetEffective(
                 negotiated.TransportProfileUri, negotiated.EndpointUrl ?? string.Empty);
-            if (profile is not (Profiles.UaTcpTransport or Profiles.UaWssTransport) ||
+            if (profile is not (Profiles.UaTcpTransport or Profiles.UaWssTransport or Profiles.UaTlsTransport) ||
                 !string.Equals(profile, channelProfile, StringComparison.Ordinal) ||
                 selected.SecurityMode is not (MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt) ||
                 selected.SecurityPolicyUri is null or SecurityPolicies.None ||

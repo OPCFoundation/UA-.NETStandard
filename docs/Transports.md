@@ -17,6 +17,7 @@ to integrate with web-based tooling.
   - [Incomplete-message resource limits](#incomplete-message-resource-limits)
   - [Responses to a peer that stops reading](#responses-to-a-peer-that-stops-reading)
   - [Delayed answer to an invalid message](#delayed-answer-to-an-invalid-message)
+- [TLS tunnel (`opc.tls`)](#tls-tunnel-opctls)
 - [Assembly layout](#assembly-layout)
 - [Server-side configuration](#server-side-configuration)
   - [Security configuration](#security-configuration)
@@ -36,6 +37,7 @@ to integrate with web-based tooling.
 | Profile | URL scheme | Wire format | UA Secure Conversation | Security modes |
 |---|---|---|---|---|
 | `uatcp-uasc-uabinary` | `opc.tcp://` | UA Binary | yes | `None`, `Sign`, `SignAndEncrypt` |
+| `uatls-uasc-uabinary` (provisional) | `opc.tls://` | UA Binary, the `opc.tcp` messages through a TLS 1.3 connection | yes | `None`, `Sign`, `SignAndEncrypt` |
 | `https-uabinary` | `opc.https://`, `https://` | UA Binary in HTTP body (`application/octet-stream`) | yes (one chunk per POST) | `None`, `Sign`, `SignAndEncrypt` |
 | `https-uajson` | `opc.https://`, `https://` | UA JSON in HTTP body (`application/opcua+uajson`) | **no** — TLS only | `None` only |
 | [`https-uajson-openapi`](https://profiles.opcfoundation.org/profile/2338) | `opc.https://`, `https://` | OpenAPI Mapping (Part 6 §G.3): per-service `POST /<service>` with body = `<Service>Request` JSON (`application/json; encoding=compact\|verbose`) | **no** — TLS only | `None` only |
@@ -247,6 +249,100 @@ The delay does not let a peer hold more sockets than before:
   closed at once.
 * Connections closed for lack of resources (`BadTcpNotEnoughResources`) never
   wait, and stopping the listener closes the waiting connections.
+
+## TLS tunnel (`opc.tls`)
+
+The OPC UA TLS tunnel (OPC 10000-6, *OPC UA TLS Tunnel*) exchanges the UA-CP
+messages of `opc.tcp` over a TLS connection instead of the bare socket. The
+`SecurityPolicyUri`, the `SecurityMode` and every other parameter of the
+SecureChannel are those of `opc.tcp`; the TLS layer adds a post-quantum key
+exchange below a SecureChannel that keeps its classic RSA or ECC policy. With
+`SecurityMode` `None` the TLS layer provides all the security.
+
+It needs no web server: `TlsTransportListener` is the `opc.tcp` listener with
+a `System.Net.Security.SslStream` between the socket and the chunk framing
+(`TlsByteTransport`), and lives in `Opc.Ua.Core`. It is available on .NET 8
+and later, not on .NET Framework.
+
+```csharp
+builder.Services
+    .AddOpcUa()
+    .AddOpcTlsTransport()
+    .AddServer(configuration =>
+        configuration.ServerConfiguration!.BaseAddresses =
+            ["opc.tcp://localhost:4840/Server", "opc.tls://localhost:4841/Server"]);
+```
+
+A client connects to an `opc.tls://` endpoint like to any other; the channel
+factory is part of the default bindings and of `AddOpcTlsTransport()`.
+
+### What the transport profile requires
+
+The `TransportProfileUri` of an endpoint selects a `TlsTunnelProfile`: TLS 1.3
+or later and a fixed list of algorithms. `TlsTunnelProfile.Default` belongs to
+`Profiles.UaTlsTransport`:
+
+| | Permitted |
+|---|---|
+| Protocol | TLS 1.3 or later |
+| Key exchange group | `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`, `MLKEM768`, `MLKEM1024` |
+| Cipher suite | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256` |
+| Certificate public key | not restricted by the profile; the trust list of the application decides |
+
+> OPC 10000-7 has not published this profile. The URI
+> (`http://opcfoundation.org/UA-Profile/Transport/uatls-uasc-uabinary`) and the
+> algorithm list are the working assumption of this stack and will change with
+> the specification; both are defined in one place, `Profiles.UaTlsTransport`
+> and `TlsTunnelProfile.Default`.
+
+### A connection that does not comply is closed
+
+The TLS implementation of the platform (SChannel, OpenSSL, ...) decides which
+key exchange groups and cipher suites it offers and selects, from machine wide
+configuration. .NET lets an application set the protocol version everywhere and
+the cipher suites on Linux and macOS; it does not let it choose the key
+exchange group and does not report the one that was negotiated.
+
+The tunnel therefore checks the outcome of every handshake, on the client and
+on the server:
+
+1. Only TLS 1.3 is enabled.
+2. The version, the cipher suite and the key exchange group are read from the
+   ServerHello, which TLS 1.3 sends in the clear and both peers authenticate
+   with the handshake (`TlsHandshakeObserver`).
+3. If any of them is not in the profile, or cannot be determined, the
+   connection is closed before a UA-CP message is sent or accepted. The client
+   fails with `BadSecurityPolicyRejected` and the reason; both sides log it.
+
+A machine whose TLS configuration does not offer an ML-KEM group therefore
+cannot open an `opc.tls` connection: it is refused, not downgraded. On Linux
+OpenSSL 3.5 or later offers `X25519MLKEM768` by default. On Windows it depends
+on the version and the configuration of SChannel.
+
+### Certificates and trust
+
+The certificates of the tunnel are usually not those of the SecureChannel,
+whose public key algorithm is fixed by the `SecurityPolicy`.
+
+- The listener authenticates with a certificate of the application: the first
+  one the profile permits and the platform can use for TLS, in the order
+  ML-DSA, ECC, RSA. Whether the platform can use a certificate is found out
+  with one handshake over the loopback interface; a certificate with a ML-DSA
+  key is skipped where the TLS implementation does not support ML-DSA yet.
+- The client validates the TLS certificate of the server with the certificate
+  validator of the application (its trust list), and checks the host name.
+- The listener requests a client certificate and does not require one. A client
+  presents the application certificate of its channel when the platform can use
+  it; the listener validates it with the certificate validator of the server.
+
+### Not implemented
+
+- The binding of the SecureChannel keys to the TLS connection
+  (*TLS Tunnel Binding*, the `TlsBindingThumbprint` in the key derivation).
+- The comparison of the `ApplicationUri` in the TLS certificate with the one in
+  the SecureChannel certificate (*TLS Peer Trust and EndpointDescription*).
+- Reverse connections: a `TlsTransportListener` refuses to open as a
+  reverse-connect listener and to send a ReverseHello.
 
 ## Assembly layout
 

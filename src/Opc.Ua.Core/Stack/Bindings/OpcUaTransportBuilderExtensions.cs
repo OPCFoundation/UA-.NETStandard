@@ -86,6 +86,54 @@ namespace Microsoft.Extensions.DependencyInjection
             return builder;
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Registers the <c>opc.tls://</c> listener
+        /// (<see cref="TlsTransportListenerFactory"/>) and channel
+        /// (<see cref="TlsTransportChannelFactory"/>) factories of the OPC UA
+        /// TLS tunnel on the host's <see cref="ITransportBindingRegistry"/>.
+        /// </summary>
+        /// <remarks>
+        /// The tunnel carries the UA-CP messages of <c>opc.tcp</c> through a
+        /// TLS 1.3 connection and closes a connection whose TLS handshake
+        /// negotiated an algorithm the <see cref="TlsTunnelProfile"/> does not
+        /// permit. A server offers it for every <c>opc.tls://</c> base address.
+        /// </remarks>
+        /// <param name="builder">The OPC UA builder.</param>
+        /// <param name="profile">The profile the TLS connections have to comply
+        /// with, or <c>null</c> for <see cref="TlsTunnelProfile.Default"/>.</param>
+        /// <returns>The same <paramref name="builder"/> instance.</returns>
+        /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <c>null</c>.</exception>
+        public static IOpcUaBuilder AddOpcTlsTransport(
+            this IOpcUaBuilder builder,
+            TlsTunnelProfile? profile = null)
+        {
+            if (builder is null)
+            {
+                throw new ArgumentNullException(nameof(builder));
+            }
+
+            builder.Services.AddTransportBindingRegistry();
+            builder.Services.TryAddSingleton<BufferManagerFactoryOptions>();
+            builder.Services.TryAddSingleton<IBufferManagerFactory, DefaultBufferManagerFactory>();
+            builder.Services.AddSingleton<ITransportBindingConfigurator>(provider =>
+            {
+                IBufferManagerFactory bufferManagerFactory =
+                    provider.GetRequiredService<IBufferManagerFactory>();
+                return new TransportBindingConfigurator(registry =>
+                {
+                    registry.RegisterListenerFactory(
+                        new TlsTransportListenerFactory(
+                            bufferManagerFactory,
+                            profile ?? TlsTunnelProfile.Default));
+                    registry.RegisterChannelFactory(
+                        new TlsTransportChannelFactory(bufferManagerFactory, profile));
+                });
+            });
+            return builder;
+        }
+#endif
+
         /// <summary>
         /// Installs a custom transport listener and channel factory pair
         /// for the URI scheme reported by

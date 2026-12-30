@@ -709,6 +709,7 @@ namespace Opc.Ua.Lds.Server
             return scheme switch
             {
                 Utils.UriSchemeOpcTcp => "OpcTcp",
+                Utils.UriSchemeOpcTls => "OpcTls",
                 Utils.UriSchemeHttps or Utils.UriSchemeOpcHttps => "Https",
                 Utils.UriSchemeWss or Utils.UriSchemeOpcWss => "Wss",
                 _ => scheme

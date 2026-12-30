@@ -684,6 +684,13 @@ namespace Opc.Ua
                 description.Server.DiscoveryUrls =
                     description.Server.DiscoveryUrls.AddItem(description.EndpointUrl);
             }
+            else if (description.EndpointUrl
+                .StartsWith(Utils.UriSchemeOpcTls, StringComparison.Ordinal))
+            {
+                description.TransportProfileUri = Profiles.UaTlsTransport;
+                description.Server.DiscoveryUrls =
+                    description.Server.DiscoveryUrls.AddItem(description.EndpointUrl);
+            }
 
             var endpoint = new ConfiguredEndpoint(this, description, configuration: null);
             endpoint.Configuration!.UseBinaryEncoding = useBinaryEncoding;
@@ -836,6 +843,10 @@ namespace Opc.Ua
                     else if (url.Scheme == Utils.UriSchemeOpcWss)
                     {
                         m_description.TransportProfileUri = Profiles.UaWssTransport;
+                    }
+                    else if (url.Scheme == Utils.UriSchemeOpcTls)
+                    {
+                        m_description.TransportProfileUri = Profiles.UaTlsTransport;
                     }
 
                     break;

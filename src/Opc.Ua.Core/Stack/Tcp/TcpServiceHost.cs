@@ -26,6 +26,18 @@ namespace Opc.Ua.Bindings
         public abstract ITransportListener Create(ITelemetryContext telemetry);
 
         /// <summary>
+        /// The <c>TransportProfileUri</c> reported on the
+        /// <see cref="EndpointDescription"/>s created for the base addresses of
+        /// this factory. Defaults to <see cref="Profiles.UaTcpTransport"/>.
+        /// </summary>
+        protected virtual string TransportProfileUri => Profiles.UaTcpTransport;
+
+        /// <summary>
+        /// The name the service host of this factory is registered under.
+        /// </summary>
+        protected virtual string HostName => "/Tcp";
+
+        /// <summary>
         /// Create a new service host for UA TCP.
         /// </summary>
         public async ValueTask<List<EndpointDescription>> CreateServiceHostAsync(
@@ -40,7 +52,7 @@ namespace Opc.Ua.Bindings
             CancellationToken ct = default)
         {
             // generate a unique host name.
-            string hostName = "/Tcp";
+            string hostName = HostName;
 
             if (hosts.ContainsKey(hostName))
             {
@@ -64,7 +76,7 @@ namespace Opc.Ua.Bindings
             for (int ii = 0; ii < baseAddresses.Count; ii++)
             {
                 // UA TCP and HTTPS endpoints support multiple policies.
-                if (!baseAddresses[ii].StartsWith(Utils.UriSchemeOpcTcp, StringComparison.Ordinal))
+                if (!baseAddresses[ii].StartsWith(UriScheme, StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -90,7 +102,7 @@ namespace Opc.Ua.Bindings
                         {
                             EndpointUrl = uri.ToString(),
                             Server = serverDescription,
-                            TransportProfileUri = Profiles.UaTcpTransport,
+                            TransportProfileUri = TransportProfileUri,
                             SecurityMode = policy.SecurityMode,
                             SecurityPolicyUri = policy.SecurityPolicyUri,
                             SecurityLevel = ServerSecurityPolicy.CalculateSecurityLevel(

@@ -44,6 +44,7 @@ namespace Opc.Ua.Server
             switch (uri.Scheme.ToLowerInvariant())
             {
                 case Utils.UriSchemeOpcTcp:
+                case Utils.UriSchemeOpcTls:
                 case Utils.UriSchemeOpcHttps:
                 case Utils.UriSchemeHttps:
                 case Utils.UriSchemeHttp:

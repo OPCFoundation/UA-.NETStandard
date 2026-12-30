@@ -88,5 +88,10 @@ namespace Opc.Ua
         /// Event identifier offset for physical connection admission and startup deadline diagnostics.
         /// </summary>
         public const int UaScConnectionAdmission = 610;
+
+        /// <summary>
+        /// Event identifier offset for the OPC UA TLS tunnel transport.
+        /// </summary>
+        public const int TlsTunnel = 630;
     }
 }

@@ -14,7 +14,8 @@ using Opc.Ua.Server.UserDatabase;
 using Opc.Ua.Server.UserManagement;
 using Pqc.Samples;
 
-// PqcServer [--port <port>] [--pki <variant>] [--pki-root <directory>] [--token-lifetime <seconds>]
+// PqcServer [--port <port>] [--tls-port <port>] [--pki <variant>] [--pki-root <directory>]
+//           [--token-lifetime <seconds>]
 //
 // A server whose only purpose is to expose endpoints for connection tests with the
 // post-quantum security policies. The endpoints, security policies, user token policies
@@ -30,6 +31,18 @@ int port = int.TryParse(
     NumberStyles.None,
     CultureInfo.InvariantCulture,
     out int configuredPort) ? configuredPort : PqcSampleDefaults.ServerPort;
+
+// The port of the OPC UA TLS tunnel (opc.tls): the same endpoints, with the UA-CP messages
+// exchanged over TLS 1.3. 0 turns it off.
+int tlsPort = PqcSampleDefaults.ServerTlsPort;
+string? configuredTlsPort = builder.Configuration["tls-port"];
+if (configuredTlsPort != null &&
+    (!int.TryParse(configuredTlsPort, NumberStyles.None, CultureInfo.InvariantCulture, out tlsPort) ||
+        tlsPort > ushort.MaxValue))
+{
+    Console.Error.WriteLine($"ERROR: Invalid TLS port '{configuredTlsPort}'. Use 1 to 65535, or 0 for no TLS tunnel.");
+    return 2;
+}
 string variant = builder.Configuration["pki"] ?? PqcSampleDefaults.SelfSignedVariant;
 
 // The lifetime of the SecurityTokens the server issues. It is deliberately short, so that a
@@ -71,13 +84,21 @@ builder.Services.AddSingleton<IUserManagement>(
     services => new UserManagement(services.GetRequiredService<IUserDatabase>()));
 
 string endpointUrl = $"opc.tcp://localhost:{port}/{PqcSampleDefaults.ServerApplicationName}";
+string? tlsEndpointUrl = tlsPort == 0
+    ? null
+    : $"opc.tls://localhost:{tlsPort}/{PqcSampleDefaults.ServerApplicationName}";
 builder.Services
     .AddOpcUa()
+    // The TLS tunnel closes every connection whose TLS handshake did not negotiate a
+    // post-quantum key exchange (TlsTunnelProfile.Default).
+    .AddOpcTlsTransport()
     .AddServer(
         Path.Combine(AppContext.BaseDirectory, "PqcServer.Config.xml"),
         configuration =>
         {
-            configuration.ServerConfiguration!.BaseAddresses = [Utils.ReplaceLocalhost(endpointUrl)!];
+            configuration.ServerConfiguration!.BaseAddresses = tlsEndpointUrl == null
+                ? [Utils.ReplaceLocalhost(endpointUrl)!]
+                : [Utils.ReplaceLocalhost(endpointUrl)!, Utils.ReplaceLocalhost(tlsEndpointUrl)!];
             // A SecurityToken starts with this lifetime. A client can only shorten it with
             // the lifetime it requests, and not below the minimum of the stack (60 s).
             configuration.TransportQuotas!.SecurityTokenLifetime = tokenLifetime * 1000;
@@ -93,6 +114,10 @@ builder.Services
     });
 
 Console.WriteLine($"PqcServer: {endpointUrl}");
+if (tlsEndpointUrl != null)
+{
+    Console.WriteLine($"TLS tunnel: {tlsEndpointUrl} (TLS 1.3 with a post-quantum key exchange only)");
+}
 Console.WriteLine($"PKI variant '{variant}': {pkiDirectory}");
 Console.WriteLine($"SecurityToken lifetime: {tokenLifetime} s (short, for connection tests only)");
 Console.WriteLine($"User: {PqcSampleDefaults.UserName} / {PqcSampleDefaults.UserPassword} (sample only)");
