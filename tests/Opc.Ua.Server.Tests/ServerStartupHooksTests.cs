@@ -151,7 +151,7 @@ namespace Opc.Ua.Server.Tests
                 }
                 await fixture.StopAsync().ConfigureAwait(false);
             }
-            Assert.That(calls, Is.EqualTo(new[] { "ready", "ready ended", "deactivating" }));
+            Assert.That(string.Join(", ", calls), Is.EqualTo("ready, ready ended, deactivating"));
         }
 
         /// <summary>
