@@ -24,7 +24,7 @@
     "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.csv": "bd54f4420e0ce0959599dbb70cae129bee04015e",
     "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.xml": "259043e99d54342828f72466fd456038cdd0c883",
     "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.csv": "81eaa781f82b58382c63b6b2a741aaadde536788",
-    "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "d1303c5923bab67fe482c9bfceae3700331ee67a",
+    "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "a94a7eb48c6f33e4c85c3ec4df935eb70015d06e",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "6d87faf73fd64cf223475961bf5f07eb585e9384",
     "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "36c1189e4e35d3610da029469c102a4f5699f952"
   },
@@ -52,9 +52,9 @@
       "model/Opc.Ua.OpenUsdScene.Types.xsd": "df842210c72e5263616a775002037d97fac667f6"
     },
     "xregistry": {
-      "model/Opc.Ua.XRegistry.NodeIds.csv": "f9af2dfac118f13a16acad689b872fd7f07bf1ab",
-      "model/Opc.Ua.XRegistry.Types.bsd": "1e4babf33c5dbebafe44225486b38a2c77c93bbf",
-      "model/Opc.Ua.XRegistry.Types.xsd": "ce309c0025725fd329dff8a0d17c7f1da0b7b6e7"
+      "model/Opc.Ua.XRegistry.NodeIds.csv": "216fafc569fbd83c5e01eced39a882b3f336ca0a",
+      "model/Opc.Ua.XRegistry.Types.bsd": "a2b6e413a90cbd0a07e54a9c3d41781224cb6bb9",
+      "model/Opc.Ua.XRegistry.Types.xsd": "6e6fe2e1870f445f3212120cd43b051ab3a6c137"
     },
     "WoT-Connectivity": {
       "model/Opc.Ua.WoTCon.Types.bsd": "b7f1ede50790e9c51dfe963c4177a023d4a75694",
@@ -706,67 +706,129 @@
     "xregistry": {
       "document": "OPC 30460-1",
       "repository": "OPCF-Members/OPC30450-CloudIntegration",
-      "commit": "697b5ac6cf53c202ac0321f7859d04682c47b39a",
+      "commit": "f1119d37fafa060d25b91c3e62719cbf727e5430",
       "path": "source/xregistry/ctt-tests.md",
-      "blob": "04c3ca2cd226eca28c5fe8e90ff825737318ad7d",
-      "sha256": "2df7d5fa70c0d13e849d7adad657b54839cf742435cbab4960dca581d92236cd",
+      "blob": "71dc8380bed72747138435f6210390b2731f6697",
+      "sha256": "2cd33007df2760a2cb9e772daac8cc652687f5607ee3d969528fb0eb4752b733",
       "count": 223,
       "supplements": {
-        "XREG-CTT-013": [
-          101
+        "XREG-CTT-001": [
+          76
         ],
-        "XREG-CTT-223": [
-          101
+        "XREG-CTT-009": [
+          103
+        ],
+        "XREG-CTT-013": [
+          105
+        ],
+        "XREG-CTT-021": [
+          146
         ],
         "XREG-CTT-110": [
-          362,
-          364
+          378,
+          380
+        ],
+        "XREG-CTT-126": [
+          471,
+          473
         ],
         "XREG-CTT-127": [
-          451,
-          453,
-          455
-        ],
-        "XREG-CTT-184": [
-          366,
-          368
-        ],
-        "XREG-CTT-188": [
-          533
-        ],
-        "XREG-CTT-199": [
-          407,
-          409,
-          411,
-          413,
-          415
-        ],
-        "XREG-CTT-201": [
-          403,
-          405,
-          417,
-          419,
-          421,
-          423
-        ],
-        "XREG-CTT-213": [
-          247
+          467,
+          469,
+          471,
+          473,
+          475
         ],
         "XREG-CTT-136": [
-          494
+          518
+        ],
+        "XREG-CTT-140": [
+          483,
+          485
+        ],
+        "XREG-CTT-142": [
+          520
+        ],
+        "XREG-CTT-158": [
+          557,
+          559
         ],
         "XREG-CTT-163": [
-          531
+          561
+        ],
+        "XREG-CTT-165": [
+          607
+        ],
+        "XREG-CTT-172": [
+          609
+        ],
+        "XREG-CTT-182": [
+          615
+        ],
+        "XREG-CTT-184": [
+          382,
+          384
+        ],
+        "XREG-CTT-188": [
+          563
+        ],
+        "XREG-CTT-199": [
+          423,
+          425,
+          427,
+          429,
+          431
+        ],
+        "XREG-CTT-201": [
+          419,
+          421,
+          433,
+          435,
+          437,
+          439
+        ],
+        "XREG-CTT-213": [
+          259
         ],
         "XREG-CTT-218": [
-          531
+          561
+        ],
+        "XREG-CTT-219": [
+          483
+        ],
+        "XREG-CTT-221": [
+          121
+        ],
+        "XREG-CTT-223": [
+          105
         ]
       },
       "controls": [
         {
           "lines": [
-            200,
-            200
+            180,
+            182
+          ],
+          "cases": [
+            "XREG-CTT-033",
+            "XREG-CTT-034",
+            "XREG-CTT-035",
+            "XREG-CTT-036",
+            "XREG-CTT-037",
+            "XREG-CTT-038",
+            "XREG-CTT-039",
+            "XREG-CTT-040",
+            "XREG-CTT-041",
+            "XREG-CTT-042",
+            "XREG-CTT-043",
+            "XREG-CTT-044",
+            "XREG-CTT-220"
+          ]
+        },
+        {
+          "lines": [
+            212,
+            212
           ],
           "cases": [
             "XREG-CTT-045",
@@ -799,8 +861,8 @@
         },
         {
           "lines": [
-            202,
-            202
+            214,
+            214
           ],
           "cases": [
             "XREG-CTT-045",
@@ -833,8 +895,8 @@
         },
         {
           "lines": [
-            204,
-            204
+            216,
+            216
           ],
           "cases": [
             "XREG-CTT-045",
@@ -867,8 +929,8 @@
         },
         {
           "lines": [
-            206,
-            206
+            218,
+            218
           ],
           "cases": [
             "XREG-CTT-045",
@@ -901,8 +963,8 @@
         },
         {
           "lines": [
-            208,
-            208
+            220,
+            220
           ],
           "cases": [
             "XREG-CTT-045",
@@ -935,8 +997,8 @@
         },
         {
           "lines": [
-            210,
-            210
+            222,
+            222
           ],
           "cases": [
             "XREG-CTT-045",
@@ -969,8 +1031,18 @@
         },
         {
           "lines": [
-            492,
-            492
+            335,
+            337
+          ],
+          "cases": [
+            "XREG-CTT-091",
+            "XREG-CTT-093"
+          ]
+        },
+        {
+          "lines": [
+            516,
+            516
           ],
           "cases": [
             "XREG-CTT-132",
@@ -1037,9 +1109,19 @@
             "XREG-CTT-219",
             "XREG-CTT-220"
           ]
+        },
+        {
+          "lines": [
+            565,
+            569
+          ],
+          "cases": [
+            "XREG-CTT-154",
+            "XREG-CTT-218"
+          ]
         }
       ],
-      "indexSha256": "d104b92d518fdf1751bdb72100be14f32e17c50a98e43b82c80156c53250ab87"
+      "indexSha256": "3a366f703fabe176bc3d7eff9d67a6c4c85973e99ea2bc3a614977956a0b0e8e"
     },
     "WoT-Connectivity": {
       "document": "OPC 10100-1",
