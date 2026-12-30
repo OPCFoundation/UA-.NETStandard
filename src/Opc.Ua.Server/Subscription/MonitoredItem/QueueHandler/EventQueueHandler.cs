@@ -363,25 +363,41 @@ namespace Opc.Ua.Server
         /// </summary>
         private void ChargeQueuedEvents(int queued)
         {
+            // an event that does not fit in the empty budget takes no other event with it.
             long total = 0;
             long[] costs = new long[queued];
+            bool[] lost = new bool[queued];
+            int lostCount = 0;
             int count = 0;
             RotateQueue(queued, fields =>
             {
                 QueuedEvent measured = Measure(fields);
                 long cost = EventQueueLease.GetCost(measured);
+                if (m_lease!.Budget.CanHold(cost))
+                {
+                    total += cost;
+                }
+                else
+                {
+                    lost[count] = true;
+                    lostCount++;
+                }
                 costs[count++] = cost;
-                total += cost;
                 return measured;
             });
 
-            int kept = queued;
-            while (kept > 0 && !m_lease!.TryAddExisting(total))
+            int next = m_discardOldest ? 0 : queued - 1;
+            while (lostCount < queued && !m_lease!.TryAddExisting(total))
             {
-                kept--;
-                total -= costs[m_discardOldest ? queued - kept - 1 : kept];
+                while (lost[next])
+                {
+                    next += m_discardOldest ? 1 : -1;
+                }
+                lost[next] = true;
+                lostCount++;
+                total -= costs[next];
             }
-            if (kept == queued)
+            if (lostCount == 0)
             {
                 return;
             }
@@ -390,24 +406,70 @@ namespace Opc.Ua.Server
                 m_logger.EventQueueMemoryExhausted(m_eventQueue.MonitoredItemId, m_lease.Budget.Reserved);
             }
 
-            int first = m_discardOldest ? queued - kept : 0;
             int index = 0;
             RotateQueue(queued, fields =>
             {
-                int position = index++;
-                if (position >= first && position < first + kept)
+                if (!lost[index++])
                 {
                     return fields;
                 }
                 TrackDiscardedEvent(fields.Handle);
                 return null;
             });
-            RemovePendingTransforms(queued - kept, m_discardOldest);
-            if (!m_discardOldest)
+            RemovePendingTransforms(lost);
+            if (m_discardOldest)
             {
-                m_overflowPositions.RemoveAll(position => position > kept);
+                ReportDiscardedEvents(lostCount);
             }
-            ReportDiscardedEvents(queued - kept);
+            else
+            {
+                PlaceOverflowEvents(lost);
+            }
+        }
+
+        /// <summary>
+        /// Moves the pending overflow events with the events queued before them, and places one
+        /// wherever events were lost.
+        /// </summary>
+        /// <param name="lost">Which of the events that were queued are lost.</param>
+        private void PlaceOverflowEvents(bool[] lost)
+        {
+            int[] positions = [.. m_overflowPositions];
+            m_overflowPositions.Clear();
+            int next = 0;
+            int kept = 0;
+            for (int ii = 0; ii <= lost.Length; ii++)
+            {
+                for (; next < positions.Length && (positions[next] <= ii || ii == lost.Length); next++)
+                {
+                    Place(kept);
+                }
+                if (ii == lost.Length)
+                {
+                    break;
+                }
+                if (!lost[ii])
+                {
+                    kept++;
+                    continue;
+                }
+                m_discardedEventHandler?.Invoke();
+                if (Place(kept))
+                {
+                    m_overflowEventHandler?.Invoke();
+                }
+            }
+
+            bool Place(int position)
+            {
+                if (m_overflowPositions.Count > 0 &&
+                    m_overflowPositions[m_overflowPositions.Count - 1] == position)
+                {
+                    return false;
+                }
+                m_overflowPositions.Add(position);
+                return true;
+            }
         }
 
         /// <summary>
@@ -421,7 +483,9 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Makes sure that the budget has room for an event with <paramref name="fieldCount"/>
-        /// fields. An exhausted budget is an overflow of this queue (Part 4 5.13.1.5): with
+        /// fields, before they are selected. With discardOldest TRUE this is left to
+        /// <see cref="QueueEvent"/>, because only the size of the values tells whether the
+        /// oldest events have to make room. An exhausted budget is an overflow of this queue (Part 4 5.13.1.5): with
         /// discardOldest TRUE the oldest events make room, and when there are none, or with
         /// discardOldest FALSE, the incoming event is discarded. So is an event that does not
         /// fit in the empty budget, for which no other event makes room. The size of the values is
@@ -434,6 +498,7 @@ namespace Opc.Ua.Server
         {
             // the event replaces the oldest one of a full queue when it is queued.
             return m_lease == null ||
+                m_discardOldest ||
                 m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize ||
                 TryReserveMemory(EventQueueLease.GetCost(fieldCount), handle);
         }
@@ -811,6 +876,26 @@ namespace Opc.Ua.Server
                 pending.Count = Math.Min(pending.Count, remaining);
                 remaining -= pending.Count;
             }
+        }
+
+        /// <summary>
+        /// Accounts for events that were removed anywhere in the queue.
+        /// </summary>
+        /// <param name="removed">Which of the events that were queued are removed.</param>
+        private void RemovePendingTransforms(bool[] removed)
+        {
+            int index = 0;
+            foreach (PendingTransform pending in m_pendingTransforms)
+            {
+                for (int end = Math.Min(index + pending.Count, removed.Length); index < end; index++)
+                {
+                    if (removed[index])
+                    {
+                        pending.Count--;
+                    }
+                }
+            }
+            m_pendingTransforms.RemoveAll(pending => pending.Count == 0);
         }
 
         /// <summary>

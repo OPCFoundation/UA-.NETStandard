@@ -35,7 +35,7 @@ namespace Opc.Ua.Server
         {
         }
 
-        private QueuedEvent(EventFieldList fields, object? handle, object? admissionStamp, int valueSize)
+        private QueuedEvent(EventFieldList fields, object? handle, object? admissionStamp, long valueSize)
         {
             Fields = fields;
             Handle = handle;
@@ -91,13 +91,13 @@ namespace Opc.Ua.Server
         /// returned when the event leaves the queue is what was charged for it, even if the
         /// event instance was changed in the meantime.
         /// </summary>
-        internal int ValueSize => Math.Max(0, m_valueSize);
+        internal long ValueSize => Math.Max(0, m_valueSize);
 
         /// <summary>
         /// Returns a copy with the memory held by its values.
         /// </summary>
         /// <param name="valueSize">The size determined by <see cref="EventValueSize"/>.</param>
-        internal QueuedEvent WithValueSize(int valueSize)
+        internal QueuedEvent WithValueSize(long valueSize)
         {
             return new QueuedEvent(Fields, Handle, AdmissionStamp, valueSize);
         }
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server
             return new QueuedEvent(fields, Handle);
         }
 
-        private const int kNotMeasured = -1;
-        private readonly int m_valueSize;
+        private const long kNotMeasured = -1;
+        private readonly long m_valueSize;
     }
 }

@@ -465,7 +465,7 @@ namespace Opc.Ua.Server
                 {
                     return queuedEvent;
                 }
-                int size = Volatile.Read(ref m_valueSize);
+                long size = Volatile.Read(ref m_valueSize);
                 if (size < 0)
                 {
                     // two items may measure at the same time; both get the same result.
@@ -481,7 +481,7 @@ namespace Opc.Ua.Server
             private Variant[]? m_fields;
             private bool m_copyPerItem;
             private object? m_stamp;
-            private int m_valueSize = -1;
+            private long m_valueSize = -1;
         }
     }
 }

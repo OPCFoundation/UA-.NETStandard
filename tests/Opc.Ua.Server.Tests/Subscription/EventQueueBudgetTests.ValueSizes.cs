@@ -274,17 +274,6 @@ namespace Opc.Ua.Server.Tests
             item.Publish(context, new Queue<QueuedEvent>(), 1);
 
             Assert.That(GetLease(item).Used, Is.EqualTo(EventQueueLease.GetCost(1)));
-
-            BaseEventState NewInstance(int length)
-            {
-                var e = new BaseEventState(null);
-                e.Initialize(
-                    m_serverMock.Object.DefaultSystemContext,
-                    null,
-                    EventSeverity.Low,
-                    new LocalizedText(new string('m', length)));
-                return e;
-            }
         }
 
         /// <summary>
@@ -323,12 +312,152 @@ namespace Opc.Ua.Server.Tests
             var instance = new ContextEventState(new Variant(values));
             Variant[] fields = [.. Enumerable.Range(0, 20).Select(ii => new Variant(values.Slice(ii, 10)))];
 
-            int size = Measure(instance, fields);
+            long size = Measure(instance, fields);
             Assert.That(size, Is.InRange(400_000, 403_000));
             Assert.That(Measure(new FilteredRetainTarget(instance), fields), Is.EqualTo(size), "The wrapper is looked through.");
 
             Variant[] other = [new Variant(new int[100_000].ToArrayOf().Slice(5, 1))];
             Assert.That(Measure(instance, other), Is.InRange(799_000, 802_000));
+        }
+
+        /// <summary>
+        /// Fields that share a value, or the array it is a view of, are charged once.
+        /// </summary>
+        [Test]
+        public void ValuesSharedByFieldsAreChargedOnce()
+        {
+            string text = new('x', 50_000);
+            ArrayOf<int> values = new int[100_000].ToArrayOf();
+
+            Variant[] same = [.. Enumerable.Repeat(new Variant(text), 100)];
+            Assert.That(Measure(null, same), Is.InRange(98_000, 101_000));
+
+            Variant[] copies = [.. Enumerable.Range(0, 10).Select(_ => new Variant(new string('x', 50_000)))];
+            Assert.That(Measure(null, copies), Is.InRange(998_000, 1_001_000), "Equal, but not the same.");
+
+            Variant[] views = [.. Enumerable.Range(0, 100).Select(ii => new Variant(values.Slice(ii, 10)))];
+            Assert.That(Measure(null, views), Is.InRange(400_000, 408_000));
+        }
+
+        /// <summary>
+        /// Sizes above 2 GB are kept, and an event that cannot be visited fits in no budget.
+        /// </summary>
+        [Test]
+        public void VeryLargeSizesAreCharged()
+        {
+            const long large = 3L << 30;
+            QueuedEvent queued = NewEvent(1, 1).WithValueSize(large).WithClientHandle(5);
+            Assert.That(EventQueueLease.GetCost(queued), Is.EqualTo(EventQueueLease.GetCost(1) + large));
+
+            var loop = new Variant[2];
+            loop[0] = loop[1] = new Variant(new Variant[] { new(loop.ToArrayOf()) }.ToArrayOf());
+            Assert.That(Measure(null, loop), Is.EqualTo(RetainedSizeEncoder.kUnknownSize));
+
+            var instance = new ContextEventState(new Variant(1));
+            instance.AddChild(new LoopState(instance));
+            Assert.That(Measure(instance, []), Is.EqualTo(RetainedSizeEncoder.kUnknownSize));
+        }
+
+        /// <summary>
+        /// A text translated for the locales of the session shares the strings of the instance.
+        /// </summary>
+        [Test]
+        public async Task TranslatedTextIsChargedOnceAsync()
+        {
+            const int length = 50_000;
+            using var resources = new ResourceManager(new ApplicationConfiguration());
+            m_serverMock.Setup(s => s.ResourceManager).Returns(resources);
+            m_session.UpdateLocaleIds(["de", "en"]);
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration()))
+                .ConfigureAwait(false);
+            EventMonitoredItem item = AddItem(subscription, 1, 10, true);
+            SelectFields(item, [.. Enumerable.Repeat(BrowseNames.Message, 50)]);
+
+            BaseEventState instance = NewInstance(10);
+            instance.Message!.Value = new LocalizedText("en", new string('m', length));
+            item.QueueEvent(instance);
+
+            Assert.That(
+                GetLease(item).Used - EventQueueLease.GetCost(50),
+                Is.InRange((2 * length) + 1000, (2 * length) + 5000),
+                "The strings once, and a box for each clause.");
+        }
+
+        /// <summary>
+        /// An event that does not fit in the empty budget discards no other event, also when
+        /// the budget is exhausted before its size is known.
+        /// </summary>
+        [Test]
+        public async Task EventLargerThanTheLimitKeepsTheEventsOfTheItemAsync()
+        {
+            const long limit = 100_000;
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration
+            {
+                MaxEventQueueMemoryPerSubscription = limit
+            })).ConfigureAwait(false);
+            EventMonitoredItem item = AddItem(subscription, 1, 1000, true);
+            for (int ii = 0; ii < 3; ii++)
+            {
+                item.QueueEvent(NewInstance(10));
+            }
+            EventQueueBudget budget = subscription.EventQueueBudget;
+            Assert.That(budget.TryReserve(limit - budget.Reserved), Is.True, "Other items use the rest.");
+            while (GetLease(item).TryReserve(EventQueueLease.GetCost(1)))
+            {
+                item.QueueEvent(NewInstance(10));
+            }
+            int queued = item.ItemsInQueue;
+
+            item.QueueEvent(NewInstance(60_000));
+            Assert.That(item.ItemsInQueue, Is.EqualTo(queued));
+
+            item.QueueEvent(NewInstance(10));
+            Assert.That(item.ItemsInQueue, Is.EqualTo(queued), "The oldest event makes room for a small one.");
+        }
+
+        /// <summary>
+        /// Of the events queued before there was a budget only the one that is too large for it
+        /// is lost. The transforms and overflow events of the others keep their place.
+        /// </summary>
+        [Test]
+        public void OversizedEventAmongQueuedEventsIsRemovedAlone([Values] bool discardOldest)
+        {
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
+            using var queue = new EventQueueHandler(false, m_queueFactory, 1, m_serverMock.Object.Telemetry);
+            queue.SetQueueSize(3, discardOldest);
+            queue.QueueEvent(Numbered(0, 10));
+            queue.QueueEvent(Numbered(1, 100_000));
+            queue.TransformQueuedEvents(queued => Numbered(queued.EventFields[1].GetInt32() + 100, 10));
+            queue.QueueEvent(Numbered(2, 10));
+            Assert.That(queue.SetQueueOverflowIfFull(), Is.EqualTo(!discardOldest));
+            queue.SetQueueSize(10, discardOldest);
+            queue.QueueEvent(Numbered(3, 10));
+
+            queue.UseBudget(new EventQueueBudget(100_000), m_serverMock.Object.DefaultSystemContext);
+
+            Assert.That(queue.ItemsInQueue, Is.EqualTo(3));
+            Assert.That(GetLease(queue).Used, Is.EqualTo(3 * EventQueueLease.GetCost(2)));
+            Assert.That(queue.Overflow, Is.True);
+
+            // with discardOldest FALSE one overflow event follows the first event, where the
+            // large one was, and one the event queued before the queue was full.
+            int[][] expected = discardOldest ? [[100, 2, 3]] : [[100], [2], [3]];
+            for (int ii = 0; ii < expected.Length; ii++)
+            {
+                var published = new Queue<QueuedEvent>();
+                queue.Publish(context, published, 10, out bool overflowEventDue);
+                Assert.That(published.Select(e => e.EventFields[1].GetInt32()), Is.EqualTo(expected[ii]));
+                Assert.That(overflowEventDue, Is.EqualTo(!discardOldest && ii < 2));
+            }
+            Assert.That(queue.Overflow, Is.False);
+
+            static QueuedEvent Numbered(int number, int length)
+            {
+                return new QueuedEvent(new EventFieldList
+                {
+                    EventFields = new Variant[] { new(new string('x', length)), new(number) }
+                });
+            }
         }
 
         /// <summary>
@@ -356,9 +485,36 @@ namespace Opc.Ua.Server.Tests
             Assert.That(item.ItemsInQueue, Is.Zero);
         }
 
-        private int Measure(object instance, Variant[] fields)
+        private long Measure(object? instance, Variant[] fields)
         {
             return EventValueSize.Measure(m_serverMock.Object.DefaultSystemContext, instance, fields);
+        }
+
+        private BaseEventState NewInstance(int messageLength)
+        {
+            var instance = new BaseEventState(null);
+            instance.Initialize(
+                m_serverMock.Object.DefaultSystemContext,
+                null,
+                EventSeverity.Low,
+                new LocalizedText(new string('m', messageLength)));
+            return instance;
+        }
+
+        /// <summary>
+        /// A node that is its own descendant.
+        /// </summary>
+        private sealed class LoopState : BaseObjectState
+        {
+            public LoopState(NodeState parent)
+                : base(parent)
+            {
+            }
+
+            public override void GetChildren(ISystemContext context, IList<BaseInstanceState> children)
+            {
+                children.Add(this);
+            }
         }
 
         /// <summary>
@@ -376,6 +532,7 @@ namespace Opc.Ua.Server.Tests
             {
                 Assert.That(context, Is.Not.Null);
                 children.Add(m_value);
+                base.GetChildren(context, children);
             }
 
             private readonly BaseDataVariableState m_value;

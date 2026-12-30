@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Opc.Ua
 {
@@ -41,7 +42,7 @@ namespace Opc.Ua
         {
             m_typeDefinitionId = state.TypeDefinitionId;
             m_snapshot = CreateChildNode(context, state);
-            m_valueSize = kNotEstimated;
+            Volatile.Write(ref m_valueSize, kNotEstimated);
             Handle = state;
             ConditionEventId = default;
             ConditionEvent = null;
@@ -60,32 +61,31 @@ namespace Opc.Ua
         public void SetChildValue(QualifiedName browseName, NodeClass nodeClass, Variant value)
         {
             SetChildValue(m_snapshot, browseName, nodeClass, value);
-            m_valueSize = kNotEstimated;
+            Volatile.Write(ref m_valueSize, kNotEstimated);
         }
 
         /// <summary>
         /// Estimates the memory held by the values of the snapshot. The values are visited
         /// once, also when the snapshot is queued for many monitored items.
         /// </summary>
-        internal int EstimateValueSize()
+        internal long EstimateValueSize()
         {
-            int size = m_valueSize;
+            long size = Volatile.Read(ref m_valueSize);
             if (size == kNotEstimated)
             {
-                size = (int)Math.Min(int.MaxValue, EstimateValueSize(m_snapshot));
-                m_valueSize = size;
+                size = Math.Min(RetainedSizeEncoder.kUnknownSize, EstimateValueSize(m_snapshot));
+                Volatile.Write(ref m_valueSize, size);
             }
             return size;
         }
 
         /// <summary>
-        /// Whether the snapshot holds the same instance as a value.
+        /// Adds the values of the snapshot to the values that are held already.
         /// </summary>
-        /// <param name="reference">The <see cref="Variant.StoredReference"/> of the value.</param>
-        /// <param name="buffer">The array the value is a view of, to find other views of it as well.</param>
-        internal bool HoldsValue(object reference, object? buffer)
+        /// <param name="held">The values that are held already.</param>
+        internal void HoldValues(RetainedValues held)
         {
-            return HoldsValue(m_snapshot, reference, buffer);
+            HoldValues(m_snapshot, held);
         }
 
         /// <summary>
@@ -338,29 +338,21 @@ namespace Opc.Ua
             return size;
         }
 
-        private static bool HoldsValue(ChildNode node, object reference, object? buffer)
+        private static void HoldValues(ChildNode node, RetainedValues held)
         {
-            if (ReferenceEquals(node.Value.StoredReference, reference) ||
-                (buffer != null && ReferenceEquals(RetainedSizeEncoder.BufferOf(node.Value), buffer)))
-            {
-                return true;
-            }
+            held.Hold(node.Value);
             if (node.Children != null)
             {
                 foreach (ChildNode child in node.Children)
                 {
-                    if (HoldsValue(child, reference, buffer))
-                    {
-                        return true;
-                    }
+                    HoldValues(child, held);
                 }
             }
-            return false;
         }
 
-        private const int kNotEstimated = -1;
+        private const long kNotEstimated = -1;
         private NodeId m_typeDefinitionId;
         private ChildNode m_snapshot = null!;
-        private volatile int m_valueSize = kNotEstimated;
+        private long m_valueSize = kNotEstimated;
     }
 }

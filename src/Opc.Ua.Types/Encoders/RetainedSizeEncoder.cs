@@ -23,7 +23,8 @@ namespace Opc.Ua
     /// </para>
     /// <para>
     /// A view of a part of an array counts with the whole array, which it keeps alive. Values
-    /// that are nested too deeply, or refer to themselves, count as <see cref="int.MaxValue"/>.
+    /// that cannot be visited completely count as <see cref="kUnknownSize"/>: they are nested too
+    /// deeply, refer to themselves or fail to encode.
     /// Not counted: the translations an application attached to a <see cref="LocalizedText"/>,
     /// which are usually shared by all texts with the same key.
     /// </para>
@@ -46,24 +47,46 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The number of bytes that a text refers to.
+        /// </summary>
+        /// <param name="value">The text.</param>
+        /// <param name="includeText">Whether to count the string of the text.</param>
+        /// <param name="includeTranslation">Whether to count the translations and arguments.</param>
+        public static long Estimate(LocalizedText value, bool includeText, bool includeTranslation)
+        {
+            RetainedSizeEncoder encoder = t_encoder ?? new RetainedSizeEncoder();
+            encoder.Begin();
+            bool complete = false;
+            try
+            {
+                encoder.AddLocalizedText(value, includeText, includeTranslation);
+                complete = true;
+            }
+            catch
+            {
+                // counts as unknown.
+            }
+            long size = encoder.End(complete);
+            t_encoder = encoder;
+            return size;
+        }
+
+        /// <summary>
         /// The number of bytes that the values of the variables below <paramref name="node"/>,
         /// and its own value, refer to.
         /// </summary>
         public static long EstimateValues(ISystemContext context, NodeState node)
         {
-            return VisitValues(context, node, null, null);
+            return VisitValues(context, node, null);
         }
 
         /// <summary>
-        /// Whether <paramref name="node"/> or a variable below it holds the same instance as a value.
+        /// Adds the values of the variables below <paramref name="node"/>, and its own value,
+        /// to the values that are held already.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="node">The node.</param>
-        /// <param name="reference">The <see cref="Variant.StoredReference"/> of the value.</param>
-        /// <param name="buffer">The <see cref="BufferOf"/> the value, to find other views of it as well.</param>
-        public static bool HoldsValue(ISystemContext context, NodeState node, object reference, object? buffer)
+        public static void HoldValues(ISystemContext context, NodeState node, RetainedValues held)
         {
-            return VisitValues(context, node, reference, buffer) < 0;
+            VisitValues(context, node, held);
         }
 
         /// <summary>
@@ -82,16 +105,20 @@ namespace Opc.Ua
             {
                 return reference;
             }
-            using var encoder = new RetainedSizeEncoder { m_bufferOnly = true };
+            RetainedSizeEncoder encoder = t_encoder ?? new RetainedSizeEncoder();
+            encoder.Begin();
+            encoder.m_bufferOnly = true;
             encoder.AddReferences(value);
-            return encoder.m_buffer;
+            object? buffer = encoder.m_buffer;
+            encoder.End(true);
+            t_encoder = encoder;
+            return buffer;
         }
 
         /// <summary>
-        /// Adds up the sizes of the values, or returns -1 when one of them is
-        /// <paramref name="find"/> or a view of <paramref name="findBuffer"/>.
+        /// Adds up the sizes of the values, or adds the values to <paramref name="held"/>.
         /// </summary>
-        private static long VisitValues(ISystemContext context, NodeState node, object? find, object? findBuffer)
+        private static long VisitValues(ISystemContext context, NodeState node, RetainedValues? held)
         {
             // the list grows while it is visited: the children of a node are appended to it.
             List<BaseInstanceState> nodes = t_nodes ?? [];
@@ -102,20 +129,24 @@ namespace Opc.Ua
             {
                 if (current is BaseVariableState { StoredValueReference: { } reference } variable)
                 {
-                    if (find == null)
+                    if (held != null)
+                    {
+                        held.Hold(variable.Value);
+                    }
+                    else
                     {
                         size += reference is string text ? SizeOf(text) : Estimate(variable.Value);
-                    }
-                    else if (ReferenceEquals(reference, find) ||
-                        (findBuffer != null && ReferenceEquals(BufferOf(variable.Value), findBuffer)))
-                    {
-                        size = -1;
-                        break;
                     }
                 }
                 current.GetChildren(context, nodes);
                 if (next == nodes.Count)
                 {
+                    break;
+                }
+                if (nodes.Count > kMaxNodes)
+                {
+                    // a node is most likely its own descendant.
+                    size = kUnknownSize;
                     break;
                 }
                 current = nodes[next];
@@ -125,7 +156,29 @@ namespace Opc.Ua
                 nodes.Clear();
                 t_nodes = nodes;
             }
-            return size;
+            return Math.Min(size, kUnknownSize);
+        }
+
+        /// <summary>
+        /// Starts an estimate. An estimate made while a structure encodes itself uses another encoder.
+        /// </summary>
+        private void Begin()
+        {
+            t_encoder = null;
+            m_size = 0;
+            m_depth = 0;
+            m_visits = 0;
+            m_bufferOnly = false;
+        }
+
+        /// <summary>
+        /// Ends an estimate and returns the size.
+        /// </summary>
+        private long End(bool complete)
+        {
+            m_buffer = null;
+            m_symbol = null;
+            return complete ? Math.Min(m_size, kUnknownSize) : kUnknownSize;
         }
 
         private static long Estimate(in Variant value, object reference)
@@ -139,22 +192,20 @@ namespace Opc.Ua
             }
 
             RetainedSizeEncoder encoder = t_encoder ?? new RetainedSizeEncoder();
-            t_encoder = null;
-            encoder.m_size = 0;
-            encoder.m_depth = 0;
-            encoder.m_limitReached = false;
+            encoder.Begin();
+            bool complete = false;
             try
             {
                 encoder.AddReferences(value);
+                complete = true;
             }
             catch
             {
-                // a structure that cannot be encoded counts with the fields seen so far.
+                // counts as unknown: what was not visited is held as well.
             }
-            encoder.m_buffer = null;
-            encoder.m_symbol = null;
+            long size = encoder.End(complete);
             t_encoder = encoder;
-            return encoder.m_limitReached ? int.MaxValue : encoder.m_size;
+            return size;
         }
 
         internal static long SizeOf(string? value)
@@ -234,14 +285,14 @@ namespace Opc.Ua
                     // the enumeration type that a scalar refers to is shared.
                     if (!value.TypeInfo.IsScalar)
                     {
-                        foreach (EnumValue element in AddArray<EnumValue>(value))
+                        foreach (EnumValue element in Visit(AddArray<EnumValue>(value)))
                         {
                             AddSymbol(element.Source as string);
                         }
                     }
                     break;
                 case BuiltInType.StatusCode:
-                    foreach (StatusCode element in AddArray<StatusCode>(value))
+                    foreach (StatusCode element in Visit(AddArray<StatusCode>(value)))
                     {
                         AddSymbol(element.OwnSymbolicId);
                     }
@@ -260,7 +311,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (string element in AddArray<string>(value))
+                        foreach (string element in Visit(AddArray<string>(value)))
                         {
                             AddString(element);
                         }
@@ -273,7 +324,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (ByteString element in AddArray<ByteString>(value))
+                        foreach (ByteString element in Visit(AddArray<ByteString>(value)))
                         {
                             AddByteString(element);
                         }
@@ -286,7 +337,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (XmlElement element in AddArray<XmlElement>(value))
+                        foreach (XmlElement element in Visit(AddArray<XmlElement>(value)))
                         {
                             AddXmlElement(element);
                         }
@@ -299,7 +350,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (NodeId element in AddArray<NodeId>(value))
+                        foreach (NodeId element in Visit(AddArray<NodeId>(value)))
                         {
                             AddNodeId(element);
                         }
@@ -312,7 +363,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (ExpandedNodeId element in AddArray<ExpandedNodeId>(value))
+                        foreach (ExpandedNodeId element in Visit(AddArray<ExpandedNodeId>(value)))
                         {
                             AddExpandedNodeId(element);
                         }
@@ -325,7 +376,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (QualifiedName element in AddArray<QualifiedName>(value))
+                        foreach (QualifiedName element in Visit(AddArray<QualifiedName>(value)))
                         {
                             AddQualifiedName(element);
                         }
@@ -338,7 +389,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (LocalizedText element in AddArray<LocalizedText>(value))
+                        foreach (LocalizedText element in Visit(AddArray<LocalizedText>(value)))
                         {
                             AddLocalizedText(element);
                         }
@@ -351,7 +402,7 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (ExtensionObject element in AddArray<ExtensionObject>(value))
+                        foreach (ExtensionObject element in Visit(AddArray<ExtensionObject>(value)))
                         {
                             AddExtensionObject(element);
                         }
@@ -364,14 +415,14 @@ namespace Opc.Ua
                     }
                     else
                     {
-                        foreach (DataValue element in AddArray<DataValue>(value))
+                        foreach (DataValue element in Visit(AddArray<DataValue>(value)))
                         {
                             AddDataValue(element);
                         }
                     }
                     break;
                 case BuiltInType.Variant:
-                    foreach (Variant element in AddArray<Variant>(value))
+                    foreach (Variant element in Visit(AddArray<Variant>(value)))
                     {
                         AddVariant(element);
                     }
@@ -469,22 +520,46 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Enters a nested value. Stops the estimate when the values are nested too deeply for
-        /// the stack or any encoder, as values that refer to themselves are, or are too large
-        /// for any budget.
+        /// Counts elements that are visited one by one.
+        /// </summary>
+        /// <typeparam name="T">The type of the elements.</typeparam>
+        /// <param name="values">The elements.</param>
+        private ArrayOf<T> Visit<T>(ArrayOf<T> values)
+        {
+            CountVisits(values.Count);
+            return values;
+        }
+
+        /// <summary>
+        /// Stops the estimate when it takes too long, which happens when nested values are
+        /// shared and are therefore visited over and over again.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        private void Enter()
+        private void CountVisits(int count)
         {
-            if (++m_depth > kMaxDepth || m_size > int.MaxValue || !HasSufficientStack())
+            m_visits += count;
+            if (m_visits > kMaxVisits)
             {
                 throw LimitReached();
             }
         }
 
-        private ServiceResultException LimitReached()
+        /// <summary>
+        /// Enters a nested value. Stops the estimate when the values are nested too deeply for
+        /// the stack or any encoder, as values that refer to themselves are.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void Enter()
         {
-            m_limitReached = true;
+            CountVisits(1);
+            if (++m_depth > kMaxDepth || !HasSufficientStack())
+            {
+                throw LimitReached();
+            }
+        }
+
+        private static ServiceResultException LimitReached()
+        {
             return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
         }
 
@@ -547,7 +622,85 @@ namespace Opc.Ua
 
         private void AddLocalizedText(LocalizedText value)
         {
-            m_size += value.EstimateRetainedSize();
+            AddLocalizedText(value, true, true);
+        }
+
+        private void AddLocalizedText(LocalizedText value, bool includeText, bool includeTranslation)
+        {
+            m_size += value.EstimateRetainedSize(includeText, includeTranslation);
+            if (includeTranslation && value.FormatArguments is { } arguments)
+            {
+                AddArguments(arguments);
+            }
+        }
+
+        private void AddArguments(object?[] arguments)
+        {
+            Enter();
+            m_size += kObjectSize + ((long)arguments.Length * IntPtr.Size);
+            foreach (object? argument in arguments)
+            {
+                if (argument != null)
+                {
+                    CountVisits(1);
+                    m_size += kObjectSize;
+                    AddArgument(argument);
+                }
+            }
+            m_depth--;
+        }
+
+        /// <summary>
+        /// Adds what a formatting argument refers to. An object of the application counts with
+        /// its header only, because nothing tells what it holds.
+        /// </summary>
+        private void AddArgument(object argument)
+        {
+            switch (argument)
+            {
+                case string text:
+                    AddString(text);
+                    break;
+                case Variant variant:
+                    AddInline<Variant>();
+                    AddVariant(variant);
+                    break;
+                case LocalizedText localizedText:
+                    AddInline<LocalizedText>();
+                    AddLocalizedText(localizedText);
+                    break;
+                case QualifiedName name:
+                    AddInline<QualifiedName>();
+                    AddQualifiedName(name);
+                    break;
+                case NodeId nodeId:
+                    AddInline<NodeId>();
+                    AddNodeId(nodeId);
+                    break;
+                case ExpandedNodeId nodeId:
+                    AddInline<ExpandedNodeId>();
+                    AddExpandedNodeId(nodeId);
+                    break;
+                case ByteString bytes:
+                    AddInline<ByteString>();
+                    AddByteString(bytes);
+                    break;
+                case ExtensionObject extension:
+                    AddInline<ExtensionObject>();
+                    AddExtensionObject(extension);
+                    break;
+                case IEncodeable structure:
+                    AddStructure(structure);
+                    break;
+                case object?[] array:
+                    AddArguments(array);
+                    break;
+                case Array array:
+                    m_size += array.GetType().GetElementType()!.IsPrimitive
+                        ? Buffer.ByteLength(array)
+                        : (long)array.Length * Unsafe.SizeOf<Variant>();
+                    break;
+            }
         }
 
         private void AddVariant(in Variant value)
@@ -583,6 +736,15 @@ namespace Opc.Ua
             if (value.IsDeferred)
             {
                 m_size += (2 * kObjectSize) + value.DeferredBodyLength;
+                switch (value.DecodedDeferredBody)
+                {
+                    case IEncodeable decoded:
+                        AddStructure(decoded);
+                        break;
+                    case ByteString bytes:
+                        AddByteString(bytes);
+                        break;
+                }
             }
             else if (value.TryGetValue(out IEncodeable? structure))
             {
@@ -658,7 +820,9 @@ namespace Opc.Ua
                 {
                     throw LimitReached();
                 }
+                CountVisits(1);
                 m_size += kDiagnosticInfoSize + SizeOf(info.AdditionalInfo);
+                AddSymbol(info.InnerStatusCode.OwnSymbolicId);
             }
         }
 
@@ -1019,7 +1183,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteStatusCodeArray(string? fieldName, ArrayOf<StatusCode> values)
         {
-            foreach (StatusCode value in AddElements(values))
+            foreach (StatusCode value in Visit(AddElements(values)))
             {
                 AddSymbol(value.OwnSymbolicId);
             }
@@ -1028,7 +1192,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteEnumeratedArray(string? fieldName, ArrayOf<EnumValue> values)
         {
-            foreach (EnumValue value in AddElements(values))
+            foreach (EnumValue value in Visit(AddElements(values)))
             {
                 AddSymbol(value.Source as string);
             }
@@ -1037,7 +1201,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteStringArray(string? fieldName, ArrayOf<string> values)
         {
-            foreach (string value in AddElements(values))
+            foreach (string value in Visit(AddElements(values)))
             {
                 AddString(value);
             }
@@ -1046,7 +1210,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteByteStringArray(string? fieldName, ArrayOf<ByteString> values)
         {
-            foreach (ByteString value in AddElements(values))
+            foreach (ByteString value in Visit(AddElements(values)))
             {
                 AddByteString(value);
             }
@@ -1055,7 +1219,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteXmlElementArray(string? fieldName, ArrayOf<XmlElement> values)
         {
-            foreach (XmlElement value in AddElements(values))
+            foreach (XmlElement value in Visit(AddElements(values)))
             {
                 AddXmlElement(value);
             }
@@ -1064,7 +1228,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteNodeIdArray(string? fieldName, ArrayOf<NodeId> values)
         {
-            foreach (NodeId value in AddElements(values))
+            foreach (NodeId value in Visit(AddElements(values)))
             {
                 AddNodeId(value);
             }
@@ -1073,7 +1237,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExpandedNodeIdArray(string? fieldName, ArrayOf<ExpandedNodeId> values)
         {
-            foreach (ExpandedNodeId value in AddElements(values))
+            foreach (ExpandedNodeId value in Visit(AddElements(values)))
             {
                 AddExpandedNodeId(value);
             }
@@ -1082,7 +1246,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteQualifiedNameArray(string? fieldName, ArrayOf<QualifiedName> values)
         {
-            foreach (QualifiedName value in AddElements(values))
+            foreach (QualifiedName value in Visit(AddElements(values)))
             {
                 AddQualifiedName(value);
             }
@@ -1091,7 +1255,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteLocalizedTextArray(string? fieldName, ArrayOf<LocalizedText> values)
         {
-            foreach (LocalizedText value in AddElements(values))
+            foreach (LocalizedText value in Visit(AddElements(values)))
             {
                 AddLocalizedText(value);
             }
@@ -1100,7 +1264,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObjectArray(string? fieldName, ArrayOf<ExtensionObject> values)
         {
-            foreach (ExtensionObject value in AddElements(values))
+            foreach (ExtensionObject value in Visit(AddElements(values)))
             {
                 AddExtensionObject(value);
             }
@@ -1109,7 +1273,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteDiagnosticInfoArray(string? fieldName, ArrayOf<DiagnosticInfo> values)
         {
-            foreach (DiagnosticInfo value in AddElements(values))
+            foreach (DiagnosticInfo value in Visit(AddElements(values)))
             {
                 AddDiagnosticInfo(value);
             }
@@ -1118,7 +1282,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteVariantArray(string? fieldName, ArrayOf<Variant> values)
         {
-            foreach (Variant value in AddElements(values))
+            foreach (Variant value in Visit(AddElements(values)))
             {
                 AddVariant(value);
             }
@@ -1127,7 +1291,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteDataValueArray(string? fieldName, ArrayOf<DataValue> values)
         {
-            foreach (DataValue value in AddElements(values))
+            foreach (DataValue value in Visit(AddElements(values)))
             {
                 AddDataValue(value);
             }
@@ -1182,7 +1346,7 @@ namespace Opc.Ua
         private void AddStructures<T>(ArrayOf<T> values)
             where T : IEncodeable
         {
-            foreach (T value in AddElements(values))
+            foreach (T value in Visit(AddElements(values)))
             {
                 AddStructure(value);
             }
@@ -1210,6 +1374,23 @@ namespace Opc.Ua
         /// </summary>
         internal const int kMaxDepth = 512;
 
+        /// <summary>
+        /// The size of a value that cannot be visited completely: more than any budget, and
+        /// small enough that the sizes of many values can be added.
+        /// </summary>
+        internal const long kUnknownSize = 1L << 40;
+
+        /// <summary>
+        /// The largest number of elements and structures that are visited one by one, which
+        /// takes well below a second.
+        /// </summary>
+        private const long kMaxVisits = 1L << 26;
+
+        /// <summary>
+        /// The largest number of nodes that an event has.
+        /// </summary>
+        private const int kMaxNodes = 1 << 16;
+
         [ThreadStatic]
         private static List<BaseInstanceState>? t_nodes;
 
@@ -1217,10 +1398,10 @@ namespace Opc.Ua
         private static RetainedSizeEncoder? t_encoder;
 
         private bool m_bufferOnly;
-        private bool m_limitReached;
         private int m_depth;
         private object? m_buffer;
         private string? m_symbol;
         private long m_size;
+        private long m_visits;
     }
 }

@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Tests
             yield return Field<LocalizedText>(
                 "LocalizedText", LocalizedSize(), e => e.WriteLocalizedText(null, Localized()));
             yield return Field<DiagnosticInfo>(
-                "DiagnosticInfo", kDiagnosticInfo + kText, e => e.WriteDiagnosticInfo(null, Diagnostics()));
+                "DiagnosticInfo", kDiagnosticInfo + (2 * kText), e => e.WriteDiagnosticInfo(null, Diagnostics()));
             yield return Field<Variant>("Variant", kText, e => e.WriteVariant(null, new Variant(Text())));
             yield return Field<Variant>("VariantBytes", BytesInVariant(), e => e.WriteVariant(null, new Variant(Bytes())));
             yield return Field<Variant>("VariantValue", kText, e => e.WriteVariantValue(null, new Variant(Text())));
@@ -103,7 +103,7 @@ namespace Opc.Ua.Server.Tests
                 "ExtensionObjectArray", kObject + kInt, () => new ExtensionObject(new Sample()),
                 (e, v) => e.WriteExtensionObjectArray(null, v));
             yield return Array(
-                "DiagnosticInfoArray", kDiagnosticInfo + kText, Diagnostics,
+                "DiagnosticInfoArray", kDiagnosticInfo + (2 * kText), Diagnostics,
                 (e, v) => e.WriteDiagnosticInfoArray(null, v));
             yield return Array(
                 "VariantArray", kText, () => new Variant(Text()), (e, v) => e.WriteVariantArray(null, v));
@@ -255,10 +255,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A structure that fails to encode counts with the fields it wrote before.
+        /// A structure that fails to encode holds more than the fields it wrote before.
         /// </summary>
         [Test]
-        public void StructureThatFailsToEncodeCountsWithItsFirstFields()
+        public void StructureThatFailsToEncodeHasTheLargestSize()
         {
             var failing = new Sample(encoder =>
             {
@@ -266,9 +266,8 @@ namespace Opc.Ua.Server.Tests
                 throw new InvalidOperationException();
             });
 
-            long size = Estimate(failing) - Estimate(new Sample(_ => { }));
-
-            Assert.That(size, Is.EqualTo(Unsafe.SizeOf<string>() + kText));
+            Assert.That(Estimate(failing), Is.EqualTo(RetainedSizeEncoder.kUnknownSize));
+            Assert.That(Estimate(new Sample()), Is.LessThan(1000), "The next estimate starts again.");
         }
 
         /// <summary>
@@ -364,7 +363,7 @@ namespace Opc.Ua.Server.Tests
 
         private static DiagnosticInfo Diagnostics()
         {
-            return new DiagnosticInfo { AdditionalInfo = Text() };
+            return new DiagnosticInfo { AdditionalInfo = Text(), InnerStatusCode = Symbol() };
         }
 
         private const int kCount = 10;

@@ -15,14 +15,17 @@ namespace Opc.Ua.Server
         /// Returns the memory that the values of the event and its selected fields hold beyond
         /// <see cref="kIncluded"/>. The instance is counted with all its values, because the
         /// queue keeps it whatever was selected. A field counts only when it is not a value of
-        /// the instance itself. Of an <see cref="IFilterTarget"/> of the application only the
+        /// the instance itself or of an earlier field. Of an <see cref="IFilterTarget"/> of the application only the
         /// selected fields are counted, because it does not tell what else it holds.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="handle">The instance the fields were selected from, if any.</param>
         /// <param name="fields">The selected fields.</param>
-        /// <returns>The number of bytes, zero for an event with small values.</returns>
-        public static int Measure(ISystemContext context, object? handle, ArrayOf<Variant> fields)
+        /// <returns>
+        /// The number of bytes, zero for an event with small values, or
+        /// <see cref="RetainedSizeEncoder.kUnknownSize"/> when some of the values cannot be visited.
+        /// </returns>
+        public static long Measure(ISystemContext context, object? handle, ArrayOf<Variant> fields)
         {
             if (handle is FilteredRetainTarget wrapper)
             {
@@ -32,17 +35,19 @@ namespace Opc.Ua.Server
             long instanceSize = MeasureInstance(context, handle);
             long size = instanceSize;
             ReadOnlySpan<Variant> values = fields.Span;
-            for (int ii = 0; ii < values.Length; ii++)
+            for (int ii = 0; ii < values.Length && size < RetainedSizeEncoder.kUnknownSize; ii++)
             {
                 size += RetainedSizeEncoder.Estimate(values[ii]);
                 if (size > kIncluded)
                 {
-                    // only now it matters which fields share their value with the instance.
+                    // only now it matters which fields share their value with something else.
                     size = instanceSize + MeasureOwnValues(context, handle, values);
                     break;
                 }
             }
-            return (int)Math.Min(int.MaxValue, Math.Max(0, size - kIncluded));
+            return size >= RetainedSizeEncoder.kUnknownSize
+                ? RetainedSizeEncoder.kUnknownSize
+                : Math.Max(0, size - kIncluded);
         }
 
         private static long MeasureInstance(ISystemContext context, object? handle)
@@ -60,41 +65,27 @@ namespace Opc.Ua.Server
             object? handle,
             ReadOnlySpan<Variant> values)
         {
-            long size = 0;
-            for (int ii = 0; ii < values.Length; ii++)
+            using RetainedValues held = RetainedValues.Rent();
+            switch (handle)
             {
-                object? reference = values[ii].StoredReference;
-                if (reference == null || HoldsValue(context, handle, reference, null))
-                {
-                    continue;
-                }
-                // an index range selects a view of the array that the instance holds.
-                object? buffer = RetainedSizeEncoder.BufferOf(values[ii]);
-                size += buffer != null && HoldsValue(context, handle, reference, buffer)
-                    ? kViewSize
-                    : RetainedSizeEncoder.Estimate(values[ii]);
+                case InstanceStateSnapshot snapshot:
+                    snapshot.HoldValues(held);
+                    break;
+                case NodeState node:
+                    RetainedSizeEncoder.HoldValues(context, node, held);
+                    break;
+            }
+            long size = 0;
+            for (int ii = 0; ii < values.Length && size < RetainedSizeEncoder.kUnknownSize; ii++)
+            {
+                size += held.Add(values[ii]);
             }
             return size;
-        }
-
-        private static bool HoldsValue(ISystemContext context, object? handle, object reference, object? buffer)
-        {
-            return handle switch
-            {
-                InstanceStateSnapshot snapshot => snapshot.HoldsValue(reference, buffer),
-                NodeState node => RetainedSizeEncoder.HoldsValue(context, node, reference, buffer),
-                _ => false
-            };
         }
 
         /// <summary>
         /// The size of the values that <see cref="EventQueueLease.kEventOverhead"/> covers.
         /// </summary>
         internal const int kIncluded = 1024;
-
-        /// <summary>
-        /// The size of a view of an array without the array.
-        /// </summary>
-        private const int kViewSize = 64;
     }
 }

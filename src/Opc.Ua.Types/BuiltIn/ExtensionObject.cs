@@ -182,6 +182,13 @@ namespace Opc.Ua
             m_rawBody is BinaryDecoder.DeferredExtensionObjectBody deferred ? deferred.Length : -1;
 
         /// <summary>
+        /// The object that a body kept as bytes was decoded to, or <c>null</c> when it was not
+        /// used yet.
+        /// </summary>
+        internal object? DecodedDeferredBody =>
+            (m_rawBody as BinaryDecoder.DeferredExtensionObjectBody)?.DecodedValue;
+
+        /// <summary>
         /// The body, decoding a deferred one on first use.
         /// </summary>
         private object? ResolvedBody => m_rawBody switch

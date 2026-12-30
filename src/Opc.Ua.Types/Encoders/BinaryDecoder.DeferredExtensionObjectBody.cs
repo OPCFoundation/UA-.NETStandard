@@ -104,6 +104,11 @@ namespace Opc.Ua
             }
 
             /// <summary>
+            /// The decoded body if there is one now. Does not decode it.
+            /// </summary>
+            public object? DecodedValue => Volatile.Read(ref m_value);
+
+            /// <summary>
             /// The encoded length of the body in bytes.
             /// </summary>
             public int Length => m_length;
