@@ -4,6 +4,7 @@
 """Run with python -B -m unittest discover -s tests/Conformance."""
 
 import copy
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,29 @@ class CatalogTests(unittest.TestCase):
             list(catalog.table_cases(lines + ["| CIT-VIS-Events-1 | reference | setup | trial | observed |"]))
         with self.assertRaisesRegex(ValueError, "Malformed"):
             list(catalog.table_cases(lines + ["| CTT-Unexpected-01 | reference | trial | observed |"]))
+
+    def test_amendment_binds_its_own_controls_without_dropping_other_branch_additions(self):
+        def pin(data, count):
+            return {"path": "example", "sha256": catalog.digest(data), "count": count,
+                    "blob": subprocess.check_output(["git", "hash-object", "--stdin"], input=data).decode().strip()}
+        header = b"| Test case | Requirement | Procedure | Expected result |\n"
+        base = header + b"| CTT-A-01 | A | trial | first |\n| CTT-A-02 | B | trial | second |\n"
+        update = header + b"| CTT-A-01 | A | trial | changed |\ncontrol\n"
+        source = pin(base, 2)
+        original = catalog.extract(source, base)
+        source["amendment"] = dict(pin(update, 1), cases=["CTT-A-01"],
+                                   controls=[{"lines": [3, 3], "cases": ["CTT-A-01"]}])
+        current = catalog.extract(source, base, update)
+        self.assertEqual(current[1], original[1])
+        self.assertEqual(current[0]["amendmentLine"], 2)
+        self.assertNotEqual(current[0]["sha256"], original[0]["sha256"])
+        with self.assertRaisesRegex(ValueError, "Missing pinned amendment"):
+            catalog.extract(source, base)
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            catalog.extract(source, base, update.replace(b"control", b"new control"))
+        source["amendment"]["cases"] = ["CTT-A-02"]
+        with self.assertRaisesRegex(ValueError, "Unknown or duplicate"):
+            catalog.extract(source, base, update)
 
     def test_wot_numbering_roles_and_cleanup(self):
         lines = [
