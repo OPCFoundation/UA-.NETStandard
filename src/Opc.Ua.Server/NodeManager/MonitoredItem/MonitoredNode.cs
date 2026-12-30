@@ -2378,7 +2378,7 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            if (MonitoredReadAuthorization.DependsOnUser(monitoredItem.AttributeId))
+            if (IsUserDependentAttribute(monitoredItem.AttributeId))
             {
                 ServiceResult readResult;
                 (readResult, snapshotValue) = await Node.ReadAttributeAsync(
@@ -2520,6 +2520,14 @@ namespace Opc.Ua.Server
             {
                 monitoredItem.QueueValue(value, error);
             }
+        }
+
+        private static bool IsUserDependentAttribute(uint attributeId)
+        {
+            return attributeId is Attributes.UserAccessLevel or
+                Attributes.UserWriteMask or
+                Attributes.UserExecutable or
+                Attributes.UserRolePermissions;
         }
 
         /// <summary>

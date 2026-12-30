@@ -900,6 +900,13 @@ namespace Opc.Ua.Server
         public AttributeWriteMask WriteMask { get; set; }
 
         /// <summary>
+        /// Which of the attributes in <see cref="WriteMask"/> the user of the request may write. Null
+        /// when the node manager does not distinguish the user from the others, or has limited
+        /// <see cref="WriteMask"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public AttributeWriteMask? UserWriteMask { get; set; }
+
+        /// <summary>
         /// Whether the Node can be used with event subscriptions or for historial event queries.
         /// </summary>
         public byte EventNotifier { get; set; }
@@ -910,9 +917,23 @@ namespace Opc.Ua.Server
         public byte AccessLevel { get; set; }
 
         /// <summary>
+        /// What the user of the request may do of the <see cref="AccessLevel"/>. Null when the node
+        /// manager does not distinguish the user from the others, or has limited
+        /// <see cref="AccessLevel"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public byte? UserAccessLevel { get; set; }
+
+        /// <summary>
         /// Whether the Node is a Method that can be executed.
         /// </summary>
         public bool Executable { get; set; }
+
+        /// <summary>
+        /// Whether the user of the request may execute a Method that is <see cref="Executable"/>. Null
+        /// when the node manager does not distinguish the user from the others, or has limited
+        /// <see cref="Executable"/> to the user already, as it is for a node in memory.
+        /// </summary>
+        public bool? UserExecutable { get; set; }
 
         /// <summary>
         /// The DataType of the Value attribute for Variable or VariableType nodes.
@@ -1014,50 +1035,6 @@ namespace Opc.Ua.Server
                 copy.DefaultUserRolePermissions = defaults.DefaultUserRolePermissions;
             }
             return copy;
-        }
-
-        /// <summary>
-        /// Returns the metadata a user gets for a node, limited to what the node itself allows: a role has a
-        /// permission only when both grant it, and the access restrictions of both apply. Both come with the
-        /// defaults of the namespace. This object, which its node manager may share between requests, is not
-        /// changed.
-        /// </summary>
-        /// <param name="node">
-        /// The metadata of the node itself. Role permissions for a user do not count there, and without other
-        /// ones it does not limit the roles.
-        /// </param>
-        /// <param name="serverDefault">The role permissions the server applies to a node without any.</param>
-        internal NodeMetadata LimitedTo(NodeMetadata node, ArrayOf<RolePermissionType> serverDefault)
-        {
-            var copy = (NodeMetadata)MemberwiseClone();
-            copy.IsPartOfTypeHierarchy = IsPartOfTypeHierarchy && node.IsPartOfTypeHierarchy;
-            copy.AccessRestrictions = GetAccessRestrictions(this) | GetAccessRestrictions(node);
-            copy.DefaultAccessRestrictions = AccessRestrictionType.None;
-            ArrayOf<RolePermissionType> allowed = GetRolePermissions(node);
-            if (!allowed.IsEmpty)
-            {
-                ArrayOf<RolePermissionType> granted = GetRolePermissions(this);
-                if (granted.IsEmpty && UserRolePermissions.IsEmpty && DefaultUserRolePermissions.IsEmpty)
-                {
-                    granted = serverDefault;
-                }
-                copy.RolePermissions = granted.IsEmpty
-                    ? allowed
-                    : NodeManagerRequestValidation.IntersectRolePermissions(granted, allowed);
-            }
-            return copy;
-
-            static AccessRestrictionType GetAccessRestrictions(NodeMetadata metadata)
-            {
-                return metadata.AccessRestrictions != AccessRestrictionType.None
-                    ? metadata.AccessRestrictions
-                    : metadata.DefaultAccessRestrictions;
-            }
-
-            static ArrayOf<RolePermissionType> GetRolePermissions(NodeMetadata metadata)
-            {
-                return metadata.RolePermissions.IsEmpty ? metadata.DefaultRolePermissions : metadata.RolePermissions;
-            }
         }
 
         private AccessRestrictionType? m_accessRestrictions;

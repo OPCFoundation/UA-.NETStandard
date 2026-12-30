@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
 
             async Task<StatusCode> BrowseStatusAsync(NodeId typeId)

@@ -114,25 +114,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The type itself when the type tree knows it, or else its first supertype that it knows. The type
-        /// tree tells the supertypes of that one.
-        /// </summary>
-        /// <returns>The type, or one the type tree does not know when none of its supertypes is known.</returns>
-        /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>
-        public static async ValueTask<NodeId> FindKnownTypeAsync(
-            IServerInternal server,
-            OperationContext? context,
-            NodeId typeId,
-            CancellationToken cancellationToken)
-        {
-            for (int depth = 0; depth < MaxDepth && !typeId.IsNull && !server.TypeTree.IsKnown(typeId); depth++)
-            {
-                typeId = await FindSuperTypeAsync(server, context, typeId, cancellationToken).ConfigureAwait(false);
-            }
-            return typeId;
-        }
-
-        /// <summary>
         /// Whether a type is another one or a subtype of it.
         /// </summary>
         /// <exception cref="ServiceResultException">The provider of a type cannot tell its supertype.</exception>

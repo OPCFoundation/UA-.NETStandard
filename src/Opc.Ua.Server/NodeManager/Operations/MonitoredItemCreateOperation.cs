@@ -38,12 +38,6 @@ namespace Opc.Ua.Server
         public int Index => m_index;
 
         /// <summary>
-        /// The storage of the request, which identifies the operation together with the
-        /// <see cref="Index"/>.
-        /// </summary>
-        internal object Batch => m_batch;
-
-        /// <summary>
         /// The monitored item to create.
         /// </summary>
         public MonitoredItemCreateRequest Request => m_batch.Requests[m_index];

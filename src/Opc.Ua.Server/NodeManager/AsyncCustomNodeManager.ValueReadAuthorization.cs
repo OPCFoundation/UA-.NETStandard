@@ -378,21 +378,7 @@ namespace Opc.Ua.Server
             IMonitoredItem item,
             DiagnosticsMasks diagnostics = DiagnosticsMasks.SymbolicId)
         {
-            return GetSubscriberContext(item, item.Session, diagnostics);
-        }
-
-        /// <summary>
-        /// Gets the subscriber context of a monitored item for the session it belongs to. An
-        /// item that is not part of its subscription yet does not know its session.
-        /// </summary>
-        /// <param name="item">The monitored item.</param>
-        /// <param name="session">The session of the item.</param>
-        /// <param name="diagnostics">The requested operation diagnostics mask.</param>
-        public static OperationContext GetSubscriberContext(
-            IMonitoredItem item,
-            ISession? session,
-            DiagnosticsMasks diagnostics)
-        {
+            ISession? session = item.Session;
             if (session == null)
             {
                 IUserIdentity? identity = item.EffectiveIdentity;
@@ -548,18 +534,6 @@ namespace Opc.Ua.Server
                 ? PermissionType.Read
                 : attributeId == Attributes.RolePermissions
                     ? PermissionType.ReadRolePermissions : PermissionType.Browse;
-        }
-
-        /// <summary>
-        /// Whether the value of an attribute depends on the user, so it has to be read for each
-        /// subscriber.
-        /// </summary>
-        public static bool DependsOnUser(uint attributeId)
-        {
-            return attributeId is Attributes.UserAccessLevel or
-                Attributes.UserWriteMask or
-                Attributes.UserExecutable or
-                Attributes.UserRolePermissions;
         }
 
         /// <summary>

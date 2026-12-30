@@ -16,8 +16,8 @@ using Opc.Ua.Server.TestFramework;
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
 {
     /// <summary>
-    /// What the host of a raw provider checks for the user of a request and for the subscriber of
-    /// a monitored item, and what the server knows about the historian of a definition.
+    /// What the host of a raw provider checks for the user of a request, and what the server knows
+    /// about the historian of a definition.
     /// </summary>
     public sealed partial class ProviderTierTests
     {
@@ -56,22 +56,25 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     await WriteDataValueAsync(speed, timestamp).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.Good));
 
-                // the access of the user, not the one of the node, decides.
-                raw.UserOverlays["Plant.Line.Station.Speed"] = metadata =>
-                    metadata.AccessLevel = AccessLevels.CurrentReadOrWrite;
+                // the user may not do everything the node allows.
+                raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
+                {
+                    metadata.AccessLevel |= AccessLevels.StatusWrite | AccessLevels.TimestampWrite;
+                    metadata.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
+                };
                 Assert.That(
                     await WriteDataValueAsync(speed, status).ConfigureAwait(false),
                     Is.EqualTo(StatusCodes.BadUserAccessDenied));
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 await WriteValueAsync(speed, Variant.From(42.0)).ConfigureAwait(false);
             }
         }
 
         /// <summary>
-        /// What the node does not allow stays denied when the metadata for the user allows it.
+        /// What the node does not allow stays denied when its metadata allows it to the user.
         /// </summary>
         [Test]
         public async Task HostEnforcesTheAccessOfTheNodeForEveryUserAsync()
@@ -82,14 +85,16 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             try
             {
                 raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
-                    metadata.AccessLevel = AccessLevels.CurrentWrite;
-                raw.UserOverlays["Plant.Line.Station.Speed"] = metadata =>
                 {
-                    metadata.AccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite;
-                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                    metadata.AccessLevel = AccessLevels.CurrentWrite;
+                    metadata.UserAccessLevel = AccessLevels.CurrentReadOrWrite | AccessLevels.StatusWrite;
+                    metadata.UserWriteMask = AttributeWriteMask.DisplayName;
                 };
-                raw.Overlays["Tools.Echo"] = metadata => metadata.Executable = false;
-                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = true;
+                raw.Overlays["Tools.Echo"] = metadata =>
+                {
+                    metadata.Executable = false;
+                    metadata.UserExecutable = true;
+                };
                 raw.ForgetReceived();
 
                 Assert.That(
@@ -107,60 +112,75 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
         /// <summary>
-        /// The role permissions and the access restrictions of the node count in every service, also when the
-        /// metadata for the user grants the access.
+        /// What the node, its restrictions or the user do not allow is denied in every service, whatever the
+        /// others allow.
         /// </summary>
         [Test]
-        public async Task PermissionsOfTheNodeCountInEveryServiceAsync([Values] bool isRestricted)
+        public async Task PermissionsOfTheNodeAndTheUserCountInEveryServiceAsync([Values] DeniedBy denied)
         {
             string[] paths = ["Plant.Line.Station", "Plant.Line.Station.Speed", "Tools.Echo"];
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId station = raw.Id(paths[0]);
             NodeId speed = raw.Id(paths[1]);
+            ArrayOf<RolePermissionType> allowed =
+            [
+                new RolePermissionType
+                {
+                    RoleId = ObjectIds.WellKnownRole_Anonymous,
+                    Permissions = (uint)(PermissionType.Browse |
+                        PermissionType.Read |
+                        PermissionType.Write |
+                        PermissionType.Call)
+                }
+            ];
             try
             {
-                foreach (string path in paths)
+                Describe(metadata =>
                 {
-                    raw.UserOverlays[path] = metadata =>
-                    {
-                        metadata.AccessRestrictions = AccessRestrictionType.None;
-                        metadata.RolePermissions =
-                        [
-                            new RolePermissionType
-                            {
-                                RoleId = ObjectIds.WellKnownRole_Anonymous,
-                                Permissions = (uint)(PermissionType.Browse |
-                                    PermissionType.Read |
-                                    PermissionType.Write |
-                                    PermissionType.Call)
-                            }
-                        ];
-                    };
-                }
+                    metadata.RolePermissions = allowed;
+                    metadata.UserRolePermissions = allowed;
+                });
                 Assert.That(await RequestAsync().ConfigureAwait(false), Is.All.EqualTo(StatusCodes.Good));
                 Assert.That(await IsStationVisibleAsync().ConfigureAwait(false), Is.True);
 
-                foreach (string path in paths)
+                Describe(metadata =>
                 {
-                    raw.Overlays[path] = isRestricted
-                        ? metadata => metadata.AccessRestrictions =
-                            AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse
-                        : metadata => metadata.RolePermissions = DictionaryNodeProvider.SecretPermissions;
-                }
+                    metadata.RolePermissions = denied == DeniedBy.Node
+                        ? DictionaryNodeProvider.SecretPermissions
+                        : allowed;
+                    metadata.UserRolePermissions = denied == DeniedBy.User
+                        ? DictionaryNodeProvider.SecretPermissions
+                        : allowed;
+                    if (denied == DeniedBy.Restrictions)
+                    {
+                        metadata.AccessRestrictions =
+                            AccessRestrictionType.EncryptionRequired | AccessRestrictionType.ApplyRestrictionsToBrowse;
+                    }
+                });
                 raw.ForgetReceived();
                 Assert.That(await RequestAsync().ConfigureAwait(false), Is.All.EqualTo(
-                    isRestricted ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.BadUserAccessDenied));
+                    denied == DeniedBy.Restrictions
+                        ? StatusCodes.BadSecurityModeInsufficient
+                        : StatusCodes.BadUserAccessDenied));
                 Assert.That(await IsStationVisibleAsync().ConfigureAwait(false), Is.False);
                 Assert.That(raw.Received, Is.Empty);
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
+            }
+
+            void Describe(Action<NodeMetadata> overlay)
+            {
+                foreach (string path in paths)
+                {
+                    raw.Overlays[path] = overlay;
+                }
             }
 
             async Task<List<StatusCode>> RequestAsync()
@@ -171,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                     m_requestHeader,
                     null,
                     0,
-                    [Describe(station, BrowseDirection.Forward)],
+                    [ProviderTierTests.Describe(station, BrowseDirection.Forward)],
                     RequestLifetime.None).ConfigureAwait(false);
                 return
                 [
@@ -191,55 +211,77 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The node can stop allowing the access whenever the provider tells what the user may do, also when
-        /// that takes no time. A request is refused then.
+        /// Who denies the access.
+        /// </summary>
+        public enum DeniedBy
+        {
+            /// <summary>The role permissions of the node.</summary>
+            Node,
+
+            /// <summary>The access restrictions of the node.</summary>
+            Restrictions,
+
+            /// <summary>The role permissions of the user.</summary>
+            User
+        }
+
+        /// <summary>
+        /// The node or the user can lose the access between the lookups of a request. The last answer of the
+        /// provider counts.
         /// </summary>
         [Test]
-        public async Task AccessOfTheNodeThatEndsDuringARequestIsDeniedAsync(
-            [Values(RequestType.Read, RequestType.Write, RequestType.Call)] RequestType request)
+        public async Task AccessThatEndsDuringARequestIsDeniedAsync(
+            [Values(RequestType.Read, RequestType.Write, RequestType.Call)] RequestType request,
+            [Values] bool isUser)
         {
             const string speed = "Plant.Line.Station.Speed";
             const string echo = "Tools.Echo";
             DictionaryNodeProvider raw = m_server.RawProvider;
-            string path = request == RequestType.Call ? echo : speed;
-            StatusCode expected = request switch
-            {
-                RequestType.Read => StatusCodes.BadNotReadable,
-                RequestType.Write => StatusCodes.BadNotWritable,
-                _ => StatusCodes.BadNotExecutable
-            };
-            int lookups = 0;
-            int last = 0;
-            raw.UserOverlays[path] = _ =>
-            {
-                // the answer for the user still allows the access.
-                if (++lookups == last)
+            StatusCode expected = isUser
+                ? StatusCodes.BadUserAccessDenied
+                : request switch
                 {
-                    raw.Overlays[path] = metadata =>
-                    {
-                        metadata.AccessLevel = AccessLevels.None;
-                        metadata.Executable = false;
-                    };
+                    RequestType.Read => StatusCodes.BadNotReadable,
+                    RequestType.Write => StatusCodes.BadNotWritable,
+                    _ => StatusCodes.BadNotExecutable
+                };
+            int lookups = 0;
+            int first = int.MaxValue;
+            raw.Overlays[request == RequestType.Call ? echo : speed] = metadata =>
+            {
+                if (++lookups < first)
+                {
+                    return;
+                }
+                if (isUser)
+                {
+                    metadata.UserAccessLevel = AccessLevels.None;
+                    metadata.UserExecutable = false;
+                }
+                else
+                {
+                    metadata.AccessLevel = AccessLevels.None;
+                    metadata.Executable = false;
                 }
             };
             try
             {
                 Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(StatusCodes.Good));
                 int count = lookups;
-                Assert.That(count, Is.GreaterThan(1));
+                // one lookup for the permissions and one for the access, and one to find a method.
+                Assert.That(count, Is.EqualTo(request == RequestType.Call ? 3 : 2));
 
-                for (last = 1; last <= count; last++)
+                for (first = 1; first <= count; first++)
                 {
                     lookups = 0;
-                    raw.Overlays.Clear();
                     raw.ForgetReceived();
-                    Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(expected), $"Lookup {last}");
+                    Assert.That(await RequestAsync().ConfigureAwait(false), Is.EqualTo(expected), $"Lookup {first}");
                     Assert.That(raw.Received, Is.Empty);
                 }
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
 
             async Task<StatusCode> RequestAsync()
@@ -315,7 +357,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         /// <summary>
-        /// The metadata a provider returns for the context of a request holds what its user may do.
+        /// The metadata a provider returns also holds what the user of the request may do.
         /// </summary>
         [Test]
         public async Task HostEnforcesTheAccessOfTheUserAsync()
@@ -325,13 +367,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             try
             {
                 raw.Overlays["Plant.Line.Station.Speed"] = metadata =>
-                    metadata.WriteMask = AttributeWriteMask.DisplayName;
-                raw.UserOverlays["Plant.Line.Station.Speed"] = metadata =>
                 {
-                    metadata.AccessLevel = AccessLevels.None;
-                    metadata.WriteMask = AttributeWriteMask.None;
+                    metadata.WriteMask = AttributeWriteMask.DisplayName;
+                    metadata.UserAccessLevel = AccessLevels.None;
+                    metadata.UserWriteMask = AttributeWriteMask.None;
                 };
-                raw.UserOverlays["Tools.Echo"] = metadata => metadata.Executable = false;
+                raw.Overlays["Tools.Echo"] = metadata => metadata.UserExecutable = false;
                 raw.ForgetReceived();
 
                 Assert.That(
@@ -349,7 +390,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -363,8 +404,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             DictionaryNodeProvider raw = m_server.RawProvider;
             NodeId tools = raw.Id("Tools");
             NodeId echo = raw.Id("Tools.Echo");
-            raw.Overlays["Plant.Line.Station.Speed"] = _ =>
-                (isUser ? raw.UserOverlays : raw.Overlays)["Tools.Echo"] = metadata => metadata.Executable = false;
+            raw.Overlays["Plant.Line.Station.Speed"] = _ => raw.Overlays["Tools.Echo"] = isUser
+                ? metadata => metadata.UserExecutable = false
+                : metadata => metadata.Executable = false;
             raw.ForgetReceived();
             try
             {
@@ -386,7 +428,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -527,7 +569,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -557,7 +599,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -659,7 +701,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 await m_server.NodeManagerLifecycle
                     .ApplyAsync([LifecycleChange.Remove(added.Registrations[0].Slot)], timeout.Token)
                     .ConfigureAwait(false);
@@ -699,7 +741,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
             }
         }
 
@@ -765,7 +807,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             }
             finally
             {
-                raw.ClearOverlays();
+                raw.Overlays.Clear();
                 foreach (string target in new[] { "Plant.Line.Secret", "Plant.Line.Station" })
                 {
                     await raw.RemoveReferenceAsync(

@@ -504,7 +504,7 @@ them. Which one to use depends on one question: are your nodes in memory?
 | Nodes | Use | You write |
 | :--- | :--- | :--- |
 | In memory (`NodeState` objects: variables, NodeSets, companion models) | a fluent node manager | a delegate, a `[NodeManager]` class or a `FluentNodeManagerBase` subclass |
-| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
+| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call and reference capabilities |
 
 The forms of a fluent node manager differ only in where the code lives. They all
 have the same `AddressSpaceDefinition` and the same fluent builder:
@@ -579,7 +579,8 @@ time.
 - `GetMetadataAsync` feeds routing, access checks and the target attributes
   of Browse results (`NodeClass`, `BrowseName`, `DisplayName`,
   `TypeDefinition`, `RolePermissions`, `AccessLevel`, `Executable`). The host asks
-  for it several times per operation, so cache the metadata of a remote backend.
+  for it more than once per operation, twice for a Read or a Write, so cache the
+  metadata of a remote backend.
 - The host enforces the metadata, so an attribute that is not set denies the
   access. It answers `Bad_NotReadable` and `Bad_NotWritable` from the
   `AccessLevel` of a Variable, `Bad_NotWritable` for any other attribute whose
@@ -588,14 +589,14 @@ time.
   `TimestampWrite` bit answers `Bad_WriteNotSupported`. So does a write of any
   attribute other than the Value whose StatusCode is not exactly `Good` or that has a
   timestamp.
-- `AccessLevel`, `WriteMask` and `Executable` can depend on the user. With a
-  context, return what its user may do (UserAccessLevel, UserWriteMask,
-  UserExecutable); with a null context, what the node allows. The host asks for
-  both, for the node last, and requires both; it answers `Bad_UserAccessDenied`
-  when only the user is denied. The same holds for `RolePermissions` and
-  `AccessRestrictions` in every service: a role has a permission only when both
-  answers grant it, and the restrictions of both apply. When neither the node nor its
-  namespace has role permissions for a null context, those for the user count alone.
+- One answer describes both the node and the user of the context. `AccessLevel`,
+  `WriteMask`, `Executable` and `RolePermissions` say what the node allows;
+  `UserAccessLevel`, `UserWriteMask`, `UserExecutable` and `UserRolePermissions` say
+  what the user may do. The host requires both, and answers `Bad_UserAccessDenied`
+  when only the user is denied. A `User` attribute that is not set does not limit the
+  user any further, so leave them out when the provider does not distinguish users. The
+  context is null when the server asks for itself. The host checks `AccessLevel`,
+  `WriteMask` and `Executable` right before it calls the provider.
 - `DefaultRolePermissions`, `DefaultUserRolePermissions` and
   `DefaultAccessRestrictions` of the namespace metadata in the server apply to a
   node that sets none of its own, as they do to in-memory nodes. Setting
@@ -633,59 +634,6 @@ time.
   by the declaration on the type, also when another node manager owns the type.
   `CallOperation.Method` is then the component of the object with the name of the
   declaration, and its permissions count.
-- An `IMonitoringNodeProvider` creates its items with the
-  `IProviderMonitoredItemFactory` of the request and reports values with
-  `QueueValue`. The host checks the permissions and the `AccessLevel` for the
-  current user of the subscription before every value, and reports
-  `Bad_UserAccessDenied` or `Bad_NotReadable` without a value when the access is
-  denied. The last answer of `GetMetadataAsync` counts, so an access that ends during
-  the check hides the value. When the check takes long, the reported values wait for it in their
-  order: the filter, the sampling interval and the discard policy of the item apply
-  as if there were no wait, so no more values wait than its queue holds. The filter
-  compares a value with the last one the subscriber was allowed to see. The client
-  gets the status of a denied access once, not for every value, and the sampling
-  starts anew after it, so the first value it may see again is not delayed: it does
-  not wait for the end of the sampling interval either. A queue of size 1 holds only
-  the newest notification (OPC 10000-4, 5.13.1.5), so there a value that follows the
-  status before the next Publish replaces it. Pass the
-  cancellation token of `GetMetadataAsync` on to the backend: the check is cancelled
-  when the item is disabled or deleted. The result of an operation has to be the item
-  the factory created for it: the host refuses any other one, and a Good result without
-  an item, with `Bad_NotSupported` and has the provider delete the items of the request
-  that are not a result.
-- `UserRolePermissions`, `UserAccessLevel`, `UserExecutable` and `UserWriteMask` depend
-  on the user, whom an `IMonitoringNodeProvider` does not know when it reports a
-  value. For an item on one of them, `QueueValue` only tells that the attribute
-  changed: the host then reads it with `ReadAsync` for the current user of the
-  subscription, and the client gets that value. Return the new value from `ReadAsync`
-  before you report it. Several reports that wait for one read are one change. A report
-  that arrives during a read causes another one, and the client gets both values, so a
-  provider that reports faster than it is read does not hold them back.
-- An `IMonitoringNodeProvider` reports values the way the client asked for them. Apply
-  the `IndexRange` and the `DataEncoding` of the item to a copy of the value, for
-  example with `BaseVariableState.ApplyIndexRangeAndDataEncoding`, before you call
-  `QueueValue`. Report the error, such as `Bad_IndexRangeNoData`, when a value cannot
-  be transformed.
-- An item on an attribute that the `NodeClass` of the metadata does not have answers
-  `Bad_AttributeIdInvalid` before the provider gets the request.
-- The host validates the filter of a monitored item before the provider gets the
-  request, and the item applies it. A deadband needs a numeric `DataType`: a number, or a
-  type of a provider that derives from one. A percent deadband needs an `EURange` property
-  that the provider returns with `HasProperty`. The host reads it like a Read of the
-  user: another node manager can own or replace the property, and a user who may not
-  read it gets `Bad_DeadbandFilterInvalid`. An `AggregateFilter` answers
-  `Bad_MonitoredItemFilterUnsupported`. To modify an item, call `Modify` of the
-  `IProviderMonitoredItemModifier` of the request with the revised sampling interval
-  and queue size. It applies them with the validated filter of the operation and sets
-  the result. The items refuse a direct `ModifyAttributes`.
-- The queue of an item is never larger than `MaxNotificationQueueSize` of the server
-  configuration, whatever size the provider passes on.
-- The sampling interval of an item is never shorter than `MinSupportedSamplingInterval`
-  of the server configuration and the `MinimumSamplingInterval` attribute of the node,
-  which the host reads with `ReadAsync`. No limit applies when that attribute is 0, for
-  a node that reports continuously. Sample the source with the
-  `SamplingInterval` of the item after `Create` or `Modify`, not with the value the
-  provider passed on.
 - A provider can own types. Return their supertype as an inverse `HasSubtype`
   reference: the type tree of the server does not have them, so the host asks the
   provider when a Browse, a path translation or a call depends on a subtype. This
@@ -696,10 +644,6 @@ time.
   when the node manager is removed at runtime. The registration asks the provider, so
   register the provider before that node manager, and add such a type at runtime with
   an asynchronous method.
-- The items of an `IMonitoringNodeProvider` cannot move to another provider: items
-  of a durable subscription answer `Bad_NotSupported`, and a runtime reload or
-  removal of the provider fails with a `NotSupportedException` while clients
-  monitor its nodes.
 - `IExternalReferenceTarget.AddReferencesAsync` gets the references on the nodes for
   which `ResolveAsync` returns a handle, and no others.
 - `IExternalReferenceTarget.RemoveReferenceAsync` returns whether the reference
@@ -710,10 +654,11 @@ time.
   Adding one at runtime fails with `Bad_NotSupported`, and the other end does not keep
   its half either.
 - Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
-  `ICallableNodeProvider` calls fail before they reach the provider; without
-  `IMonitoringNodeProvider` data change monitored items answer
-  `Bad_NotSupported`; history answers `Bad_HistoryOperationUnsupported`; the
-  node management services answer `Bad_UserAccessDenied`.
+  `ICallableNodeProvider` calls fail before they reach the provider; history
+  answers `Bad_HistoryOperationUnsupported`; the node management services answer
+  `Bad_UserAccessDenied`.
+- The nodes of a raw provider cannot be monitored yet: data change monitored items
+  answer `Bad_NotSupported`.
 
 ## Provider context
 

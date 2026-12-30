@@ -45,10 +45,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 (context, configuration) => ReadOnlyProvider =
                     new ReadOnlyNodeProvider(new DictionaryNodeProvider(ReadOnlyNamespaceUri)),
                 ReadOnlyNamespaceUri));
-
-            AddNodeManager(NodeProviders.CreateFactory(
-                (context, configuration) => PushingProvider,
-                PushingNodeProvider.NamespaceUri));
         }
 
         /// <summary>The calls of the Reset method.</summary>
@@ -62,9 +58,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         /// <summary>The historian of the in-memory manager.</summary>
         public InMemoryHistorianProvider Historian { get; } = new();
-
-        /// <summary>The raw provider that reports values to its monitored items.</summary>
-        public PushingNodeProvider PushingProvider { get; } = new();
 
         /// <summary>The raw provider without any capability.</summary>
         public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
@@ -338,18 +331,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         /// <summary>Changes to the metadata of a node, by path.</summary>
         public ConcurrentDictionary<string, Action<NodeMetadata>> Overlays { get; } = new();
 
-        /// <summary>
-        /// Changes to the metadata of a node for the user of a request, by path.
-        /// </summary>
-        public ConcurrentDictionary<string, Action<NodeMetadata>> UserOverlays { get; } = new();
-
-        /// <summary>Removes the changes to the metadata.</summary>
-        public void ClearOverlays()
-        {
-            Overlays.Clear();
-            UserOverlays.Clear();
-        }
-
         /// <summary>The nodes for which the host passed on references of other node managers.</summary>
         public ConcurrentQueue<NodeId> ReferenceSources { get; } = new();
 
@@ -423,12 +404,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             Derive("Flows", ReferenceTypeIds.NonHierarchicalReferences);
             Add("Circular", NodeClass.ReferenceType, NodeId.Null, default);
             Link("Circular", ReferenceTypeIds.HasSubtype, "Circular");
-            Add("Measurement", NodeClass.DataType, NodeId.Null, default);
-            Add("Temperature", NodeClass.DataType, NodeId.Null, default);
-            Link("Measurement", ReferenceTypeIds.HasSubtype, "Temperature");
-            Derive("Measurement", DataTypeIds.Double);
-            Add("Label", NodeClass.DataType, NodeId.Null, default);
-            Derive("Label", DataTypeIds.String);
 
             // the root hangs below the Objects folder of the server node manager.
             m_nodes["Plant"].References.Add(
@@ -501,11 +476,6 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 Overlays.TryGetValue(path, out Action<NodeMetadata>? overlay))
             {
                 overlay(metadata);
-            }
-            if (context != null && path != null &&
-                UserOverlays.TryGetValue(path, out Action<NodeMetadata>? userOverlay))
-            {
-                userOverlay(metadata);
             }
             return new ValueTask<NodeMetadata?>(metadata);
         }
