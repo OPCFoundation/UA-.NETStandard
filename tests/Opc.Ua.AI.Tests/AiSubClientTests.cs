@@ -685,41 +685,31 @@ namespace Opc.Ua.AI.Tests
                 });
         }
 
-        // TODO: Remove the compatibility checks with the obsolete 2.0 endpoint API.
-#pragma warning disable CS0618
         [Test]
-        public async Task LegacyEndpointIsNotAnImportedVersionAsync()
+        public async Task DiscoveryEndpointIsNotAnImportedVersionAsync()
         {
             var h = new AISessionHarness();
             var publisher = new NodeId(700u, 3);
-            h.AddValueChild(h.ModelNodeId, BrowseNames.Name, new NodeId(9301u, 3), "Legacy");
+            h.AddValueChild(h.ModelNodeId, BrowseNames.Name, new NodeId(9301u, 3), "not-localized");
             h.AddValueChild(h.ModelNodeId, BrowseNames.Publisher, new NodeId(9310u, 3), publisher);
             h.AddBrowse(h.ModelNodeId, [h.Ref(s_nodeId, "Endpoint", ObjectTypes.ModelSourceType)]);
 
             AIModelClient client = h.Client.Model(h.ModelNodeId);
             AIModelSnapshot snapshot = await client.ReadAsync().ConfigureAwait(false);
-            Assert.That(snapshot.Name, Is.EqualTo("Legacy"));
+            Assert.That(snapshot.Name, Is.Null);
             Assert.That(snapshot.Publisher, Is.Null);
-            Assert.That(snapshot.PublisherId, Is.EqualTo(publisher));
-            Assert.That(snapshot.SourceId, Is.EqualTo(s_nodeId));
             Assert.That(snapshot.ImportedVersionId.IsNull, Is.True);
-            AIModelSourceClient? endpoint = await client.OpenSourceAsync().ConfigureAwait(false);
-            Assert.That(endpoint, Is.Not.Null);
-            Assert.That(endpoint!.SourceNodeId, Is.EqualTo(s_nodeId));
         }
 
         [Test]
-        public async Task CatalogVersionCannotBeOpenedAsADiscoveryEndpointAsync()
+        public async Task ImportedVersionIdentifiesTheExactCatalogResourceAsync()
         {
             var h = new AISessionHarness();
             h.AddBrowse(h.ModelNodeId, [h.Ref(s_nodeId, "v2", ObjectTypes.ModelResourceType)]);
             AIModelClient client = h.Client.Model(h.ModelNodeId);
             AIModelSnapshot snapshot = await client.ReadAsync().ConfigureAwait(false);
             Assert.That(snapshot.ImportedVersionId, Is.EqualTo(s_nodeId));
-            Assert.That(snapshot.SourceId.IsNull, Is.True);
-            Assert.That(await client.OpenSourceAsync().ConfigureAwait(false), Is.Null);
         }
-#pragma warning restore CS0618
 
         [Test]
         public async Task ModelSnapshotHasNoImportedVersionWithoutAnImportReferenceAsync()

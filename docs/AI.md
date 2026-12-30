@@ -231,7 +231,9 @@ expired exchange.
 
 Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
 not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact
-catalog Version linked by `ImportedFrom`, not an inference endpoint.
+catalog Version linked by `ImportedFrom`, not an inference endpoint. `Publisher`
+is a string identifier. The snapshot's `Name` is the text of the model's
+`LocalizedText` value.
 
 `ListModels` matches a literal, case-sensitive substring of the model name.
 It orders entries by publisher, name and version in Unicode code-point order.
