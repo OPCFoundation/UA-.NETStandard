@@ -758,6 +758,76 @@ namespace Opc.Ua.XRegistry.Tests
         }
 
         [Test]
+        public async Task CommittingDocumentReservesTheLastVersionEpochAndRejectsOverflowAsync()
+        {
+            var contents = new InMemoryResourceStore();
+            Mock<IXRegistryResourceStore> store = CreateStore(contents);
+            using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(
+                store.Object, eventsEnabled: true).ConfigureAwait(false);
+            ResourceState version = await CreateCommittedResourceAsync(manager).ConfigureAwait(false);
+            var context = new NodeCallbackContext(manager.SystemContext);
+            AttributesState labels = version.Labels!;
+            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCall!(
+                context, labels.AddAttribute, labels.NodeId, "owner", "first", 0).ConfigureAwait(false);
+            Assert.That(added.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            version.Epoch!.Value = uint.MaxValue - 1;
+            int reports = 0;
+            RegistryOf(manager).OnReportEvent = (_, _, _) => reports++;
+            int replacements = 0;
+            store.As<IXRegistryAtomicResourceStore>().Setup(s => s.ReplaceAsync(
+                    It.IsAny<string>(), It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string key, ByteString data, CancellationToken ct) =>
+                {
+                    replacements++;
+                    // The store runs outside the manager gate. Neither label operation can claim
+                    // the revision already needed by this Close.
+                    AddAttributeMethodStateResult update = await labels.AddAttribute.OnCall!(
+                        context, labels.AddAttribute, labels.NodeId, "owner", "second", 0).ConfigureAwait(false);
+                    RemoveAttributeMethodStateResult removal = await labels.RemoveAttribute!.OnCall!(
+                        context, labels.RemoveAttribute, labels.NodeId, "owner", 0).ConfigureAwait(false);
+                    Assert.That(update.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(removal.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue - 1));
+                    Assert.That(reports, Is.Zero);
+                    await contents.ReplaceAsync(key, data, ct).ConfigureAwait(false);
+                });
+            OpenMethodStateResult writer = await version.Open!.OnCall!(
+                context, version.Open, version.NodeId, 6).ConfigureAwait(false);
+            var document = ByteString.From(8, 9);
+            WriteMethodStateResult written = await version.Write!.OnCall!(
+                context, version.Write, version.NodeId, writer.FileHandle, document).ConfigureAwait(false);
+            Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult committed = await version.Close!.OnCall!(
+                context, version.Close, version.NodeId, writer.FileHandle).AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(committed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            Assert.That(reports, Is.EqualTo(2));
+            DateTimeUtc modified = version.ModifiedAt!.Value;
+            reports = 0;
+
+            OpenMethodStateResult erase = await version.Open.OnCall!(
+                context, version.Open, version.NodeId, 6).ConfigureAwait(false);
+            Assert.That(erase.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult exhausted = await version.Close.OnCall!(
+                context, version.Close, version.NodeId, erase.FileHandle).ConfigureAwait(false);
+            Assert.That(exhausted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
+            OpenMethodStateResult clean = await version.Open.OnCall!(
+                context, version.Open, version.NodeId, 2).ConfigureAwait(false);
+            Assert.That(clean.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult released = await version.Close.OnCall!(
+                context, version.Close, version.NodeId, clean.FileHandle).ConfigureAwait(false);
+            Assert.That(released.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            Assert.That(version.ModifiedAt.Value, Is.EqualTo(modified));
+            Assert.That(version.OpenCount!.Value, Is.Zero);
+            Assert.That(reports, Is.Zero);
+            Assert.That(replacements, Is.EqualTo(1));
+            Assert.That(await contents.ReadAsync(version.NodeId.ToString(), 0, 8).ConfigureAwait(false),
+                Is.EqualTo(document));
+        }
+
+        [Test]
         public async Task DirtyCloseKeepsFileExclusiveUntilNotificationCompletes()
         {
             using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(

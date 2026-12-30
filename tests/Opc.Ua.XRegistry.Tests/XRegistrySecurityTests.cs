@@ -933,8 +933,9 @@ namespace Opc.Ua.XRegistry.Tests
             });
         }
 
-        [Test]
-        public async Task ClosingAHandleThatWroteNothingIsAllowedOnAnyChannelAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CloseWithoutWriteRequiresEncryptionOnlyForStagedEraseAsync(bool erase)
         {
             (XRegistryRegistrationNodeManager nodeManager, Mock<IServerInternal> server) =
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
@@ -948,19 +949,20 @@ namespace Opc.Ua.XRegistry.Tests
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
             var sessionId = new NodeId(7002u);
+            uint epoch = resource.Epoch!.Value;
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
                 new NodeCallbackContext(ContextWith(server, MessageSecurityMode.SignAndEncrypt, sessionId)), resource.Open,
-                resource.NodeId, kWriteMode | kEraseExistingMode)
+                resource.NodeId, erase ? (byte)(kWriteMode | kEraseExistingMode) : kWriteMode)
                 .ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
 
-            // Releasing a handle changes nothing, so it must not be gated on the write policy —
-            // otherwise a handle opened on a permitted channel could never be closed and would
-            // hold the upload budget forever.
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(ContextWith(server, MessageSecurityMode.Sign, sessionId)), resource.Close,
                 resource.NodeId, opened.FileHandle).ConfigureAwait(false);
 
-            Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
+            Assert.That(closed.ServiceResult.StatusCode,
+                Is.EqualTo(erase ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.Good));
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
         }
 
         [Test]

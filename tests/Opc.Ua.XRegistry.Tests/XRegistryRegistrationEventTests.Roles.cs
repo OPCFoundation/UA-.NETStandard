@@ -124,17 +124,23 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(metaTime));
                 Assert.That(logical.Epoch.ChangeMasks, Is.EqualTo(NodeStateChangeMasks.None));
             });
-            DateTimeUtc versionTime = second.ModifiedAt!.Value;
             events.Clear();
             AddAttributeMethodStateResult repeated = await AddLabelAsync(
                 manager, logical.Labels!, "lane", "default", second.Epoch.Value).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(repeated.ServiceResult), Is.True);
+            Assert.That(second.Epoch.Value, Is.EqualTo(3u));
+            Assert.That(logical.Epoch!.Value, Is.EqualTo(second.Epoch.Value));
+            Assert.That(events.Select(evt => evt.GetType()), eventsEnabled
+                ? Is.EquivalentTo(new[] { typeof(VersionUpdatedEventState), typeof(ResourceUpdatedEventState) })
+                : Is.Empty);
+            DateTimeUtc versionTime = second.ModifiedAt!.Value;
+            events.Clear();
             AddAttributeMethodStateResult stale = await AddLabelAsync(
                 manager, logical.Labels!, "lane", "stale", second.Epoch.Value + 1).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(ServiceResult.IsGood(repeated.ServiceResult), Is.True);
                 Assert.That(stale.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
-                Assert.That(second.Epoch.Value, Is.EqualTo(2u));
+                Assert.That(second.Epoch.Value, Is.EqualTo(3u));
                 Assert.That(second.ModifiedAt.Value, Is.EqualTo(versionTime));
                 Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch));
                 Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(metaTime));
@@ -145,17 +151,22 @@ namespace Opc.Ua.XRegistry.Tests
                 manager, logical.MetaLabels!, "owner", "plant-1", metaEpoch).ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(addedMeta.ServiceResult), Is.True);
             Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 1));
-            DateTimeUtc changedMetaTime = logical.MetaModifiedAt.Value;
             events.Clear();
             AddAttributeMethodStateResult repeatedMeta = await AddLabelAsync(
                 manager, logical.MetaLabels!, "owner", "plant-1", logical.MetaEpoch.Value).ConfigureAwait(false);
+            Assert.That(ServiceResult.IsGood(repeatedMeta.ServiceResult), Is.True);
+            Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 2));
+            Assert.That(events.Select(evt => evt.GetType()), eventsEnabled
+                ? Is.EquivalentTo(new[] { typeof(ResourceUpdatedEventState) })
+                : Is.Empty);
+            DateTimeUtc changedMetaTime = logical.MetaModifiedAt.Value;
+            events.Clear();
             RemoveAttributeMethodStateResult missingMeta = await RemoveLabelAsync(
                 manager, logical.MetaLabels!, "absent", logical.MetaEpoch.Value).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(ServiceResult.IsGood(repeatedMeta.ServiceResult), Is.True);
-                Assert.That(missingMeta.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
-                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 1));
+                Assert.That(missingMeta.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 2));
                 Assert.That(first.MetaEpoch, Is.Null);
                 Assert.That(second.MetaEpoch, Is.Null);
                 Assert.That(first.MetaLabels, Is.Null);
@@ -163,7 +174,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(Label(manager.SystemContext, logical.MetaLabels!, "owner"), Is.EqualTo("plant-1"));
                 Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(changedMetaTime));
                 Assert.That(first.Epoch.Value, Is.EqualTo(2u));
-                Assert.That(second.Epoch.Value, Is.EqualTo(2u));
+                Assert.That(second.Epoch.Value, Is.EqualTo(3u));
                 Assert.That(second.ModifiedAt.Value, Is.EqualTo(versionTime));
                 Assert.That(events, Is.Empty);
             });
@@ -175,12 +186,12 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(ServiceResult.IsGood(removed.ServiceResult), Is.True);
                 Assert.That(first.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(first.ModifiedAt.Value, Is.EqualTo(firstTime));
-                Assert.That(second.Epoch.Value, Is.EqualTo(3u));
-                Assert.That(logical.Epoch!.Value, Is.EqualTo(3u));
+                Assert.That(second.Epoch.Value, Is.EqualTo(4u));
+                Assert.That(logical.Epoch!.Value, Is.EqualTo(4u));
                 Assert.That(Label(manager.SystemContext, first.Labels!, "lane"), Is.EqualTo("first"));
                 Assert.That(Label(manager.SystemContext, second.Labels!, "lane"), Is.Null);
                 Assert.That(Label(manager.SystemContext, logical.Labels!, "lane"), Is.Null);
-                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 1));
+                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 2));
                 Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(changedMetaTime));
                 Assert.That(events.Select(evt => evt.GetType()), eventsEnabled
                     ? Is.EquivalentTo(new[] { typeof(VersionUpdatedEventState), typeof(ResourceUpdatedEventState) })
@@ -193,9 +204,9 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(removedMeta.ServiceResult), Is.True);
-                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 2));
+                Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 3));
                 Assert.That(first.Epoch.Value, Is.EqualTo(2u));
-                Assert.That(second.Epoch.Value, Is.EqualTo(3u));
+                Assert.That(second.Epoch.Value, Is.EqualTo(4u));
                 Assert.That(second.ModifiedAt.Value, Is.EqualTo(afterRemoval));
                 Assert.That(Label(manager.SystemContext, logical.MetaLabels!, "owner"), Is.Null);
                 Assert.That(events.Select(evt => evt.GetType()), eventsEnabled
