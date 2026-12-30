@@ -422,6 +422,8 @@ guide describes its current limitations.
   scenes and materialize scenes in the address space.
 - [WoT Connectivity registry](WotCon.md#hosting-the-registry)
   (draft model; preview package) — hosting, document provisioning, and refresh.
+- [WoT equipment and physical asset mapping](ISA95.md#wot-mapping-opc-10101-6)
+  (OPC 10101-6) — map selected descriptions to the ISA-95 Common model and check typed relationships.
 - [WoT-Con 1.02 compatibility](WotCon.md#wot-con-102-compatibility) —
   existing-type bindings, declarations, and original document preservation.
 - [WoT runtime provider contracts](WotCon.md#13-runtime-provider-contracts) —
