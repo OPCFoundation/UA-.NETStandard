@@ -1276,7 +1276,13 @@ namespace Opc.Ua.Client.Tests
             });
             if (duringOpen)
             {
-                set.Backup.OnSessionCreated(() => cancel.CancelAfter(TimeSpan.Zero));
+                // Cancelled before the Server answers the request, so the recreate cannot complete
+                // first. Not cancelled inline: the callbacks would continue the client on this thread.
+                set.Backup.OnSessionCreated(() =>
+                {
+                    _ = cancel.CancelAsync();
+                    cancel.Token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+                });
             }
             try
             {
