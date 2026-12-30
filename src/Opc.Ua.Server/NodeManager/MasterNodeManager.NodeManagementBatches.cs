@@ -57,31 +57,8 @@ namespace Opc.Ua.Server
                 static change => new AddNodeOperation(change),
                 static (owner, callContext, operations, ct) => owner.AddNodesAsync(callContext, operations, ct),
                 admission,
-                cancellationToken).ConfigureAwait(false);
-
-            // a type or a node that may define namespace defaults changes cached verdicts
-            // (see RequiresServerWideInvalidation); any other added node is a new instance,
-            // which only event verdicts may have checked while its NodeId was unknown, and
-            // a rejected item changed nothing. An owner that throws may have added part of
-            // the node.
-            bool invalidateAddressSpace = false;
-            bool invalidatePermissionCache = false;
-            foreach (NodeManagementChange<AddNodesItem> change in batch)
-            {
-                if (change.Succeeded || change.Exception != null)
-                {
-                    invalidateAddressSpace = true;
-                    invalidatePermissionCache |= RequiresServerWideInvalidation(change.Item);
-                }
-            }
-            if (invalidateAddressSpace)
-            {
-                NodeState.InvalidateAddressSpaceVersion();
-            }
-            if (invalidatePermissionCache)
-            {
-                NodeState.InvalidateRolePermissionsCache();
-            }
+                cancellationToken,
+                ownerCompleted: InvalidateAddedNodes).ConfigureAwait(false);
 
             foreach (NodeManagementChange<AddNodesItem> change in batch)
             {
@@ -90,6 +67,26 @@ namespace Opc.Ua.Server
             }
             ThrowIfCancelled(cancelled);
             batch.Clear();
+
+            // a type or a node that may define namespace defaults changes cached verdicts
+            // (see RequiresServerWideInvalidation); any other added node is a new instance,
+            // which only event verdicts may have checked while its NodeId was unknown, and
+            // a rejected item changed nothing. An owner that throws may have added part of
+            // the node.
+            void InvalidateAddedNodes(IAsyncNodeManager owner)
+            {
+                bool invalidateAddressSpace = false;
+                bool invalidatePermissionCache = false;
+                foreach (NodeManagementChange<AddNodesItem> change in batch)
+                {
+                    if (ReferenceEquals(change.Owner, owner) && (change.Succeeded || change.Exception != null))
+                    {
+                        invalidateAddressSpace = true;
+                        invalidatePermissionCache |= RequiresServerWideInvalidation(change.Item);
+                    }
+                }
+                InvalidateCachedVerdicts(invalidateAddressSpace, invalidatePermissionCache);
+            }
         }
 
         /// <summary>
@@ -115,38 +112,8 @@ namespace Opc.Ua.Server
                 static change => new DeleteNodeOperation(change),
                 static (owner, callContext, operations, ct) => owner.DeleteNodesAsync(callContext, operations, ct),
                 admission,
-                cancellationToken).ConfigureAwait(false);
-
-            bool invalidateAddressSpace = false;
-            bool invalidatePermissionCache = false;
-            for (int ii = 0; ii < nodes.Length; ii++)
-            {
-                NodeManagementChange<DeleteNodesItem> change = batch[ii];
-                if (change.Exception != null)
-                {
-                    // the owner may have removed part of the subtree before it failed.
-                    invalidatePermissionCache = true;
-                }
-                else if (change.Succeeded)
-                {
-                    // an event type NodeId may have resolved to the removed node.
-                    invalidateAddressSpace = true;
-
-                    // Verdicts are kept per source instance, so the deletion retires the verdicts of the
-                    // deleted instance (marking it deleted does the same for the managers that do so for
-                    // every node of the subtree) and leaves the verdicts of all other nodes cached.
-                    nodes[ii]?.InvalidatePermissionVerdicts();
-                    invalidatePermissionCache |= RequiresServerWideInvalidation(change.Owner, nodes[ii]);
-                }
-            }
-            if (invalidateAddressSpace)
-            {
-                NodeState.InvalidateAddressSpaceVersion();
-            }
-            if (invalidatePermissionCache)
-            {
-                NodeState.InvalidateRolePermissionsCache();
-            }
+                cancellationToken,
+                ownerCompleted: InvalidateDeletedNodes).ConfigureAwait(false);
 
             foreach (NodeManagementChange<DeleteNodesItem> change in batch)
             {
@@ -154,6 +121,49 @@ namespace Opc.Ua.Server
             }
             ThrowIfCancelled(cancelled);
             batch.Clear();
+
+            void InvalidateDeletedNodes(IAsyncNodeManager owner)
+            {
+                bool invalidateAddressSpace = false;
+                bool invalidatePermissionCache = false;
+                for (int ii = 0; ii < nodes.Length; ii++)
+                {
+                    NodeManagementChange<DeleteNodesItem> change = batch[ii];
+                    if (!ReferenceEquals(change.Owner, owner))
+                    {
+                        continue;
+                    }
+                    if (change.Exception != null)
+                    {
+                        // the owner may have removed part of the subtree before it failed.
+                        invalidatePermissionCache = true;
+                    }
+                    else if (change.Succeeded)
+                    {
+                        // an event type NodeId may have resolved to the removed node.
+                        invalidateAddressSpace = true;
+
+                        // Verdicts are kept per source instance, so the deletion retires the verdicts of the
+                        // deleted instance (marking it deleted does the same for the managers that do so for
+                        // every node of the subtree) and leaves the verdicts of all other nodes cached.
+                        nodes[ii]?.InvalidatePermissionVerdicts();
+                        invalidatePermissionCache |= RequiresServerWideInvalidation(change.Owner, nodes[ii]);
+                    }
+                }
+                InvalidateCachedVerdicts(invalidateAddressSpace, invalidatePermissionCache);
+            }
+        }
+
+        private static void InvalidateCachedVerdicts(bool addressSpace, bool permissionCache)
+        {
+            if (addressSpace)
+            {
+                NodeState.InvalidateAddressSpaceVersion();
+            }
+            if (permissionCache)
+            {
+                NodeState.InvalidateRolePermissionsCache();
+            }
         }
 
         /// <summary>
@@ -505,6 +515,10 @@ namespace Opc.Ua.Server
         /// remaining owners are called even when it ignores the cancellation; the method returns
         /// when every call has ended.
         /// </param>
+        /// <param name="ownerCompleted">
+        /// Called when the outcome of an owner is recorded, before the next owner is called: its
+        /// changes are visible already, and the next owner can take any time.
+        /// </param>
         /// <returns>
         /// The cancellation of the request, or <c>null</c>. An owner can report the result of every
         /// change before it is cancelled, so the changes do not always show it: the caller throws it
@@ -517,7 +531,8 @@ namespace Opc.Ua.Server
             Func<IAsyncNodeManager, OperationContext, ReadOnlyMemory<TOperation>, CancellationToken, ValueTask> invoke,
             INodeManagerBatchAdmission? admission,
             CancellationToken cancellationToken,
-            TimeSpan? ownerTimeout = null)
+            TimeSpan? ownerTimeout = null,
+            Action<IAsyncNodeManager>? ownerCompleted = null)
         {
             if (changes.Count == 0)
             {
@@ -592,6 +607,7 @@ namespace Opc.Ua.Server
                     {
                         Fail(owner, failure);
                     }
+                    ownerCompleted?.Invoke(owner);
                 }
 
                 if (late != null)

@@ -718,6 +718,99 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// The changes of an owner are visible when it returns, so cached verdicts are retired before
+        /// the next owner is called.
+        /// </summary>
+        [Test]
+        public async Task ChangedNodesRetireCachedVerdictsBeforeTheNextOwnerIsCalledAsync([Values] bool delete)
+        {
+            using var harness = new Harness();
+            harness.AllowNodeManagement();
+            long afterFirst = 0;
+            long beforeSecond = 0;
+            harness.A.AfterChange = () => afterFirst = NodeState.AddressSpaceVersion;
+            harness.B.BeforeService = () =>
+            {
+                beforeSecond = NodeState.AddressSpaceVersion;
+                return Task.CompletedTask;
+            };
+
+            await harness.ChangeAsync(delete ? "DeleteNodes" : "AddNodes", CancellationToken.None)
+                .ConfigureAwait(false);
+
+            Assert.That(afterFirst, Is.Not.Zero);
+            Assert.That(beforeSecond, Is.GreaterThan(afterFirst));
+        }
+
+        /// <summary>
+        /// Two items of one call get a context each. The one of the first item grants nothing while the
+        /// second item runs, and an item cannot borrow while the call does.
+        /// </summary>
+        [Test]
+        public async Task EveryItemOfACallHasItsOwnPermitAsync([Values] bool delete)
+        {
+            Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
+            using MonitoredItemQueueFactory disposableQueues = queues;
+            using CancellingNodeManager manager = CreateCancellingNodeManager(server);
+            using var request = new OperationContext(
+                new RequestHeader(), null, RequestType.AddNodes, RequestLifetime.None);
+            const NodeManagerAdmissionCapability capability = NodeManagerAdmissionCapability.AddressSpaceMutation;
+            var call = new NodeManagerCallbackPermit(capability, hostId: Guid.NewGuid());
+            using var context = new OperationContext(request, call);
+            var permits = new List<NodeManagerCallbackPermit>();
+            manager.ItemCalled = itemContext =>
+            {
+                NodeManagerCallbackPermit permit = itemContext.Execution.NodeManagerCallbackPermit!;
+                Assert.That(permit, Is.Not.SameAs(call));
+                Assert.That(permit.HostId, Is.EqualTo(call.HostId));
+                Assert.That(permit.IsActive, Is.True);
+                foreach (NodeManagerCallbackPermit earlier in permits)
+                {
+                    Assert.That(earlier, Is.Not.SameAs(permit));
+                    Assert.That(earlier.IsActive, Is.False);
+                    Assert.That(earlier.Previous, Is.Null);
+                    Assert.That(earlier.TryBorrow(capability), Is.Null);
+                }
+                using (NodeManagerCallbackPermit.Borrow? borrow = permit.TryBorrow(capability))
+                {
+                    Assert.That(borrow, Is.Not.Null);
+                    Assert.That(call.TryBorrow(capability), Is.Null);
+                }
+                using (NodeManagerCallbackPermit.Borrow? borrow = call.TryBorrow(capability))
+                {
+                    Assert.That(borrow, Is.Not.Null);
+                    Assert.That(permit.TryBorrow(capability), Is.Null);
+                }
+                permits.Add(permit);
+            };
+
+            if (delete)
+            {
+                await manager.DeleteNodesAsync(context, new DeleteNodeOperation[]
+                {
+                    new(Change(0, new DeleteNodesItem())), new(Change(1, new DeleteNodesItem()))
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                await manager.AddNodesAsync(context, new AddNodeOperation[]
+                {
+                    new(Change(0, new AddNodesItem())), new(Change(1, new AddNodesItem()))
+                }).ConfigureAwait(false);
+            }
+
+            Assert.That(permits, Has.Count.EqualTo(2));
+            Assert.That(call.IsActive, Is.True);
+            await call.DisposeAsync().ConfigureAwait(false);
+
+            NodeManagementChange<TItem> Change<TItem>(int index, TItem item)
+            {
+                return new NodeManagementChange<TItem>(
+                    index, item, manager, handle: null, StatusCodes.BadNotSupported);
+            }
+        }
+
         [Test]
         public async Task DefaultAddNodesKeepsTheResultOfAnAddedNodeAsync()
         {
@@ -823,9 +916,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ServiceResult Result { get; set; } = ServiceResult.Good;
 
+            /// <summary>
+            /// Called with the context of every item of a node management call.
+            /// </summary>
+            public Action<OperationContext>? ItemCalled { get; set; }
+
             public override ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
                 OperationContext context, AddNodesItem item, CancellationToken cancellationToken = default)
             {
+                ItemCalled?.Invoke(context);
                 return new ValueTask<(ServiceResult, NodeId)>((Record(), new NodeId(1)));
             }
 
@@ -854,6 +953,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override ValueTask<ServiceResult> DeleteNodeAsync(
                 OperationContext context, DeleteNodesItem item, CancellationToken cancellationToken = default)
             {
+                ItemCalled?.Invoke(context);
                 return new ValueTask<ServiceResult>(Record());
             }
 

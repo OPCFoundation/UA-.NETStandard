@@ -25,8 +25,10 @@ namespace Opc.Ua.Server
                 AddNodeOperation operation = operations.Span[ii];
                 try
                 {
-                    (ServiceResult result, NodeId addedNodeId) = await AddNodeAsync(
-                        context, operation.Item, cancellationToken).ConfigureAwait(false);
+                    (ServiceResult result, NodeId addedNodeId) = await InvokeItemAsync(
+                        context,
+                        itemContext => AddNodeAsync(itemContext, operation.Item, cancellationToken))
+                        .ConfigureAwait(false);
                     if (ServiceResult.IsBad(result))
                     {
                         operation.SetError(result);
@@ -59,7 +61,9 @@ namespace Opc.Ua.Server
                 DeleteNodeOperation operation = operations.Span[ii];
                 try
                 {
-                    operation.SetError(await DeleteNodeAsync(context, operation.Item, cancellationToken)
+                    operation.SetError(await InvokeItemAsync(
+                        context,
+                        itemContext => DeleteNodeAsync(itemContext, operation.Item, cancellationToken))
                         .ConfigureAwait(false));
                 }
                 catch (Exception exception) when (IsOperationFailure(exception, cancellationToken))
@@ -118,6 +122,32 @@ namespace Opc.Ua.Server
                 {
                     operation.SetException(exception);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Calls the override of one item with a context of its own, whose permit to change the address
+        /// space ends when the call returns. An item can so not change it while the next one runs.
+        /// </summary>
+        /// <typeparam name="T">The type of the result.</typeparam>
+        private static async ValueTask<T> InvokeItemAsync<T>(
+            OperationContext context,
+            Func<OperationContext, ValueTask<T>> invoke)
+        {
+            if (context?.Execution.NodeManagerCallbackPermit is not { } callPermit)
+            {
+                return await invoke(context!).ConfigureAwait(false);
+            }
+
+            var permit = new NodeManagerCallbackPermit(callPermit);
+            try
+            {
+                using var itemContext = new OperationContext(context, permit);
+                return await invoke(itemContext).ConfigureAwait(false);
+            }
+            finally
+            {
+                await permit.DisposeAsync().ConfigureAwait(false);
             }
         }
 

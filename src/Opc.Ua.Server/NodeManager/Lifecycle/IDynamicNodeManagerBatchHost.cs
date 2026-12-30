@@ -67,6 +67,22 @@ namespace Opc.Ua.Server
             Previous = previous;
             Capabilities = capabilities;
             HostId = hostId;
+            m_childAdmission = new SemaphoreSlim(1, 1);
+        }
+
+        /// <summary>
+        /// Creates the permit of one item of a call that handles several. It grants what the permit of
+        /// the call grants, and only one of the two can be borrowed at a time. It does not lead back to
+        /// the permit of the call: a context an item keeps grants nothing while the next item runs.
+        /// </summary>
+        /// <param name="call">The permit of the call.</param>
+        internal NodeManagerCallbackPermit(NodeManagerCallbackPermit call)
+        {
+            Previous = call.Previous;
+            Capabilities = call.Capabilities;
+            HostId = call.HostId;
+            m_childAdmission = call.m_childAdmission;
+            m_call = call;
         }
 
         /// <summary>
@@ -87,7 +103,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Gets whether this permit remains active.
         /// </summary>
-        internal bool IsActive => Volatile.Read(ref m_active) != 0;
+        internal bool IsActive => Volatile.Read(ref m_active) != 0 && m_call?.IsActive != false;
 
         /// <summary>
         /// Attempts to borrow this callback's admission without waiting for another child.
@@ -150,17 +166,23 @@ namespace Opc.Ua.Server
         /// </summary>
         private bool TryStartBorrow(NodeManagerAdmissionCapability capability)
         {
+            // the call keeps the shared semaphore until the borrows of its items ended.
+            if (m_call?.TryStartBorrow(capability) == false)
+            {
+                return false;
+            }
             lock (m_gate)
             {
-                if (m_active == 0 ||
-                    capability == NodeManagerAdmissionCapability.None ||
-                    (Capabilities & capability) != capability)
+                if (m_active != 0 &&
+                    capability != NodeManagerAdmissionCapability.None &&
+                    (Capabilities & capability) == capability)
                 {
-                    return false;
+                    m_borrows++;
+                    return true;
                 }
-                m_borrows++;
-                return true;
             }
+            m_call?.ReleaseBorrow(releaseAdmission: false);
+            return false;
         }
 
         /// <summary>
@@ -170,7 +192,7 @@ namespace Opc.Ua.Server
         {
             lock (m_gate)
             {
-                if (m_active != 0)
+                if (IsActive)
                 {
                     return new Borrow(this);
                 }
@@ -190,7 +212,7 @@ namespace Opc.Ua.Server
                 {
                     if (m_borrows == 0)
                     {
-                        m_childAdmission.Dispose();
+                        DisposeChildAdmission();
                         m_disposal = Task.CompletedTask;
                     }
                     else
@@ -211,7 +233,15 @@ namespace Opc.Ua.Server
         private async Task DisposeChildAdmissionAsync(Task drain)
         {
             await drain.ConfigureAwait(false);
-            m_childAdmission.Dispose();
+            DisposeChildAdmission();
+        }
+
+        private void DisposeChildAdmission()
+        {
+            if (m_call == null)
+            {
+                m_childAdmission.Dispose();
+            }
         }
 
         /// <summary>
@@ -264,10 +294,14 @@ namespace Opc.Ua.Server
                 }
             }
             drained?.TrySetResult(true);
+            m_call?.ReleaseBorrow(releaseAdmission: false);
         }
 
         private readonly Lock m_gate = new();
-        private readonly SemaphoreSlim m_childAdmission = new(1, 1);
+        private readonly SemaphoreSlim m_childAdmission;
+
+        /// <summary>The permit of the call that handles this item, which owns the semaphore, or null.</summary>
+        private readonly NodeManagerCallbackPermit? m_call;
         private TaskCompletionSource<bool>? m_drained;
 
         /// <summary>The single shared completion of permit disposal.</summary>

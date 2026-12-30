@@ -3243,6 +3243,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             var subscribed = new Dictionary<uint, EventSubscriptionChange>();
+            var uncommitted = new Dictionary<uint, EventSubscriptionChange>();
             using var admissions = new OwnerAdmissions();
             try
             {
@@ -3255,13 +3256,14 @@ namespace Opc.Ua.Server
                     errors,
                     filterResults,
                     subscribed,
+                    uncommitted,
                     admissions,
                     cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                // a later callback can have moved an item that was done already. It follows its source
-                // without another commit, also when the request was cancelled.
+                // a later callback can have moved an item that was done already. It follows its source,
+                // also when the request was cancelled.
                 List<EventSubscriptionChange> changes = [.. subscribed.Values];
                 EventSubscriptionChange[] before = [.. changes];
                 await SubscribeNotifierItemsAsync(context, changes, admissions, CancellationToken.None)
@@ -3277,18 +3279,65 @@ namespace Opc.Ua.Server
                     {
                         errors[changes[ii].Index] = result;
                         filterResults[changes[ii].Index] = null!;
+                        uncommitted.Remove(changes[ii].MonitoredItem.Id);
                     }
                 }
+            }
+
+            // no callback runs any more that could still refuse an item. A node manager may complete
+            // after the request was cancelled: the items then stay unmodified.
+            if (uncommitted.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            foreach (EventSubscriptionChange change in uncommitted.Values)
+            {
+                CommitEventModification(
+                    context,
+                    timestampsToReturn,
+                    change.MonitoredItem,
+                    itemsToModify[change.Index],
+                    change.Index,
+                    errors,
+                    filterResults);
             }
         }
 
         /// <summary>
-        /// Validates the modifications of event monitored items, subscribes the items again and
-        /// commits the new parameters.
+        /// Puts the new parameters of an event monitored item into effect.
+        /// </summary>
+        private void CommitEventModification(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            IEventMonitoredItem monitoredItem,
+            MonitoredItemModifyRequest itemToModify,
+            int index,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterResults)
+        {
+            itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter);
+            try
+            {
+                Server.EventManager.ModifyMonitoredItem(
+                    context, monitoredItem, timestampsToReturn, itemToModify, filter!);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                errors[index] = GetMonitoredItemDispatchFailure(monitoredItem.NodeManager, failure);
+                filterResults[index] = null!;
+            }
+        }
+
+        /// <summary>
+        /// Validates the modifications of event monitored items and subscribes the items again.
         /// </summary>
         /// <remarks>
         /// <paramref name="subscribed"/> receives the last change that an owner got for each item of a
-        /// single notifier; <paramref name="admissions"/> holds the owners.
+        /// single notifier, and <paramref name="uncommitted"/> the accepted ones whose new parameters
+        /// are not in effect yet: a later callback can move the item to an owner that refuses it, and a
+        /// Bad result means that the item was not modified. A modification that the request repeats for
+        /// the same item, or one of an item of all events, is in effect already.
+        /// <paramref name="admissions"/> holds the owners.
         /// </remarks>
         private async ValueTask ModifyEventMonitoredItemsAsync(
             OperationContext context,
@@ -3299,6 +3348,7 @@ namespace Opc.Ua.Server
             IList<ServiceResult> errors,
             IList<MonitoringFilterResult> filterResults,
             Dictionary<uint, EventSubscriptionChange> subscribed,
+            Dictionary<uint, EventSubscriptionChange> uncommitted,
             OwnerAdmissions admissions,
             CancellationToken cancellationToken)
         {
@@ -3375,8 +3425,13 @@ namespace Opc.Ua.Server
                 ServiceResult subscriptionResult = ServiceResult.Good;
                 if (pendingItems.Contains(monitoredItem.Id))
                 {
-                    // the callback of a repeated item sees the filter of the modification before it.
                     await SubscribePendingAsync().ConfigureAwait(false);
+                }
+                if (uncommitted.TryGetValue(monitoredItem.Id, out EventSubscriptionChange? repeated))
+                {
+                    // the callback of a repeated item sees the filter of the modification before it.
+                    uncommitted.Remove(monitoredItem.Id);
+                    Commit(repeated.Index, monitoredItem, errors[repeated.Index]);
                 }
                 if ((monitoredItem.MonitoredItemType & MonitoredItemTypeMask.AllEvents) != 0)
                 {
@@ -3430,7 +3485,7 @@ namespace Opc.Ua.Server
                     subscriptionResult = StatusCodes.BadNodeIdUnknown;
                 }
 
-                CommitModification(ii, monitoredItem, subscriptionResult);
+                Commit(ii, monitoredItem, subscriptionResult);
             }
 
             await SubscribePendingAsync().ConfigureAwait(false);
@@ -3458,18 +3513,24 @@ namespace Opc.Ua.Server
                 }
                 foreach (EventSubscriptionChange change in pending)
                 {
-                    CommitModification(
-                        change.Index, change.MonitoredItem, GetEventSubscriptionResult(change, cancellationToken));
+                    ServiceResult result = GetEventSubscriptionResult(change, cancellationToken);
+                    errors[change.Index] = result;
+                    if (ServiceResult.IsBad(result))
+                    {
+                        filterResults[change.Index] = null!;
+                        continue;
+                    }
+                    uncommitted.Add(change.MonitoredItem.Id, change);
                 }
                 pending.Clear();
                 pendingItems.Clear();
             }
 
-            void CommitModification(int ii, IEventMonitoredItem monitoredItem, ServiceResult subscriptionResult)
+            void Commit(int ii, IEventMonitoredItem monitoredItem, ServiceResult subscriptionResult)
             {
+                errors[ii] = subscriptionResult;
                 if (ServiceResult.IsBad(subscriptionResult))
                 {
-                    errors[ii] = subscriptionResult;
                     filterResults[ii] = null!;
                     return;
                 }
@@ -3478,22 +3539,14 @@ namespace Opc.Ua.Server
                 // stays unmodified and the cancellation propagates.
                 cancellationToken.ThrowIfCancellationRequested();
 
-                // commit the new parameters.
-                MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
-                itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter);
-                try
-                {
-                    Server.EventManager.ModifyMonitoredItem(
-                        context, monitoredItem, timestampsToReturn, itemToModify, filter!);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    errors[ii] = GetMonitoredItemDispatchFailure(monitoredItem.NodeManager, failure);
-                    filterResults[ii] = null!;
-                    return;
-                }
-
-                errors[ii] = subscriptionResult;
+                CommitEventModification(
+                    context,
+                    timestampsToReturn,
+                    monitoredItem,
+                    itemsToModify[ii],
+                    ii,
+                    errors,
+                    filterResults);
             }
         }
 

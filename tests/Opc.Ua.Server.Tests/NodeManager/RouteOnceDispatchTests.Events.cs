@@ -802,7 +802,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     break;
                 case RequestType.ModifyMonitoredItems:
                     errors = await harness.ModifyEventItemsAsync(items).ConfigureAwait(false);
-                    Assert.That(items[0].ClientHandle, Is.EqualTo(100));
+                    // a refused item keeps the parameters it had.
+                    Assert.That(items[0].ClientHandle, Is.EqualTo(refused ? 1 : 100));
                     break;
                 default:
                     errors = await harness.DeleteEventItemsAsync(items).ConfigureAwait(false);
@@ -982,6 +983,40 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(harness.B.Calls("Unsubscribe"), Has.Length.EqualTo(1));
                 Assert.That(harness.C.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 2 } }));
                 Assert.That(items[0].ClientHandle, Is.EqualTo(102));
+            });
+        }
+
+        /// <summary>
+        /// An item whose second modification is refused after a later callback moved it keeps the
+        /// parameters of the first one, which was reported as Good.
+        /// </summary>
+        [Test]
+        public async Task RefusedRepeatedModificationKeepsTheParametersOfTheOneBeforeAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.UseServerObject();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"), ObjectIds.Server).ConfigureAwait(false);
+            harness.C.FailAt = "object-1";
+            harness.C.BeforeService = () =>
+            {
+                harness.C.BeforeService = null;
+                harness.MoveToC(items[0]);
+                return Task.CompletedTask;
+            };
+
+            ServiceResult[] errors = await harness.ModifyEventItemsAsync(items[0], items[0], items[1])
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadServerNotConnected, StatusCodes.Good
+                }));
+                Assert.That(items[0].ClientHandle, Is.EqualTo(100));
+                Assert.That(items[1].ClientHandle, Is.EqualTo(102));
             });
         }
 
