@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading;
+
 namespace Opc.Ua
 {
     /// <summary>
@@ -26,18 +28,28 @@ namespace Opc.Ua
             /// <returns></returns>
             private static EncodeableFactory GetRoot()
             {
-                if (!EncodeableFactory.Root.IsValueCreated ||
-                    // Also test whether it was initialized to prevent that
-                    // a service message context was created with the root
-                    // and then the encodeable factory is created.
-                    !EncodeableFactory.Root.Value.ContainsEncodeableType(
-                        DataTypeIds.ServiceFault)
-                    )
+                EncodeableFactory root = EncodeableFactory.Root.Value;
+                // Test the content, because a service message context can
+                // have created the root without the types.
+                if (!root.ContainsEncodeableType(DataTypeIds.ServiceFault))
                 {
-                    EncodeableFactory.Root.Value.Builder.AddOpcUa().Commit();
+                    // Callers on other threads wait for the types instead
+                    // of registering all of them again.
+                    lock (s_rootLock)
+                    {
+                        if (!root.ContainsEncodeableType(DataTypeIds.ServiceFault))
+                        {
+                            root.Builder.AddOpcUa().Commit();
+                        }
+                    }
                 }
-                return EncodeableFactory.Root.Value;
+                return root;
             }
         }
+
+        /// <summary>
+        /// Held while the OPC UA types are added to the root factory.
+        /// </summary>
+        private static readonly Lock s_rootLock = new();
     }
 }

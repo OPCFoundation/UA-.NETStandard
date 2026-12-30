@@ -793,14 +793,28 @@ namespace Opc.Ua
             {
                 // If we threw before the swap, dispose any partially-built
                 // entries to avoid leaking ref-counted certs.
-                foreach (CertificateEntry pending in newEntries)
-                {
-                    pending.Dispose();
-                }
-                foreach (LoadedApplicationKey pending in newLoadedKeys)
-                {
-                    pending.Dispose();
-                }
+                DisposePending(newEntries, newLoadedKeys);
+            }
+        }
+
+        /// <summary>
+        /// Releases entries that were not published.
+        /// </summary>
+        /// <remarks>
+        /// Kept out of the finally block of the caller: a loop inside a handler makes the JIT
+        /// compile the whole method with full optimization on its first call.
+        /// </remarks>
+        private static void DisposePending(
+            List<CertificateEntry> entries,
+            List<LoadedApplicationKey> loadedKeys)
+        {
+            foreach (CertificateEntry pending in entries)
+            {
+                pending.Dispose();
+            }
+            foreach (LoadedApplicationKey pending in loadedKeys)
+            {
+                pending.Dispose();
             }
         }
 
@@ -1171,13 +1185,22 @@ namespace Opc.Ua
             {
                 // GetIssuersAsync hands back caller-owned references; the chain
                 // collection took its own AddRef in Add, so release ours here.
-                foreach (CertificateIssuerReference issuerReference in issuerReferences)
-                {
-                    issuerReference.Certificate.Dispose();
-                }
+                DisposeIssuers(issuerReferences);
             }
 
             return issuerChain;
+        }
+
+        /// <summary>
+        /// Releases caller-owned issuer references. Kept out of the finally block of the caller, see
+        /// <see cref="DisposePending"/>.
+        /// </summary>
+        private static void DisposeIssuers(List<CertificateIssuerReference> issuerReferences)
+        {
+            foreach (CertificateIssuerReference issuerReference in issuerReferences)
+            {
+                issuerReference.Certificate.Dispose();
+            }
         }
 
         /// <inheritdoc/>

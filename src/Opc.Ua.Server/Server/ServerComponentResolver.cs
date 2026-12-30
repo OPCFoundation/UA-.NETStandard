@@ -301,7 +301,13 @@ namespace Opc.Ua.Server
                         Options = serverConfigurationOptions
                     },
                     aliasNameOptions)
-                : new MainNodeManagerFactory(configuration, server);
+                {
+                    StandardNodes = m_server.StandardNodes
+                }
+                : new MainNodeManagerFactory(configuration, server)
+                {
+                    StandardNodes = m_server.StandardNodes
+                };
         }
 
         /// <summary>

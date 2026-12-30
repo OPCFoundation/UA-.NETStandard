@@ -1359,15 +1359,30 @@ namespace Opc.Ua
             }
             finally
             {
-                foreach (X509Certificate2 extraCert in extraStoreCerts)
-                {
-                    extraCert.Dispose();
-                }
-                trustedCertificate?.Certificate.Dispose();
-                foreach (CertificateIssuerReference issuer in issuers)
-                {
-                    issuer.Certificate.Dispose();
-                }
+                DisposeChainCertificates(extraStoreCerts, trustedCertificate, issuers);
+            }
+        }
+
+        /// <summary>
+        /// Releases the certificates a chain validation acquired.
+        /// </summary>
+        /// <remarks>
+        /// Not inlined into the finally block: a loop inside a handler makes the JIT compile the
+        /// whole calling method with full optimization on its first call.
+        /// </remarks>
+        private static void DisposeChainCertificates(
+            List<X509Certificate2> extraStoreCerts,
+            CertificateIssuerReference? trustedCertificate,
+            List<CertificateIssuerReference> issuers)
+        {
+            foreach (X509Certificate2 extraCert in extraStoreCerts)
+            {
+                extraCert.Dispose();
+            }
+            trustedCertificate?.Certificate.Dispose();
+            foreach (CertificateIssuerReference issuer in issuers)
+            {
+                issuer.Certificate.Dispose();
             }
         }
 

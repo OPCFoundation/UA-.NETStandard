@@ -3044,18 +3044,9 @@ namespace Opc.Ua.Server
             {
                 if (committedLifecycle?.ReadinessClaimed == true && readinessClaims is { Count: > 0 })
                 {
-                    lock (m_registrationLock)
-                    {
-                        foreach (RegistrationState state in readinessClaims)
-                        {
-                            state.ReadinessInProgress = false;
-                        }
-                    }
+                    ReleaseReadinessClaims(readinessClaims);
                 }
-                foreach ((NodeManagerGeneration generation, int stripe) in preparationAdmissions)
-                {
-                    generation.Gate.Exit(stripe);
-                }
+                NodeManagerGeneration.ExitAll(preparationAdmissions);
                 if (releaseWriter)
                 {
                     mutation.Dispose();
@@ -3064,6 +3055,21 @@ namespace Opc.Ua.Server
                 {
                     m_reclaimer.Activate(retired);
                     ScheduleRetiredGenerationDrainCleanup();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Returns readiness claims. Kept out of the finally block of the caller, see
+        /// <see cref="NodeManagerGeneration.ExitAll"/>.
+        /// </summary>
+        private void ReleaseReadinessClaims(List<RegistrationState> readinessClaims)
+        {
+            lock (m_registrationLock)
+            {
+                foreach (RegistrationState state in readinessClaims)
+                {
+                    state.ReadinessInProgress = false;
                 }
             }
         }

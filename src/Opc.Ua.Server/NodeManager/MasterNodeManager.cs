@@ -1430,10 +1430,7 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    foreach (DeferredTypeRemoval typeRemoval in retainedTypes)
-                    {
-                        m_deferredTypeRemovals.Enqueue(typeRemoval);
-                    }
+                    RequeueTypeRemovals(retainedTypes);
                 }
                 while (m_deferredServingRemovals.TryDequeue(out DeferredServingRemoval? removal))
                 {
@@ -1465,16 +1462,34 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                foreach (DeferredServingRemoval removal in retained)
-                {
-                    m_deferredServingRemovals.Enqueue(removal);
-                }
-                for (; next < removals.Count; next++)
-                {
-                    m_deferredServingRemovals.Enqueue(removals[next]);
-                }
+                RequeueServingRemovals(retained, 0);
+                RequeueServingRemovals(removals, next);
             }
             return outcome;
+        }
+
+        /// <summary>
+        /// Queues type removals again. Kept out of the finally block of the caller, see
+        /// <see cref="NodeManagerGeneration.ExitAll"/>.
+        /// </summary>
+        private void RequeueTypeRemovals(List<DeferredTypeRemoval> typeRemovals)
+        {
+            foreach (DeferredTypeRemoval typeRemoval in typeRemovals)
+            {
+                m_deferredTypeRemovals.Enqueue(typeRemoval);
+            }
+        }
+
+        /// <summary>
+        /// Queues the serving removals from <paramref name="first"/> on again. Kept out of the finally
+        /// block of the caller, see <see cref="NodeManagerGeneration.ExitAll"/>.
+        /// </summary>
+        private void RequeueServingRemovals(List<DeferredServingRemoval> removals, int first)
+        {
+            for (int ii = first; ii < removals.Count; ii++)
+            {
+                m_deferredServingRemovals.Enqueue(removals[ii]);
+            }
         }
 
         /// <summary>

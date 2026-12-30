@@ -262,21 +262,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
-                    lock (m_lock)
-                    {
-                        foreach (Step step in m_steps.Where(step => step.Action is not null))
-                        {
-                            step.InitialFailure ??= failure;
-                            step.CurrentFailure = failure;
-                            if (failure is ObjectDisposedException || m_isUnavailable())
-                            {
-                                step.Superseded = true;
-                                step.Action = null;
-                                step.Generations = [];
-                            }
-                        }
-                        UpdateIssues();
-                    }
+                    RecordFailure(failure);
                 }
                 finally
                 {
@@ -286,6 +272,29 @@ namespace Opc.Ua.Server
                     }
                 }
                 completion.TrySetResult(true);
+            }
+
+            /// <summary>
+            /// Records a failure of the whole run on every step that is still pending. Kept out of the
+            /// catch block of the caller, see <see cref="NodeManagerGeneration.ExitAll"/>.
+            /// </summary>
+            private void RecordFailure(Exception failure)
+            {
+                lock (m_lock)
+                {
+                    foreach (Step step in m_steps.Where(step => step.Action is not null))
+                    {
+                        step.InitialFailure ??= failure;
+                        step.CurrentFailure = failure;
+                        if (failure is ObjectDisposedException || m_isUnavailable())
+                        {
+                            step.Superseded = true;
+                            step.Action = null;
+                            step.Generations = [];
+                        }
+                    }
+                    UpdateIssues();
+                }
             }
 
             /// <summary>
@@ -346,10 +355,7 @@ namespace Opc.Ua.Server
                 }
                 finally
                 {
-                    foreach ((NodeManagerGeneration generation, int slot) in admissions)
-                    {
-                        generation.Gate.Exit(slot);
-                    }
+                    NodeManagerGeneration.ExitAll(admissions);
                     lock (m_lock)
                     {
                         step.Executing = false;

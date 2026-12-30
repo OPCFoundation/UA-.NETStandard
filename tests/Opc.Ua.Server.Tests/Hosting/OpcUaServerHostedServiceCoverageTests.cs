@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -182,6 +183,66 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 aliasRegistryProvider.AliasNameStoreRegistry.Stores,
                 Has.Member(registrySourcedStore.Object));
+        }
+
+        /// <summary>
+        /// Verifies that the server takes the namespace 0 nodes that the host creates in advance.
+        /// </summary>
+        [Test]
+        public async Task HostedServerTakesTheStandardNodesOfTheHostAsync()
+        {
+            Assume.That(Environment.ProcessorCount, Is.GreaterThan(1));
+            RegistryCaptureServer.Reset();
+            await using HostedServerFixture fixture = await HostedServerFixture.StartAsync(
+                services =>
+                {
+                    services.AddLogging();
+                    services.AddOpcUa()
+                        .AddServer<RegistryCaptureServer>(o => ConfigureHostedOptions(o, "StandardNodes"));
+                }).ConfigureAwait(false);
+
+            Assert.That(
+                await WaitForAsync(
+                    () => RegistryCaptureServer.StartedServer != null,
+                    TimeSpan.FromSeconds(60)).ConfigureAwait(false),
+                Is.True);
+            Assert.That(RegistryCaptureServer.UsedStandardNodes, Is.True);
+        }
+
+        /// <summary>
+        /// Verifies that a failed start releases the namespace 0 nodes, before and after the server exists.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedStartReleasesTheStandardNodesAsync(bool createsServer)
+        {
+            Assume.That(Environment.ProcessorCount, Is.GreaterThan(1));
+            FailingStartServer.Reset();
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddOpcUa().AddServer<FailingStartServer>(o =>
+            {
+                ConfigureHostedOptions(o, "FailedStart");
+                if (!createsServer)
+                {
+                    o.ConfigurationFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xml");
+                }
+            });
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            var service = (OpcUaServerHostedService)provider.GetServices<IHostedService>().Single();
+
+            // The start fails here or in the background, depending on the framework version.
+            Assert.That(
+                async () =>
+                {
+                    await service.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                    await service.ExecuteTask!.ConfigureAwait(false);
+                },
+                Throws.Exception);
+
+            Assert.That(service.StandardNodes, Is.Null);
+            Assert.That(FailingStartServer.Nodes != null, Is.EqualTo(createsServer));
+            Assert.That(FailingStartServer.Nodes?.IsTaken, Is.EqualTo(createsServer ? true : (bool?)null));
         }
 
         /// <summary>
@@ -750,12 +811,48 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 StartedServer = null;
                 StartedInstance = null;
+                UsedStandardNodes = null;
             }
+
+            /// <summary>
+            /// Whether the server node manager took the nodes that the host created in advance.
+            /// Null without such nodes.
+            /// </summary>
+            public static bool? UsedStandardNodes { get; private set; }
 
             protected override void OnServerStarted(IServerInternal server)
             {
+                UsedStandardNodes = StandardNodes?.IsTaken;
                 StartedServer = server;
                 base.OnServerStarted(server);
+            }
+        }
+
+        /// <summary>
+        /// Fails to start before a node manager takes the namespace 0 nodes.
+        /// </summary>
+        [SuppressMessage(
+            "Performance",
+            "CA1812:Avoid uninstantiated internal classes",
+            Justification = "Instantiated by the DI container through AddServer<TServer>.")]
+        private sealed class FailingStartServer : StandardServer
+        {
+            public FailingStartServer(ITelemetryContext telemetry, TimeProvider timeProvider)
+                : base(telemetry, timeProvider)
+            {
+            }
+
+            public static StandardNodePreload? Nodes { get; private set; }
+
+            public static void Reset()
+            {
+                Nodes = null;
+            }
+
+            protected override void OnServerStarting(ApplicationConfiguration configuration)
+            {
+                Nodes = StandardNodes;
+                throw new InvalidOperationException("Injected start failure.");
             }
         }
 

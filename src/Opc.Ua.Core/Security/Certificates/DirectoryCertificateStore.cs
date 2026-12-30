@@ -963,13 +963,37 @@ namespace Opc.Ua
             }
             finally
             {
-                foreach ((Certificate candidate, FileInfo _) in candidates)
-                {
-                    candidate.Dispose();
-                }
+                DisposeCandidates(candidates);
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Releases the candidates of a private key search.
+        /// </summary>
+        /// <remarks>
+        /// Kept out of the finally and catch blocks of the callers: a loop inside a handler makes the
+        /// JIT compile the whole method with full optimization on its first call.
+        /// </remarks>
+        private static void DisposeCandidates(List<(Certificate Certificate, FileInfo File)> candidates)
+        {
+            foreach ((Certificate candidate, FileInfo _) in candidates)
+            {
+                candidate.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Releases the certificates of a file that were not transferred to an entry. Kept out of the
+        /// finally block of the caller, see <see cref="DisposeCandidates"/>.
+        /// </summary>
+        private static void DisposeLeftovers(List<Certificate> loaded)
+        {
+            foreach (Certificate? leftover in loaded)
+            {
+                leftover?.Dispose();
+            }
         }
 
         /// <summary>
@@ -1112,10 +1136,7 @@ namespace Opc.Ua
             }
             catch
             {
-                foreach ((Certificate candidate, FileInfo _) in candidates)
-                {
-                    candidate.Dispose();
-                }
+                DisposeCandidates(candidates);
                 throw;
             }
             finally
@@ -1687,10 +1708,7 @@ namespace Opc.Ua
                 {
                     // Dispose any loaded handle that was not transferred to an
                     // Entry (e.g. an exception occurred mid-iteration).
-                    foreach (Certificate? leftover in loaded)
-                    {
-                        leftover?.Dispose();
-                    }
+                    DisposeLeftovers(loaded);
                 }
             }
 
